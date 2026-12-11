@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/azra_syntax", "crates/azra"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+azra_syntax = { path = "crates/azra_syntax" }

@@ -1,0 +1,9 @@
+[package]
+name = "azra"
+description = "The Azra toolchain: check, fmt, build and run."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+azra_syntax = { workspace = true }
