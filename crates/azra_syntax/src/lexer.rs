@@ -1,0 +1,766 @@
+//! The Azra lexer: source text into tokens, trivia and errors.
+//!
+//! Every byte of the source is covered by exactly one token or one trivia
+//! span, which is what makes the syntax tree lossless. Whitespace and
+//! comments are trivia; they never reach the parser except as the gap
+//! information the spacing rules (D169) need.
+
+/// A keyword of the language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keyword {
+    Let,
+    Rec,
+    Mut,
+    And,
+    Use,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Const,
+    Type,
+    Val,
+    Distinct,
+    Match,
+    With,
+    When,
+    If,
+    Then,
+    Else,
+    For,
+    While,
+    In,
+    Par,
+    Fun,
+    Function,
+    Return,
+    Next,
+    Move,
+    Unsafe,
+    Async,
+    Await,
+    True,
+    False,
+}
+
+impl Keyword {
+    pub fn text(self) -> &'static str {
+        match self {
+            Keyword::Let => "let",
+            Keyword::Rec => "rec",
+            Keyword::Mut => "mut",
+            Keyword::And => "and",
+            Keyword::Use => "use",
+            Keyword::Struct => "struct",
+            Keyword::Enum => "enum",
+            Keyword::Trait => "trait",
+            Keyword::Impl => "impl",
+            Keyword::Const => "const",
+            Keyword::Type => "type",
+            Keyword::Val => "val",
+            Keyword::Distinct => "distinct",
+            Keyword::Match => "match",
+            Keyword::With => "with",
+            Keyword::When => "when",
+            Keyword::If => "if",
+            Keyword::Then => "then",
+            Keyword::Else => "else",
+            Keyword::For => "for",
+            Keyword::While => "while",
+            Keyword::In => "in",
+            Keyword::Par => "par",
+            Keyword::Fun => "fun",
+            Keyword::Function => "function",
+            Keyword::Return => "return",
+            Keyword::Next => "next",
+            Keyword::Move => "move",
+            Keyword::Unsafe => "unsafe",
+            Keyword::Async => "async",
+            Keyword::Await => "await",
+            Keyword::True => "true",
+            Keyword::False => "false",
+        }
+    }
+
+    fn of(text: &str) -> Option<Keyword> {
+        use Keyword::*;
+        Some(match text {
+            "let" => Let,
+            "rec" => Rec,
+            "mut" => Mut,
+            "and" => And,
+            "use" => Use,
+            "struct" => Struct,
+            "enum" => Enum,
+            "trait" => Trait,
+            "impl" => Impl,
+            "const" => Const,
+            "type" => Type,
+            "val" => Val,
+            "distinct" => Distinct,
+            "match" => Match,
+            "with" => With,
+            "when" => When,
+            "if" => If,
+            "then" => Then,
+            "else" => Else,
+            "for" => For,
+            "while" => While,
+            "in" => In,
+            "par" => Par,
+            "fun" => Fun,
+            "function" => Function,
+            "return" => Return,
+            "next" => Next,
+            "move" => Move,
+            "unsafe" => Unsafe,
+            "async" => Async,
+            "await" => Await,
+            "true" => True,
+            "false" => False,
+            _ => return None,
+        })
+    }
+}
+
+/// A punctuation token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Punct {
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    Comma,
+    Dot,
+    Colon,
+    ColonColon,
+    Arrow,
+    Semicolon,
+    Assign,
+    PlusAssign,
+    MinusAssign,
+    StarAssign,
+    SlashAssign,
+    PercentAssign,
+    Plus,
+    Minus,
+    Star,
+    StarPercent,
+    Slash,
+    Percent,
+    PlusPercent,
+    MinusPercent,
+    Bang,
+    Amp,
+    DoubleAmp,
+    Pipe,
+    PipeArrow,
+    Caret,
+    ShiftLeft,
+    ShiftRight,
+    EqEq,
+    NotEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    Tilde,
+    Question,
+    Hash,
+    At,
+}
+
+impl Punct {
+    pub fn text(self) -> &'static str {
+        match self {
+            Punct::LParen => "(",
+            Punct::RParen => ")",
+            Punct::LBracket => "[",
+            Punct::RBracket => "]",
+            Punct::LBrace => "{",
+            Punct::RBrace => "}",
+            Punct::Comma => ",",
+            Punct::Dot => ".",
+            Punct::Colon => ":",
+            Punct::ColonColon => "::",
+            Punct::Arrow => "->",
+            Punct::Semicolon => ";",
+            Punct::Assign => "=",
+            Punct::PlusAssign => "+=",
+            Punct::MinusAssign => "-=",
+            Punct::StarAssign => "*=",
+            Punct::SlashAssign => "/=",
+            Punct::PercentAssign => "%=",
+            Punct::Plus => "+",
+            Punct::Minus => "-",
+            Punct::Star => "*",
+            Punct::StarPercent => "*%",
+            Punct::Slash => "/",
+            Punct::Percent => "%",
+            Punct::PlusPercent => "+%",
+            Punct::MinusPercent => "-%",
+            Punct::Bang => "!",
+            Punct::Amp => "&",
+            Punct::DoubleAmp => "&&",
+            Punct::Pipe => "|",
+            Punct::PipeArrow => "|>",
+            Punct::Caret => "^",
+            Punct::ShiftLeft => "<<",
+            Punct::ShiftRight => ">>",
+            Punct::EqEq => "==",
+            Punct::NotEq => "!=",
+            Punct::Lt => "<",
+            Punct::LtEq => "<=",
+            Punct::Gt => ">",
+            Punct::GtEq => ">=",
+            Punct::Tilde => "~",
+            Punct::Question => "?",
+            Punct::Hash => "#",
+            Punct::At => "@",
+        }
+    }
+}
+
+/// What a token is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    Ident,
+    Literal,
+    Lifetime,
+    Keyword(Keyword),
+    Punct(Punct),
+}
+
+/// One lexed token.
+#[derive(Debug, Clone, Copy)]
+pub struct Token {
+    pub kind: TokenKind,
+    /// Byte range of the token in the source.
+    pub range: std::ops::Range<usize>,
+    /// 1-based line the token starts on.
+    pub line: u32,
+    /// True when the token spans a line break (multi-line strings).
+    pub multiline: bool,
+}
+
+impl Token {
+    pub fn text(&self, source: &str) -> &str {
+        &source[self.range.clone()]
+    }
+
+    /// True when this token touches the previous one (no gap at all).
+    pub fn touches(&self, prev: &Token) -> bool {
+        self.range.start == prev.range.end && !self.multiline && !prev.multiline
+    }
+}
+
+/// What a trivia span is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriviaKind {
+    Whitespace,
+    LineComment,
+    DocComment,
+}
+
+/// One trivia span (whitespace or comment).
+#[derive(Debug, Clone, Copy)]
+pub struct Trivia {
+    pub kind: TriviaKind,
+    pub range: std::ops::Range<usize>,
+}
+
+/// A lexing error: unexpected character or unterminated literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LexError {
+    pub range: std::ops::Range<usize>,
+    pub message: String,
+}
+
+/// The lexed source: tokens, trivia, errors and line offsets.
+#[derive(Debug)]
+pub struct Lexed {
+    pub source: String,
+    pub tokens: Vec<Token>,
+    pub trivia: Vec<Trivia>,
+    pub errors: Vec<LexError>,
+    /// Byte offset of the start of each 1-based line; `lines[i]` is line i+1.
+    pub lines: Vec<usize>,
+}
+
+impl Lexed {
+    /// The 0-based indentation column of the first token that starts a line.
+    pub fn line_indent(&self, token: &Token) -> u32 {
+        let line_start = self.lines[(token.line - 1) as usize];
+        (token.range.start - line_start) as u32
+    }
+}
+
+/// Lex `source`.
+pub fn lex(source: &str) -> Lexed {
+    Lexer::new(source).run()
+}
+
+struct Lexer<'a> {
+    source: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    line: u32,
+    tokens: Vec<Token>,
+    trivia: Vec<Trivia>,
+    errors: Vec<LexError>,
+    lines: Vec<usize>,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(source: &'a str) -> Lexer<'a> {
+        Lexer {
+            source,
+            bytes: source.as_bytes(),
+            pos: 0,
+            line: 1,
+            tokens: Vec::new(),
+            trivia: Vec::new(),
+            errors: Vec::new(),
+            lines: vec![0],
+        }
+    }
+
+    fn run(mut self) -> Lexed {
+        while self.pos < self.bytes.len() {
+            self.step();
+        }
+        Lexed {
+            source: self.source.to_string(),
+            tokens: self.tokens,
+            trivia: self.trivia,
+            errors: self.errors,
+            lines: self.lines,
+        }
+    }
+
+    fn bump(&mut self) -> u8 {
+        let byte = self.bytes[self.pos];
+        self.pos += 1;
+        if byte == b'\n' {
+            self.line += 1;
+            self.lines.push(self.pos);
+        }
+        byte
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.pos + offset).copied()
+    }
+
+    fn step(&mut self) {
+        let start = self.pos;
+        match self.peek() {
+            None => {}
+            Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => self.lex_whitespace(start),
+            Some(b'/') if self.peek_at(1) == Some(b'/') => self.lex_comment(start),
+            Some(b'"') => self.lex_string(start, false),
+            Some(b'b') if self.peek_at(1) == Some(b'"') => {
+                self.bump();
+                self.lex_string(start, true)
+            }
+            Some(b'\'') => self.lex_quote(start),
+            Some(b'0') if matches!(self.peek_at(1), Some(b'x') | Some(b'X')) => {
+                self.lex_number(start)
+            }
+            Some(c) if c.is_ascii_digit() => self.lex_number(start),
+            Some(c) if c.is_alphabetic() || c == b'_' => self.lex_ident(start),
+            _ => self.lex_punct(start),
+        }
+    }
+
+    fn lex_whitespace(&mut self, start: usize) {
+        while matches!(self.peek(), Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+            self.bump();
+        }
+        self.trivia.push(Trivia {
+            kind: TriviaKind::Whitespace,
+            range: start..self.pos,
+        });
+    }
+
+    fn lex_comment(&mut self, start: usize) {
+        let doc = self.peek_at(2) == Some(b'/');
+        while let Some(c) = self.peek() {
+            if c == b'\n' {
+                break;
+            }
+            self.bump();
+        }
+        self.trivia.push(Trivia {
+            kind: if doc { TriviaKind::DocComment } else { TriviaKind::LineComment },
+            range: start..self.pos,
+        });
+    }
+
+    /// Lex a `"` or `b"` string, tracking `#{…}` interpolation so the whole
+    /// string stays one token even when it spans lines.
+    fn lex_string(&mut self, start: usize, byte_string: bool) {
+        self.bump(); // opening quote
+        let mut interp_depth = 0usize;
+        loop {
+            match self.peek() {
+                None => {
+                    self.error(start, "unterminated string");
+                    break;
+                }
+                Some(b'"') => {
+                    self.bump();
+                    if interp_depth == 0 {
+                        break;
+                    }
+                }
+                Some(b'#') if interp_depth > 0 && self.peek_at(1) == Some(b'{') => {
+                    self.bump();
+                    self.bump();
+                    interp_depth += 1;
+                }
+                Some(b'{') if interp_depth > 0 => {
+                    self.bump();
+                    interp_depth += 1;
+                }
+                Some(b'}') if interp_depth > 0 => {
+                    self.bump();
+                    interp_depth -= 1;
+                }
+                Some(b'\\') => {
+                    self.bump();
+                    if self.peek().is_some() {
+                        self.bump();
+                    }
+                }
+                Some(_) => {
+                    self.bump();
+                }
+            }
+        }
+        let _ = byte_string;
+        self.push_token(TokenKind::Literal, start);
+    }
+
+    /// A `'` is a character literal when one character or an escape follows
+    /// and a closing quote; otherwise it opens a lifetime.
+    fn lex_quote(&mut self, start: usize) {
+        self.bump(); // opening quote
+        let escaped = self.peek() == Some(b'\\');
+        if escaped {
+            if self.peek().is_some() {
+                self.bump();
+            }
+        } else if self.peek().is_some() {
+            self.bump();
+        }
+        if self.peek() == Some(b'\'') {
+            self.bump();
+            self.push_token(TokenKind::Literal, start);
+            return;
+        }
+        // Otherwise a lifetime: 'name, no closing quote.
+        while let Some(c) = self.peek() {
+            if c.is_alphanumeric() || c == b'_' {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        if self.pos == start + 1 {
+            self.error(start, "expected a character or lifetime after `'`");
+        }
+        self.push_token(TokenKind::Lifetime, start);
+    }
+
+    fn lex_number(&mut self, start: usize) {
+        let hex = self.peek() == Some(b'0')
+            && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
+        if hex {
+            self.bump();
+            self.bump();
+        }
+        loop {
+            match self.peek() {
+                Some(c) if c.is_ascii_hexdigit() || c == b'_' => {
+                    self.bump();
+                }
+                _ => break,
+            }
+        }
+        // A float needs a digit after the dot; `1.foo()` is not a float.
+        if !hex && self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
+            self.bump();
+            while let Some(c) = self.peek() {
+                if c.is_ascii_digit() || c == b'_' {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
+        if matches!(self.peek(), Some(b'e') | Some(b'E')) {
+            let save = self.pos;
+            self.bump();
+            if matches!(self.peek(), Some(b'+') | Some(b'-')) {
+                self.bump();
+            }
+            if self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                while self.peek().is_some_and(|c| c.is_ascii_digit() || c == b'_') {
+                    self.bump();
+                }
+            } else {
+                self.pos = save;
+            }
+        }
+        self.push_token(TokenKind::Literal, start);
+    }
+
+    fn lex_ident(&mut self, start: usize) {
+        while let Some(c) = self.peek() {
+            if c.is_alphanumeric() || c == b'_' {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        let text = &self.source[start..self.pos];
+        let kind = match Keyword::of(text) {
+            Some(keyword) => TokenKind::Keyword(keyword),
+            None => TokenKind::Ident,
+        };
+        self.push_token(kind, start);
+    }
+
+    fn lex_punct(&mut self, start: usize) {
+        // Two-character punctuation first.
+        const TWO: &[(u8, u8, Punct)] = &[
+            (b':', b':', Punct::ColonColon),
+            (b'-', b'>', Punct::Arrow),
+            (b'|', b'>', Punct::PipeArrow),
+            (b'=', b'=', Punct::EqEq),
+            (b'!', b'=', Punct::NotEq),
+            (b'<', b'=', Punct::LtEq),
+            (b'>', b'=', Punct::GtEq),
+            (b'<', b'<', Punct::ShiftLeft),
+            (b'>', b'>', Punct::ShiftRight),
+            (b'&', b'&', Punct::DoubleAmp),
+            (b'|', b'|', Punct::Pipe),
+            (b'+', b'=', Punct::PlusAssign),
+            (b'-', b'=', Punct::MinusAssign),
+            (b'*', b'=', Punct::StarAssign),
+            (b'/', b'=', Punct::SlashAssign),
+            (b'%', b'=', Punct::PercentAssign),
+            (b'*', b'%', Punct::StarPercent),
+            (b'+', b'%', Punct::PlusPercent),
+            (b'-', b'%', Punct::MinusPercent),
+        ];
+        if let Some(first) = self.peek() {
+            if let Some((_, second, punct)) =
+                TWO.iter().find(|(a, b, _)| *a == first && self.peek_at(1) == Some(*b))
+            {
+                self.bump();
+                self.bump();
+                let _ = punct;
+                self.push_token(TokenKind::Punct(punct), start);
+                return;
+            }
+        }
+        let single = match self.bump() {
+            b'(' => Punct::LParen,
+            b')' => Punct::RParen,
+            b'[' => Punct::LBracket,
+            b']' => Punct::RBracket,
+            b'{' => Punct::LBrace,
+            b'}' => Punct::RBrace,
+            b',' => Punct::Comma,
+            b'.' => Punct::Dot,
+            b':' => Punct::Colon,
+            b';' => Punct::Semicolon,
+            b'=' => Punct::Assign,
+            b'+' => Punct::Plus,
+            b'-' => Punct::Minus,
+            b'*' => Punct::Star,
+            b'/' => Punct::Slash,
+            b'%' => Punct::Percent,
+            b'!' => Punct::Bang,
+            b'&' => Punct::Amp,
+            b'|' => Punct::Pipe,
+            b'^' => Punct::Caret,
+            b'~' => Punct::Tilde,
+            b'?' => Punct::Question,
+            b'#' => Punct::Hash,
+            b'@' => Punct::At,
+            b'<' => Punct::Lt,
+            b'>' => Punct::Gt,
+            other => {
+                self.error(start, &format!("unexpected character `{}`", other as char));
+                Punct::Comma // placeholder; the error is what matters
+            }
+        };
+        self.push_token(TokenKind::Punct(single), start);
+    }
+
+    fn push_token(&mut self, kind: TokenKind, start: usize) {
+        let multiline = self.source[start..self.pos].contains('\n');
+        self.tokens.push(Token {
+            kind,
+            range: start..self.pos,
+            line: if multiline {
+                // A multi-line token belongs to the line it starts on.
+                self.line_of_offset(start)
+            } else {
+                self.line
+            },
+            multiline,
+        });
+    }
+
+    fn line_of_offset(&self, offset: usize) -> u32 {
+        self.lines.partition_point(|&start| start <= offset) as u32
+    }
+
+    fn error(&mut self, start: usize, message: &str) {
+        self.errors.push(LexError {
+            range: start..self.pos.max(start + 1),
+            message: message.to_string(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tokens and trivia tile the source exactly.
+    fn assert_lossless(lexed: &Lexed) {
+        let mut spans: Vec<std::ops::Range<usize>> = lexed
+            .tokens
+            .iter()
+            .map(|t| t.range.clone())
+            .chain(lexed.trivia.iter().map(|t| t.range.clone()))
+            .collect();
+        spans.sort_by_key(|r| r.start);
+        let mut next = 0;
+        for range in spans {
+            assert_eq!(range.start, next, "gap or overlap before {range:?}");
+            next = range.end;
+        }
+        assert_eq!(next, lexed.source.len(), "source not fully covered");
+    }
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        let lexed = lex(source);
+        assert_lossless(&lexed);
+        assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
+        lexed.tokens.iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn tokens_and_keywords() {
+        assert_eq!(
+            kinds("let x = 1"),
+            vec![
+                TokenKind::Keyword(Keyword::Let),
+                TokenKind::Ident,
+                TokenKind::Punct(Punct::Assign),
+                TokenKind::Literal,
+            ]
+        );
+    }
+
+    #[test]
+    fn spacing_and_touching() {
+        let lexed = lex("f x.len()");
+        assert_lossless(&lexed);
+        let touching = lexed.tokens[1].touches(&lexed.tokens[0]);
+        assert!(touching, "`f` and `x` touch");
+        assert!(lexed.tokens[2].touches(&lexed.tokens[1]), "`.len` touches `x`");
+    }
+
+    #[test]
+    fn literals() {
+        assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 7]);
+        assert_eq!(kinds("'a"), vec![TokenKind::Lifetime]);
+        assert_eq!(kinds("\"hi #{name}\""), vec![TokenKind::Literal]);
+        assert_eq!(kinds("b\"PNG\""), vec![TokenKind::Literal]);
+    }
+
+    #[test]
+    fn multiline_string_is_one_token() {
+        let lexed = lex("\"a\n  b\" tail");
+        assert_lossless(&lexed);
+        assert!(lexed.tokens[0].multiline);
+        assert_eq!(lexed.tokens.len(), 2);
+    }
+
+    #[test]
+    fn multi_character_punctuation() {
+        assert_eq!(
+            kinds(":: -> |> == != <= >= << >> && || += -= *= /= %= *% +% -%"),
+            vec![
+                TokenKind::Punct(Punct::ColonColon),
+                TokenKind::Punct(Punct::Arrow),
+                TokenKind::Punct(Punct::PipeArrow),
+                TokenKind::Punct(Punct::EqEq),
+                TokenKind::Punct(Punct::NotEq),
+                TokenKind::Punct(Punct::LtEq),
+                TokenKind::Punct(Punct::GtEq),
+                TokenKind::Punct(Punct::ShiftLeft),
+                TokenKind::Punct(Punct::ShiftRight),
+                TokenKind::Punct(Punct::DoubleAmp),
+                TokenKind::Punct(Punct::Pipe),
+                TokenKind::Punct(Punct::PlusAssign),
+                TokenKind::Punct(Punct::MinusAssign),
+                TokenKind::Punct(Punct::StarAssign),
+                TokenKind::Punct(Punct::SlashAssign),
+                TokenKind::Punct(Punct::PercentAssign),
+                TokenKind::Punct(Punct::StarPercent),
+                TokenKind::Punct(Punct::PlusPercent),
+                TokenKind::Punct(Punct::MinusPercent),
+            ]
+        );
+    }
+
+    #[test]
+    fn comments_are_trivia() {
+        let lexed = lex("// a doc\n/// doc\nx");
+        assert_lossless(&lexed);
+        assert_eq!(lexed.trivia.len(), 3);
+        assert_eq!(lexed.trivia[1].kind, TriviaKind::DocComment);
+        assert_eq!(lexed.tokens.len(), 1);
+    }
+
+    #[test]
+    fn unterminated_string_is_an_error() {
+        let lexed = lex("\"oops");
+        assert_eq!(lexed.errors.len(), 1);
+        assert_lossless(&lexed);
+    }
+
+    #[test]
+    fn unexpected_character_is_an_error() {
+        let lexed = lex("x $ y");
+        assert_eq!(lexed.errors.len(), 1);
+    }
+
+    #[test]
+    fn unicode_idents() {
+        assert_eq!(kinds("café naïve"), vec![TokenKind::Ident; 2]);
+    }
+
+    #[test]
+    fn line_indent() {
+        let lexed = lex("a\n  b");
+        let a = lexed.tokens[0];
+        let b = lexed.tokens[1];
+        assert_eq!(lexed.line_indent(&a), 0);
+        assert_eq!(lexed.line_indent(&b), 2);
+    }
+}
