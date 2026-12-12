@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Definitions", line 498 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Blocks, Expressions and `in`", after "## Definitions").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -69,7 +69,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `let input = input.trim()`, `shift x -1`, `let accent: u8 = 'é'`;
   Calls (fixture `tests/fixtures/calls.az`, all six `text` blocks; the
   `// error` lines `carrier.track (order.id)` (+ its help line) and
-  `let port = Some raw?` skipped))
+  `let port = Some raw?` skipped); Definitions (fixture
+  `tests/fixtures/definitions.az`, four of the five `text` blocks — the
+  `let finish_all orders = …` line skipped with its `// error` comment and
+  help line because its body is a bare `…` placeholder; the `...` line kept
+  and now parses as one ellipsis node))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -119,6 +123,13 @@ in the code. The project owner decides these.
 
 - (none open)
 
+Open (awaiting the owner):
+
+- **`...` as its own Punct/NodeKind?** The design docs use `...` as a body
+  placeholder (e.g. the Definitions section). Task 8 parses three touching
+  dots as a single Variant node in `parser.rs::atom`; the owner may prefer a
+  dedicated `Punct::DotDotDot`/`NodeKind::Ellipsis`.
+
 Decided:
 
 - **Layout: NEWLINE before DEDENT.** Always: every logical line ends with
@@ -126,6 +137,26 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 6 done: "## Definitions" fixture
+  `tests/fixtures/definitions.az` (four of five `text` blocks; the
+  `let finish_all orders = …` line + help line skipped — body is a bare
+  `…` placeholder). One parser fix: **`...` (three touching dots) parsed as
+  an empty Variant plus two stray dot-only Member nodes.** `atom`'s Dot arm
+  now consumes `...` as one node (Variant) when the next two tokens are
+  also dots; `at_next_punct` does the lookahead. DESIGN-Q left in
+  `parser.rs` and added under Open Questions. Everything else in the
+  section already parsed correctly, verified via `dump_trees` (fixture
+  added there permanently): `impl Cart`/`impl Order` → ImplItem with Defs,
+  Receiver for `&self`/`&mut self`, LabeledParam for `~port` and
+  `~(workers = 4)`, Params for `(mut order)`, TypeAnnot for `: Money`,
+  Generics for `<T: Shape>`, Closure for `fun item -> …`, and the
+  comment-only deeper lines under `let add_tax` stay trivia (layout is
+  fine). Suite stays 42/42. Standing note: pre-existing dead-code warnings
+  for `CALL`/`PREFIX` in `parser.rs`.
+  Next: task 8, section 7 — "## Blocks, Expressions and `in`" (starts after
+  "## Definitions", around line 620 of `syntax-sketch.md`): fixture
+  `blocks-expressions-and-in.az`, skip `// error` lines and non-Azra blocks.
 
 - Task 8, section 5 done: "## Calls" fixture `tests/fixtures/calls.az`
   (all six `text` blocks; the two `// error` lines skipped). Lossless and

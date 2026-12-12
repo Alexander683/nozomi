@@ -1556,7 +1556,14 @@ impl<'a, 'b> Parser<'a, 'b> {
             Some(TokenKind::Punct(Punct::Dot)) => {
                 self.open(NodeKind::Variant);
                 self.take(); // `.`
-                if self.at_ident() {
+                // `...` is a body placeholder in the design docs (the
+                // Definitions section of `syntax-sketch.md`); three touching
+                // dots are one node, not an empty Variant plus stray Members.
+                // DESIGN-Q: does `...` deserve its own Punct/NodeKind?
+                if self.at_punct(Punct::Dot) && self.at_next_punct(Punct::Dot) {
+                    self.take();
+                    self.take();
+                } else if self.at_ident() {
                     self.take();
                 }
                 self.close();
@@ -1800,6 +1807,7 @@ mod tests {
 ",
             include_str!("../tests/fixtures/variables-and-literals.az"),
             include_str!("../tests/fixtures/calls.az"),
+            include_str!("../tests/fixtures/definitions.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
