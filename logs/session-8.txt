@@ -1,10 +1,11 @@
+Done. Summary of this session:
 
-Task 8, section 1 ("The Shortest Real Program") done. Renamed the task-7
-fixture to `the-shortest-real-program.az` and added the section's second
-text block (the `?`-label snippet); the console block was skipped. The
-fixture passed losslessly right away, but `? "label"` put the label in a
-stray juxtaposed Arg, so `parser.rs`'s `?` loop now takes a following
-string literal into the Question node (D259). Suite stays 42/42.
-`? .Variant payload` labels are still unhandled (noted in TODO.md).
-Committed as 226c6ab. Stopping per rule 1; next is section 2,
-"A First Look".
+**Task 8 (first unchecked task), section 1: "The Shortest Real Program"**
+
+- Started by committing the leftover log changes from the previous session (`logs/session-8.txt` was untracked).
+- Renamed the task-7 fixture `shortest-real-program.az` → `the-shortest-real-program.az` (kebab-case section name, per the naming note in TODO.md) and added the section's second `text` block — the `?`-label snippet — skipping the `console` block (not Azra). No `// error` lines in this section.
+- The fixture passed lossless/no-error checks immediately, but the tree was structurally wrong: `args::get 1 ? "usage: wc FILE"` put the label string in a stray juxtaposed `Arg`. Fixed in `crates/azra_syntax/src/parser.rs` — the `?` loop in `call` now takes a following string literal into the `Question` node (D259: `x ? "context"`). Also verified via `dump_trees` that the resulting tree groups `1 ? "label"` as one `Arg` under the call.
+- Noted in TODO.md: D259 also allows `? .Variant payload` labels, not handled yet (no fixture needs them); next session takes section 2, "A First Look".
+- `scripts/test.sh`: **42 passed / 0 failed**. Committed as `226c6ab` plus a log commit `6c29abc`.
+
+Task 8 stays unchecked (more sections remain). Stopping here per rule 1.
