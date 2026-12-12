@@ -19,3 +19,5 @@
 12-12 03:10 session 8 (attempt 1): - [ ] **8. Doc examples become fixtures, one section of
 12-12 03:14 session 8 ended (exit 0), last commit: logs: session 8 wrap-up
 12-12 03:14 session 9 (attempt 2): - [ ] **8. Doc examples become fixtures, one section of
+12-12 03:20 session 9 ended (exit 0), last commit: fixtures: a-first-look section fixture; labeled_param keeps the def '=' (D216); block stops double-consuming DEDENT (passing: 42/42); logs: session 9 wrap-up
+12-12 03:20 session 10 (attempt 3): - [ ] **8. Doc examples become fixtures, one section of
