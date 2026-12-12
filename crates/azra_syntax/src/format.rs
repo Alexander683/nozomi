@@ -23,21 +23,36 @@
 //! "where long lines break" is a later session. Comment-only and empty lines
 //! keep their indent too (they never affect layout, so their width is free).
 //!
+//! Session 3 owns **spacing around operators** (D210): every binary operator
+//! and assignment operator (`BinOp` and `AssignStmt` nodes in the tree) gets
+//! exactly one space on both sides, so `a+b`, `a -b` and `a  *  b` become
+//! `a + b`, `a - b` and `a * b`. The tree names the operator's role, so a
+//! prefix operator (`-x`, `!flag`, `&mut place`) is never touched. A gap
+//! that crosses a line (the operator ends the line) and a gap that holds a
+//! comment keep their bytes; so does the alignment before a trailing comment.
+//!
+//! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
+//! operator; the formatter normalises the touching spelling to one space on
+//! both sides, because every fixture writes both sides. The owner may prefer
+//! to keep an author's touching spelling instead.
+//!
 //! The formatter works on the layout pass, so it formats broken code too;
 //! an inconsistent indent that layout rejects keeps the depth it dedents
 //! onto.
 
 use crate::layout::{layout, EventKind};
 use crate::lexer::lex;
+use crate::tree::NodeKind;
 
 /// Format `source` canonically.
 ///
-/// Owns indentation (two spaces per block level, D198/D204): lines that
-/// open, close or sit between blocks are re-indented to their layout depth.
-/// Everything else — continuation-line breaks, spacing inside a line, blank
-/// lines — is left as the author wrote it until a later session.
+/// Owns indentation (two spaces per block level, D198/D204) and the spacing
+/// around operators (one space on both sides, D210). Everything else —
+/// continuation-line breaks, blank lines, other spacing inside a line — is
+/// left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
-    let lexed = lex(source);
+    let source = operator_spacing(source);
+    let lexed = lex(&source);
     let layouted = layout(&lexed);
 
     // Pass 1: walk the layout events. INDENT/DEDENT move the block depth;
@@ -79,7 +94,9 @@ pub fn format(source: &str) -> String {
 
     // Pass 2: rewrite the leading indentation of every boundary line to
     // two spaces per open block. Continuation, comment and empty lines keep
-    // their bytes.
+    // their bytes. `source` here is the spacing-fixed text from pass 0; the
+    // line indices from the events match it because pass 0 only rewrites
+    // whitespace within a line.
     let mut out = String::with_capacity(source.len() + 16);
     for (index, line) in source.split('\n').enumerate() {
         if index > 0 {
@@ -93,6 +110,90 @@ pub fn format(source: &str) -> String {
             out.push_str(line);
         }
     }
+    out
+}
+
+/// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
+/// first *token* child is its operator token (the parser opens the node just
+/// before taking the operator; whitespace trivia that preceded the operator
+/// lands inside the node, ahead of it), so the tree names the operator's role
+/// without the formatter re-deriving precedence: a `BinOp` operator always
+/// gets one space on both sides (D210), a `Prefix` operator keeps what the
+/// author wrote.
+///
+/// A gap is rewritten only when both neighbouring tokens sit on the same line
+/// and the gap holds nothing but spaces and tabs — so an operator at the end
+/// of a line (its operand starts the next line) keeps the line break, and the
+/// run of spaces before a trailing comment keeps its alignment.
+fn operator_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    // Gaps to collapse to one space: (start, end) byte ranges, disjoint.
+    let mut gaps: Vec<(usize, usize)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::BinOp && node.kind != NodeKind::AssignStmt {
+            continue;
+        }
+        // The operator is the first token child; trivia before it (the gap
+        // the formatter is about to fix) is not a token and is skipped.
+        let Some(&op_child) = children.iter().find(|&&c| {
+            tree.node(c).kind == NodeKind::Token
+        }) else {
+            continue; // a recovered fragment without a real operator
+        };
+        let op_range = tree.node(op_child).range.clone();
+        let Some(index) = lexed
+            .tokens
+            .iter()
+            .position(|token| token.range.start == op_range.start)
+        else {
+            continue;
+        };
+        let op = &lexed.tokens[index];
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == op.line {
+                let gap = &source[prev.range.end..op.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    gaps.push((prev.range.end, op.range.start));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == op.line {
+                let gap = &source[op.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    gaps.push((op.range.end, next.range.start));
+                }
+            }
+        }
+    }
+
+    if gaps.is_empty() {
+        return source.to_string();
+    }
+    // Apply the gaps left to right; a gap that starts before the previous
+    // replacement ended would overlap, which cannot happen (each operator
+    // owns both of its gaps), but skip it anyway so the pass never panics.
+    gaps.sort_unstable();
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut cursor = 0;
+    for (start, end) in gaps {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&source[cursor..start]);
+        out.push(' ');
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
     out
 }
 
@@ -204,6 +305,58 @@ while a &&
         // `.filter`/`.sum` attach as chain lines and `b` continues the
         // `while` header; only `c` is a boundary line (the body block), and
         // it is already at its depth × 2.
+        assert_eq!(format(source), source);
+    }
+
+    /// A binary operator gets one space on both sides (D210), and an
+    /// assignment operator too: touching and mis-spelled operators are
+    /// rewritten, and the run of spaces before a trailing comment keeps its
+    /// alignment (the comment is not part of the operator's spacing).
+    #[test]
+    fn operators_get_one_space_on_both_sides() {
+        let bad = "\
+let sum = a+b
+let diff = a -b
+let wrong = a  *  b
+let bumped = count  +=1
+let piped = xs|>map f
+let kept = a   +   b    // trailing comment
+";
+        let canonical = "\
+let sum = a + b
+let diff = a - b
+let wrong = a * b
+let bumped = count += 1
+let piped = xs |> map f
+let kept = a + b    // trailing comment
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Prefix operators (`-x`, `!flag`, `&mut place`) are not binary
+    /// operators, so the formatter leaves their spacing alone; the tree's
+    /// `Prefix` nodes never reach the operator-spacing pass.
+    #[test]
+    fn prefix_operators_keep_their_spacing() {
+        let source = "\
+let y = -x
+let z = !flag
+shift (-1)
+let w = &mut cart.items
+";
+        assert_eq!(format(source), source);
+    }
+
+    /// An operator that ends a line keeps its line break: the operand starts
+    /// the next line, and the formatter does not own where lines break yet.
+    #[test]
+    fn operators_at_end_of_line_keep_the_break() {
+        let source = "\
+let total = sum xs
+      + length ys
+";
         assert_eq!(format(source), source);
     }
 
