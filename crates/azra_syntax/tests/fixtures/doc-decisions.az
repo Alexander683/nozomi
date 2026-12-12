@@ -56,10 +56,10 @@ let async echo (mut socket) wait =
   let mut buffer = Vec::with_capacity 4096
   while true
     let (filled, result) = await socket.read(buffer, wait)
-    let count = result.map_err(EchoError::Io)?
+    let count = result ? .Io
     break if count == 0
     let (sent, written) = await socket.write_all(filled, wait)
-    written.map_err(EchoError::Io)?
+    written ? .Io
     buffer = sent
     buffer.clear()
   Ok ()
@@ -67,7 +67,7 @@ let async echo (mut socket) wait =
 let async serve listener wait =
   await task::scope (async fun scope ->
     while !wait.is_cancelled()
-      let (socket, peer) = (await listener.accept(wait)).map_err(EchoError::Io)?
+      let (socket, peer) = (await listener.accept(wait)) ? .Io
       log::info "connection from #{peer}"
       scope.spawn(echo socket wait)
     Ok ()

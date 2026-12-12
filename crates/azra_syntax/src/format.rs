@@ -175,6 +175,13 @@
 //! and `move` are kept — `match &mut place` and `match move place` are the
 //! canonical spellings for the mutably-borrowed and consumed cases.
 //!
+//! Task 15, session 5 owns **`.map_err(E::V)?` / `.ok_or(E::V)?` → `? .V`**
+//! (D259/D62: the labelled `?` replaces the combinator spellings, on
+//! Result and on Option). Only the `E::V` argument shape is rewritten —
+//! the docs spell `.map_err(E::V)?` and `.ok_or(E::V)?`; a bare-ident
+//! argument (a value, not a variant constructor) and a `.map_err` without
+//! a following `?` keep the author's spelling.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -212,6 +219,7 @@ pub fn format(source: &str) -> String {
     let source = iter_mut_removal(&source);
     let source = unless_removal(&source);
     let source = match_borrow_removal(&source);
+    let source = labelled_question_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -899,6 +907,128 @@ fn match_borrow_removal(source: &str) -> String {
             }
         }
         edits.push((tree.node(amp).range.start, end, ""));
+    }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 5: the labelled `?` replaces `.map_err` / `.ok_or`
+/// (D259: `.map_err(E::V)?` and `.ok_or(E::V)?` are non-canonical; D62's
+/// combinator exception is amended accordingly, and D279 keeps `?`
+/// propagating or wrapping on its own).
+///
+/// The shape is the method-call one the removal passes already use: a
+/// `Member` named `map_err` or `ok_or` whose `Arg` is exactly `( path )`,
+/// where the inner path is `ident (:: ident)+` (at least one `::`, so the
+/// argument is a variant constructor, not a bare value). When the next
+/// non-whitespace token after the `)` is `?`, the whole `.map_err(…)?`
+/// span is replaced by ` ? .V`, with `V` the path's last segment:
+/// `result.map_err(ShipError::Label)?` becomes `result ? .Label`. A
+/// `.map_err` without a following `?`, one whose argument is not an
+/// `E::V` path, and a bare `res.map_err(f)` value keep their spelling —
+/// the docs only spell the `?`-suffixed combinator forms.
+///
+/// The rewrite is a token-range edit, so it works on broken code too, and
+/// is idempotent: the result holds no `map_err`/`ok_or` member.
+fn labelled_question_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Member {
+            continue;
+        }
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() < 2
+            || text(&tree.node(tokens[0]).range) != "."
+            || (text(&tree.node(tokens[1]).range) != "map_err"
+                && text(&tree.node(tokens[1]).range) != "ok_or")
+        {
+            continue;
+        }
+        let Some(&arg) = children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) else {
+            continue;
+        };
+        // The argument is exactly `( path )`: `(`, one inner Arg, `)`.
+        let arg_children: Vec<u32> = tree
+            .child_ids(arg)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if arg_children.len() != 3 {
+            continue;
+        }
+        let paren = |c: u32| {
+            tree.node(c).kind == NodeKind::Token
+                && (text(&tree.node(c).range) == "(" || text(&tree.node(c).range) == ")")
+        };
+        if !paren(arg_children[0])
+            || !paren(arg_children[2])
+            || tree.node(arg_children[1]).kind != NodeKind::Arg
+        {
+            continue;
+        }
+        // The inner argument is exactly one Path of `ident (:: ident)+`.
+        let inner: Vec<u32> = tree
+            .child_ids(arg_children[1])
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if inner.len() != 1 || tree.node(inner[0]).kind != NodeKind::Path {
+            continue;
+        }
+        let path_tokens: Vec<u32> = tree
+            .child_ids(inner[0])
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if path_tokens.is_empty() {
+            continue;
+        }
+        let mut saw_colon_colon = false;
+        let mut expect_ident = true;
+        for &t in &path_tokens {
+            let t_text = text(&tree.node(t).range);
+            let ok = if expect_ident {
+                t_text != "::"
+            } else {
+                t_text == "::"
+            };
+            if !ok {
+                break;
+            }
+            if t_text == "::" {
+                saw_colon_colon = true;
+            }
+            expect_ident = !expect_ident;
+        }
+        if !saw_colon_colon || expect_ident {
+            continue; // not `ident (:: ident)+`, or unbalanced soup
+        }
+        let variant = text(&tree.node(*path_tokens.last().unwrap()).range).to_string();
+        // A `?` must follow the `)` (whitespace between is fine).
+        let close_end = tree.node(arg_children[2]).range.end;
+        let rest = &source[close_end..];
+        let skipped = rest.len()
+            - rest
+                .trim_start_matches(|c| c == ' ' || c == '\t' || c == '\n' || c == '\r')
+                .len();
+        if rest.as_bytes().get(skipped) != Some(&b'?') {
+            continue;
+        }
+        let end = close_end + skipped + 1;
+        edits.push((tree.node(tokens[0]).range.start, end, format!(" ? .{variant}")));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -1920,6 +2050,29 @@ mod tests {
         // A non-borrow prefix scrutinee is untouched.
         let prefix = "match -x with\n  | 0 -> ()\n  | _ -> ()\n";
         assert_eq!(format(prefix), prefix);
+    }
+
+    /// D259: `.map_err(E::V)?` and `.ok_or(E::V)?` become `? .V`.
+    #[test]
+    fn map_err_and_ok_or_become_labelled_question() {
+        let bad = "let x = carrier.label_for(order).map_err(ShipError::Label)?\n";
+        let canonical = "let x = carrier.label_for(order) ? .Label\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        let bad = "let y = maybe.ok_or(EchoError::Io)?\n";
+        let canonical = "let y = maybe ? .Io\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A bare-ident argument is a value, not a variant constructor: it
+        // keeps its spelling.
+        let bare = "let z = res.map_err(handler)?\n";
+        assert_eq!(format(bare), bare);
+
+        // No following `?`: not the non-canonical spelling, so it stays.
+        let no_q = "let w = res.map_err(E::Io)\n";
+        assert_eq!(format(no_q), no_q);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
