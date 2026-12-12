@@ -56,6 +56,20 @@
 //! D182) is a direct token child of the OrPattern, so the arm-spacing pass
 //! now walks OrPattern nodes too: one space on both sides of the `|`.
 //!
+//! Session 9 owns **spacing around braces**. Braces mean only named
+//! fields (D198: `unsafe` takes an expression or an indented block, so a
+//! block never uses `{`), and every named-field group — a struct literal
+//! (`Point { x: 0 }`), a record update (`{ order with status: .Pending }`),
+//! a record pattern (`| .Rect { width, height }`), a field view
+//! (`&mut self { log }`) and a closure pattern parameter (`fun { x, .. }`)
+//! — gets exactly one space before the `{` (when it is not at the start of
+//! a line) and one space after the `{` and before the `}`. The same
+//! line-only constraints as the other spacing passes: a gap holding a
+//! comment or crossing a line keeps its bytes. Empty braces get one space
+//! too (`Foo{}` → `Foo { }`) — no doc example spells empty braces, so the
+//! uniform rule is the simplest choice. `#{…}` is one lexer token (D302),
+//! so string interpolation is never touched.
+//!
 //! Session 8 also owns **`=` spacing**: every `=` whose role the tree names
 //! by its parent — a binding's value (`let n = 5`, D44), a definition's
 //! body (`let f x = …`), a `const` item, a `type`/`distinct` alias and a
@@ -117,7 +131,8 @@ use crate::tree::NodeKind;
 /// spacing (no space before, one space after, D145), colon spacing
 /// (D44/D158/D199/D212) and `=` spacing (one space on both sides: binding
 /// values, definition bodies, `const` items, type aliases and
-/// labelled-parameter defaults, D44/D216). Everything else —
+/// labelled-parameter defaults, D44/D216) and brace spacing (one space
+/// around `{`/`}` named-field groups, D198). Everything else —
 /// continuation-line breaks, blank lines, other spacing inside a line — is
 /// left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
@@ -127,6 +142,7 @@ pub fn format(source: &str) -> String {
     let source = comma_spacing(&source);
     let source = colon_spacing(&source);
     let source = equals_spacing(&source);
+    let source = brace_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -553,6 +569,11 @@ fn operator_spacing(source: &str) -> String {
 /// own `|`, which this pass already owns — the pattern parser only opens
 /// an `OrPattern` inside brackets (`parser.rs::pattern`'s depth guard).
 ///
+/// Session 9 extends it to **closures**: a `fun` closure's `->` is a
+/// direct token child of the `Closure` node too (the `function` keyword
+/// closure's arms are `Arm`s already), so `fun{ x, .. }->x` gets the same
+/// one-space-on-both-sides spelling as an arm's `->`.
+///
 /// The same constraints as operator spacing: a gap is rewritten only when
 /// both neighbouring tokens sit on the same line and the gap holds nothing
 /// but spaces and tabs — an `->` at the end of a line keeps its break, and
@@ -570,6 +591,7 @@ fn arm_spacing(source: &str) -> String {
         stack.extend(children.iter().copied());
         if tree.node(id).kind != NodeKind::Arm
             && tree.node(id).kind != NodeKind::OrPattern
+            && tree.node(id).kind != NodeKind::Closure
         {
             continue;
         }
@@ -833,6 +855,75 @@ fn equals_spacing(source: &str) -> String {
                     if gap.chars().all(|c| c == ' ' || c == '\t') {
                         edits.push((child.range.end, next.range.start, " "));
                     }
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around braces (D198). Braces mean only named fields —
+/// a block never uses `{` — and every named-field group gets exactly one
+/// space before a `{` that is not at the start of a line, one space after
+/// a `{` and one space before a `}`. This covers struct literals
+/// (`Point { x: 0 }`), record updates (`{ order with status: .Pending }`),
+/// record patterns (`| .Rect { width, height }`), field views
+/// (`&mut self { log }`) and closure pattern parameters (`fun { x, .. }`).
+/// Braces are self-describing tokens, so the pass works on the lexed
+/// tokens alone, with no tree; `#{…}` is one lexer token (D302) and is
+/// never touched.
+///
+/// The same constraints as the other spacing passes: a gap is rewritten
+/// only when both neighbouring tokens sit on the same line and the gap
+/// holds nothing but spaces and tabs — a brace at the end of a line keeps
+/// its break, and a gap holding a comment keeps its bytes (the comment is
+/// trivia, so the gap to the next real token crosses the newline and is
+/// left alone).
+fn brace_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline
+            || !matches!(
+                token.kind,
+                TokenKind::Punct(Punct::LBrace) | TokenKind::Punct(Punct::RBrace)
+            )
+        {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // One space before a `{` (when it is not at the start
+                    // of a line); a `}` follows its group's last token.
+                    edits.push((prev.range.end, token.range.start, " "));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            // A `}` followed by a comma: the gap before the comma belongs
+            // to `comma_spacing` (no space before a comma), so the brace
+            // pass leaves it alone (`[Point { x: 1 }, Point { y: 2 }]`).
+            // A `}` followed by a closer (`)`/`]`): nested closers group
+            // and touch (`Ok (Db { handle })`).
+            let owner_owns_it =
+                token.kind == TokenKind::Punct(Punct::RBrace)
+                    && matches!(
+                        next.kind,
+                        TokenKind::Punct(Punct::Comma)
+                            | TokenKind::Punct(Punct::RParen)
+                            | TokenKind::Punct(Punct::RBracket)
+                    );
+            if next.line == token.line && !next.multiline && !owner_owns_it {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // One space after a `{` and one space before a `}`
+                    // (empty braces get one space too).
+                    edits.push((token.range.end, next.range.start, " "));
                 }
             }
         }
@@ -1215,6 +1306,45 @@ let h =
   3
 ";
         assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Braces get canonical spacing (D198): one space after a `{` and
+    /// before a `}` in every named-field group — struct literals, record
+    /// updates, record patterns, field views and closure pattern
+    /// parameters — and one space before a `{` that is not at the start of
+    /// a line. Empty braces get one space too (no doc example spells them);
+    /// a `}` before a comma or a closer keeps the other pass's spelling
+    /// (`[Point { x: 1 }, Point { y: 2 }]`, `Ok (Db { handle })`). A brace
+    /// at the end of a line keeps its break, and a gap holding a comment
+    /// keeps its bytes. The closure's `->` is owned by `arm_spacing` (a
+    /// `Closure`'s direct token child).
+    #[test]
+    fn braces_get_canonical_spacing() {
+        let bad = "\
+let point = Point{x:0,y:1}
+let update = { order with status: .Pending }
+match shape with
+  | .Rect{ width, height } -> width
+let click = button.on_click(fun{ x, .. }->x)
+let s = Vec{ }
+let kept = Point { x: 1 }   // trailing comment
+let array = [Point { x: 1 },Point { y: 2 }]
+let ok = Ok (Db {handle})
+";
+        let canonical = "\
+let point = Point { x: 0, y: 1 }
+let update = { order with status: .Pending }
+match shape with
+  | .Rect { width, height } -> width
+let click = button.on_click(fun { x, .. } -> x)
+let s = Vec { }
+let kept = Point { x: 1 }   // trailing comment
+let array = [Point { x: 1 }, Point { y: 2 }]
+let ok = Ok (Db { handle })
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
         assert_eq!(format(canonical), canonical);
     }
 

@@ -2,16 +2,35 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 8): it compiles; 62 of 62 tests pass
-(45 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 14 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 8 of N — the formatter now owns or-pattern `|` spacing and `=`
-spacing. Next: task 12, session 9 — remaining candidates: struct-literal
-`{ x` spacing (the space after `{` and before `}` is not owned),
-`in`/`else` keyword spacing in bindings, and `::`-adjacent or dot spacing;
-blank lines have no canonical rule (DESIGN-Q) and 80-column breaking is
-undercut by fixture lines over 80 columns. Add a badly-formatted-input test
-for it.
+State on 2026-12-12 (task 12, session 9): it compiles; 63 of 63 tests pass
+(46 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
++ 15 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 9 of N — the formatter now owns brace spacing and closure `->`
+spacing. Next: task 12, session 10 — remaining candidates: `in`/`else`
+keyword spacing in bindings (`let … in`, `if … else`), `::`-adjacent and
+dot spacing, and blank lines (no canonical rule, DESIGN-Q); 80-column
+breaking is undercut by fixture lines over 80 columns.
+
+- Task 12, session 9 done (brace spacing + closure `->`): two increments.
+  1. New pass `brace_spacing` (pass 0, after `equals_spacing`): braces mean
+     only named fields (D198 — blocks are indented, `#{…}` is one lexer
+     token), and every named-field group gets exactly one space before a
+     `{` (when not at line start), after a `{` and before a `}` — struct
+     literals, record updates, record patterns, field views (`&mut self { log }`)
+     and closure pattern parameters (`fun { x, .. }`). Token-level like
+     `comma_spacing`, same line-only constraints; a gap holding a comment
+     keeps its bytes automatically (the comment is trivia, so the gap to
+     the next real token crosses the newline). Two guards where another
+     pass owns the gap: a `}` before a comma (comma_spacing: no space)
+     and a `}` before a closer `)`/`]` (nested closers group and touch —
+     `Ok (Db { handle })` in doc-interop.az). Empty braces get one space
+     (`Foo{}` → `Foo { }`) — no doc example spells them, simplest choice.
+  2. `arm_spacing` now also walks `Closure` nodes: a `fun` closure's `->`
+     is a direct token child of `Closure` (`parser.rs::closure`'s
+     `expect_punct`), so `fun{ x, .. }->x` gets the arm's `->` spelling.
+     (`function` keyword closures' arms are `Arm`s already.) New test:
+     `braces_get_canonical_spacing`. Suite 63/63. Standing note:
+     pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 8 done (or-pattern `|` and `=` spacing): two small
   increments. 1. `arm_spacing`'s tree walk now also matches `OrPattern`
