@@ -1,3 +1,5 @@
 12-12 01:24 started, running for up to 20 hours
 12-12 01:24 committed a snapshot of the uncommitted work
 12-12 01:24 session 1 (attempt 1): - [ ] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
+12-12 01:28 session 1 ended (exit 0), last commit: overnight logs
+12-12 01:28 session 2 (attempt 1): - [ ] **2. Find every parser and lib test that still hangs, crashes or
