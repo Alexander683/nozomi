@@ -22,6 +22,8 @@ not to redesign it.
 ## Running Tests
 
 Always use the script. **Never run `cargo test` or `cargo run` directly.**
+The one exception is the benchmark command in TODO.md task 13, which has its
+own `timeout`.
 
 ```sh
 scripts/test.sh                       # everything
@@ -63,3 +65,45 @@ is in `target/last-build.txt`.
    read only that range.
 8. **Finish by updating `TODO.md`:** check off the task, and add one or two
    lines on what you found that the next session needs to know.
+9. **Commit and push often.** Commit every time something new works (a
+   test that failed now passes, a fixture is done, a bug is fixed), not
+   once at the end, so a crash never loses more than a little work. After
+   each commit, run `git push`. Never `git push --force`, never amend,
+   rebase or reset commits that are already pushed. If a push fails (no
+   network, for example), keep working and push again after the next
+   commit.
+10. **Found work becomes a task, not a detour.** If you notice a bug or a
+    missing piece outside your task, don't fix it now. Add it to the end of
+    the task list in `TODO.md` (at most 2 per session), in the format
+    below, and carry on with your own task.
+
+## Planning Sessions
+
+When a session is told to plan, `TODO.md` has no unchecked tasks left.
+Don't write code in a planning session; only add tasks.
+
+1. Read the milestone table in `../docs/design/roadmap.md` (`grep -n "| M0 "`).
+   Work on the earliest milestone whose acceptance tests are not all met
+   yet. If you believe one is fully met, write why under "Notes From Past
+   Sessions" and move on to the next milestone.
+2. Read the docs that milestone points to (for example "## Compiler
+   Architecture" in `../docs/design/toolchain.md`), only the parts you need.
+3. Add 3 to 6 tasks to `TODO.md`, numbered after the last one, in the order
+   they should be done. Each task says:
+   - what to build and which files to touch,
+   - which doc sections and D-numbers to read first,
+   - **how to tell it's done**, with a command, for example "`scripts/test.sh
+     types::` passes" or "a fixture for every example in section X".
+   A task must fit in one session. Bigger work is a repeating task: "one
+   X per session; leave this unchecked until every X is done", like task 8.
+4. Never add tasks that change the design or the docs, need a new
+   dependency, or only tidy code without bringing a milestone closer.
+5. Update the "State on …" line at the top of `TODO.md`, then commit and
+   push.
+
+A task looks like this:
+
+```markdown
+- [ ] **14. Short title.** What to build, in which files. Read X and D123
+  first. Done when `scripts/test.sh something::` passes.
+```

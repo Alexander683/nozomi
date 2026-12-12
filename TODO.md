@@ -38,7 +38,17 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tree.to_text()` equals the file. It must name the failing file. Add one
   fixture: the "## The Shortest Real Program" example from
   `../docs/design/syntax-sketch.md`.
-- [!] **8. Doc examples become fixtures, one section of
+- [ ] **7b. Layout: always NEWLINE before DEDENT (decided by the owner,
+  2026-12-12).** Every logical line ends with NEWLINE, then any DEDENTs,
+  as in Python's tokenizer, also when only an inner block closes. In
+  `layout.rs::reindent`, emit NEWLINE unconditionally and remove the
+  `DESIGN-Q` comments; update the expected events in
+  `else_lines_up_with_if` and `nested_blocks` (cite this TODO entry, not a
+  D-number); then simplify the parser's DEDENT handling (`block`,
+  `statements`) so it expects exactly this one shape. Done when
+  `scripts/test.sh` passes and `grep -n DESIGN-Q crates` finds nothing in
+  `layout.rs`.
+- [ ] **8. Doc examples become fixtures, one section of
   `../docs/design/syntax-sketch.md` per session.** Copy the section's Azra
   code blocks (```` ```text ````) into
   `tests/fixtures/<section-name>.az`. Skip blocks that are not Azra (shell
@@ -55,17 +65,59 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   line in the record-update block skipped, the other `//` comments kept as
   trivia)
 
+- [ ] **9. Examples in the other design docs become fixtures, one doc per
+  session,** the same way as task 8: `interop.md`, `performance.md`,
+  `ponko.md`, `principles.md`, `toolchain.md`, `decisions.md` in
+  `../docs/design/`. Fixture name: `doc-<file>.az`. Many `text` blocks in
+  these are not Azra (directory trees, compiler output, tables): skip those.
+  `project-layout.md` is mostly directory trees; skip it. Leave this task
+  unchecked until every doc is done. Docs done: (none yet)
+- [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
+  `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
+  xorshift random generator with a fixed seed takes each fixture and makes
+  2,000 broken versions (delete, duplicate or swap random byte ranges,
+  insert random characters from `()[]{}<>|=-:.'"#\n `). For each one, `parse`
+  must not panic and `tree.to_text()` must equal the broken input. Print
+  the seed and the input of the first failure. Then fix failures, one
+  cause per session. Leave this task unchecked until the test passes.
+- [ ] **11. `azra check <file.az>`.** In `crates/azra`: parse the file and
+  print each parse error as `file:line:column: error: message`, exit 1 if
+  there were errors and 0 otherwise. Read "## Diagnostics" in
+  `../docs/design/toolchain.md` first and follow it as far as a parser
+  alone can (no type errors exist yet). Add a test that runs it on a good
+  and a broken file.
+- [ ] **12. Formatter, one construct per session.** M0 requires that every
+  doc example "formats to itself" (`../docs/design/roadmap.md`, M0 row).
+  Add `crates/azra_syntax/src/format.rs` with `pub fn format(source: &str)
+  -> String`, and a test that `format(fixture) == fixture` for every
+  fixture. Read "## `azra fmt`" and "## Canonical Form" in
+  `../docs/design/toolchain.md` and D67, D198, D204 in `decisions.md`
+  first. Session 1: the skeleton, which may return the input unchanged
+  for any construct it doesn't handle yet; every later session: make the
+  formatter actually own one more construct (indentation, spacing around
+  operators, line breaks in calls, `match` arms, …), and add a test with
+  badly formatted input for it. Leave unchecked until it handles every
+  construct in the fixtures.
+- [ ] **13. Speed.** M0's target is 5 million lines per second per core.
+  Add `crates/azra_syntax/examples/bench.rs`: it repeats all fixtures to
+  about 1 million lines, parses them, and prints lines per second. Run it
+  with `timeout 120 cargo run --release --example bench`. Record the number
+  under "Notes From Past Sessions". Each later session: find the slowest
+  part, make one optimisation that keeps every test passing, and record
+  the new number. Check this off when it reaches 5 million.
+
 ## Open Questions
 
 Design questions the docs didn't answer. Each has a `// DESIGN-Q:` comment
 in the code. The project owner decides these.
 
-- **Layout: when does a DEDENT need a preceding NEWLINE?** Current rule
-  (task 4): a NEWLINE precedes a DEDENT that lands on the bottom level or
-  when no DEDENT is emitted; a DEDENT onto an intermediate open block is
-  itself the boundary. The docs have no event trace; `else_lines_up_with_if`
-  and `nested_blocks` are the only evidence. `// DESIGN-Q:` in
-  `layout.rs::reindent`.
+- (none open)
+
+Decided:
+
+- **Layout: NEWLINE before DEDENT.** Always: every logical line ends with
+  NEWLINE, then any DEDENTs (Python's rule). Decided by the owner on
+  2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
 
