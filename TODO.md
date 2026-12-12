@@ -9,6 +9,56 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 11 done: **pipe canonicalization** (D138/D149/D177 —
+  nested calls become pipes; one-step pipes and one-level pipes become
+  plain calls). New `pipe_canonicalization` in `format.rs`, run after
+  `atom_paren_removal`, before `iter_removal`. Both directions:
+  1. **Nested calls → pipe:** a call whose first argument is a `Parens`
+     group, whose callee is name-shaped, and whose groups nest two deep or
+     more (`render (summarise (parse_rows text))`) → `text |> parse_rows
+     |> summarise |> render`. The outermost callee is appended as the last
+     `|> callee`; extra arguments after the step (siblings past the first
+     argument, stopping at `,` `)` `]` `}`) follow the pipe output
+     (`render (…) limit` → `… |> render limit`).
+  2. **Pipe → call:** a run of pipes whose head is one atom/path (it may
+     carry its own trailing arguments — the walk-back skips `Arg`s and the
+     head keeps them parenthesised) and whose steps have name callees with
+     juxtaposed arguments → nested calls; a one-step pipe → a plain call
+     (`text |> parse_rows` → `parse_rows text`); a `?` step keeps the pipe
+     (Question is not an `Arg`; D146/D170). A run of three pipes or more
+     stays a pipe (D138: canonical from two levels of nesting).
+  Guards: a comment inside the rewritten span keeps the author's spelling
+  (the rewrite would eat it); the output is parenthesised when the sibling
+  before the callee is arithmetic-ish (`* / % +% -% + - << >> ^` — D149:
+  `|>` binds looser than arithmetic).
+  **Key tree fact (rule 6 lesson):** a juxtaposed chain `f a b` parses as
+  `f` plus one `Arg` whose content is `[Path(a), Arg(b)]` — flat arguments
+  (D145), not nested calls. So the pass requires the first argument to be a
+  `Parens` group, and every further level must be a group too — a bare
+  argument is the pipe's head, not a callee (`ask primary question` passes
+  both to `ask`; the concurrency fixture's call form stays). The name-shaped
+  callee check also excludes `Vec4::new 1.0 2.0` (a literal head is a
+  juxtaposed argument chain).
+  Fixture: `pipes.az` held three non-canonical lines by design; they are now
+  canonical, and the comments describe the rule instead of the mapping.
+  New test `format::tests::pipes_are_canonical`; the operators test's
+  `xs|>map f` expectation became `map xs f` (D138 — a one-step pipe is a
+  plain call). Suite 83/83. A throwaway `examples/probe*.rs` tree dump was
+  used to find the shapes (deleted).
+  Remaining machine rewrites, all still unowned: `let … in` → plain `let`
+  and `in`s added/removed (D202/D206), closure → `function` and
+  closure-that-only-applies-an-operator → `(+)` (D185), `Status::Pending`
+  → `.Pending` wherever that resolves, `Option<User>` → `User?` (D140),
+  `where` → angle brackets, labelled-arg reordering, `&` on a read-only
+  argument, `Box::new` around a recursive payload (D278), `.into()` →
+  `Target::from x`, annotation deletion / default move (need the `.azi`
+  declaration). Typed/skip: `.clone()` on `Rc` → `.share()` (D82),
+  pipes done, `.iter()` done, `*%` done, `? .V` done, atom parens done,
+  literal suffix done, `*score = 0` done. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 15, session 12 — `let … in` ↔ plain `let` (D202/D206) or
+  closure → `function` (D185); both look syntactic.
+
 - Task 15, session 10 done: **parentheses around an atom are removed**
   (D210 — "parentheses around an atom" is non-canonical). New
   `atom_paren_removal` in `format.rs`, run right after `call_spacing`:
@@ -958,6 +1008,12 @@ Tasks 14–18 added to close M0.
   record the iteration count and the seed under "Notes From Past
   Sessions". Done when the number is recorded and `scripts/test.sh`
   passes.
+- [ ] **19. Block comments are trivia.** `/* … */` is not trivia — the
+  lexer has only `LineComment`/`DocComment` — so the spacing passes split
+  `/* keep */` into `/ * keep *  /` and the pipe pass's comment guard can
+  only check the span textually. Make block comments trivia (lexer.rs),
+  then a fixture or test can hold one. Done when `scripts/test.sh` passes
+  and `format("let x = f /* c */ (y)\n")` keeps the comment untouched.
 
 ## Open Questions
 
@@ -988,6 +1044,11 @@ Open (awaiting the owner):
   normalises the touching spelling to one space on both sides, since every
   fixture writes both sides. There is a `// DESIGN-Q:` comment in
   `format.rs`; the owner may prefer to keep the author's touching spelling.
+- **Does a dotted pipe-step callee stay a call when the method resolves?**
+  `pipe_canonicalization` (task 15, session 11) rewrites `f (g.x (…))`
+  chains to pipes whatever `g.x` is; D223's method-vs-function question is
+  a type question the formatter cannot answer, so the dotted step is
+  treated as a call. There is a `// DESIGN-Q:` comment in `format.rs`.
 - **`...` as its own Punct/NodeKind?** The design docs use `...` as a body
   placeholder (e.g. the Definitions section). Task 8 parses three touching
   dots as a single Variant node in `parser.rs::atom`; the owner may prefer a

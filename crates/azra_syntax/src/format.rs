@@ -225,6 +225,7 @@ use crate::tree::NodeKind;
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = atom_paren_removal(&source);
+    let source = pipe_canonicalization(&source);
     let source = iter_removal(&source);
     let source = iter_mut_removal(&source);
     let source = into_iter_removal(&source);
@@ -703,6 +704,493 @@ fn atom_paren_removal(source: &str) -> String {
         }
         edits.push((open_node.range.start, atom_node.range.start, ""));
         edits.push((atom_node.range.end, close_node.range.end, ""));
+    }
+
+    apply_edits(source, edits)
+}
+
+/// Pass 0: canonical pipe spellings (D138, D149, D177).
+///
+/// A pipe is canonical from two levels of nesting: a call whose first
+/// argument is a call whose first argument is a call —
+/// `render (summarise (parse_rows text))` — is written as the pipe
+/// `text |> parse_rows |> summarise |> render`, and a pipe of one or two
+/// steps becomes the plain call it desugars to (`text |> parse_rows` →
+/// `parse_rows text`, `prices |> sum_all |> round_to 2` →
+/// `round_to (sum_all prices) 2`). Variant constructors and zero-argument
+/// calls don't count as levels, so `max (abs delta) limit` and
+/// `.Shipped (Time::now ())` stay calls; a pipe of three steps or more
+/// (`path |> fs::read? |> parse_rows |> summarise`) is already canonical.
+///
+/// The tree shapes of a call after `call_spacing` (which runs first):
+/// a juxtaposed call is a `Path` callee plus sibling `Arg`s; a spaced
+/// argument group is `Arg > Path > Parens` (the `Path` is a wrapper);
+/// a touching argument list is `Path > Arg` holding the `(`…`)` tokens
+/// and the inner `Arg`s (method calls). `call_of` resolves those to a
+/// (callee, argument contents) pair; `content_text` emits one component's
+/// source text.
+///
+/// Guards: a pipe is a run of consecutive sibling `|>` `BinOp`s, and a
+/// step must be exactly a `Path` callee plus `Arg`s — a `?` or `.await`
+/// step (`x |> fs::read?`) is left alone, and so is a pipe whose head is
+/// not a single atom (`base + fee |> with_tax` keeps its pipe: moving the
+/// head into a juxtaposed call would change what the call binds). A
+/// nested rewrite is skipped when the callee is itself a pipe step
+/// (`z |> render (…)`: the pipe value becomes render's first argument, so
+/// the nesting is not in the first-argument chain). A comment anywhere in
+/// the rewritten span keeps the spelling — the rewrite would eat it. A
+/// dotted callee like `order.render (…)` is rewritten even when the dot
+/// is a method: "no pipe into a method" (D223) is a type question the
+/// formatter cannot answer. // DESIGN-Q: does a dotted pipe-step callee
+/// stay a call when the method resolves?
+fn pipe_canonicalization(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    /// The non-trivia children of a node.
+    fn content_nodes(tree: &crate::tree::Tree, id: u32) -> Vec<u32> {
+        tree.child_ids(id)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect()
+    }
+
+    /// One component's source text, without its leading trivia.
+    fn content_text(tree: &crate::tree::Tree, node: u32) -> String {
+        tree.source[tree.node(node).range.clone()].trim().to_string()
+    }
+
+    /// The start of a node's content: a node's range opens with its
+    /// leading trivia, so an edit that starts at `range.start` would eat
+    /// the gap before it. The first token descendant's start is the fix.
+    fn content_start(tree: &crate::tree::Tree, node: u32) -> usize {
+        let mut stack: Vec<u32> = vec![node];
+        while let Some(cur) = stack.pop() {
+            let node = tree.node(cur);
+            if node.kind == NodeKind::Token {
+                return node.range.start;
+            }
+            stack.extend(tree.child_ids(cur).iter().rev().copied());
+        }
+        tree.node(node).range.start
+    }
+
+    /// The effective content of an argument node: a `Path > Parens`
+    /// wrapper resolves to the `Parens`, everything else resolves to its
+    /// single content node (a bare `Path` for a juxtaposed atom).
+    fn arg_effective(tree: &crate::tree::Tree, arg: u32) -> u32 {
+        let nts = content_nodes(tree, arg);
+        if nts.len() == 1 {
+            let only = nts[0];
+            if tree.node(only).kind == NodeKind::Path {
+                let inner = content_nodes(tree, only);
+                if inner.len() == 1 && tree.node(inner[0]).kind == NodeKind::Parens {
+                    return inner[0];
+                }
+            }
+            return only;
+        }
+        arg
+    }
+
+    /// A call resolves to `(callee, argument contents)`:
+    /// - juxtaposed — a `Path` callee with one or more `Arg` siblings;
+    /// - touching — a `Path` with a single trailing `Arg` holding a
+    ///   `(`…`)` list (a method call, D145);
+    /// after unwrapping `Parens` / `Path > Parens` wrappers. The returned
+    /// argument contents are `arg_effective` results, so they feed both
+    /// `content_text` and the next `call_of`.
+    fn call_of(tree: &crate::tree::Tree, node: u32) -> Option<(u32, Vec<u32>)> {
+        // Follow the wrappers down to the call's content.
+        let mut cur = node;
+        loop {
+            let nts = content_nodes(tree, cur);
+            if nts.len() == 1 {
+                let only = nts[0];
+                if tree.node(only).kind == NodeKind::Parens {
+                    cur = only;
+                    continue;
+                }
+                if tree.node(only).kind == NodeKind::Path {
+                    let inner = content_nodes(tree, only);
+                    if inner.len() == 1 && tree.node(inner[0]).kind == NodeKind::Parens {
+                        cur = only;
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+        let all = content_nodes(tree, cur);
+        // A parenthesised group opens and closes with bracket tokens;
+        // the call inside follows the `(`.
+        let nts: &[u32] = match (all.first(), all.last()) {
+            (Some(&f), Some(&l))
+                if tree.node(f).kind == NodeKind::Token
+                    && &tree.source[tree.node(f).range.clone()] == "("
+                    && tree.node(l).kind == NodeKind::Token
+                    && &tree.source[tree.node(l).range.clone()] == ")" =>
+            {
+                &all[1..all.len() - 1]
+            }
+            _ => &all[..],
+        };
+        if nts.first().map(|&c| tree.node(c).kind) != Some(NodeKind::Path) {
+            return None;
+        }
+        // Juxtaposed: the callee Path plus argument siblings.
+        if nts.len() >= 2
+            && nts[1..]
+                .iter()
+                .all(|&c| tree.node(c).kind == NodeKind::Arg)
+        {
+            if !is_name_callee(tree, nts[0]) {
+                return None;
+            }
+            let args = nts[1..].iter().map(|&a| arg_effective(tree, a)).collect();
+            return Some((nts[0], args));
+        }
+        // Touching: the callee Path's own trailing `Arg` holds `(`…`)`.
+        if nts.len() == 1 {
+            let path = nts[0];
+            let kids = content_nodes(tree, path);
+            let arg = kids.iter().position(|&c| tree.node(c).kind == NodeKind::Arg)?;
+            if arg == 0
+                || !kids[..arg]
+                    .iter()
+                    .all(|&c| tree.node(c).kind == NodeKind::Token)
+            {
+                return None;
+            }
+            let inner = content_nodes(tree, kids[arg]);
+            if inner.len() < 3 {
+                return None; // `()` — a zero-argument call is not a level
+            }
+            let args = inner[1..inner.len() - 1]
+                .iter()
+                .copied()
+                .filter(|&c| tree.node(c).kind == NodeKind::Arg)
+                .map(|a| arg_effective(tree, a))
+                .collect::<Vec<_>>();
+            if args.is_empty() {
+                return None;
+            }
+            return Some((path, args));
+        }
+        None
+    }
+
+    /// A callee must start with a name token: a literal callee (`1.0 2.0`)
+    /// is a juxtaposed argument chain, not a call.
+    fn is_name_callee(tree: &crate::tree::Tree, callee: u32) -> bool {
+        content_nodes(tree, callee)
+            .first()
+            .map(|&c| {
+                tree.node(c).kind == NodeKind::Token
+                    && tree
+                        .source[tree.node(c).range.clone()]
+                        .starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            })
+            .unwrap_or(false)
+    }
+
+    /// A pipe step: a `BinOp` whose operator token is `|>`, holding
+    /// exactly a `Path` callee and zero or more `Arg`s (no `?`/`.await`).
+    fn pipe_step(tree: &crate::tree::Tree, node: u32) -> Option<(u32, Vec<u32>)> {
+        let kids = content_nodes(tree, node);
+        let op = kids.first()?;
+        if tree.node(*op).kind != NodeKind::Token
+            || &tree.source[tree.node(*op).range.clone()] != "|>"
+        {
+            return None;
+        }
+        let rest = &kids[1..];
+        if rest.is_empty() || tree.node(rest[0]).kind != NodeKind::Path {
+            return None;
+        }
+        if !rest[1..]
+            .iter()
+            .all(|&c| tree.node(c).kind == NodeKind::Arg)
+        {
+            return None;
+        }
+        let args = rest[1..].iter().map(|&a| arg_effective(tree, a)).collect();
+        Some((rest[0], args))
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    // --- Direction 1: nested calls become pipes (D177). ---
+    // Every `Arg` whose previous non-trivia sibling is a `Path` is a call's
+    // first argument; walk the first-argument chain down to the head.
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        for (index, child) in children.iter().enumerate() {
+            if tree.node(*child).kind != NodeKind::Arg {
+                continue;
+            }
+            // The callee: the previous non-trivia sibling, a `Path`.
+            let callee = children[..index]
+                .iter()
+                .rev()
+                .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+            let Some(&callee) = callee else { continue };
+            if tree.node(callee).kind != NodeKind::Path {
+                continue;
+            }
+            // A pipe step keeps its spelling: `z |> render (…)` puts the
+            // pipe value in front, so the nesting is not in the chain.
+            let parent = id;
+            if tree.node(parent).kind == NodeKind::BinOp {
+                let kids = content_nodes(tree, parent);
+                if kids.first().map(|&c| tree.node(c).kind == NodeKind::Token
+                    && &tree.source[tree.node(c).range.clone()] == "|>")
+                    == Some(true)
+                {
+                    continue;
+                }
+            }
+            // The pipe fires only on the group form: the call's first
+            // argument is a parenthesised group. A juxtaposed chain (`f a
+            // b`, which parses as `f (a b)`) is not a nested call — it is
+            // one call whose arguments happen to be calls. A chain whose
+            // first element is the group (`render (…) limit`) is the group
+            // call with further arguments; they follow the pipe.
+            let eff = arg_effective(tree, *child);
+            let group: u32;
+            let mut inner_extras: Vec<u32> = Vec::new();
+            if tree.node(eff).kind == NodeKind::Parens {
+                group = eff;
+            } else {
+                let content = content_nodes(tree, eff);
+                let Some(&first) = content.first() else { continue };
+                let g = arg_effective(tree, first);
+                if tree.node(g).kind != NodeKind::Parens {
+                    continue;
+                }
+                if !content[1..]
+                    .iter()
+                    .all(|&c| tree.node(c).kind == NodeKind::Arg)
+                {
+                    continue;
+                }
+                group = g;
+                inner_extras = content[1..].to_vec();
+            }
+            if !is_name_callee(tree, callee) {
+                continue;
+            }
+            // The chain: level 1 is the first argument's call, level 2 the
+            // next, and so on until the content is no longer a call — that
+            // content is the pipe's head.
+            let mut levels: Vec<(u32, Vec<u32>)> = Vec::new();
+            let mut next = group;
+            let mut head = None;
+            for _ in 0..16 {
+                let Some((callee_i, args)) = call_of(tree, next) else { break };
+                levels.push((callee_i, args[1..].to_vec()));
+                let Some(&first) = args.first() else { break };
+                // The next level must be a parenthesised group: a bare
+                // argument is the pipe's head, not a callee. Juxtaposed
+                // arguments are flat (D145): `ask primary question`
+                // passes both to `ask`, so `primary` is not a call.
+                if tree.node(first).kind != NodeKind::Parens {
+                    head = Some(first);
+                    break;
+                }
+                next = first;
+                head = Some(first);
+            }
+            let (Some(head), true) = (head, levels.len() >= 2) else { continue };
+            // C0's remaining arguments follow the outermost step; a comma
+            // or a closer ends them (they belong to an enclosing group).
+            let mut extras: Vec<u32> = inner_extras;
+            for &c in &children[index + 1..] {
+                match tree.node(c).kind {
+                    NodeKind::Arg => extras.push(arg_effective(tree, c)),
+                    NodeKind::Token => {
+                        let t = &tree.source[tree.node(c).range.clone()];
+                        if t == "," || t == ")" || t == "]" || t == "}" {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            let span_start = content_start(tree, callee);
+            let last = extras.last().copied().unwrap_or(*child);
+            let span_end = tree.node(last).range.end;
+            let span = &tree.source[span_start..span_end];
+            if span.contains("//") || span.contains("/*") {
+                continue;
+            }
+            // A tighter-binding operator in front of the call (arithmetic)
+            // needs the pipe parenthesised: `a + render (…)` must not
+            // become `a + text |> …`, where `+` would bind the pipe's
+            // head. The operator is the sibling before the callee.
+            let mut prev = children[..index]
+                .iter()
+                .rev()
+                .filter(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+            prev.next(); // the callee itself
+            let needs_parens = prev
+                .next()
+                .map(|&c| {
+                    let node = tree.node(c);
+                    node.kind == NodeKind::Token
+                        && matches!(
+                            &tree.source[node.range.clone()],
+                            "*" | "/" | "%" | "+%" | "-%" | "+" | "-" | "<<" | ">>" | "^"
+                        )
+                })
+                .unwrap_or(false);
+            let mut out = String::new();
+            if needs_parens {
+                out.push('(');
+            }
+            out.push_str(&content_text(tree, head));
+            for (callee_i, step_extras) in levels.iter().rev() {
+                out.push_str(" |> ");
+                out.push_str(&content_text(tree, *callee_i));
+                for e in step_extras {
+                    out.push(' ');
+                    out.push_str(&content_text(tree, *e));
+                }
+            }
+            out.push_str(" |> ");
+            out.push_str(&content_text(tree, callee));
+            for e in &extras {
+                out.push(' ');
+                out.push_str(&content_text(tree, *e));
+            }
+            if needs_parens {
+                out.push(')');
+            }
+            edits.push((span_start, span_end, out));
+        }
+    }
+
+    // --- Direction 2: pipes of one or two steps become plain calls. ---
+    // A pipe is a run of consecutive sibling `|>` `BinOp`s; the head is
+    // the sibling in front of the run.
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let kids = content_nodes(tree, id);
+        let is_pipe = |&c: &u32| {
+            tree.node(c).kind == NodeKind::BinOp
+                && content_nodes(tree, c)
+                    .first()
+                    .map(|&op| tree.node(op).kind == NodeKind::Token
+                        && &tree.source[tree.node(op).range.clone()] == "|>")
+                    == Some(true)
+        };
+        let mut start = 0;
+        while start < kids.len() {
+            if !is_pipe(&kids[start]) {
+                start += 1;
+                continue;
+            }
+            let mut end = start;
+            while end < kids.len() && is_pipe(&kids[end]) {
+                end += 1;
+            }
+            let run = &kids[start..end];
+            let run_start = start;
+            start = end;
+            if run.len() > 2 {
+                continue; // three steps or more: the pipe is canonical
+            }
+            // The head: the expression in front of the run. A head that
+            // carries arguments of its own (`f (…) |> p`) is the base
+            // `Path` (or literal) with its `Arg`s behind it; the walk
+            // below finds the base, and the arguments are part of the head
+            // so the rewrite must not drop them.
+            let mut head_idx = run_start;
+            while head_idx > 0 && tree.node(kids[head_idx - 1]).kind == NodeKind::Arg {
+                head_idx -= 1;
+            }
+            if head_idx == 0 {
+                continue; // the run is the whole expression — no head
+            }
+            let &head = &kids[head_idx - 1];
+            let between = &kids[head_idx..run_start];
+            let head_ok = match tree.node(head).kind {
+                NodeKind::Path => true,
+                NodeKind::Token => {
+                    let t = content_text(tree, head);
+                    t.starts_with(|c: char| c.is_ascii_digit() || c == '\'' || c == '"')
+                }
+                _ => false,
+            };
+            if !head_ok {
+                continue;
+            }
+            // The head's source, arguments included.
+            let head_end = between
+                .last()
+                .map(|&c| tree.node(c).range.end)
+                .unwrap_or_else(|| tree.node(head).range.end);
+            let head_text = &tree.source[content_start(tree, head)..head_end];
+            let head_has_args = !between.is_empty();
+            // Every step must be a plain callee plus arguments.
+            let steps: Option<Vec<(u32, Vec<u32>)>> = run
+                .iter()
+                .map(|&c| pipe_step(tree, c))
+                .collect();
+            let Some(steps) = steps else { continue };
+            let span_start = content_start(tree, head);
+            let span_end = tree.node(*run.last().unwrap()).range.end;
+            let span = &tree.source[span_start..span_end];
+            if span.contains("//") || span.contains("/*") {
+                continue;
+            }
+            let out = if steps.len() == 1 {
+                // `x |> f a` means `f x a` (D149). A head with arguments
+                // of its own is parenthesised: `f (…) |> p a` becomes
+                // `p (f (…)) a`, not `p f (…) a`, where the arguments
+                // would nest into the head instead of the pipe's callee.
+                let (callee, extras) = &steps[0];
+                let mut out = content_text(tree, *callee);
+                out.push(' ');
+                if head_has_args {
+                    out.push('(');
+                    out.push_str(head_text);
+                    out.push(')');
+                } else {
+                    out.push_str(head_text);
+                }
+                for e in extras {
+                    out.push(' ');
+                    out.push_str(&content_text(tree, *e));
+                }
+                out
+            } else {
+                // `x |> f |> g` becomes `g (f x)`.
+                let (callee_inner, extras_inner) = &steps[0];
+                let (callee_outer, extras_outer) = &steps[1];
+                let mut out = content_text(tree, *callee_outer);
+                out.push_str(" (");
+                out.push_str(&content_text(tree, *callee_inner));
+                out.push(' ');
+                out.push_str(head_text);
+                for e in extras_inner {
+                    out.push(' ');
+                    out.push_str(&content_text(tree, *e));
+                }
+                out.push(')');
+                for e in extras_outer {
+                    out.push(' ');
+                    out.push_str(&content_text(tree, *e));
+                }
+                out
+            };
+            edits.push((span_start, span_end, out));
+        }
     }
 
     apply_edits(source, edits)
@@ -2715,6 +3203,88 @@ mod tests {
         assert_eq!(format(two), two);
     }
 
+    /// Pipe canonicalisation (D138, D149, D177): a call whose first
+    /// argument is a chain of calls becomes a pipe (from two levels of
+    /// nesting), and a pipe of one or two steps becomes a plain call.
+    #[test]
+    fn pipes_are_canonical() {
+        // Nested calls become a pipe: `render` receives `summarise`,
+        // which receives `parse_rows` — two levels, so the pipe is
+        // canonical (D138/D177).
+        let bad = "let nested = render (summarise (parse_rows text))\n";
+        let canonical = "let nested = text |> parse_rows |> summarise |> render\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A one-step pipe becomes a plain call (D138).
+        let bad = "let single = text |> parse_rows\n";
+        let canonical = "let single = parse_rows text\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A two-step pipe becomes a call with the inner call parenthesised.
+        let bad = "let short = prices |> sum_all |> round_to 2\n";
+        let canonical = "let short = round_to (sum_all prices) 2\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Three steps or more: the pipe is canonical (D138).
+        let many = "let v = 4.0 |> 3.0 |> 2.0 |> 1.0\n";
+        assert_eq!(format(many), many);
+
+        // One level of nesting stays a call: `max`'s first argument is
+        // `abs delta`, a call of depth one (D138 needs two levels).
+        let one_level = "let size = max (abs delta) limit\n";
+        assert_eq!(format(one_level), one_level);
+
+        // A juxtaposed chain is not a nested call: `f a b` is one call
+        // whose arguments happen to be calls (D145).
+        let chain = "let v = Vec4::new 1.0 2.0 3.0 4.0\n";
+        assert_eq!(format(chain), chain);
+
+        // A `?` step keeps its pipe (D146/D170): `path |> read_file?`
+        // has a step that is not a plain call.
+        let question = "let bytes = path |> read_file? |> parse_rows\n";
+        assert_eq!(format(question), question);
+
+        // A pipe head that carries arguments keeps them, and the head is
+        // parenthesised: `wrap (…) |> report` becomes
+        // `report (wrap (…))`, which itself canonicalises to the pipe —
+        // `report`'s first argument is a call (D138).
+        let bad = "let out = wrap (inner x) |> report\n";
+        let mid = "let out = report (wrap (inner x))\n";
+        let fixed = "let out = x |> inner |> wrap |> report\n";
+        assert_eq!(format(bad), mid);
+        assert_eq!(format(mid), fixed);
+        assert_eq!(format(fixed), fixed);
+
+        // A call whose pipe-form head would bind differently: `+` binds
+        // tighter than `|>` (D149), so the pipe is parenthesised.
+        let arithmetic = "let v = total + render (summarise (parse_rows text))\n";
+        let canonical = "let v = total + (text |> parse_rows |> summarise |> render)\n";
+        assert_eq!(format(arithmetic), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Extra arguments follow the outermost step.
+        let bad = "let out = render (summarise (parse_rows text)) limit\n";
+        let canonical = "let out = text |> parse_rows |> summarise |> render limit\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A comment after the call survives the rewrite: the span ends at
+        // the argument, so the comment is not touched.
+        let commented = "let nested = render (summarise (parse_rows text)) // keep\n";
+        let canonical = "let nested = text |> parse_rows |> summarise |> render // keep\n";
+        assert_eq!(format(commented), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A comment inside the span keeps the author's spelling: the
+        // rewrite would eat it. (Block comments are not trivia yet, so
+        // this uses a line comment; see the TODO.)
+        let inside = "let nested = render (parse_rows // keep\n  text)\n";
+        assert_eq!(format(inside), inside);
+    }
+
     /// Bad indentation width (four spaces per level) becomes two spaces per
     /// level (D198); the nesting is unchanged (D204), so the structure the
     /// layout pass computes decides the width.
@@ -2812,7 +3382,7 @@ let sum = a + b
 let diff = a - b
 let wrong = a * b
 let bumped = count += 1
-let piped = xs |> map f
+let piped = map xs f
 let kept = a + b    // trailing comment
 ";
         assert_eq!(format(bad), canonical);

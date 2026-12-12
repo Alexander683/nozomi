@@ -2,15 +2,12 @@ let report = path |> fs::read? |> parse_rows |> summarise
 let size = max (abs delta) limit             // one level: a plain call
 let rounded = round_to (sum_all prices) 2    // one level: a plain call
 
-let nested = render (summarise (parse_rows text))
-                     // non-canonical: calls nested two deep
-                     // the formatter writes: text |> parse_rows |> summarise |> render
-let short = prices |> sum_all |> round_to 2
-                     // non-canonical: one level of nesting is a call
-                     // the formatter writes: round_to (sum_all prices) 2
-let single = text |> parse_rows
-                     // non-canonical: one-step pipe
-                     // the formatter writes: parse_rows text
+let nested = text |> parse_rows |> summarise |> render
+                     // two levels of nesting is a pipe (D138/D177)
+let short = round_to (sum_all prices) 2
+                     // one level of nesting is a plain call (D138)
+let single = parse_rows text
+                     // a one-step pipe is a plain call (D138)
 
 let shown = base + fee |> with_tax |> round_to 2 |> format_price   // (base + fee) is piped
 let ok = price |> add_tax 0.25 |> round_to 2 |> to_cents == expected   // compares the result
