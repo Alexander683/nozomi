@@ -9,6 +9,35 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 6 done: **`hash.wrapping_mul(31)` → `hash *% 31`**
+  (D180 — the `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
+  replaced by the `+%`/`-%`/`*%` operators, which are single lexer
+  tokens). `wrapping_op_removal` in `format.rs`, run after
+  `labelled_question_removal`: a `Member` named `wrapping_*` whose call
+  has exactly one argument gets `.name(` and `)` removed and the operator
+  inserted between object and argument. Two argument shapes, both
+  handled: the paren form (an `Arg` inside the `Member`, argument in a
+  nested `Arg` child) and the juxtaposed form (D206 — the `Arg` is a
+  *sibling* of the `Path`, not of the `Member`; the first attempt looked
+  for it under the `Member`'s parent and found nothing). Soup stays: no
+  argument, a top-level comma, or two sibling `Arg`s. The result
+  re-parses as a `BinOp`, so `operator_spacing` canonicalises the
+  operator's spacing. New test
+  `format::tests::wrapping_methods_become_operators` (all three
+  operators, juxtaposed form, chained members, call argument, soup,
+  stability); suite 78/78. Gotcha for the next session: `call_spacing`
+  runs *before* the rewrite passes, so a call argument inside a rewrite
+  is already canonicalised (`fib(n)` → `fib n`) — test expectations must
+  use the canonical spelling. Remaining candidates from the Canonical
+  Form list: `*score = 0` → `score = 0` (D276 — needs a binding check:
+  a `*` on a raw pointer or reference-value dereference stays, and the
+  formatter can't see types, so decide how to tell `&mut`-bound places
+  from pointer derefs syntactically), `.into_iter()` before `for` →
+  `move place` (D275/D80), `.clone()` on `Rc` → `.share()` (D82 — also
+  type-dependent), nested calls → pipe, labelled arguments out of
+  declaration order, `Box::new` around a recursive enum's payload.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+
 - Task 15, session 5 done: **`.map_err(E::V)?` / `.ok_or(E::V)?` →
   `? .V`** (D259/D62 — the labelled `?` replaces the combinator spellings,
   on Result and on Option). `labelled_question_removal` in `format.rs`,
