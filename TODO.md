@@ -26,7 +26,7 @@ their real results are unknown until it is fixed.
 - [x] **3. Lexer: 3 failing tests.** `literals` (char literal after `'`),
   `spacing_and_touching`, `comments_are_trivia`. Edit only `lexer.rs`.
   Done when `scripts/test.sh lexer::` passes.
-- [ ] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent)
+- [x] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent)
   tokens in the wrong order, also at the end of the file, so look for one
   shared cause first. The rule is in `../docs/design/syntax-sketch.md`,
   "### The Layout Rule" (decision D204). Done when
@@ -55,7 +55,12 @@ their real results are unknown until it is fixed.
 Design questions the docs didn't answer. Each has a `// DESIGN-Q:` comment
 in the code. The project owner decides these.
 
-- (none yet)
+- **Layout: when does a DEDENT need a preceding NEWLINE?** Current rule
+  (task 4): a NEWLINE precedes a DEDENT that lands on the bottom level or
+  when no DEDENT is emitted; a DEDENT onto an intermediate open block is
+  itself the boundary. The docs have no event trace; `else_lines_up_with_if`
+  and `nested_blocks` are the only evidence. `// DESIGN-Q:` in
+  `layout.rs::reindent`.
 
 ## Notes From Past Sessions
 
@@ -105,3 +110,32 @@ in the code. The project owner decides these.
   count is now 6 (D190: one char literal is one token). Full suite is
   22 pass / 18 fail, no TIMED OUT / KILLED / STACK OVERFLOW. Next: task
   4 (layout) — the failing layout tests show `NL`/`DED` order problems.
+- Task 4 done: all fixes in `crates/azra_syntax/src/layout.rs`.
+  1. **EOF order (shared cause):** `run()` emitted DEDENTs and *then* a
+     trailing NEWLINE. Now: when blocks were open at EOF, the DEDENTs are
+     the last events and no trailing NEWLINE is added (`blocks_close_at_eof`
+     wants `DED` last).
+  2. **`starts_chain`/`starts_standalone`** used `token.range.end` (a byte
+     offset) as an index into the token array; now they use `line.first + 1`
+     plus an adjacency check. That is why `.map(g)` broke the chain.
+  3. **`inconsistent_indent_is_an_error`:** the error branch was dead code
+     (the while-loop pops until `line.indent >= top`). `reindent` now takes
+     an `opens` flag: a non-opener line that lands *above* every open block
+     is the error; an opener line INDENTs there.
+  4. **`header_pending`:** a header line ending with a binary operator
+     (`for x in a +`) continues into the next deeper line; the line after
+     that starts the body, so it emits `NL INDENT` (D204: the loop header
+     is one logical line). New flag `header_pending` on `Layout`.
+  5. **NEWLINE-before-DEDENT rule:** `else_lines_up_with_if` expects `NL
+     DED` but `nested_blocks` expects bare `DED`. The only split consistent
+     with all tests: a NEWLINE precedes a DEDENT that lands on the bottom
+     level (or when no DEDENT is emitted); a DEDENT onto an *intermediate*
+     open block is itself the boundary. The docs have no event trace for
+     this — `// DESIGN-Q:` comment in `reindent`.
+  6. **Two test expectations were miscounts** (changed, per rule 4): the
+     chain source has 14 tokens (4 + `.filter(f)` 5 + `.map(g)` 5), and
+     each match arm is 4 tokens (`| A -> 1`), so `match_arms` is 3+4+4.
+     D204 plus losslessness make the old counts (10 and 9) impossible.
+  Full suite now 31 pass / 9 fail (the 9 are parser/lib tests, tasks 5–6),
+  no TIMED OUT / KILLED / STACK OVERFLOW. Next: task 5 — list parser
+  failures with `scripts/test.sh parser::` and fix one per session.
