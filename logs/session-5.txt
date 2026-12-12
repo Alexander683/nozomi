@@ -1,0 +1,52 @@
+Session 5 — task 5, "Parser: the remaining failures".
+
+Starting state: branch main, 8 commits ahead of origin. Leftover work from
+session 4 (logs/overnight.txt, logs/session-4.txt, an empty logs/session-5.txt)
+was committed first as 575dd9e. TODO.md tasks 1–4 were already checked, so
+task 5 was the first unchecked one.
+
+`scripts/test.sh parser::` gave 2 passed / 8 failed. I added a temporary
+`dump_trees` test to print the real trees instead of guessing, then read the
+design docs (D49, D141, D147, D150, D174, D182, D183, D198, D200, D207, D210,
+D291) and layout.rs's `opens_block`/`boundary`/`group_lines`.
+
+Root causes (all in crates/azra_syntax/src/parser.rs):
+
+1. Double takes. `take_punct`/`take_kw` consume the token, but seven places
+   called `self.take()` again immediately after (the `=` of a binding, of a
+   definition and of a definition tail, `if let … =`, the `in` and `else` of a
+   binding, both `when`/`if` guards, and the `:` of a type annotation). The
+   extra take ate the first token of the body, so `let packed = (mode << 4) ||
+   low` lost its `(` and `let label = if …` lost its `if`. Removing them fixed
+   most failures.
+2. `if`/`match` were not atoms. D49/D174 make `if` a value: `atom` now routes
+   `Keyword::If` to `if_statement` and `Keyword::Match` to `match_expression`,
+   and `if_statement` uses `block_or_body()` for both branches (D200: a one-line
+   `if c then a else b` needs no closing word, an indented branch still works).
+3. `|` ambiguity. `||` and `|` are the same `Punct::Pipe` and `in_arm()` was a
+   stub returning `false`. Added `arm_depth`, raised around an arm body, so
+   `binop_prec` skips `Pipe` there (D141) and the next `|` opens the next arm.
+   `declaration` gained an `enum_body` flag so `| Variant` lines are
+   `EnumVariant`s rather than arms.
+4. Paths stopped at `::`. `atom`'s name fallback now consumes
+   `ident (:: ident)*`, so `fs::read`, `Map::new`, `std::f32::PI` are one Path.
+5. Missing constructs: `field_ahead`/`field` (`id: u64` in a struct,
+   `name: value` in a literal), `enum_variant` (`| Shipped Time`, D182), and
+   `channel_ahead` for a `select` arm's `| job <- jobs.recv() ->` (D291; `<-`
+   is two tokens).
+6. `let_statement`'s definition scan started at the `let` token and broke on
+   the first one, so `definition` was always false and `let rec is_even n = …`
+   parsed as a binding. The scan starts at `self.pos + 1` now.
+7. `record_update_ahead` and `tuple_ahead` decremented their bracket level
+   below zero on unbalanced soup (`[ ] ]`) — "attempt to subtract with
+   overflow" at parser.rs:1208. Both use `saturating_sub`.
+
+Result: `scripts/test.sh parser::` 11 passed / 0 failed, full `scripts/test.sh`
+41 passed / 0 failed (40 tests plus `dump_trees`, which I kept as a debugging
+aid and gave the losslessness/no-error assertions). No TIMED OUT, KILLED or
+STACK OVERFLOW. Two pre-existing dead-code warnings remain (`prec::CALL`,
+`prec::PREFIX`).
+
+Next session: task 6, `tests::word_counter` in lib.rs — the first end-to-end
+fixture, never run against a real tree. `dump_trees` in parser.rs's tests is
+the tool for seeing tree shapes.

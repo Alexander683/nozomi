@@ -29,6 +29,11 @@ pub struct Parser<'a, 'b> {
     depth: u32,
     /// Index of the token most recently emitted, for the spacing rules (D169).
     prev_token: Option<u32>,
+    /// Nesting of `|` arms. Inside an arm body a `|` starts the next arm
+    /// instead of being the `||` operator (D141).
+    arm_depth: u32,
+    /// Set while an `enum` body is parsed: a `|` line is a variant there.
+    enum_body: bool,
 }
 
 /// Operator precedence, tightest first (D147).
@@ -64,6 +69,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             pos: 0,
             depth: 0,
             prev_token: None,
+            arm_depth: 0,
+            enum_body: false,
         };
         // Lexing and layout errors are part of the parse; the tree keeps the
         // tokens they point at.
@@ -127,6 +134,19 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn at_punct(&self, punct: Punct) -> bool {
         self.next_punct() == Some(punct)
+    }
+
+    /// The punctuation of the token *after* the next one.
+    fn at_next_punct(&self, punct: Punct) -> bool {
+        match self.layouted.events.get(self.pos + 1) {
+            Some(event) if event.kind == EventKind::Token => {
+                matches!(
+                    self.lexed.tokens[event.token as usize].kind,
+                    TokenKind::Punct(found) if found == punct
+                )
+            }
+            _ => false,
+        }
     }
 
     fn at_kw(&self, keyword: Keyword) -> bool {
@@ -315,6 +335,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         let before = self.pos;
         if self.at_punct(Punct::Hash) {
             self.attribute();
+        } else if self.at_punct(Punct::Pipe) && self.enum_body {
+            self.enum_variant();
         } else if self.at_punct(Punct::Pipe) && !self.in_arm() {
             self.arm();
         } else {
@@ -340,6 +362,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 Some(TokenKind::Ident) if self.next_text() == "extern" => self.extern_item(),
                 Some(TokenKind::Ident) if self.next_text() == "select" => self.select_statement(),
+                // `id: u64` — a field line in a struct.
+                Some(TokenKind::Ident) if self.field_ahead() => self.field(),
                 _ => self.statement(),
             }
         }
@@ -457,7 +481,45 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.open(NodeKind::EnumItem);
         self.take(); // `enum`
         self.name_and_generics();
+        // A `|` line under an `enum` names a variant, not a match arm.
+        self.enum_body = true;
         self.block();
+        self.enum_body = false;
+        self.close();
+    }
+
+    /// Is an identifier followed by `:`? Then the line is a field.
+    fn field_ahead(&self) -> bool {
+        if !self.at_ident() {
+            return false;
+        }
+        self.at_next_punct(Punct::Colon)
+    }
+
+    /// `id: u64` in a struct, or `name: value` in a struct literal.
+    fn field(&mut self) {
+        self.open(NodeKind::Field);
+        if self.at_ident() {
+            self.take();
+        }
+        if self.take_punct(Punct::Colon) {
+            let before = self.pos;
+            self.type_chain();
+            if self.pos == before {
+                // Not a type: `status: .Pending`.
+                self.expression(0);
+            }
+        }
+        self.close();
+    }
+
+    /// `| Pending`, `| Shipped Time` (D182: positional variants).
+    fn enum_variant(&mut self) {
+        self.open(NodeKind::EnumVariant);
+        self.take(); // `|`
+        while self.at_token() && !self.at_punct(Punct::Pipe) {
+            self.take();
+        }
         self.close();
     }
 
@@ -657,7 +719,8 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn let_statement(&mut self) {
         // A definition: `let [rec] [async] name params… = body`.
         // A binding: `let [mut] pattern [: type] = body`.
-        let mut scan = self.pos;
+        // Start past the `let`: the scan looks at the name that follows.
+        let mut scan = self.pos + 1;
         let mut definition = false;
         while let Some(event) = self.layouted.events.get(scan) {
             match event.kind {
@@ -733,13 +796,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         if self.take_punct(Punct::Colon) {
             self.open(NodeKind::TypeAnnot);
-            self.take(); // `:`
             self.type_chain();
             self.close();
         }
         if self.take_punct(Punct::Assign) {
             self.open(NodeKind::DefBody);
-            self.take(); // `=`
             self.block_or_body();
             self.close();
         }
@@ -779,13 +840,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         if self.take_punct(Punct::Colon) {
             self.open(NodeKind::TypeAnnot);
-            self.take();
             self.type_chain();
             self.close();
         }
         if self.take_punct(Punct::Assign) {
             self.open(NodeKind::DefBody);
-            self.take();
             self.block_or_body();
             self.close();
         }
@@ -868,22 +927,18 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.close();
         if self.take_punct(Punct::Colon) {
             self.open(NodeKind::TypeAnnot);
-            self.take();
             self.type_chain();
             self.close();
         }
         if self.take_punct(Punct::Assign) {
-            self.take(); // `=`
             self.expression(0);
         }
         if self.take_kw(Keyword::In) {
-            self.take();
             self.open(NodeKind::InBody);
             self.block_or_body();
             self.close();
         }
         if self.take_kw(Keyword::Else) {
-            self.take();
             self.jump();
         }
         self.close();
@@ -1004,16 +1059,17 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.pattern();
             self.close();
             if self.take_punct(Punct::Assign) {
-                self.take();
                 self.expression(0);
             }
         } else {
             self.expression(0);
         }
         self.take_kw(Keyword::Then);
-        self.block();
+        // Either branch is an indented block or one expression on the line
+        // (D200: `if c then a else b` needs no closing word).
+        self.block_or_body();
         if self.take_kw(Keyword::Else) {
-            self.block();
+            self.block_or_body();
         }
         self.close();
     }
@@ -1036,7 +1092,8 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.close();
     }
 
-    /// One `|` arm: a pattern, an optional `when` guard, and a body.
+    /// One `|` arm: a pattern, an optional `when` guard, an optional `select`
+    /// channel, and a body (D141, D291).
     fn arm(&mut self) {
         self.open(NodeKind::Arm);
         self.take(); // `|`
@@ -1045,13 +1102,27 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.close();
         if self.take_kw(Keyword::When) {
             self.open(NodeKind::Guard);
-            self.take();
             self.expression(0);
             self.close();
         }
+        // `| job <- jobs.recv() -> …`: a select arm waits for a channel.
+        if self.channel_ahead() {
+            self.take(); // `<`
+            self.take(); // `-`
+            self.expression(0);
+        }
         self.expect_punct(Punct::Arrow);
+        // The body stops at the `|` that opens the next arm (D141).
+        self.arm_depth += 1;
         self.block_or_body();
+        self.arm_depth -= 1;
         self.close();
+    }
+
+    /// Is `<-` next? A `select` arm's channel source; `<` and `-` are two
+    /// tokens, so the next one has to be checked.
+    fn channel_ahead(&self) -> bool {
+        self.at_punct(Punct::Lt) && self.at_next_punct(Punct::Minus)
     }
 
     /// `return`, `break`, `next`, optionally guarded by `if`.
@@ -1066,7 +1137,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.expression(0);
         if self.take_kw(Keyword::If) {
             self.open(NodeKind::Guard);
-            self.take();
             self.expression(0);
             self.close();
         }
@@ -1146,7 +1216,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             | Some(Punct::Gt)
             | Some(Punct::GtEq) => Some(prec::COMPARE),
             Some(Punct::DoubleAmp) => Some(prec::AND),
-            Some(Punct::Pipe) => Some(prec::OR),
+            // Inside an arm body the `|` opens the next arm (D141).
+            Some(Punct::Pipe) if self.arm_depth == 0 => Some(prec::OR),
             _ => None,
         }
     }
@@ -1205,7 +1276,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 | TokenKind::Punct(Punct::LBracket) => level += 1,
                 TokenKind::Punct(Punct::RBrace)
                 | TokenKind::Punct(Punct::RParen)
-                | TokenKind::Punct(Punct::RBracket) => level -= 1,
+                | TokenKind::Punct(Punct::RBracket) => level = level.saturating_sub(1),
                 TokenKind::Ident if token.text(self.lexed.source.as_str()) == "with" => {
                     return true;
                 }
@@ -1351,6 +1422,10 @@ impl<'a, 'b> Parser<'a, 'b> {
             Some(TokenKind::Keyword(Keyword::True)) | Some(TokenKind::Keyword(Keyword::False)) => {
                 self.take();
             }
+            // `if` and `match` are values (D49, D174), so they can sit on the
+            // right of `=`.
+            Some(TokenKind::Keyword(Keyword::If)) => self.if_statement(),
+            Some(TokenKind::Keyword(Keyword::Match)) => self.match_expression(),
             Some(TokenKind::Punct(Punct::LParen)) => {
                 if self.operator_ref_ahead() {
                     self.open(NodeKind::OperatorRef);
@@ -1472,6 +1547,13 @@ impl<'a, 'b> Parser<'a, 'b> {
             _ => {
                 // A name, a path, or a struct literal.
                 self.name_and_generics();
+                // `a::b::c` is one path, so the segments stay in this node.
+                while self.at_punct(Punct::ColonColon) {
+                    self.take();
+                    if self.at_ident() || self.at_lifetime() {
+                        self.take();
+                    }
+                }
                 if self.at_punct(Punct::LBrace) && !self.touches_prev() {
                     self.struct_literal();
                 }
@@ -1489,7 +1571,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                 continue;
             }
             let before = self.pos;
-            self.expression(0);
+            if self.field_ahead() {
+                self.field();
+            } else {
+                self.expression(0);
+            }
             if self.pos == before {
                 // A field that consumes nothing would loop forever; leave the
                 // token to the recovery.
@@ -1512,7 +1598,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 TokenKind::Punct(Punct::RParen) if level == 1 => return false,
                 TokenKind::Punct(Punct::RParen)
                 | TokenKind::Punct(Punct::RBracket)
-                | TokenKind::Punct(Punct::RBrace) => level -= 1,
+                | TokenKind::Punct(Punct::RBrace) => level = level.saturating_sub(1),
                 TokenKind::Punct(Punct::LParen)
                 | TokenKind::Punct(Punct::LBracket)
                 | TokenKind::Punct(Punct::LBrace) => level += 1,
@@ -1602,7 +1688,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// Is the parser inside an arm body? Used to keep `|` arms apart from
     /// `|` alternatives and pipes.
     fn in_arm(&self) -> bool {
-        false
+        self.arm_depth > 0
     }
 
     /// Arguments of a parenthesised call: `a, b`.
@@ -1636,6 +1722,35 @@ impl<'a, 'b> Parser<'a, 'b> {
 #[cfg(test)]
 mod tests {
     use crate::parse;
+    use crate::tree::Tree;
+
+    fn dump(tree: &Tree, id: u32, depth: usize) {
+        let node = tree.node(id);
+        eprintln!("{:indent$}{:?} {:?}", "", node.kind, node.range, indent = depth * 2);
+        for child in tree.child_ids(id) {
+            dump(tree, *child, depth + 1);
+        }
+    }
+
+    /// Print the tree shapes of the constructs the tests cover. A debugging
+    /// aid for the next session, and a lossless/no-error check of its own.
+    #[test]
+    fn dump_trees() {
+        for source in [
+            "let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n",
+            "let text = fs::read (args::get 1?)?\n",
+            "let packed = (mode << 4) || low\n",
+            "let label = if count == 1 then \"item\" else \"items\"\n",
+            "let nested: Vector<Vector<u32>> = []\n",
+        ] {
+            eprintln!("=== {source:?}");
+            let parsed = parse(source);
+            assert!(parsed.errors.is_empty(), "errors in {source:?}: {:?}", parsed.errors);
+            assert_eq!(parsed.tree.to_text(), source, "not lossless: {source:?}");
+            dump(&parsed.tree, parsed.tree.root, 0);
+            eprintln!("errors: {:?}", parsed.errors);
+        }
+    }
 
     fn check(source: &str) {
         let parsed = parse(source);

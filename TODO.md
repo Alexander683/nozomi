@@ -2,9 +2,9 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 12 of 40 tests pass. Every test that
-builds a tree (tree, parser, lib) hangs or eats memory because of task 1, so
-their real results are unknown until it is fixed.
+State on 2026-12-12: it compiles; 41 of 41 tests pass (40 plus the
+`dump_trees` debugging aid in `parser.rs`). Next: task 6, `tests::word_counter`
+in `lib.rs` — the first end-to-end fixture.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -31,7 +31,7 @@ their real results are unknown until it is fixed.
   shared cause first. The rule is in `../docs/design/syntax-sketch.md`,
   "### The Layout Rule" (decision D204). Done when
   `scripts/test.sh layout::` passes.
-- [ ] **5. Parser: the remaining failures,** one test per session. List
+- [x] **5. Parser: the remaining failures,** one test per session. List
   them with `scripts/test.sh parser::`.
 - [ ] **6. End to end: `tests::word_counter` in `lib.rs`.**
 - [ ] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
@@ -110,6 +110,44 @@ in the code. The project owner decides these.
   count is now 6 (D190: one char literal is one token). Full suite is
   22 pass / 18 fail, no TIMED OUT / KILLED / STACK OVERFLOW. Next: task
   4 (layout) — the failing layout tests show `NL`/`DED` order problems.
+- Task 5 done: all 8 failing parser tests pass; full suite 41/41. Six causes,
+  all in `crates/azra_syntax/src/parser.rs`:
+  1. **Double takes.** `take_punct` / `take_kw` already consume the token, but
+     seven sites called `self.take()` again right after (the `=` of a binding,
+     definition and definition tail, an `if let … =`, the `in` and `else` of a
+     binding, both `when`/`if` guards, and the `:` of a type annotation).
+     That silently ate the *first token of the body*, which is why
+     `let packed = (mode << 4) || low` lost its `(` and `let label = if …`
+     lost its `if`. Removing the extra takes fixed most failures at once.
+  2. **`if` and `match` were not atoms.** D49/D174 make `if` a value, so
+     `atom` now routes `Keyword::If` to `if_statement` and `Keyword::Match` to
+     `match_expression`; `if_statement` uses `block_or_body()` for both
+     branches, so `if c then a else b` parses without an indented block
+     (D200) while indented branches still work.
+  3. **`|` was ambiguous.** `||` and `|` are the same `Punct::Pipe`, and
+     `in_arm()` was a stub returning `false`. New field `arm_depth`, raised
+     around an arm's body, makes `binop_prec` skip `Pipe` there (D141) so the
+     body stops and the next `|` starts the next arm; `in_arm` now reports it.
+     `declaration` also gained an `enum_body` flag so `| Variant` lines are
+     `EnumVariant`s, not arms.
+  4. **Paths stopped at `::`.** `atom`'s name fallback now consumes
+     `ident (:: ident)*`, so `fs::read`, `Map::new` and `std::f32::PI` are one
+     `Path` node instead of a path plus leaked segments.
+  5. **Missing constructs:** `field_ahead`/`field` for `id: u64` in a struct
+     and `name: value` in a struct literal, `enum_variant` for `| Shipped Time`
+     (D182), and `channel_ahead` so a `select` arm's `| job <- jobs.recv() ->`
+     parses (`<-` is two tokens, D291).
+  6. **`let` never saw its own name.** `let_statement`'s scan started *at* the
+     `let` and broke on the first token, so `definition` was always false and
+     `let rec is_even n = …` parsed as a binding. The scan now starts at
+     `self.pos + 1`.
+  Also: `record_update_ahead` and `tuple_ahead` decremented their bracket
+  level below zero on unbalanced soup (`[ ] ]`), which panicked with
+  "attempt to subtract with overflow"; both use `saturating_sub` now.
+  `mod tests` keeps a `dump_trees` test that prints tree shapes — useful when
+  debugging the parser, and it asserts losslessness too.
+  Next: task 6 — `tests::word_counter` in `lib.rs` is the first end-to-end
+  fixture; it has never run against a real tree.
 - Task 4 done: all fixes in `crates/azra_syntax/src/layout.rs`.
   1. **EOF order (shared cause):** `run()` emitted DEDENTs and *then* a
      trailing NEWLINE. Now: when blocks were open at EOF, the DEDENTs are
