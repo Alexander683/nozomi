@@ -1948,6 +1948,7 @@ mod tests {
             include_str!("../tests/fixtures/doc-performance.az"),
             include_str!("../tests/fixtures/doc-ponko.az"),
             include_str!("../tests/fixtures/doc-principles.az"),
+            include_str!("../tests/fixtures/doc-toolchain.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

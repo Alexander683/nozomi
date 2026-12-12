@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`, `principles.md`. Next: `toolchain.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`, `principles.md`, `toolchain.md`. Next: `decisions.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -139,7 +139,12 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   the `Velocity`/`integrate` block concatenated; no `// error` lines in the
   doc); `principles.md` (fixture `tests/fixtures/doc-principles.az`, all
   nine `text` blocks — the `// src/…` file-header comments kept as trivia;
-  no `// error` lines in the doc)
+  no `// error` lines in the doc); `toolchain.md` (fixture
+  `tests/fixtures/doc-toolchain.az`, the three Azra `text` blocks — the
+  `ship_all` example, the draft `.azi` printout and the `const ROUTES`
+  line; the nine diagnostic/`azra check --canonical` output blocks are
+  compiler output, not Azra, and are skipped; the `// src/…` and
+  `// draft printed …` header comments kept as trivia)
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
@@ -199,6 +204,35 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 9, `toolchain.md` done: fixture `tests/fixtures/doc-toolchain.az` —
+  the three Azra `text` blocks concatenated (the `ship_all orders carrier
+  ~(dry_run = false)` example with its indented `for` loop and `...`
+  body, the draft `.azi` printout — `impl Order` with three indented
+  `val` lines and the top-level `val ship_all : _ -> _ ->
+  ~dry_run:bool = false -> Result<u32, _>` line — and the
+  `const ROUTES: RouteTable = parse_routes (input_bytes …)` line). The
+  other nine `text` blocks are diagnostic output (`azra check`,
+  `azra check --canonical`) and were skipped; the `// src/…` and
+  `// draft printed …` header comments kept as trivia.
+  **Passed lossless/no-error and was structurally correct with zero
+  fixes** — the third doc needing none. Verified via `dump_trees`
+  (fixture added there permanently): `Def` with DefName, two `Param`s and
+  a `LabeledParam` (`~(dry_run = false)`), `DefBody > Block > ForStmt`
+  (Pattern, `Prefix` for `&mut orders`, indented body `Block` whose `...`
+  is `Path > Variant`/Ellipsis, the Definitions-section shape); `ImplItem`
+  with a `Block` of three `ValLine`s (TypeArrow chains, `TypeRef` for
+  `&self`, `_` as plain tokens/idents); the top-level `ValLine` with a
+  TypeArrow chain containing a `LabeledParam ~dry_run:bool = false` (its
+  default `false` parses as a Path atom — pre-existing shape) and
+  `Generics` for `Result<u32, _>`; `ConstItem` with `Type`,
+  Path(parse_routes) + `Arg > Parens > Path(input_bytes) + Arg(string)`.
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 9, `decisions.md` — check how many `text` blocks it has and
+  which are Azra; fixture `doc-decisions.az`. Note: `decisions.md` is a
+  decisions table — most blocks may be tables or prose, so possibly zero
+  Azra fixtures; if none, say so under the task and check task 9 off.
 
 - Task 9, `principles.md` done: fixture `tests/fixtures/doc-principles.az`
   — all nine `text` blocks concatenated (the `game.azi/.az` pair, the

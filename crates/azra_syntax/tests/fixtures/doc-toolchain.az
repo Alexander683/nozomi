@@ -1,0 +1,19 @@
+// Fixtures from ../docs/design/toolchain.md: the three Azra `text` blocks,
+// concatenated. The diagnostic/`azra check --canonical` output blocks are
+// compiler output, not Azra, and are skipped; the `// src/…` and
+// `// draft printed …` header comments are kept as trivia.
+
+// src/order.az, before order.azi exists
+let ship_all orders carrier ~(dry_run = false) =
+  for order in &mut orders            // no val line and no caller: what is `orders`?
+    ...
+
+// draft printed for src/order.az
+impl Order
+  val new : u64 -> Self
+  val total : &self -> _
+  val audit : &self -> bool
+
+val ship_all : _ -> _ -> ~dry_run:bool = false -> Result<u32, _>
+
+const ROUTES: RouteTable = parse_routes (input_bytes "data/routes.csv")
