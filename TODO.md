@@ -2,9 +2,25 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 47 of 47 tests pass (41 azra_syntax unit
-+ fixtures + mutations integration tests + 4 new `azra` CLI tests). Tasks
-6–11 done. Next: task 12, the formatter.
+State on 2026-12-12: it compiles; 48 of 48 tests pass (42 azra_syntax unit
++ fixtures + mutations integration tests + 4 `azra` CLI tests). Tasks 6–11
+done; task 12 (formatter) started, session 1 of N. Next: task 12, session 2 —
+make the formatter actually own one construct (indentation is the obvious
+first one) and add a badly-formatted-input test for it.
+
+- Task 12, session 1 done (skeleton): `crates/azra_syntax/src/format.rs`
+  with `pub fn format(source: &str) -> String` returning the input
+  unchanged, wired into `lib.rs`; test `format::fixtures_format_to_themselves`
+  asserts `format(fixture) == fixture` for every `.az` file in
+  `crates/azra_syntax/tests/fixtures/` (it reads the same directory as the
+  `fixtures.rs` integration test; filter with `scripts/test.sh format::`).
+  Doc comments in `format.rs` summarise what the formatter owns, from
+  "## `azra fmt`" and "## Canonical Form" in `toolchain.md` plus D67, D198,
+  D204, D210, D298 — later sessions implement against those. Suite is now
+  48/48. No CLI `azra fmt` command yet; task 12 doesn't ask for one (task
+  11's `check` does). Next session: pick one construct to really format —
+  indentation (two spaces, D198/D204) is the first candidate — plus a test
+  with badly formatted input for that construct.
 
 - Task 11 done: `crates/azra/src/main.rs` — `azra check <file.az>` (a bare
   `<file.az>` also works). Parses via `azra_syntax::parse`, sorts errors by

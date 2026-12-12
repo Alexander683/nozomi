@@ -4,6 +4,7 @@
 //! and checking come in later increments, but the tree built here already
 //! carries every byte of the source so the formatter can work on broken code.
 
+pub mod format;
 pub mod lexer;
 pub mod layout;
 pub mod parser;
