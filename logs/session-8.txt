@@ -1,0 +1,10 @@
+
+Task 8, section 1 ("The Shortest Real Program") done. Renamed the task-7
+fixture to `the-shortest-real-program.az` and added the section's second
+text block (the `?`-label snippet); the console block was skipped. The
+fixture passed losslessly right away, but `? "label"` put the label in a
+stray juxtaposed Arg, so `parser.rs`'s `?` loop now takes a following
+string literal into the Question node (D259). Suite stays 42/42.
+`? .Variant payload` labels are still unhandled (noted in TODO.md).
+Committed as 226c6ab. Stopping per rule 1; next is section 2,
+"A First Look".
