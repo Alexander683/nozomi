@@ -2,9 +2,12 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 13, session 2): **task 13 done — 5.09–5.15M
-lines/sec**, over M0's 5M target. No unchecked tasks left; the next
-session is a planning session (read the roadmap milestone table).
+State on 2026-12-12 (planning session): M0's acceptance tests are two
+thirds met — every doc block parses and formats to itself (tasks 8/9/12)
+and 5.09–5.15M lines/sec (task 13) — but "24 hours of fuzzing without a
+crash" is not done, and M0's listed deliverable `azra check --canonical`
+(D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
+Tasks 14–18 added to close M0.
 
 - Task 12, session 12 done (statement-`if` lines + blank lines; task 12
   checked off): two new pass-0 paths in `format.rs`.
@@ -564,6 +567,56 @@ session is a planning session (read the roadmap milestone table).
   113ms total). Node census for 1M lines: 13.37M nodes — 5.59M tokens,
   3.50M whitespace, 1.20M `Path` (postfix wraps every atom), the rest
   structural; `children.len() == nodes.len() - 1` always.
+
+- [ ] **14. `azra fmt <file.az>`.** In `crates/azra/src/main.rs`: a `fmt`
+  subcommand that reads the file, calls `azra_syntax::format` and writes the
+  result back in place ("## `azra fmt`" in `../docs/design/toolchain.md`:
+  no options, formats broken code too). Tests in `crates/azra/tests/`:
+  `fmt` rewrites a badly formatted file (put it under
+  `crates/azra/tests/fixtures/`, not the azra_syntax fixture dir) to its
+  canonical form, and the output is stable (`format(format(x)) ==
+  format(x)`). Done when `scripts/test.sh` passes.
+- [ ] **15. Machine rewrites the formatter doesn't own yet, one per
+  session;** leave this unchecked until every rewrite in "## Canonical
+  Form" in `../docs/design/toolchain.md` (the long list around the D-numbers
+  D82–D278) is owned or deliberately skipped with a reason written here.
+  `format.rs`'s module doc already names the unowned ones: `.iter()`
+  removal, `*%`, `? .V`, pipes. Also candidates from that list: `unless c`
+  → `if !c`, `Option<User>` → `User?`, `.iter_mut()` before `for`,
+  `match &x` → `match x`, `*score = 0` → `score = 0`, `Box::new` around a
+  recursive enum's payload, `.clone()` on `Rc` → `.share()`,
+  `hash.wrapping_mul(31)` → `hash *% 31`, nested calls → pipe, labelled
+  arguments out of declaration order. Each rewrite gets a `format.rs` test
+  with a non-canonical input (fixtures format to themselves, so they can't
+  hold non-canonical spellings). D293/D307 first. Done when
+  `scripts/test.sh format::` passes after each rewrite.
+- [ ] **16. `azra check --canonical`.** In `crates/azra/src/main.rs`: a
+  `--canonical` flag on `check` that parses the file, formats it, and on a
+  difference reports each rewritten region as
+  `file:line:column: error[non-canonical]: <message>`, exit 1. Follow
+  "## Canonical Form" in `../docs/design/toolchain.md` (the two output
+  examples around line 405) as far as a formatter alone can — the parser
+  has no symbolic codes, and the formatter's edits are whitespace ranges,
+  so one `non-canonical` code naming the pass that rewrote the region is
+  the simplest option. Tests in `crates/azra/tests/`: exit 0 and no output
+  on a canonical file, exit 1 plus one error line per changed region on a
+  non-canonical file. Done when `scripts/test.sh check::` passes.
+- [ ] **17. Fuzz harness.** Add `crates/azra_syntax/examples/fuzz.rs`:
+  takes a seed and an iteration count as arguments; generates random
+  sources — byte-range mutations of the fixtures (the xorshift pattern
+  already in `tests/mutations.rs`, seeded from the arguments) plus random
+  token soup over the lexer's alphabet with random indentation. For each
+  input: `lex` → `layout` → `parse` under `catch_unwind` (no panic),
+  `tree.to_text() == input`, and `format` must not panic and must be
+  idempotent (`format(format(x)) == format(x)` — the formatter formats
+  broken code too). Print a progress count. Done when
+  `timeout 60 cargo run --release --example fuzz -- 1 100000` finishes.
+- [ ] **18. 24 hours of fuzzing without a crash.** M0's acceptance test.
+  Run task 17's harness for 24 hours of wall clock (one long run or
+  several chunks; each crash found is fixed in its own session), then
+  record the iteration count and the seed under "Notes From Past
+  Sessions". Done when the number is recorded and `scripts/test.sh`
+  passes.
 
 ## Open Questions
 
