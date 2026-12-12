@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Concurrency" (line 1785 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Interop" (line 1900 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -116,7 +116,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   trivia); Compile Time (fixture `tests/fixtures/compile-time.az`, the one
   `text` block; no `// error` lines in the section); Storage (fixture
   `tests/fixtures/storage.az`, the one `text` block; the `// arena freed
-  at end of scope` comment-only line kept as trivia))
+  at end of scope` comment-only line kept as trivia); Concurrency (fixture
+  `tests/fixtures/concurrency.az`, all four `text` blocks — the `.azi`
+  interfaces and the `.az` bodies concatenated; no `// error` lines in the
+  section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -184,6 +187,36 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 21 done: "## Concurrency" fixture
+  `tests/fixtures/concurrency.az` (all four `text` blocks; the `// src/…`
+  file-header comments and the inline `// each child borrows its url`
+  comment kept as trivia; no `// error` lines). **Two parser/layout fixes
+  were needed**, and both are general:
+  1. **layout.rs `boundary`**: it returned early whenever `self.depth > 0`
+     (inside brackets), so an indented closure body inside a call's parens
+     never got an INDENT and the closing `)` line never ended the logical
+     line (`await task::scope (fun tasks ->` bodies parsed as juxtaposed
+     arguments, and the `)` line raised `expected a statement`). Added two
+     D204 exceptions inside that branch: a line whose last token is an
+     opener (`=`/`->`/`then`/`else`/`with`/`in`) **or a loop/item header**
+     (`Self::opens_block`, so `for … in …` and `while …` inside parens
+     open their bodies too) opens a block when the next line is deeper;
+     and a line that dedents and closes every open bracket (`closes_brackets`
+     helper) emits NEWLINE/DEDENTs, so the `)` of
+     `db.transaction(fun tx -> …\n)?` ends the block. Now `task::scope`,
+     `for url in urls` and `while true` bodies inside a call's parens are
+     Blocks, and `talk`'s match arms parse with `| Ok () -> ()` patterns.
+  2. **parser.rs `pattern`**: constructor patterns with a payload (`Ok ()`
+     arm heads, `Ok (bytes)` let patterns) were not handled; both the
+     `.`-variant and plain branches now parse a `(`…`)` payload after the
+     bound name (D182). `Ok ()` patterns are Pattern > Token + TuplePattern.
+  Verified via `dump_trees` (fixture added there permanently after
+  storage.az). Suite stays 42/42. Standing note: pre-existing dead-code
+  warnings for `CALL`/`PREFIX` in parser.rs.
+  Next: task 8, section 22 — "## Interop" (starts at line 1900 of
+  `syntax-sketch.md`; check where it ends and how many `text` blocks it
+  has).
 
 - Task 8, section 20 done: "## Storage" fixture
   `tests/fixtures/storage.az` (the one `text` block; no `// error` lines).
