@@ -9,6 +9,37 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 1 done: **`.iter()` removal** (D264, D80/D275) —
+  `iter_removal` in `format.rs`, run after `call_spacing`. A `Member`
+  named `iter` with an empty `Arg` loses its `.iter()` when the next
+  token after `()` is `.` (chain continues with an iterator method,
+  D264) or when the member is the last element of a `Path` that is a
+  direct child of a `ForStmt` (the `for` collection, D80/D275). A bare
+  `xs.iter()` as a value keeps its spelling (docs only spell the two
+  removals — no DESIGN-Q needed). New test
+  `format::tests::iter_calls_are_removed` (chains across lines included,
+  stability checked); suite 73/73. Standing note: pre-existing dead-code
+  warnings for `CALL`/`PREFIX`.
+  Remaining Canonical Form rewrites for future task-15 sessions (pick
+  one per session): `unless c` → `if !c` (D256); `.iter_mut()` before
+  `for` → `&mut place` and `.into_iter()` removal (D80/D275 — same
+  Member machinery as this session); `match &x` → `match x` (D275);
+  `*score = 0` → `score = 0` (D278?); `hash.wrapping_mul(31)` →
+  `hash *% 31` (D264-adjacent, check D-number); `.map_err(E::V)?` /
+  `.ok_or(E::V)?` → `? .V` (D259); nested calls → pipes and the reverse
+  (D275-ish; a *literal suffix → binding* rewrite like `0_u32` →
+  `: u32` on the binding). Typed rewrites the layout formatter cannot
+  answer yet — consider skipping with a reason once reached: `.into()`
+  → `Target::from x`, `Box::new` around a recursive payload, `.clone()`
+  on `Rc` → `.share()`, `Status::Pending` → `.Pending`, labelled args
+  reordering (needs the declaration from the `.azi`), annotation
+  deletion / default move on `val` lines, `let … in` → plain `let`,
+  `in`s added/removed (D202/D206), `where` → angle brackets, `&` on a
+  read-only argument, closure → `function` / `(+)` (D185), parentheses
+  around atoms (call_spacing already covers spaced call arguments).
+  Next: task 15, session 2 — `unless c` → `if !c` is the easiest pure
+  spelling rewrite; grep decisions.md for D256 first.
+
 - Task 14 done: `azra fmt <file.az>` — `main.rs` now dispatches `check`/`fmt`
   (a bare `<file.az>` still means check); `fmt` reads the file, calls
   `azra_syntax::format::format` and writes it back in place, exiting 0
