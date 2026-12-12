@@ -585,7 +585,7 @@ Tasks 14–18 added to close M0.
   3.50M whitespace, 1.20M `Path` (postfix wraps every atom), the rest
   structural; `children.len() == nodes.len() - 1` always.
 
-- [ ] **14. `azra fmt <file.az>`.** In `crates/azra/src/main.rs`: a `fmt`
+- [x] **14. `azra fmt <file.az>`.** In `crates/azra/src/main.rs`: a `fmt`
   subcommand that reads the file, calls `azra_syntax::format` and writes the
   result back in place ("## `azra fmt`" in `../docs/design/toolchain.md`:
   no options, formats broken code too). Tests in `crates/azra/tests/`:
