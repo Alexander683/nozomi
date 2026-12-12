@@ -364,10 +364,17 @@ impl<'a> Builder<'a> {
             self.close();
         } else if !self.buffer.is_empty() {
             // Trivia found after the root was closed still belongs to it.
-            let taken: Vec<u32> = std::mem::take(&mut self.buffer);
-            let base = self.children.len() as u32;
-            self.children.extend_from_slice(&taken);
-            self.nodes[self.root as usize].children = base..self.children.len() as u32;
+            // Every frame is closed by now, so the first buffer entry is the
+            // root's own id (pushed by `close`) and the rest is trivia flushed
+            // after that. Append the trivia to the root's existing children:
+            // they are the last entries in `self.children`, so the range stays
+            // contiguous.
+            let mut taken = std::mem::take(&mut self.buffer);
+            let trivia = taken.split_off(1);
+            let range = self.nodes[self.root as usize].children.clone();
+            self.children.extend_from_slice(&trivia);
+            self.nodes[self.root as usize].children =
+                range.start..self.children.len() as u32;
         }
         let root = self.root;
         let children = self.nodes[root as usize].children.clone();

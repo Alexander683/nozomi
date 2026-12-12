@@ -6,7 +6,7 @@ State on 2026-12-12: it compiles; 12 of 40 tests pass. Every test that
 builds a tree (tree, parser, lib) hangs or eats memory because of task 1, so
 their real results are unknown until it is fixed.
 
-- [ ] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
+- [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
   root's id onto `self.buffer`. `finish()` takes the `else if
   !self.buffer.is_empty()` branch and makes the *whole buffer*, root id
@@ -59,4 +59,12 @@ in the code. The project owner decides these.
 
 ## Notes From Past Sessions
 
-- (none yet)
+- Task 1 done: `Builder::finish` had two bugs, not one. The `else if`
+  branch overwrote the root's children with a fresh range (dropping the
+  real children) *and* included the root's own id. Fix: `taken.split_off(1)`
+  drops the root id (it is always the first buffer entry after all frames
+  close, since `flush_trivia` runs first in `finish` and appends after it),
+  then the trivia is appended to the root's existing children range.
+  `scripts/test.sh tree::` passes (3/3); full suite now 18 pass / 19 fail,
+  with `parser::tests::broken_input_is_kept_not_dropped` still overflowing
+  the stack (task 2).
