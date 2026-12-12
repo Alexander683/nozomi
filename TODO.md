@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Storage" (line 1766 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Concurrency" (line 1785 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -114,7 +114,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `let bare = connect "db.local" 6543` line skipped with its `// error`
   comment and help line; the `// non-canonical` comment line kept as
   trivia); Compile Time (fixture `tests/fixtures/compile-time.az`, the one
-  `text` block; no `// error` lines in the section))
+  `text` block; no `// error` lines in the section); Storage (fixture
+  `tests/fixtures/storage.az`, the one `text` block; the `// arena freed
+  at end of scope` comment-only line kept as trivia))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -182,6 +184,24 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 20 done: "## Storage" fixture
+  `tests/fixtures/storage.az` (the one `text` block; no `// error` lines).
+  Passed lossless/no-error and was structurally correct with **zero fixes**
+  — the fifth section needing none. Verified via `dump_trees` (fixture added
+  there permanently): three LetStmts (the `let names: Vector<String> = []`
+  with TypeAnnot > Generics and an empty Array value; `let mut words:
+  Vector<&str, &Arena> = Vector::new_in arena` with a two-arg Generics and
+  a Path argument; `let arena = Arena::new ()` as Path(Arena::new) + sibling
+  Arg > Parens, the D206 juxtaposed shape), `words.push("hi")` as Path >
+  Member > Arg, the comment-only deeper line `// arena freed at end of
+  scope` stays trivia before the next statement, and `buffer.try_push(byte)?`
+  as Path > Member > Arg plus a sibling Question. Suite stays 42/42. Standing
+  note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 21 — "## Concurrency" (starts at line 1785 of
+  `syntax-sketch.md`; check where it ends and how many `text` blocks it has;
+  the section introduces `let async` and `async` result types, so grep the
+  parser for `Keyword::Async`).
 
 - Task 8, section 19 done: "## Compile Time" fixture
   `tests/fixtures/compile-time.az` (the one `text` block; no `// error`
