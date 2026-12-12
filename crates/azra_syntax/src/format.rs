@@ -217,6 +217,7 @@ pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = iter_removal(&source);
     let source = iter_mut_removal(&source);
+    let source = into_iter_removal(&source);
     let source = unless_removal(&source);
     let source = match_borrow_removal(&source);
     let source = labelled_question_removal(&source);
@@ -688,10 +689,31 @@ fn iter_removal(source: &str) -> String {
 /// chain case (unlike `.iter()`, D264), so `xs.iter_mut().map(f)` and a
 /// bare `xs.iter_mut()` keep their spelling.
 fn iter_mut_removal(source: &str) -> String {
+    member_call_removal(source, "iter_mut", "&mut ")
+}
+
+/// Task 15, session 7: `.into_iter()` before a `for` collection (D275).
+///
+/// `move place` consumes the place, so `.into_iter()` before a `for`
+/// collection becomes `move place`: `for item in orders.into_iter()` →
+/// `for item in move orders`. Same shape and the same `for`-only
+/// restriction as `iter_mut_removal` — the machine list gives `.into_iter()`
+/// only the `for` case, so `orders.into_iter().map(f)` and a bare
+/// `orders.into_iter()` keep their spelling.
+fn into_iter_removal(source: &str) -> String {
+    member_call_removal(source, "into_iter", "move ")
+}
+
+/// The shared walk for the two `for`-collection member removals (D275): a
+/// `Member` named `method` whose only argument is an empty `()` and which is
+/// the last non-trivia child of a `Path` that is a direct child of a
+/// `ForStmt` gets the `.method()` removed and `insert` put touching the
+/// place's first token.
+fn member_call_removal(source: &str, method: &str, insert: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
 
-    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
     let mut stack: Vec<u32> = vec![tree.root];
     while let Some(id) = stack.pop() {
         let children = tree.child_ids(id).to_vec();
@@ -708,7 +730,7 @@ fn iter_mut_removal(source: &str) -> String {
             .collect();
         if tokens.len() < 2
             || text(&tree.node(tokens[0]).range) != "."
-            || text(&tree.node(tokens[1]).range) != "iter_mut"
+            || text(&tree.node(tokens[1]).range) != method
         {
             continue;
         }
@@ -756,14 +778,14 @@ fn iter_mut_removal(source: &str) -> String {
             continue;
         }
 
-        // The place's first token: the insert point for `&mut `.
+        // The place's first token: the insert point for `insert`.
         let Some(&place) = path_children.iter().find(|&&c| tree.node(c).kind == NodeKind::Token)
         else {
             continue; // no real tokens (soup)
         };
         let place_start = tree.node(place).range.start;
 
-        edits.push((place_start, place_start, "&mut "));
+        edits.push((place_start, place_start, insert));
         edits.push((tree.node(tokens[0]).range.start, close.range.end, ""));
     }
 
@@ -2137,6 +2159,31 @@ mod tests {
 
         // A bare `xs.iter_mut()` used as a value stays.
         let bare = "let it = items.iter_mut()\n  drop it\n";
+        assert_eq!(format(bare), bare);
+    }
+
+    /// D275: `.into_iter()` before a `for` collection becomes `move place`.
+    #[test]
+    fn into_iter_before_for_becomes_move_place() {
+        // The `for` collection (D275: `move place` consumes it).
+        let bad = "for item in orders.into_iter()\n  total += item\n";
+        let canonical = "for item in move orders\n  total += item\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A chain place keeps its dots (`move cart.orders`).
+        let bad = "for item in cart.orders.into_iter()\n  total += item\n";
+        let canonical = "for item in move cart.orders\n  total += item\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Before an iterator method: not removed there (the machine list
+        // gives `.into_iter()` only the `for` case), so the line stays.
+        let chain = "let xs = orders.into_iter().map(fun o -> o.id)\n  drop xs\n";
+        assert_eq!(format(chain), chain);
+
+        // A bare `xs.into_iter()` used as a value stays.
+        let bare = "let it = orders.into_iter()\n  drop it\n";
         assert_eq!(format(bare), bare);
     }
 
