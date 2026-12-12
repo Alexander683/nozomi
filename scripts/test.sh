@@ -18,7 +18,7 @@ LOG=target/last-test-run.txt
 mkdir -p target
 
 # Compile first, with a longer limit, so the 60 s only count the tests.
-if ! timeout 300 cargo test -q -p azra_syntax --no-run > target/last-build.txt 2>&1; then
+if ! timeout 300 cargo test -q --workspace --no-run > target/last-build.txt 2>&1; then
   grep -E -A14 '^error' target/last-build.txt | head -150
   echo
   echo "BUILD FAILED: fix the compile errors above first."
@@ -26,7 +26,7 @@ if ! timeout 300 cargo test -q -p azra_syntax --no-run > target/last-build.txt 2
   exit 1
 fi
 
-timeout "$LIMIT_SECONDS" cargo test -p azra_syntax "$@" > "$LOG" 2>&1 &
+timeout "$LIMIT_SECONDS" cargo test --workspace "$@" > "$LOG" 2>&1 &
 RUN=$!
 killed_for_memory=0
 

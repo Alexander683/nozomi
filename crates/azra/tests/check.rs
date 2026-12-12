@@ -1,0 +1,54 @@
+//! `azra check <file.az>`: exit 0 and no output for a good file, exit 1
+//! and one `file:line:column: error: message` line per parse error for a
+//! broken file.
+
+use std::process::Command;
+
+fn check(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_azra"))
+        .args(args)
+        .output()
+        .expect("failed to run azra");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn good_file_exits_zero_with_no_output() {
+    let (code, stdout, stderr) = check(&["check", &fixture("check-good.az")]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout, "");
+}
+
+#[test]
+fn broken_file_exits_one_and_reports_position() {
+    let path = fixture("check-broken.az");
+    let (code, stdout, stderr) = check(&[&path]);
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    // The `)` sits on line 2, column 13 (after `let label = `); errors
+    // print as file:line:column: error: message.
+    assert!(
+        stdout.contains(&format!("{path}:2:13: error:")),
+        "unexpected output:\n{stdout}"
+    );
+}
+
+#[test]
+fn missing_file_exits_one() {
+    let (code, _stdout, stderr) = check(&["check", "/nonexistent/file.az"]);
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+}
+
+#[test]
+fn no_arguments_prints_usage() {
+    let (code, _stdout, stderr) = check(&[]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("usage"), "unexpected stderr:\n{stderr}");
+}

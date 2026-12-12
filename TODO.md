@@ -2,7 +2,28 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 43 of 43 tests pass (41 unit + fixtures + mutations integration tests). Tasks 6–10 done. Next: task 11, `azra check`.
+State on 2026-12-12: it compiles; 47 of 47 tests pass (41 azra_syntax unit
++ fixtures + mutations integration tests + 4 new `azra` CLI tests). Tasks
+6–11 done. Next: task 12, the formatter.
+
+- Task 11 done: `crates/azra/src/main.rs` — `azra check <file.az>` (a bare
+  `<file.az>` also works). Parses via `azra_syntax::parse`, sorts errors by
+  range start, prints each as `file:line:column: error: message` (line and
+  column are 1-based, column counted in characters, not bytes), exit 1 on
+  errors, 0 otherwise. No symbolic codes/suggestions yet — the parser only
+  has a range and a message (`tree::ParseError`), so "## Diagnostics" in
+  `toolchain.md` is followed as far as a parser alone can. Tests:
+  `crates/azra/tests/check.rs` (4 tests) runs the binary via
+  `CARGO_BIN_EXE_azra` against `crates/azra/tests/fixtures/check-good.az`
+  and `check-broken.az`; those `.az` files do NOT hit the azra_syntax
+  fixtures test (that reads only its own `tests/fixtures/`). **Important for
+  later sessions:** `scripts/test.sh` now runs `cargo test --workspace` (it
+  used `-p azra_syntax` only), so `azra` crate tests are covered; the suite
+  is 47/47. Note: azra_syntax's `dump_trees` test is where past sessions
+  verify tree shape; the CLI has no tree here, only diagnostics.
+  Next: task 12 — `crates/azra_syntax/src/format.rs`, skeleton returning
+  input unchanged; read "## `azra fmt`" and "## Canonical Form" in
+  `../docs/design/toolchain.md` plus D67, D198, D204 first.
 
 - Task 10 done: `crates/azra_syntax/tests/mutations.rs` — xorshift64 with a
   fixed seed (`SEED`, mixed with the fixture-name length per file) makes
@@ -194,7 +215,7 @@ State on 2026-12-12: it compiles; 43 of 43 tests pass (41 unit + fixtures + muta
   must not panic and `tree.to_text()` must equal the broken input. Print
   the seed and the input of the first failure. Then fix failures, one
   cause per session. Leave this task unchecked until the test passes.
-- [ ] **11. `azra check <file.az>`.** In `crates/azra`: parse the file and
+- [x] **11. `azra check <file.az>`.** In `crates/azra`: parse the file and
   print each parse error as `file:line:column: error: message`, exit 1 if
   there were errors and 0 otherwise. Read "## Diagnostics" in
   `../docs/design/toolchain.md` first and follow it as far as a parser
