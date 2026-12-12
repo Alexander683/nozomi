@@ -1049,6 +1049,12 @@ Open (awaiting the owner):
   chains to pipes whatever `g.x` is; D223's method-vs-function question is
   a type question the formatter cannot answer, so the dotted step is
   treated as a call. There is a `// DESIGN-Q:` comment in `format.rs`.
+- **Canonicalising a nested-region `let … in` whose region runs to the
+  block end?** D203 wants `in` only when its body is a nested region
+  shorter than the rest of the block; `let_in_canonicalization` (task 15,
+  session 12) removes such `in`s but leaves the region indented, since a
+  dedent has no doc example. There is a `// DESIGN-Q:` comment in
+  `format.rs`; the owner may want the dedent rewrite.
 - **`...` as its own Punct/NodeKind?** The design docs use `...` as a body
   placeholder (e.g. the Definitions section). Task 8 parses three touching
   dots as a single Variant node in `parser.rs::atom`; the owner may prefer a
@@ -1065,6 +1071,21 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 15, session 12 interrupted: **`let … in` ↔ plain `let`
+  (D202/D203/D206)**. New `let_in_canonicalization` pass in
+  `format.rs` (~358 lines, uncommitted), run after
+  `literal_suffix_removal`; it walks `Block` nodes, applies the D206
+  expression-only-body test, removes/adds `in` accordingly, keeps
+  nested-region `InBody`s and same-line `in` bodies, skips `let … else`.
+  Left with a DESIGN-Q comment: canonicalising a nested-region `let … in`
+  whose region runs to the block end needs a dedent (no doc example).
+  Fixture `doc-decisions.az` was updated (puzzle.az's `in`s removed).
+  **Suite fails 80/81**: `errors-and-control-flow.az` does not format to
+  itself — the fixture still keeps `in` on `let load path` lines the pass
+  strips. Next session: finish the fixture updates, resolve or keep the
+  DESIGN-Q, delete the throwaway `examples/probe.rs`/`probe2.rs`, then
+  commit.
 
 - Task 13, session 1 done: `crates/azra_syntax/examples/bench.rs` —
   concatenates all 28 fixtures (1057 lines/pass, newline-separated, no
