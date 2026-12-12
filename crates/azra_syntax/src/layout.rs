@@ -8,7 +8,10 @@
 //! * A `for`, `while`, `par for`, `impl`, `trait`, `struct` or `enum` line
 //!   opens a block when the next line is deeper — unless it ends with a
 //!   binary operator, in which case it continues (a loop header is one
-//!   logical line, P2).
+//!   logical line, P2). `select` is an ident, not a keyword, but counts as
+//!   such a header (its arms indent below it).
+//! * A line ending with `function` opens a block: its `| …` arms sit one
+//!   per line, indented (task 12, session 2).
 //! * Any other deeper line continues the line above, so a long juxtaposed
 //!   call can be broken across lines.
 //! * A line starting with `(` or `.Variant` never attaches to the line above.
@@ -185,7 +188,7 @@ impl<'a> Layout<'a> {
         //   of `db.transaction(fun tx -> …\n)?`).
         if self.depth > 0 || prev_last.multiline {
             if !prev_last.multiline && line.indent > prev.indent
-                && Self::opens_block(prev_tokens)
+                && self.opens_block(prev_tokens)
             {
                 self.reindent(prev, line, true);
             } else if line.indent < prev.indent && self.closes_brackets(line) {
@@ -216,9 +219,9 @@ impl<'a> Layout<'a> {
         }
         if line.indent > prev.indent {
             // A deeper line opens a block, stands alone, or continues.
-            if Self::opens_block(prev_tokens) {
+            if self.opens_block(prev_tokens) {
                 self.reindent(prev, line, true);
-            } else if Self::is_header(&prev_tokens[0]) && ends_with_binop(prev_tokens) {
+            } else if self.is_header(&prev_tokens[0]) && ends_with_binop(prev_tokens) {
                 // A header that ends with a binary operator: this deeper
                 // line continues the header; the line after it starts the
                 // body (D204: the loop header is one logical line).
@@ -306,24 +309,29 @@ impl<'a> Layout<'a> {
     }
 }
 
-impl Layout<'_> {
+impl<'a> Layout<'a> {
     /// Does the previous line open a block? A line ending with `=`, `->`,
     /// `then`, `else`, `with` or `in`, or a header line that does not end
     /// with a binary operator.
-    fn opens_block(tokens: &[Token]) -> bool {
+    fn opens_block(&self, tokens: &[Token]) -> bool {
         let prev_last = tokens.last().unwrap();
         match prev_last.kind {
             TokenKind::Punct(Punct::Assign) | TokenKind::Punct(Punct::Arrow) => true,
+            // `function` takes indented `| …` arms like `fun … ->` takes an
+            // indented body, so it opens a block too.
+            TokenKind::Keyword(Keyword::Function) => true,
             TokenKind::Keyword(
                 Keyword::Then | Keyword::Else | Keyword::With | Keyword::In,
             ) => true,
-            _ => Self::is_header(&tokens[0]) && !ends_with_binop(tokens),
+            _ => self.is_header(&tokens[0]) && !ends_with_binop(tokens),
         }
     }
 
     /// Does the line start a header: `for`, `while`, `par for`, `impl`,
-    /// `trait`, `struct` or `enum`?
-    fn is_header(prev_first: &Token) -> bool {
+    /// `trait`, `struct`, `enum` or `select`? `select` is an ident, not a
+    /// keyword, but its arms are indented below it like a loop's body, so
+    /// it is a header for layout (and for the formatter's indentation).
+    fn is_header(&self, prev_first: &Token) -> bool {
         matches!(
             prev_first.kind,
             TokenKind::Keyword(
@@ -335,7 +343,8 @@ impl Layout<'_> {
                     | Keyword::Struct
                     | Keyword::Enum
             )
-        )
+        ) || (prev_first.kind == TokenKind::Ident
+            && prev_first.text(&self.lexed.source) == "select")
     }
 
     /// A line starting with `(` or `.Variant` never attaches to the line above.

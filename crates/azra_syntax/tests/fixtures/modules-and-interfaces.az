@@ -56,7 +56,7 @@ val ship_all : _ -> _ -> ~dry_run:bool = false -> Result<u32, _>
                      // the draft for `ship_all`: the author fills in each `_`
 
 impl Order
-    ...
+  ...
 
 use crate::order::Order
 use crate::order::Status

@@ -95,9 +95,17 @@ impl<'a, 'b> Parser<'a, 'b> {
     pub fn run(&mut self) {
         self.builder.open(NodeKind::File);
         self.statements();
-        // Anything the loops left over is kept rather than dropped.
-        while self.at_token() {
-            self.take();
+        // Anything the loops left over is kept rather than dropped. Layout
+        // noise carries no tokens (a NEWLINE, or an INDENT/DEDENT pair that
+        // closes a block the loops abandoned mid-expression), so pass over
+        // it and keep every token that remains; a flat token is always
+        // lossless.
+        while let Some(event) = self.peek() {
+            if event.kind == EventKind::Token {
+                self.take();
+            } else {
+                self.bump();
+            }
         }
         self.builder.close();
     }
@@ -1827,10 +1835,21 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.open(NodeKind::Closure);
             self.take(); // `function`
             // Arms sit one per line; inside brackets the layout puts a
-            // NEWLINE between same-depth lines, so pass over them.
+            // NEWLINE between same-depth lines, and `function` opens a
+            // block (INDENT) before the first arm, so pass over both.
+            // The block's DEDENT (from a dedenting `)` line) closes the
+            // arm list here; without it the outer statements() would eat
+            // the DEDENT and break, losing the rest of the file.
             loop {
-                while matches!(self.peek(), Some(event) if event.kind == EventKind::Newline) {
+                while matches!(
+                    self.peek(),
+                    Some(event) if matches!(event.kind, EventKind::Newline | EventKind::Indent)
+                ) {
                     self.bump();
+                }
+                if matches!(self.peek(), Some(event) if event.kind == EventKind::Dedent) {
+                    self.bump();
+                    break;
                 }
                 if !self.at_punct(Punct::Pipe) {
                     break;
