@@ -2,12 +2,13 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 12): it compiles; 69 tests pass
-(47 azra_syntax unit + fixtures + mutations integration tests + 4 `azra`
-CLI + 19 format tests). Tasks 6–12 done — task 12 (formatter) is checked
-off: the formatter now owns indentation, every spacing construct the
-fixtures use, statement-`if` line breaking (D263/D307) and blank lines.
-Next: task 13 — speed (`bench.rs`, 5 million lines/sec target).
+State on 2026-12-12 (task 13, session 1): it compiles; 69 tests pass.
+Task 13 (speed) is in progress: `examples/bench.rs` added (repeat all
+fixtures to ~1M lines, print lines/sec per stage); baseline 3.63M
+lines/sec total, then one optimisation in `tree.rs::close` (no temporary
+Vec per close) brings it to **4.47M lines/sec** — under M0's 5M target,
+so task 13 stays unchecked. Next: optimise the lexer (now the slowest
+standalone stage).
 
 - Task 12, session 12 done (statement-`if` lines + blank lines; task 12
   checked off): two new pass-0 paths in `format.rs`.
@@ -580,6 +581,22 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 13, session 1 done: `crates/azra_syntax/examples/bench.rs` —
+  concatenates all 28 fixtures (1057 lines/pass, newline-separated, no
+  trailing-newline files get one), repeats to ≥ 1 million lines (923x →
+  1,000,532 lines), runs the pipeline stage by stage and prints
+  lines/sec. Run: `timeout 120 cargo run --release --example bench`.
+  Baseline: total 3.63M lines/sec (lex 13.5M, layout 43.5M, parse+tree
+  5.6M; 13.4M tree nodes). One optimisation this session:
+  `tree.rs::close` did a temporary `Vec` per close (`split_off` +
+  `extend_from_slice`); now it extends `children` straight from the buffer
+  slice and truncates, keeping the `push(frame.node)` — 13M fewer
+  allocations. New number: total **4.47M lines/sec** (parse+tree stage 8M;
+  lex 13.3M and layout 46M unchanged). Suite stays 69/69.
+  Next: task 13 continues — lex is now the slowest standalone stage (75ms
+  of 224ms); find one optimisation there (check the lexer's per-token hot
+  path), then the parse stage if still under 5M total.
 
 - Task 9, `toolchain.md` done: fixture `tests/fixtures/doc-toolchain.az` —
   the three Azra `text` blocks concatenated (the `ship_all orders carrier

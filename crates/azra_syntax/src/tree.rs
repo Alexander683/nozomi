@@ -325,9 +325,12 @@ impl<'a> Builder<'a> {
     /// a nested child invisible to the parent, and the tree lossless.
     pub fn close(&mut self) {
         let frame = self.stack.pop().expect("close without an open node");
-        let taken: Vec<u32> = self.buffer.split_off(frame.mark as usize);
         let base = self.children.len() as u32;
-        self.children.extend_from_slice(&taken);
+        // No temporary Vec: copy the frame's buffer entries straight into
+        // `children` and truncate the buffer back to the frame's mark.
+        self.children
+            .extend_from_slice(&self.buffer[frame.mark as usize..]);
+        self.buffer.truncate(frame.mark as usize);
         self.buffer.push(frame.node);
         let children = base..self.children.len() as u32;
         let range = if children.is_empty() {
