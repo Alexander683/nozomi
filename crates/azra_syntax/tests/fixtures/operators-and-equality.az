@@ -1,0 +1,31 @@
+#[derive(Copy, Eq)]
+struct Vec2
+  x: i32
+  y: i32
+
+let moved = position + offset            // Vec2 is Copy
+let same = a == b                        // field by field
+let hit = x.ieee_eq(0.5)                 // f64: NaN is never equal
+let page: String = "#{header}#{body}"    // String has no +
+let product = a.mul(b)                   // Matrix isn't Copy: a named method
+
+let dot a b =
+  let mut sum = Relaxed::from 0.0
+  for (x, y) in a.zip(b)
+    sum += Relaxed::from (x * y)
+  f32::from sum
+
+let closed = !is_open                    // bool: logical not
+let ready = is_open && has_stock()       // bool: has_stock() runs only if is_open
+let mask: u8 = 0b0000_1111
+let inverted = !mask                     // u8: 0b1111_0000
+let low = flags && mask                  // u8: bitwise and, both sides evaluated
+let packed = (mode << 4) || low          // u8: bitwise or
+let mixed = hash ^ seed                  // integers only
+
+let total: u32 = prices.fold(0, (+))
+let busiest = counts.map(fun n -> n + 1).max()
+
+let summed: u32 = prices.fold(0, fun a b -> a + b)
+                     // non-canonical: a closure that only applies `+`
+                     // the formatter writes: (+)

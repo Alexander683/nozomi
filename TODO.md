@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Operators and Equality" (line 1637 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Labelled Arguments" (line 1708 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -105,7 +105,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `// error[interface-mismatch]` comment — its `...` body line kept, giving
   `impl Order` + a Block with one Ellipsis); Traits and Generics (fixture
   `tests/fixtures/traits-and-generics.az`, all four `text` blocks; no
-  `// error` lines in the section))
+  `// error` lines in the section); Operators and Equality (fixture
+  `tests/fixtures/operators-and-equality.az`, all four `text` blocks; no
+  `// error` lines, and the two `// non-canonical` comment lines kept as
+  trivia))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -173,6 +176,29 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 17 done: "## Operators and Equality" fixture
+  `tests/fixtures/operators-and-equality.az` (all four `text` blocks; no
+  `// error` lines, and the `// non-canonical` comment lines kept as
+  trivia — valid lines, Pipes precedent). Passed lossless/no-error and
+  was structurally correct everywhere with **zero fixes** — the second
+  section needing none (first: traits-and-generics). Verified via
+  `dump_trees` (fixture added there permanently): Attribute for
+  `#[derive(Copy, Eq)]`, StructItem > Block > two Fields (indented field
+  lines work — same machinery as earlier structs), LetStmts with Pattern
+  + TypeAnnot + BinOp, Prefix for `!is_open`/`!mask`, `0b0000_1111` as
+  one lexer token, `(mode << 4) || low` with the BinOp inside Parens,
+  `^` as BinOp, the `let dot a b` Def with nested LetStmt/ForStmt
+  (TuplePattern, indented body Block) and `f32::from sum` as sibling
+  Path+Arg (D206 shape), `Relaxed::from 0.0` juxtaposed call, chained
+  `prices.fold(0, (+))` where the bare `(+)` parses through the
+  pre-existing `operator_ref_ahead` arm into `Path > OperatorRef` — no
+  new work needed — and both `fun` closures with their Param lists.
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 8, section 18 — "## Labelled Arguments" (lines 1708–?
+  of `syntax-sketch.md`, check where it ends): fixture
+  `labelled-arguments.az`, skip `// error` lines and non-Azra blocks.
 
 - Task 8, section 16 done: "## Traits and Generics" fixture
   `tests/fixtures/traits-and-generics.az` (all four `text` blocks; no
