@@ -174,7 +174,30 @@ impl<'a> Layout<'a> {
         let prev_last = &self.lexed.tokens[prev.last() as usize];
 
         // Inside brackets, or after a multi-line token: the line continues.
+        // Two exceptions (D204):
+        // - a line that opens a block (`=`, `->`, `then`, `else`, `with`,
+        //   `in`, or a loop/item header) still opens one when the next line
+        //   is deeper — that is how an indented closure body (`await
+        //   task::scope (fun tasks ->`) and a loop body inside a call's
+        //   parens stay blocks;
+        // - a line that dedents and closes every open bracket ends the
+        //   logical line, so NEWLINE and DEDENTs fire as usual (the `)`
+        //   of `db.transaction(fun tx -> …\n)?`).
         if self.depth > 0 || prev_last.multiline {
+            if !prev_last.multiline && line.indent > prev.indent
+                && Self::opens_block(prev_tokens)
+            {
+                self.reindent(prev, line, true);
+            } else if line.indent < prev.indent && self.closes_brackets(line) {
+                // A closer line that dedents ends the logical line: emit
+                // NEWLINE and the DEDENTs. When no block is open (the
+                // brackets suppressed every INDENT), the `)` simply belongs
+                // to the logical line above and no event fires; its NEWLINE
+                // comes at the end, from the next boundary or end of file.
+                if self.stack.len() > 1 && line.indent < *self.stack.last().unwrap() {
+                    self.reindent(prev, line, false);
+                }
+            }
             return;
         }
 
@@ -265,6 +288,11 @@ impl<'a> Layout<'a> {
             }
         }
         depth
+    }
+
+    /// Does this line close every bracket the previous line left open?
+    fn closes_brackets(&self, line: &Line) -> bool {
+        self.bracket_depth(line) == 0
     }
 
     fn push_event(&mut self, kind: EventKind, token: u32, column: u32) {

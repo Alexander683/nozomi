@@ -1071,6 +1071,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                     while self.at_ident() || self.at_literal() {
                         self.take();
                     }
+                    // `Ok ()` / `.Ok ()`: a payload pattern after the
+                    // constructor name (D182).
+                    if self.at_punct(Punct::LParen) {
+                        self.pattern();
+                    }
                 } else {
                     while self.at_token()
                         && (self.at_ident() || self.at_literal() || self.at_lifetime())
@@ -1079,6 +1084,9 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     if self.at_punct(Punct::ColonColon) {
                         self.path();
+                    }
+                    if self.at_punct(Punct::LParen) {
+                        self.pattern();
                     }
                 }
             }
@@ -1897,6 +1905,7 @@ mod tests {
             include_str!("../tests/fixtures/labelled-arguments.az"),
             include_str!("../tests/fixtures/compile-time.az"),
             include_str!("../tests/fixtures/storage.az"),
+            include_str!("../tests/fixtures/concurrency.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
