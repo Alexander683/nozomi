@@ -1894,6 +1894,7 @@ mod tests {
             include_str!("../tests/fixtures/modules-and-interfaces.az"),
             include_str!("../tests/fixtures/traits-and-generics.az"),
             include_str!("../tests/fixtures/operators-and-equality.az"),
+            include_str!("../tests/fixtures/labelled-arguments.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
