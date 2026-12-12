@@ -9,6 +9,28 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 4 done: **`match &x` → `match x`** (D275/D78 — a place
+  after `match` is borrowed, so the shared borrow is redundant; `&mut` and
+  `move` are the canonical spellings and stay). `match_borrow_removal` in
+  `format.rs`, run after `unless_removal`: a `MatchExpr` whose first
+  non-trivia child after the `match` token is a `Prefix` whose operator
+  token is `&` not followed by `mut` loses the `&` and the same-line gap
+  between it and the operand (`match x`, never `match  x`). Nested `&&x`
+  loses its outer `&` this pass and its inner one next round — idempotent.
+  New test `format::tests::match_borrow_is_removed` (plain `&` removed,
+  `&mut` kept, non-borrow prefix kept); suite 76/76. Gotcha for later
+  passes: a `Prefix` node's children can start with `Trivia(Whitespace)`
+  before its operator token, so find the operator's position first and
+  skip past *that* index — `skip(1)` lands on the operator itself.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 15, session 5 — remaining easy candidates: `*score = 0` →
+  `score = 0` (check D278's text first — it says payloads are matched as
+  `&Expr`, so confirm which construct the rewrite targets),
+  `hash.wrapping_mul(31)` → `hash *% 31` (D264-adjacent), `.map_err(E::V)?`
+  / `.ok_or(E::V)?` → `? .V` (D259, same Question machinery as task 8's
+  `?`-label work), `.into_iter()` before `for` → `move place` (session 3's
+  note: the machine list omits it but D275 implies `move`, not removal).
+
 - Task 15, session 3 done: **`.iter_mut()` before `for` → `&mut place`**
   (D275). `iter_mut_removal` in `format.rs`, run after `iter_removal`: a
   `Member` named `iter_mut` with an empty `Arg` that is the last non-trivia
