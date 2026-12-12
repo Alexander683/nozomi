@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Next: task 9, examples from the other design docs become fixtures, one doc per session — first: `interop.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`. Next: `performance.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -129,7 +129,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `../docs/design/`. Fixture name: `doc-<file>.az`. Many `text` blocks in
   these are not Azra (directory trees, compiler output, tables): skip those.
   `project-layout.md` is mostly directory trees; skip it. Leave this task
-  unchecked until every doc is done. Docs done: (none yet)
+  unchecked until every doc is done. Docs done: `interop.md` (fixture
+  `tests/fixtures/doc-interop.az`, all seven `text` blocks — the
+  `// src/…` file-header comments kept as trivia; no `// error` lines in
+  the doc)
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
@@ -189,6 +192,37 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 9, `interop.md` done: fixture `tests/fixtures/doc-interop.az` — all
+  seven `text` blocks concatenated (extern import + struct + `let open`,
+  db.azi, `impl Drop`, checksum.azi/.az, the glam block, the regex block,
+  image.azi/.az); the `// src/…` and `///`/`// SAFETY:` comments kept as
+  trivia; no `// error` lines in the doc. Three parse errors, one cause
+  each of two fixes, both general:
+  1. **Pointer types were not handled.** `type_inner` had no `*` arm, so
+     `*mut sqlite::sqlite3` (struct field) and `*const u8 -> usize -> u32`
+     (val line) failed at the type. New `NodeKind::TypePtr` in `tree.rs`;
+     `parser.rs::type_inner` gained a `Some(Punct::Star)` branch shaped
+     like `TypeRef` (`*`, `Keyword::Mut`/`Keyword::Const` via `take_kw`,
+     optional lifetime, then `type_inner`). D276 ("`*` remains for raw
+     pointers") is the doc basis; the docs don't give the node a name,
+     so `TypePtr` follows the `TypeRef` precedent — no DESIGN-Q needed.
+  2. **`name_and_generics` stopped at `::`.** It took one ident, so the
+     `::sqlite3` segment of `*mut sqlite::sqlite3` leaked into the struct
+     Block as a stray `Path`. It now consumes `ident (:: ident)*` — the
+     same shape `atom` builds for expressions — before the generics
+     check. (A bare `sqlite::sqlite3` type without `*` would have hit the
+     same bug; no earlier fixture needed one.)
+  Verified via `dump_trees` (fixture added there permanently): Field >
+  TypePtr containing the whole `*mut sqlite::sqlite3`, ValLine > TypePtr >
+  TypeArrow chain for `checksum`, ImplItem for `impl Drop`, Attribute for
+  `#[export(c)]`, `...` bodies as Variant/Ellipsis, UseItems, ExternItem.
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 9, `performance.md` — check how many `text` blocks it has and
+  which are Azra; fixture `doc-performance.az`. Also note: the fixture
+  test (`fixtures.rs`) only checks lossless/no-errors/File-root; the
+  structural check happened via `dump_trees` as in every past session.
 
 - Task 8, section 22 done (last section of `syntax-sketch.md`, so task 8
   is checked off): "## Interop" fixture `tests/fixtures/interop.az` (the
