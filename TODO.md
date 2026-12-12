@@ -2,12 +2,34 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 2): it compiles; 52 of 52 tests pass
+State on 2026-12-12 (task 12, session 3): it compiles; 55 of 55 tests pass
 (42 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 4 new format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 2 of N — the formatter now owns indentation. Next: task 12,
-session 3 — pick another construct (spacing around operators, line breaks
-in calls, or `match` arms) and add a badly-formatted-input test for it.
++ 7 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 3 of N — the formatter now owns indentation and operator spacing.
+Next: task 12, session 4 — another construct: line breaks in calls, blank
+lines, or spacing around `(`/`[` per D169; add a badly-formatted-input test
+for it.
+
+- Task 12, session 3 done (operator spacing): `format.rs` gained
+  `operator_spacing` (pass 0, runs before the indentation pass): it parses
+  the source, finds every `BinOp`/`AssignStmt` node, takes its operator
+  token, and rewrites the whitespace gaps around it to exactly one space
+  (D210). New tests: `operators_get_one_space_on_both_sides`,
+  `prefix_operators_keep_their_spacing`,
+  `operators_at_end_of_line_keep_the_break`. Suite 55/55.
+  Key tree fact found via `dump_trees`: a `BinOp`/`AssignStmt` node's
+  **first child is not always the operator** — the whitespace trivia before
+  the operator is flushed *into* the node ahead of the token (the parser
+  opens the node after the LHS, and `take()` attaches the leading trivia to
+  the innermost open node). The operator is the first child whose kind is
+  `Token`. Later sessions that read node children should expect trivia
+  leaves inside structural nodes too.
+  Deliberate choices (see also the open question below): the touching
+  spelling `a+b` is normalised to `a + b` because every fixture writes both
+  sides; a gap that crosses a line or holds a comment is left alone, so an
+  operator at end of line keeps its break and trailing-comment alignment
+  survives. `=` in `let`/`val`/`def` (LetStmt/ValLine/DefBody), commas and
+  D169 call/index spacing are not owned yet — later sessions.
 
 - Task 12, session 2 done (indentation): `format.rs` now runs lexer +
   layout, tracks open-block depth per physical line, and rewrites the
@@ -292,6 +314,11 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Canonical operator spacing when touching?** D210 allows "a space on both
+  sides or on neither" for a binary operator; the formatter (task 12, pass 0)
+  normalises the touching spelling to one space on both sides, since every
+  fixture writes both sides. There is a `// DESIGN-Q:` comment in
+  `format.rs`; the owner may prefer to keep the author's touching spelling.
 - **`...` as its own Punct/NodeKind?** The design docs use `...` as a body
   placeholder (e.g. the Definitions section). Task 8 parses three touching
   dots as a single Variant node in `parser.rs::atom`; the owner may prefer a
