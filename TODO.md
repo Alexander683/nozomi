@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Traits and Generics" (line 1566 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Operators and Equality" (line 1637 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -103,7 +103,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   Interfaces (fixture `tests/fixtures/modules-and-interfaces.az`, all five
   `text` blocks; the `let total &mut self =` line skipped with its
   `// error[interface-mismatch]` comment — its `...` body line kept, giving
-  `impl Order` + a Block with one Ellipsis))
+  `impl Order` + a Block with one Ellipsis); Traits and Generics (fixture
+  `tests/fixtures/traits-and-generics.az`, all four `text` blocks; no
+  `// error` lines in the section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -171,6 +173,28 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 16 done: "## Traits and Generics" fixture
+  `tests/fixtures/traits-and-generics.az` (all four `text` blocks; no
+  `// error` lines). Passed lossless/no-error immediately **with zero
+  parser fixes** — the first section needing none. Verified via
+  `dump_trees` (fixture added there permanently): TraitItem with ValLines
+  (the `default val describe` line parses through `val_line`, which already
+  takes the `default`/`package` modifier per D179 — no extra handling
+  needed), `let describe &self = …` as a Def with Receiver and a string
+  DefBody, StructItem > Field, ImplItem with Receiver, the `val largest
+  <T: Shape> : &[T] -> &T?` ValLine with a Generics node and TypeArray /
+  TypeArrow / TypeOptional chains, `let largest shapes =` + indented body
+  as Def > DefBody > Block with a two-Param Closure, and the `impl Vector`
+  body block with `self.reserve(items.len())`, an `if T::IS_COPY then` /
+  `else` IfStmt whose branches are indented Blocks (Unsafe; ForStmt with
+  its own body Block), plus `let shape: &dyn Shape = dyn &circle` as
+  LetStmt > Pattern > TypeAnnot + Path(Type `dyn`) and
+  `Display::to_string distance` as Path + Arg. Suite stays 42/42.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 17 — "## Operators and Equality" (lines 1637–1707
+  of `syntax-sketch.md`): fixture `operators-and-equality.az`, skip
+  `// error` lines and non-Azra blocks.
 
 - Task 8, section 15 done: "## Modules and Interfaces" fixture
   `tests/fixtures/modules-and-interfaces.az` (all five `text` blocks; the
