@@ -48,7 +48,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   leave this task unchecked. Check it off only when every section is done.
   Sections done: The Shortest Real Program (fixture
   `tests/fixtures/the-shortest-real-program.az`, both `text` blocks, the
-  console block skipped)
+  console block skipped); A First Look (fixture
+  `tests/fixtures/a-first-look.az`, both `text` blocks — the `.azi`
+  interface and the `.az` bodies concatenated into one file)
 
 ## Open Questions
 
@@ -63,6 +65,32 @@ in the code. The project owner decides these.
   `layout.rs::reindent`.
 
 ## Notes From Past Sessions
+
+- Task 8, section 2 done: "A First Look" fixture
+  `tests/fixtures/a-first-look.az` (both `text` blocks concatenated; the
+  `// src/order.*` comments stay as trivia). It passed lossless/no-error
+  immediately, but the tree was structurally wrong; two parser fixes:
+  1. `parser.rs::labeled_param` swallowed the definition's `=` as a
+     default (`~dry_run =` in `.az`). A default only follows a `:` type
+     in the `val` line (D216), so `=` is now taken only after the colon.
+     Without this, `let ship_all` got no `DefBody` and its body became
+     a stray sibling block.
+  2. `parser.rs::block` and the stray-Indent branch of `statements`
+     called `take_event_kind(Dedent)` after the block closed, but
+     `statements` already consumed the block's own DEDENT (bump +
+     break). The extra take ate the *next* block's DED, so nested
+     boundaries shifted one level: `let is_empty` landed inside
+     `describe`'s body and the top-level `let ship_all` inside the
+     `impl`. Both takes removed; nested blocks now nest correctly.
+     This supersedes the DESIGN-Q in `layout.rs::reindent`? No — that
+     question (NEWLINE-before-DEDENT ordering) is untouched; layout was
+     verified correct here (two consecutive DEDs for col6→col4→col2).
+  The fixture source was also added to `parser::tests::dump_trees`
+  permanently (precedent: task 6). Suite stays 42/42.
+  Next: task 8, section 3 — "## Data" (lines 207–313 of
+  `syntax-sketch.md`): five `text` blocks (enum/struct declarations,
+  `impl` bodies, etc.); fixture `data.az`, skip `// error` lines and
+  non-Azra blocks.
 
 - Task 8, section 1 done: renamed the task-7 fixture
   `shortest-real-program.az` → `the-shortest-real-program.az` (kebab-case

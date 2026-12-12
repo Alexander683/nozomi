@@ -273,7 +273,6 @@ impl<'a, 'b> Parser<'a, 'b> {
                     self.open(NodeKind::Block);
                     self.statements();
                     self.close();
-                    self.take_event_kind(EventKind::Dedent);
                 }
                 Some(_) => self.declaration(),
             }
@@ -302,7 +301,6 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.open(NodeKind::Block);
         self.statements();
         self.close();
-        self.take_event_kind(EventKind::Dedent);
         true
     }
 
@@ -881,11 +879,14 @@ impl<'a, 'b> Parser<'a, 'b> {
             if self.at_ident() {
                 self.take();
             }
+            // A default follows a `:` type, in the `val` line (D216); the
+            // `.az` writes a plain `~name`, and the `=` after it is the
+            // definition's own `=`.
             if self.take_punct(Punct::Colon) {
                 self.type_inner();
-            }
-            if self.take_punct(Punct::Assign) {
-                self.expression(0);
+                if self.take_punct(Punct::Assign) {
+                    self.expression(0);
+                }
             }
         }
         self.close();
@@ -1750,6 +1751,7 @@ mod tests {
             "let nested: Vector<Vector<u32>> = []\n",
             "let main () =\n  let text = fs::read (args::get 1?)?\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
             "let path = args::get 1 ? \"usage: wc FILE\"\n",
+            "// src/order.azi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.az\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    next if order.is_empty()\n    let label = carrier.label_for(order)?\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
