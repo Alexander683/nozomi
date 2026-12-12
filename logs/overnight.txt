@@ -11,3 +11,5 @@
 12-12 01:44 session 4 (attempt 1): - [ ] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent
 12-12 01:50 session 4 ended (exit 0), last commit: logs: session-3 report and session-4 log
 12-12 01:50 session 5 (attempt 1): - [ ] **5. Parser: the remaining failures,** one test per session. Lis
+12-12 03:08 session 5 ended (exit 0), last commit: parser: if/match as values, arm bars, paths, fields, let scan (passing: 41/41)
+12-12 03:08 session 6 (attempt 1): - [ ] **6. End to end: `tests::word_counter` in `lib.rs`.**

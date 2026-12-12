@@ -34,16 +34,36 @@ mod tests {
         assert_eq!(parse.tree.to_text(), source, "not lossless:\n{source}");
     }
 
+    fn has_kind(tree: &tree::Tree, id: u32, kind: tree::NodeKind) -> bool {
+        tree.node(id).kind == kind
+            || tree
+                .child_ids(id)
+                .iter()
+                .any(|&c| has_kind(tree, c, kind))
+    }
+
     #[test]
     fn word_counter() {
-        check(
-            r##"let main () =
+        let source = r##"let main () =
   let text = fs::read (args::get 1?)?
   for (word, n) in text.lower().words().tally().top(10)
     print "#{n}  #{word}"
   Ok ()
-"##,
-        );
+"##;
+        let parsed = parse(source);
+        check(source);
+        // End to end: the fixture must shape a real program, not just
+        // reconstruct its bytes. D204 layout plus the parser.
+        let root = parsed.tree.root;
+        assert!(has_kind(&parsed.tree, root, tree::NodeKind::File));
+        assert!(has_kind(&parsed.tree, root, tree::NodeKind::Def));
+        assert!(has_kind(&parsed.tree, root, tree::NodeKind::LetStmt));
+        assert!(has_kind(&parsed.tree, root, tree::NodeKind::ForStmt));
+        assert!(has_kind(
+            &parsed.tree,
+            root,
+            tree::NodeKind::TuplePattern
+        ));
     }
 
     #[test]

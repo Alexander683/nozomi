@@ -1742,6 +1742,7 @@ mod tests {
             "let packed = (mode << 4) || low\n",
             "let label = if count == 1 then \"item\" else \"items\"\n",
             "let nested: Vector<Vector<u32>> = []\n",
+            "let main () =\n  let text = fs::read (args::get 1?)?\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

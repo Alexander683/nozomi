@@ -1,0 +1,22 @@
+Task 6 done — `tests::word_counter` in `crates/azra_syntax/src/lib.rs`.
+
+The fixture already passed the lossless/no-error `check` after task 5 (it
+was part of the 41/41 run), so the real work was verifying the tree was
+structurally real, not just byte-exact.
+
+1. Added the fixture source to `parser::tests::dump_trees` and inspected the
+   tree: File → Def (DefName, Params, DefBody → Block → LetStmt, ForStmt with
+   a TuplePattern and an indented body Block, then `Ok ()` as a call). Every
+   node is where it belongs; D204 layout put the bodies in the right blocks.
+2. Added a `has_kind` recursive helper and structural assertions to
+   `word_counter` (File, Def, LetStmt, ForStmt, TuplePattern), so the
+   end-to-end fixture now checks shape and not only reconstruction.
+3. Suite: 41 passed / 0 failed.
+
+Observation for task 8: string literals are single tokens (the lexer tracks
+`#{…}` interpolation) and the parser wraps them in a `Path` node — there is
+no StringLit `NodeKind`. Fixtures with strings parse fine and stay lossless,
+but the interpolation structure is not captured yet.
+
+Next: task 7 — `crates/azra_syntax/tests/fixtures.rs` plus the "## The
+Shortest Real Program" fixture from syntax-sketch.md.

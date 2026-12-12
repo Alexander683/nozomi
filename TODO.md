@@ -2,9 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 41 of 41 tests pass (40 plus the
-`dump_trees` debugging aid in `parser.rs`). Next: task 6, `tests::word_counter`
-in `lib.rs` — the first end-to-end fixture.
+State on 2026-12-12: it compiles; 41 of 41 tests pass. Task 6 (`tests::word_counter`) is done. Next: task 7, doc fixtures.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -33,7 +31,7 @@ in `lib.rs` — the first end-to-end fixture.
   `scripts/test.sh layout::` passes.
 - [x] **5. Parser: the remaining failures,** one test per session. List
   them with `scripts/test.sh parser::`.
-- [ ] **6. End to end: `tests::word_counter` in `lib.rs`.**
+- [x] **6. End to end: `tests::word_counter` in `lib.rs`.**
 - [ ] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
   a test that parses every `.az` file in `crates/azra_syntax/tests/fixtures/`
   and checks, for each file, that there are no parse errors and that
@@ -63,6 +61,21 @@ in the code. The project owner decides these.
   `layout.rs::reindent`.
 
 ## Notes From Past Sessions
+
+- Task 6 done: `tests::word_counter` already passed the lossless/no-error check
+  after task 5 (it was part of the 41/41 run), so the work was verifying the
+  tree is *structurally* real, not just byte-exact. Dumped it (added the
+  fixture to `parser::tests::dump_trees`): File → Def (DefName, Params,
+  DefBody → Block → LetStmt, ForStmt with TuplePattern and an indented body
+  Block, `Ok ()` call). All sound. Added a `has_kind` helper and structural
+  assertions (File, Def, LetStmt, ForStmt, TuplePattern) to the fixture so it
+  checks shape, not only reconstruction. Suite stays 41/41. One observation
+  for task 8: string literals are single tokens (the lexer tracks `#{…}`
+  interpolation) and the parser wraps them in a `Path` node — there is no
+  StringLit `NodeKind`, so fixtures with strings parse fine but lose the
+  interpolation structure until later increments.
+  Next: task 7 — `tests/fixtures.rs` parsing every `.az` file plus the
+  "## The Shortest Real Program" fixture.
 
 - Task 1 done: `Builder::finish` had two bugs, not one. The `else if`
   branch overwrote the root's children with a fresh range (dropping the

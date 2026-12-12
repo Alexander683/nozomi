@@ -1,36 +1,17 @@
-Session 5 — task 5, "Parser: the remaining failures".
+Task 5 done — `crates/azra_syntax/src/parser.rs`, committed as `9aa77f6` (`scripts/test.sh`: **41 passed / 0 failed**).
 
-Starting state: branch main, 8 commits ahead of origin. Leftover work from
-session 4 (logs/overnight.txt, logs/session-4.txt, an empty logs/session-5.txt)
-was committed first as 575dd9e. TODO.md tasks 1–4 were already checked, so
-task 5 was the first unchecked one.
+Seven root causes, all in the parser:
 
-`scripts/test.sh parser::` gave 2 passed / 8 failed. I added a temporary
-`dump_trees` test to print the real trees instead of guessing, then read the
-design docs (D49, D141, D147, D150, D174, D182, D183, D198, D200, D207, D210,
-D291) and layout.rs's `opens_block`/`boundary`/`group_lines`.
+1. **Double takes** — `take_punct`/`take_kw` already consume the token, but seven sites called `self.take()` again right after (`=` of a binding/definition/definition-tail, `if let … =`, `in`/`else` of a binding, both `when`/`if` guards, `:` of a type annotation). That ate the *first token of the body*, which is why `let packed = (mode << 4) || low` lost its `(` and `let label = if …` lost its `if`.
+2. **`if`/`match` weren't atoms** — D49/D174 make `if` a value; `atom` now routes them to `if_statement`/`match_expression`, and `if_statement` uses `block_or_body()` for both branches (D200 one-line form, indented form both work).
+3. **`|` ambiguity** — `||` and `|` are the same `Punct::Pipe`, and `in_arm()` was a stub. New `arm_depth` field makes `binop_prec` skip `Pipe` inside an arm body (D141) and `in_arm` report it; `declaration` gained an `enum_body` flag so `| Variant` lines are `EnumVariant`s.
+4. **Paths stopped at `::`** — `atom`'s name fallback now takes `ident (:: ident)*`, so `fs::read`, `Map::new`, `std::f32::PI` are one `Path`.
+5. **Missing constructs** — `field_ahead`/`field` (`id: u64`, `name: value` in literals), `enum_variant` (`| Shipped Time`, D182), `channel_ahead` for `select` arms (`| job <- jobs.recv() ->`, D291).
+6. **`let_statement`'s scan** started at the `let` and broke on the first token, so `definition` was always false; it now starts at `pos + 1`.
+7. **Overflow panic** — `record_update_ahead`/`tuple_ahead` decremented their bracket level below zero on soup like `[ ] ]`; both use `saturating_sub`.
 
-Root causes (all in crates/azra_syntax/src/parser.rs):
-
-1. Double takes. `take_punct`/`take_kw` consume the token, but seven places
-   called `self.take()` again immediately after (the `=` of a binding, of a
-   definition and of a definition tail, `if let … =`, the `in` and `else` of a
-   binding, both `when`/`if` guards, and the `:` of a type annotation). The
-   extra take ate the first token of the body, so `let packed = (mode << 4) ||
-   low` lost its `(` and `let label = if …` lost its `if`. Removing them fixed
-   most failures.
-2. `if`/`match` were not atoms. D49/D174 make `if` a value: `atom` now routes
-   `Keyword::If` to `if_statement` and `Keyword::Match` to `match_expression`,
-   and `if_statement` uses `block_or_body()` for both branches (D200: a one-line
-   `if c then a else b` needs no closing word, an indented branch still works).
-3. `|` ambiguity. `||` and `|` are the same `Punct::Pipe` and `in_arm()` was a
-   stub returning `false`. Added `arm_depth`, raised around an arm body, so
-   `binop_prec` skips `Pipe` there (D141) and the next `|` opens the next arm.
-   `declaration` gained an `enum_body` flag so `| Variant` lines are
-   `EnumVariant`s rather than arms.
-4. Paths stopped at `::`. `atom`'s name fallback now consumes
-   `ident (:: ident)*`, so `fs::read`, `Map::new`, `std::f32::PI` are one Path.
-5. Missing constructs: `field_ahead`/`field` (`id: u64` in a struct,
+`TODO.md` records the diagnosis (task 5 checked, stale state line updated, notes appended) and `logs/session-5.txt` the full report. I kept the `dump_trees` test as a debugging aid and gave it the losslessness/no-error assertions. Next unchecked task is 6 (`tests::word_counter` in `lib.rs`).
+truct,
    `name: value` in a literal), `enum_variant` (`| Shipped Time`, D182), and
    `channel_ahead` for a `select` arm's `| job <- jobs.recv() ->` (D291; `<-`
    is two tokens).
