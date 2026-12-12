@@ -2,13 +2,36 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 5): it compiles; 58 of 58 tests pass
+State on 2026-12-12 (task 12, session 6): it compiles; 59 of 59 tests pass
 (45 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 10 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 5 of N — the formatter now owns match-arm head spacing. Next: task
-12, session 6 — another construct: blank lines, commas/method-call spacing,
-or line breaks in long calls (80 columns, D298); add a badly-formatted-input
-test for it.
++ 11 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 6 of N — the formatter now owns comma spacing. Next: task
+12, session 7 — remaining candidates: colon spacing (field values `x:0`,
+labels), ValLine `->` (TypeArrow chains), ValLine `=` after a type
+annotation, or the or-pattern `|` inside a `Pattern` node; blank lines have
+no canonical rule (DESIGN-Q) and 80-column breaking is undercut by fixture
+lines over 80 columns. Add a badly-formatted-input test for it.
+
+- Task 12, session 6 done (comma spacing): `format.rs` gained
+  `comma_spacing` (pass 0, last of the spacing passes — after
+  `call_spacing`, so the commas a juxtaposed rewrite removes are already
+  gone; the pass owns the *remaining* commas: method calls, struct-literal
+  fields, tuples, def parameter lists, turbofish generic lists). A comma
+  token gets no space before it and exactly one space after it (D145: "
+  methods keep parentheses and commas"; every fixture writes `, `, so
+  that's canonical). The pass works on the lexed tokens alone — commas are
+  self-describing, no tree needed — with the same line-only constraints as
+  operator spacing: a gap is rewritten only when both neighbours are on the
+  same line and the gap holds only spaces/tabs, so a comma at end of a
+  line keeps its break and a trailing comment keeps its alignment.
+  New test: `commas_get_canonical_spacing` (method calls, struct fields,
+  tuples, params, turbofish; plus end-of-line comma and trailing-comment
+  cases). Suite 59/59. Deliberate choices: field-value colon spacing
+  (`x:0`) stays as written — the test documents it — because colon spacing
+  is not owned yet; `f(a, b)` is a `call_spacing` rewrite to `f a b`, not
+  a spacing fix, so the test uses a method call to show comma spacing with
+  a trailing comment. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
 
 - Task 12, session 5 done (match-arm head spacing): `format.rs` gained
   `arm_spacing` (pass 0, after `call_spacing` and `operator_spacing`). An

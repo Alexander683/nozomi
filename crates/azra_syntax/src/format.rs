@@ -31,6 +31,15 @@
 //! that crosses a line (the operator ends the line) and a gap that holds a
 //! comment keep their bytes; so does the alignment before a trailing comment.
 //!
+//! Session 6 owns **spacing around commas** (D145/D210): a comma gets no
+//! space before it and exactly one space after it (`f(a ,b)` → `f(a, b)`),
+//! in method calls, struct literals, tuples, parameter lists and generic
+//! lists alike — every fixture writes `, `, so that is the canonical
+//! spelling. The pass runs after `call_spacing`, so the commas inside a
+//! juxtaposed rewrite have already gone; the same line-only constraints as
+//! operator spacing apply: a comma at the end of a line keeps its break, and
+//! a gap that holds a comment keeps its bytes.
+//!
 //! Session 5 owns **spacing in match arms**. An arm's structural tokens —
 //! the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
 //! channel (two tokens, D291) and the `->` before the body — each get one
@@ -72,21 +81,23 @@
 //! onto.
 
 use crate::layout::{layout, EventKind};
-use crate::lexer::lex;
+use crate::lexer::{lex, Punct, TokenKind};
 use crate::tree::NodeKind;
 
 /// Format `source` canonically.
 ///
 /// Owns indentation (two spaces per block level, D198/D204), the spacing
 /// around operators (one space on both sides, D210), the canonical call
-/// spellings (D169/D210) and match-arm head spacing (`|`, `when`, `<-`,
-/// `->`). Everything else — continuation-line breaks, blank lines, other
+/// spellings (D169/D210), match-arm head spacing (`|`, `when`, `<-`,
+/// `->`) and comma spacing (no space before, one space after, D145).
+/// Everything else — continuation-line breaks, blank lines, other
 /// spacing inside a line — is left as the author wrote it until a later
 /// session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
+    let source = comma_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -586,6 +597,47 @@ fn arm_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// Pass 0: spacing around commas (D145, D210). A comma gets no space before
+/// it and exactly one space after it. Commas are self-describing tokens, so
+/// the pass works on the lexed tokens alone, with no tree.
+///
+/// The same constraints as operator spacing: a gap is rewritten only when
+/// both neighbouring tokens sit on the same line and the gap holds nothing
+/// but spaces and tabs — a comma at the end of a line keeps its break, and a
+/// gap that holds a comment keeps its bytes (so a trailing comment's
+/// alignment survives).
+fn comma_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.kind != TokenKind::Punct(Punct::Comma) || token.multiline {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // No space before a comma.
+                    edits.push((prev.range.end, token.range.start, ""));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == token.line && !next.multiline {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // Exactly one space after a comma.
+                    edits.push((token.range.end, next.range.start, " "));
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
 /// Keep one edit per (start, end) range.
 fn dedupe_by_range(mut edits: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
     edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
@@ -826,6 +878,43 @@ match order.status with
   | .Shipped at ->
     log \"hi\"
     \"shipped\"
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Commas get canonical spacing (D145): no space before a comma and
+    /// exactly one space after it — in method calls, struct literals,
+    /// tuples, parameter lists and turbofish generic lists alike. A comma
+    /// at the end of a line keeps its break, and a trailing comment keeps
+    /// its bytes. The commas inside a juxtaposed free-function call are
+    /// gone before this pass runs (`call_spacing` owns them), so
+    /// `f(a, b)` is a rewrite to `f a b`, not a spacing fix; field values
+    /// (`x:0`) keep their spacing because colon spacing is not owned yet.
+    #[test]
+    fn commas_get_canonical_spacing() {
+        let bad = "\
+let total = carrier.track(order.id,weight)
+let point = Point { x:0 ,y:0 }
+let pair = (1,2)
+let swap (a,b) = a
+let q = query::<(&mut Transform,&Velocity)>()
+let broken = carrier.track(a,b,
+  c)
+let kept = carrier.track(a,b)   // trailing comment
+let rewritten = f(a, b)
+";
+        let canonical = "\
+let total = carrier.track(order.id, weight)
+let point = Point { x:0, y:0 }
+let pair = (1, 2)
+let swap (a, b) = a
+let q = query::<(&mut Transform, &Velocity)>()
+let broken = carrier.track(a, b,
+  c)
+let kept = carrier.track(a, b)   // trailing comment
+let rewritten = f a b
 ";
         assert_eq!(format(bad), canonical);
         // Formatting is stable: canonical code formats to itself.
