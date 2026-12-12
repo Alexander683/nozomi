@@ -132,6 +132,21 @@
 //!   cannot answer, so a spaced `.name (atom)` always joins; the docs' own
 //!   examples only ever spell a field access with a nested call after it.
 //!
+//! Session 12 owns **statement-`if` line breaking** (D263/D307: the
+//! formatter puts a statement `if` on one line whenever it fits in 80
+//! columns, and on two lines otherwise, so there is still one spelling) and
+//! **blank lines**. A statement-level `if` (its parent is a `Block` or the
+//! `File`) with no `else` and a body of exactly one statement: the `if …
+//! then` header and the statement join onto one line when the joined line is
+//! at most 80 columns, and a one-line `if` wider than 80 columns breaks
+//! after its `then` (the body line's width is decided by the indentation
+//! pass, which sees the deeper line as a block). Anything else — an `if`
+//! with `else`, a multi-statement body, a body whose statement spans lines,
+//! or a gap holding a comment — keeps its lines. Blank lines: the docs give
+//! the formatter blank lines but no canonical rule (no doc example spells
+//! one), so the simplest choice is taken — a run of consecutive empty lines
+//! collapses to one. See the DESIGN-Q below.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -156,11 +171,13 @@ use crate::tree::NodeKind;
 /// labelled-parameter defaults, D44/D216), brace spacing (one space
 /// around `{`/`}` named-field groups, D198), path and dot spacing
 /// (`::` touching, a dot touching what follows, a lower-case chain's
-/// left side touching, D210) and `in`/`else`
-/// keyword spacing (one space on both sides: `in`, `else`, `then`) and
-/// type-arrow `->` spacing (one space on both sides, D199/D215). Everything
-/// else — continuation-line breaks, blank lines, other spacing inside a
-/// line — is left as the author wrote it until a later session.
+/// left side touching, D210), `in`/`else`/`then` keyword spacing (one space
+/// on both sides) and type-arrow `->` spacing (one space on both sides,
+/// D199/D215), statement-`if` line breaking (one line when it fits in 80
+/// columns, two otherwise, D263/D307) and blank lines (a run of empty
+/// lines collapses to one). Everything else — continuation-line breaks and
+/// other spacing inside a line — is left as the author wrote it until a
+/// later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
@@ -171,6 +188,8 @@ pub fn format(source: &str) -> String {
     let source = brace_spacing(&source);
     let source = dot_colon_spacing(&source);
     let source = keyword_spacing(&source);
+    let source = statement_if_lines(&source);
+    let source = blank_lines(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -235,11 +254,12 @@ pub fn format(source: &str) -> String {
 /// Apply `(start, end, replacement)` edits left to right; an edit that
 /// starts before the previous replacement ended is skipped so the pass
 /// never panics.
-fn apply_edits(source: &str, mut edits: Vec<(usize, usize, &'static str)>) -> String {
+fn apply_edits(source: &str, mut edits: Vec<(usize, usize, impl AsRef<str>)>) -> String {
     if edits.is_empty() {
         return source.to_string();
     }
-    edits.sort_unstable();
+    // Sort by the range only: the replacement type need not be Ord.
+    edits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut out = String::with_capacity(source.len() + 16);
     let mut cursor = 0;
     for (start, end, replacement) in edits {
@@ -247,7 +267,7 @@ fn apply_edits(source: &str, mut edits: Vec<(usize, usize, &'static str)>) -> St
             continue;
         }
         out.push_str(&source[cursor..start]);
-        out.push_str(replacement);
+        out.push_str(replacement.as_ref());
         cursor = end;
     }
     out.push_str(&source[cursor..]);
@@ -1120,8 +1140,213 @@ fn keyword_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// Pass 0: statement-`if` line breaking (D263/D307).
+///
+/// A statement-level `if` (an `IfStmt` whose parent is a `Block` or the
+/// `File`) with no `else` and a body of exactly one statement has one
+/// canonical spelling: the `if … then` header and the statement on one line
+/// when the joined line fits in 80 columns, and the header alone on its
+/// line (with the statement one indent deeper) otherwise. Which side of the
+/// rule a source is on depends on its width, so both directions are
+/// handled: a split single-statement `if` that fits joins onto one line, and
+/// a one-line `if` wider than 80 columns breaks after its `then`. Everything
+/// else keeps its lines: an `if` with `else`, a multi-statement body, a
+/// statement that spans lines, and a gap (or a trailing comment position)
+/// that is not plain whitespace keeps its bytes.
+///
+/// DESIGN-Q: D307 says "whenever it fits in 80 columns" but not whether a
+/// trailing comment counts toward the width; the comment after the statement
+/// is counted (the joined *line* must fit), the simplest reading.
+fn statement_if_lines(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // parent_of: every node's parent id (u32::MAX for the root).
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    {
+        let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+        while let Some((id, parent)) = stack.pop() {
+            parent_of[id as usize] = parent;
+            for &c in tree.child_ids(id) {
+                stack.push((c, id));
+            }
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children: Vec<u32> = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push(c);
+        }
+        if tree.node(id).kind == NodeKind::IfStmt {
+            plan_statement_if(tree, &parent_of, id, source, &mut edits);
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Decide one statement `if`'s edit (join or break), or nothing.
+fn plan_statement_if(
+    tree: &crate::tree::Tree,
+    parent_of: &[u32],
+    id: u32,
+    source: &str,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    let parent = parent_of[id as usize];
+    if parent == u32::MAX {
+        return;
+    }
+    if !matches!(
+        tree.node(parent).kind,
+        NodeKind::Block | NodeKind::File
+    ) {
+        return;
+    }
+
+    // The `then` token, whether an `else` token exists, and the body child.
+    let children: Vec<u32> = tree.child_ids(id).to_vec();
+    let mut then_at: Option<usize> = None;
+    let mut has_else = false;
+    for (index, &c) in children.iter().enumerate() {
+        let node = tree.node(c);
+        if node.kind == NodeKind::Token {
+            let text = &source[node.range.clone()];
+            if text == "then" {
+                then_at = Some(index);
+            }
+            if text == "else" {
+                has_else = true;
+            }
+        }
+    }
+    let Some(then_at) = then_at else { return };
+    if has_else || then_at + 1 >= children.len() {
+        return;
+    }
+    let then_end = tree.node(children[then_at]).range.end;
+    let body = tree.node(children[then_at + 1]);
+
+    // The body child after `then`: an indented `Block` (the split spelling)
+    // or a single inline expression (the one-line spelling). Its token span
+    // covers the body however it is shaped — a juxtaposed call is a `Path`
+    // plus a sibling `Arg` (D206), so one statement can be several nodes.
+    let statement = children[then_at + 1];
+    let Some((stmt_start, stmt_end)) = token_span(tree, statement) else {
+        return;
+    };
+    let stmt_text = &source[stmt_start..stmt_end];
+    if stmt_text.contains('\n') {
+        return;
+    }
+
+    // The `if` token starts the statement line; its indent is whitespace.
+    let if_start = tree.node(children[0]).range.start;
+    let line_start = source[..if_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let indent = &source[line_start..if_start];
+    if !indent.chars().all(|c| c == ' ') {
+        return;
+    }
+    let indent_width = indent.chars().count();
+
+    if body.kind == NodeKind::Block {
+        // Split spelling: join when the whole body sits on one physical
+        // line and the joined line fits. A body whose tokens span lines (a
+        // multi-statement body) never joins.
+        let span_text = &source[stmt_start..stmt_end];
+        if span_text.contains('\n') {
+            return;
+        }
+        let gap = &source[then_end..stmt_start];
+        if !gap
+            .chars()
+            .all(|c| c == ' ' || c == '\t' || c == '\n')
+        {
+            return;
+        }
+        let line_end = source[stmt_end..].find('\n').map(|i| stmt_end + i).unwrap_or(source.len());
+        let trailing = &source[stmt_end..line_end];
+        let width = indent_width
+            + source[if_start..then_end].chars().count()
+            + 1
+            + span_text.chars().count()
+            + trailing.chars().count();
+        if width <= 80 {
+            edits.push((then_end, stmt_start, " ".to_string()));
+        }
+    } else {
+        // One-line spelling: break after `then` when the line is too wide.
+        let line_end = source[stmt_end..]
+            .find('\n')
+            .map(|i| stmt_end + i)
+            .unwrap_or(source.len());
+        let width = source[line_start..line_end].chars().count();
+        if width > 80 {
+            // The gap between `then` and the body must be plain whitespace;
+            // the new line's indent is fixed by the indentation pass (a
+            // deeper line after a `then` header opens a block, D204), so
+            // any extra space here works — two per indent level keeps it
+            // visibly deeper before that pass runs.
+            let gap = &source[then_end..stmt_start];
+            if !gap.chars().all(|c| c == ' ' || c == '\t') {
+                return;
+            }
+            edits.push((then_end, stmt_start, format!("\n{indent}  ")));
+        }
+    }
+}
+
+/// The byte span covered by the token leaves of a subtree (its first token
+/// through its last token's end).
+fn token_span(tree: &crate::tree::Tree, id: u32) -> Option<(usize, usize)> {
+    let mut first: Option<usize> = None;
+    let mut last: Option<usize> = None;
+    let mut stack: Vec<u32> = vec![id];
+    while let Some(id) = stack.pop() {
+        let node = tree.node(id);
+        if node.kind == NodeKind::Token {
+            first = Some(first.map_or(node.range.start, |f: usize| f.min(node.range.start)));
+            last = Some(last.map_or(node.range.end, |l: usize| l.max(node.range.end)));
+        }
+        for &c in tree.child_ids(id) {
+            stack.push(c);
+        }
+    }
+    match (first, last) {
+        (Some(f), Some(l)) => Some((f, l)),
+        _ => None,
+    }
+}
+
+/// Pass 0: blank lines. The docs hand blank lines to the formatter
+/// (`toolchain.md`, "## `azra fmt`") but no doc example spells a canonical
+/// rule, so the simplest one is taken: a run of consecutive empty lines
+/// collapses to a single empty line.
+///
+/// DESIGN-Q: which blank lines the canonical form wants (between top-level
+/// items? around definitions?) is unanswered; the docs only say the
+/// formatter owns them.
+fn blank_lines(source: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut in_run = false;
+    // `split('\n')` keeps the empty last piece when the source ends with a
+    // newline, so `join` below restores any trailing newline exactly.
+    for line in source.split('\n') {
+        let empty = line.chars().all(|c| c == ' ' || c == '\t');
+        if empty && in_run {
+            continue;
+        }
+        in_run = empty;
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
 /// Keep one edit per (start, end) range.
-fn dedupe_by_range(mut edits: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
+fn dedupe_by_range<T>(mut edits: Vec<(usize, usize, T)>) -> Vec<(usize, usize, T)> {
     edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     edits
 }
@@ -1157,6 +1382,58 @@ mod tests {
                 "{name}: does not format to itself"
             );
         }
+    }
+
+    /// A statement-level `if` with no `else` and a single-statement body is
+    /// one line whenever the joined line fits in 80 columns (D263/D307);
+    /// `if let` conditions get the same spelling.
+    #[test]
+    fn single_statement_ifs_are_one_line_when_they_fit() {
+        let split = "if verbose then\n  log \"tick\"\n";
+        let one_line = "if verbose then log \"tick\"\n";
+        assert_eq!(format(split), one_line);
+        // Formatting is stable: the joined line stays joined.
+        assert_eq!(format(one_line), one_line);
+
+        let split_let = "if let .Shipped at = order.status then\n  notify order.id at\n";
+        let one_let = "if let .Shipped at = order.status then notify order.id at\n";
+        assert_eq!(format(split_let), one_let);
+
+        // A multi-statement body never joins (D263: one statement).
+        let multi = "if c then\n  a\n  b\n";
+        assert_eq!(format(multi), multi);
+        // An `if` with `else` keeps its two-line spelling (D263's one line
+        // has no `else`).
+        let with_else = "if c then\n  a\nelse\n  b\n";
+        assert_eq!(format(with_else), with_else);
+    }
+
+    /// A one-line statement `if` wider than 80 columns breaks after its
+    /// `then`, one indent deeper (D307: the formatter decides, so there is
+    /// still one spelling).
+    #[test]
+    fn wide_statement_ifs_break_after_then() {
+        let wide =
+            "if order.is_express_and_urgent(customer) then carrier.express_fee_with_insurance(order.weight ())\n";
+        let canonical =
+            "if order.is_express_and_urgent(customer) then\n  carrier.express_fee_with_insurance(order.weight ())\n";
+        assert_eq!(format(wide), canonical);
+        // Stable: the split line no longer fits joined, so it stays split.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// A run of consecutive blank lines collapses to one. The docs hand
+    /// blank lines to the formatter but no example spells the rule (a
+    /// DESIGN-Q in `blank_lines`); every fixture uses at most one blank
+    /// line, so they all format to themselves under it.
+    #[test]
+    fn blank_line_runs_collapse_to_one() {
+        let bad = "let a = 1\n\n\n\nlet b = 2\n";
+        let canonical = "let a = 1\n\nlet b = 2\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+        // A file without a trailing newline keeps that.
+        assert_eq!(format("let a = 1\n\n\nlet b = 2"), "let a = 1\n\nlet b = 2");
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per

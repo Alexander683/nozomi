@@ -2,13 +2,50 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 11): it compiles; 66 tests pass
+State on 2026-12-12 (task 12, session 12): it compiles; 69 tests pass
 (47 azra_syntax unit + fixtures + mutations integration tests + 4 `azra`
-CLI + 18 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 11 of N — the formatter now owns `then` keyword spacing and
-type-arrow `->` spacing. Next: task 12, session 12 — remaining
-candidates: blank lines (no canonical rule, DESIGN-Q); 80-column breaking
-is undercut by fixture lines over 80 columns.
+CLI + 19 format tests). Tasks 6–12 done — task 12 (formatter) is checked
+off: the formatter now owns indentation, every spacing construct the
+fixtures use, statement-`if` line breaking (D263/D307) and blank lines.
+Next: task 13 — speed (`bench.rs`, 5 million lines/sec target).
+
+- Task 12, session 12 done (statement-`if` lines + blank lines; task 12
+  checked off): two new pass-0 paths in `format.rs`.
+  1. **Statement-`if` line breaking (D263/D307).** A statement-level `if`
+     (an `IfStmt` whose parent is a `Block` or the `File`) with no `else`:
+     the `if … then` header and a single-statement body join onto one line
+     when the joined line fits in 80 columns, and a one-line `if` wider
+     than 80 columns breaks after its `then` (the body line's width comes
+     from the indentation pass — the deeper line after a `then` header
+     opens a block, D204). The join works on the body's **token span**, not
+     on counting Block children: a juxtaposed call is a `Path` plus a
+     sibling `Arg` (D206), so one statement can be several nodes (first
+     attempt counted children and missed `log "tick"`). A multi-line body,
+     an `if` with `else`, a non-whitespace gap (comments) or a trailing
+     comment keeps its lines. DESIGN-Q left: whether a trailing comment
+     counts toward the 80 columns (the pass counts it — the joined *line*
+     must fit — simplest reading). Fixture effect: `matching.az`'s
+     `if let .Shipped at = order.status then` / `notify order.id at` joins
+     (D307 makes the split spelling non-canonical there), so that fixture
+     was updated — the one fixture the new pass changes.
+  2. **Blank lines.** The docs hand blank lines to the formatter but spell
+     no canonical rule, so the simplest one is taken: a run of consecutive
+     empty lines collapses to one (DESIGN-Q left). Fixture effect:
+     `doc-principles.az` ended with a blank line at EOF, which the pass
+     removes — updated. `apply_edits`/`dedupe_by_range` are now generic
+     over the replacement type (the break edit is a `String`, not
+     `&'static str`).
+  New tests: `single_statement_ifs_are_one_line_when_they_fit`,
+  `wide_statement_ifs_break_after_then`, `blank_line_runs_collapse_to_one`
+  (each checks stability). Suite 69/69. Task 12 is done: the formatter
+  owns indentation, every spacing construct the fixtures use, statement-
+  `if` lines and blank lines; general 80-column line breaking (method
+  chains) has no doc rule and the fixtures' over-80 lines format to
+  themselves, so nothing is left for it. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 13 — speed: `crates/azra_syntax/examples/bench.rs`, repeat
+  the fixtures to ~1 million lines, `timeout 120 cargo run --release
+  --example bench`, record lines/sec.
 
 - Task 12, session 11 done (`then` + type-arrow spacing): two
   increments, both trivial because the shapes were already right.
@@ -485,7 +522,7 @@ is undercut by fixture lines over 80 columns.
   `../docs/design/toolchain.md` first and follow it as far as a parser
   alone can (no type errors exist yet). Add a test that runs it on a good
   and a broken file.
-- [ ] **12. Formatter, one construct per session.** M0 requires that every
+- [x] **12. Formatter, one construct per session.** M0 requires that every
   doc example "formats to itself" (`../docs/design/roadmap.md`, M0 row).
   Add `crates/azra_syntax/src/format.rs` with `pub fn format(source: &str)
   -> String`, and a test that `format(fixture) == fixture` for every
@@ -514,6 +551,14 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Which blank lines does the canonical form want?** `toolchain.md` hands
+  blank lines to the formatter but no example spells a rule; the formatter
+  collapses runs of empty lines to one and removes an EOF blank line
+  (`format.rs::blank_lines`, DESIGN-Q). The owner may want blank lines
+  required or forbidden between items.
+- **Does a trailing comment count toward the 80 columns** when the formatter
+  joins a statement `if` onto one line (D307)? It counts today
+  (`format.rs::statement_if_lines`, DESIGN-Q).
 - **Canonical operator spacing when touching?** D210 allows "a space on both
   sides or on neither" for a binary operator; the formatter (task 12, pass 0)
   normalises the touching spelling to one space on both sides, since every

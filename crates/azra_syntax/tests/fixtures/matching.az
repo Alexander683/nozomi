@@ -31,8 +31,7 @@ let hit_area hitbox =
 
 let tile = .Rect { x: 0.0, y: 0.0, width: 16.0, height: 16.0 }
 
-if let .Shipped at = order.status then
-  notify order.id at
+if let .Shipped at = order.status then notify order.id at
 
 let tracking_url order carrier =
   let .Shipped at = order.status else return None

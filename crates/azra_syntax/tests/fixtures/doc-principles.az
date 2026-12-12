@@ -64,4 +64,3 @@ let subtotal items = items.map(fun item -> item.price).sum()
 let receipt_total (order: &Order) = subtotal order.items  // allowed, and fixes `subtotal`
 
 let swap (a, b) = (b, a)                     // swap<A, B> : (A, B) -> (B, A)
-
