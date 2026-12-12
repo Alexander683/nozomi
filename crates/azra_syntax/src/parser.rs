@@ -1546,6 +1546,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 Some(Punct::ColonColon) => {
                     self.take();
+                    // A turbofish `::<T>` is a generic list here (D14, D64),
+                    // not a comparison operator.
+                    if self.at_punct(Punct::Lt) {
+                        self.generics();
+                    }
                 }
                 _ => break,
             }
@@ -1710,9 +1715,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                 // A name, a path, or a struct literal.
                 self.name_and_generics();
                 // `a::b::c` is one path, so the segments stay in this node.
+                // A turbofish `::<T>` (D14, D64) is a generic list.
                 while self.at_punct(Punct::ColonColon) {
                     self.take();
-                    if self.at_ident() || self.at_lifetime() {
+                    if self.at_punct(Punct::Lt) {
+                        self.generics();
+                    } else if self.at_ident() || self.at_lifetime() {
                         self.take();
                     }
                 }
@@ -1801,7 +1809,15 @@ impl<'a, 'b> Parser<'a, 'b> {
         if self.at_kw(Keyword::Function) {
             self.open(NodeKind::Closure);
             self.take(); // `function`
-            while self.at_punct(Punct::Pipe) {
+            // Arms sit one per line; inside brackets the layout puts a
+            // NEWLINE between same-depth lines, so pass over them.
+            loop {
+                while matches!(self.peek(), Some(event) if event.kind == EventKind::Newline) {
+                    self.bump();
+                }
+                if !self.at_punct(Punct::Pipe) {
+                    break;
+                }
                 self.arm();
             }
             self.close();
@@ -1930,6 +1946,7 @@ mod tests {
             include_str!("../tests/fixtures/interop.az"),
             include_str!("../tests/fixtures/doc-interop.az"),
             include_str!("../tests/fixtures/doc-performance.az"),
+            include_str!("../tests/fixtures/doc-ponko.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

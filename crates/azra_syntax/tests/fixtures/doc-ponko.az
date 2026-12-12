@@ -1,0 +1,29 @@
+use rust::ponko::Ctx
+use rust::ponko::Game
+use rust::ponko::Vec2
+use rust::ponko::vec2
+
+struct Crab
+  position: Vec2
+
+let main () =
+  (Game::new "My Game" 800 600).run(fun setup ->
+    let sprite = setup.gfx.load_texture("crab.png")
+    let mut crab = Crab { position: vec2 400.0 300.0 }
+
+    move fun (ctx: &mut Ctx) ->
+      let step = 200.0 * ctx.time.dt()
+      if ctx.input.key_down(.Right) then crab.position.x += step
+      if ctx.input.key_down(.Left) then crab.position.x -= step
+      if ctx.input.key_pressed(.Escape) then ctx.quit()
+      ctx.gfx.draw(sprite, crab.position)
+  )
+
+#[derive(Component)]
+struct Velocity
+  v: Vec2
+
+let integrate (ctx: &mut Ctx) =
+  let dt = ctx.time.dt()
+  for (transform, velocity) in ctx.world.query::<(&mut Transform, &Velocity)>()
+    transform.position += velocity.v * dt

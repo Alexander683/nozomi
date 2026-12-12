@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`. Next: `ponko.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`. Next: `principles.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -134,7 +134,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `// src/…` file-header comments kept as trivia; no `// error` lines in
   the doc); `performance.md` (fixture `tests/fixtures/doc-performance.az`,
   all eleven Azra `text` blocks — the `toml` and `shell` blocks skipped;
-  no `// error` lines in the doc)
+  no `// error` lines in the doc); `ponko.md` (fixture
+  `tests/fixtures/doc-ponko.az`, both `text` blocks — the game block and
+  the `Velocity`/`integrate` block concatenated; no `// error` lines in the
+  doc)
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
@@ -194,6 +197,36 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 9, `ponko.md` done: fixture `tests/fixtures/doc-ponko.az` — both
+  `text` blocks concatenated (the Ponko game block and the `Velocity`
+  struct + `integrate` block); no `// error` lines in the doc. Two parser
+  fixes, one cause each, both general:
+  1. **parser.rs turbofish.** `query::<(&mut Transform, &Velocity)>()`
+     failed: the `>` of the turbofish was read as a comparison operator
+     ("a comparison does not chain"). `postfix`'s `::` arm and `atom`'s
+     `::`-segment loop now call `self.generics()` when the next token is
+     `<` (D14/D64), so `::<…>` is a `Generics` node, not a BinOp.
+  2. **layout.rs `boundary`, same-depth lines inside brackets.** The
+     `move fun (ctx: &mut Ctx) ->` line (same indent as the `let mut crab`
+     above it) was absorbed as a juxtaposed `Arg` of that LetStmt, because
+     inside brackets layout emitted no NEWLINE and `starts_argument`
+     claimed `move`. The layout rule says "a line at the same depth starts
+     a new statement", so `boundary` now emits a NEWLINE for a same-depth
+     line inside brackets (unless it starts a chain). Knock-on: the
+     `function` arm loop in `closure()` had to pass over NEWLINEs between
+     arms (arms are one per line, and the arm-to-arm lines are same-depth
+     inside `.map(`); it now skips them before testing for `|`.
+  Verified via `dump_trees` (fixture added there permanently): the setup
+  closure body is a Block with `let sprite`/`let mut crab` LetStmts and the
+  `move fun …` as a sibling `Path > Closure` (outer `move` wrapper, inner
+  `fun` Closure with Params and Block — the same shape as
+  `button.on_click(move fun …)` in the loops fixture); the turbofish is
+  `Path > … > Generics` followed by the empty-call `Arg`; ForStmt with
+  TuplePattern and an indented body Block. Suite stays 42/42. Standing
+  note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 9, `principles.md` — check how many `text` blocks it has and
+  which are Azra; fixture `doc-principles.az`.
 
 - Task 9, `performance.md` done: fixture `tests/fixtures/doc-performance.az`
   — all eleven Azra `text` blocks concatenated (the `toml` and the two

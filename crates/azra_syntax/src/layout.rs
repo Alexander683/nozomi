@@ -197,6 +197,12 @@ impl<'a> Layout<'a> {
                 if self.stack.len() > 1 && line.indent < *self.stack.last().unwrap() {
                     self.reindent(prev, line, false);
                 }
+            } else if line.indent == prev.indent && !self.starts_chain(line) {
+                // A line at the same depth starts a new statement (the
+                // layout rule), even inside brackets: without this, the
+                // `move fun …` after `let mut crab = Crab { … }` in the
+                // Ponko example became a juxtaposed argument of the let.
+                self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
             }
             return;
         }
