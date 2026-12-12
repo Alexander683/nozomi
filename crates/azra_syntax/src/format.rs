@@ -222,6 +222,7 @@ pub fn format(source: &str) -> String {
     let source = match_borrow_removal(&source);
     let source = labelled_question_removal(&source);
     let source = wrapping_op_removal(&source);
+    let source = deref_assign_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -1182,6 +1183,99 @@ fn wrapping_op_removal(source: &str) -> String {
         let arg_text = &source[arg_span.0..arg_span.1];
         edits.push((tree.node(tokens[0]).range.start, end, format!(" {op} {arg_text}")));
     }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 8: `*score = 0` on a binding becomes `score = 0`
+/// (D276).
+///
+/// A name bound through `&mut` stands for the place itself, so the `*` of an
+/// assignment to a bound name is removed: `*score = 0` and `*score += 1`
+/// become `score = 0` and `score += 1`, spaced spellings (`* score = 0`)
+/// included. The target must be a single identifier — `*self.score = 0` (a
+/// field: an explicit dereference of a reference value, D276) and a
+/// parenthesised target keep their `*`, and a `*` that prefixes an
+/// expression (`let y = *x`) is never touched: `*` remains for reads.
+///
+/// The machine rewrite says "on a binding", but the formatter cannot see
+/// types, and a raw-pointer write cannot be told apart from a `&mut`-bound
+/// place syntactically, so every single-identifier `*x = …` target is
+/// rewritten. No doc or fixture writes through a raw pointer yet.
+/// // DESIGN-Q: should a raw-pointer write (`*ptr = 0`) keep its `*`?
+fn deref_assign_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+
+    // Walk with parents; an `AssignStmt`'s left-hand side is the sibling
+    // Prefix in front of it (`statement` parses the expression first, then
+    // opens the AssignStmt around the operator and the right-hand side).
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push((c, id));
+        }
+        // The AssignStmt's left-hand side is a sibling in its parent's
+        // children, so the walk needs the parent, not the node's children.
+        if tree.node(id).kind != NodeKind::AssignStmt || parent == u32::MAX {
+            continue;
+        }
+        // The non-trivia sibling just before the AssignStmt.
+        let siblings = tree.child_ids(parent).to_vec();
+        let Some(index) = siblings.iter().position(|&c| c == id) else {
+            continue;
+        };
+        let Some(lhs) = siblings[..index]
+            .iter()
+            .copied()
+            .rev()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        else {
+            continue;
+        };
+        if tree.node(lhs).kind != NodeKind::Prefix {
+            continue;
+        }
+        let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+        let lhs_children = tree.child_ids(lhs).to_vec();
+        // The operator token must be `*` (the only token a Prefix holds).
+        let Some(star) = lhs_children
+            .iter()
+            .copied()
+            .find(|&c| {
+                let child = tree.node(c);
+                child.kind == NodeKind::Token && text(&child.range) == "*"
+            })
+        else {
+            continue;
+        };
+        let Some(operand) = lhs_children
+            .iter()
+            .copied()
+            .find(|&c| tree.node(c).kind == NodeKind::Path)
+        else {
+            continue;
+        };
+        // The operand is a single identifier: its Path has exactly one
+        // non-trivia child, a Token (`*self.score` holds a Member and
+        // keeps its `*`).
+        let real: Vec<u32> = tree
+            .child_ids(operand)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if real.len() != 1 || tree.node(real[0]).kind != NodeKind::Token {
+            continue;
+        }
+        let operand_start = tree.node(real[0]).range.start;
+        let star_start = tree.node(star).range.start;
+        // Drop the `*` and any space between it and the name; the newline
+        // or indentation ahead of the Prefix stays.
+        edits.push((star_start, operand_start, ""));
+    }
+
     apply_edits(source, dedupe_by_range(edits))
 }
 
@@ -2185,6 +2279,51 @@ mod tests {
         // A bare `xs.into_iter()` used as a value stays.
         let bare = "let it = orders.into_iter()\n  drop it\n";
         assert_eq!(format(bare), bare);
+    }
+
+    /// `*score = 0` on a binding becomes `score = 0` (D276: a name bound
+    /// through `&mut` stands for the place itself).
+    #[test]
+    fn deref_assign_becomes_plain() {
+        // Plain assignment.
+        let bad = "let mut score = 0\n*score = 1\n";
+        let canonical = "let mut score = 0\nscore = 1\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // Compound assignment (D276: `count += 1`, not `*count += 1`).
+        let bad = "let mut count = 0\n*count += 1\n";
+        let canonical = "let mut count = 0\ncount += 1\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A spaced spelling collapses too (`* score` → `score`).
+        let bad = "* score = 0\n";
+        let canonical = "score = 0\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Inside a block, the `*` goes and the indentation stays.
+        let bad = "let reset score =\n  *score = 0\n";
+        let canonical = "let reset score =\n  score = 0\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A field target keeps its `*` (an explicit dereference of a
+        // reference value, D276).
+        let field = "*self.score = 0\n";
+        assert_eq!(format(field), field);
+
+        // A `*` that prefixes an expression is untouched: `*` remains for
+        // reads (D276).
+        let read = "let y = *x\n";
+        assert_eq!(format(read), read);
+
+        // A bare `*` on a raw pointer is rewritten like any binding (the
+        // formatter cannot see types — see the DESIGN-Q above).
+        let ptr = "*ptr = 0\n";
+        let canonical = "ptr = 0\n";
+        assert_eq!(format(ptr), canonical);
     }
 
     /// `unless c` becomes `if !c` (D38: `unless` is removed).
