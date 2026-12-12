@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Variables and Literals").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Calls", line 398 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -63,7 +63,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   interface and the `.az` bodies concatenated into one file); Data (fixture
   `tests/fixtures/data.az`, all five `text` blocks; the `// error[use-after-move]`
   line in the record-update block skipped, the other `//` comments kept as
-  trivia)
+  trivia); Variables and Literals (fixture
+  `tests/fixtures/variables-and-literals.az`, all five `text` blocks; the
+  three `// error` lines skipped — `let n = 42`, `let half = …`,
+  `let input = input.trim()`, `shift x -1`, `let accent: u8 = 'é'`
+  ))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -120,6 +124,23 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 4 done: "## Variables and Literals" fixture
+  `tests/fixtures/variables-and-literals.az` (all five `text` blocks;
+  `// error` lines skipped). Passed lossless/no-error immediately, but the
+  tree was structurally wrong on `let byte = u8::try_from big ? .TooBig`:
+  the `.TooBig` label landed in a stray juxtaposed `Arg`. Fix: the `?`
+  loop in `parser.rs::call` now takes a `.Ident` into the Question node as
+  a `Variant` (D259 `? .Variant payload`; this was the noted missing piece
+  from section 1). Everything else in the section already parsed
+  correctly: byte strings `b"PNG"` are one lexer token, char literals are
+  single tokens, `f64::from count / 2.0` is a juxtaposed-Arg call plus a
+  BinOp (D210 honoured), `shift x (-1)` is Prefix inside Parens, and
+  `log::debug "…"` / `print "…"` parse as Path + Arg. The fixture source
+  was added to `parser::tests::dump_trees` permanently. Suite stays
+  42/42. Next: task 8, section 5 — "## Calls" (starts at line 398 of
+  `syntax-sketch.md`): fixture `calls.az`, skip `// error` lines and
+  non-Azra blocks.
 
 - Task 7b done: `layout.rs::reindent` now emits NEWLINE unconditionally
   before any DEDENTs; the DESIGN-Q comment is gone (the owner already
