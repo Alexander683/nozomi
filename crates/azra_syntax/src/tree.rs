@@ -275,20 +275,31 @@ pub struct Builder<'a> {
 
 /// One open node.
 struct Frame {
-    node: u32,
+    kind: NodeKind,
     /// Where this node's children start in `Builder::buffer`.
     mark: u32,
     /// Offset where the node was opened, for an empty node.
     start: usize,
+    /// The outermost frame, which becomes the tree's root when it closes.
+    root: bool,
 }
 
 impl<'a> Builder<'a> {
     pub fn new(source: &'a str, lexed: &'a Lexed) -> Builder<'a> {
+        // Task 13: pre-reserve the flat vectors. The leaves (tokens + trivia)
+        // are known after lexing; every token typically gains at least one
+        // wrapper node (a `Path` around it, its statement node, …), so the
+        // token count is a fair estimate for the internal nodes. Without this
+        // the vectors grow by doubling, which copies about twice the final
+        // size in memcpys — the largest single cost of a 1M-line parse. A
+        // slight over-reservation is cheaper than one doubling.
+        let leaves = lexed.tokens.len() + lexed.trivia.len();
+        let estimate = leaves + lexed.tokens.len();
         Builder {
             source,
             lexed,
-            nodes: Vec::new(),
-            children: Vec::new(),
+            nodes: Vec::with_capacity(estimate),
+            children: Vec::with_capacity(estimate),
             buffer: Vec::new(),
             errors: Vec::new(),
             stack: Vec::new(),
@@ -298,32 +309,25 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Open a node of `kind`. Returns its id.
-    pub fn open(&mut self, kind: NodeKind) -> u32 {
-        let start = self.cursor;
-        let id = self.nodes.len() as u32;
-        self.nodes.push(Node {
-            kind,
-            range: start..start,
-            children: 0..0,
-        });
-        if self.stack.is_empty() {
-            self.root = id;
-        }
+    /// Open a node of `kind`. The node itself is only written when it
+    /// closes (task 13: one write per node instead of a placeholder at open
+    /// and a rewrite at close), so `open` returns nothing.
+    pub fn open(&mut self, kind: NodeKind) {
+        let root = self.stack.is_empty();
         self.stack.push(Frame {
-            node: id,
+            kind,
             mark: self.buffer.len() as u32,
-            start,
+            start: self.cursor,
+            root,
         });
-        id
     }
 
-    /// Close the innermost open node, giving it the span of its children.
+    /// Close the innermost open node, writing it and returning its id.
     ///
     /// The node takes over the buffer entries collected since it was opened,
     /// and the parent's buffer keeps only the node itself. That is what makes
     /// a nested child invisible to the parent, and the tree lossless.
-    pub fn close(&mut self) {
+    pub fn close(&mut self) -> u32 {
         let frame = self.stack.pop().expect("close without an open node");
         let base = self.children.len() as u32;
         // No temporary Vec: copy the frame's buffer entries straight into
@@ -331,7 +335,6 @@ impl<'a> Builder<'a> {
         self.children
             .extend_from_slice(&self.buffer[frame.mark as usize..]);
         self.buffer.truncate(frame.mark as usize);
-        self.buffer.push(frame.node);
         let children = base..self.children.len() as u32;
         let range = if children.is_empty() {
             frame.start..frame.start
@@ -340,9 +343,17 @@ impl<'a> Builder<'a> {
             let last = *self.children.last().unwrap() as usize;
             self.nodes[first].range.start..self.nodes[last].range.end
         };
-        let node = &mut self.nodes[frame.node as usize];
-        node.children = children;
-        node.range = range;
+        let id = self.nodes.len() as u32;
+        self.nodes.push(Node {
+            kind: frame.kind,
+            range,
+            children,
+        });
+        if frame.root {
+            self.root = id;
+        }
+        self.buffer.push(id);
+        id
     }
 
     /// Attach token `index` as a leaf under the innermost open node.
@@ -469,13 +480,16 @@ mod tests {
         let source = "f a";
         let lexed = lex(source);
         let mut builder = Builder::new(source, &lexed);
-        let root = builder.open(NodeKind::File);
+        builder.open(NodeKind::File);
         builder.open(NodeKind::Call);
         builder.token(0);
         builder.token(1);
         builder.close();
         builder.close();
         let parse = builder.finish();
+        // Nodes are written at close, innermost first: the File root is the
+        // last node pushed.
+        let root = parse.tree.root;
         assert_eq!(parse.tree.node(root).children.len(), 1);
         assert_eq!(parse.tree.to_text(), source);
         let call = parse.tree.child_ids(root)[0];

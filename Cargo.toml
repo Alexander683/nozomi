@@ -2,6 +2,10 @@
 resolver = "2"
 members = ["crates/azra_syntax", "crates/azra"]
 
+# Task 13: a single codegen unit lets inlining cross module boundaries.
+[profile.release]
+codegen-units = 1
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

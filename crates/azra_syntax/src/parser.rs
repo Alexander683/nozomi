@@ -181,15 +181,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         matches!(self.next_kind(), Some(TokenKind::Lifetime))
     }
 
-    /// The text of the next token.
-    fn next_text(&self) -> String {
+    /// The text of the next token. No allocation: it borrows the source
+    /// (task 13 — `declaration` asks for it on every Ident statement).
+    fn next_text(&self) -> &'a str {
         match self.peek() {
             Some(event) if event.kind == EventKind::Token => {
-                self.lexed.tokens[event.token as usize]
-                    .text(self.lexed.source.as_str())
-                    .to_string()
+                self.lexed.tokens[event.token as usize].text(self.lexed.source.as_str())
             }
-            _ => String::new(),
+            _ => "",
         }
     }
 
@@ -374,7 +373,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 // `package val …`, `default val …` (D179): val_line takes the modifier.
                 Some(TokenKind::Ident)
-                    if matches!(self.next_text().as_str(), "package" | "default")
+                    if matches!(self.next_text(), "package" | "default")
                         && matches!(
                             self.layouted.events.get(self.pos + 1).map(|e| e.kind),
                             Some(EventKind::Token)
@@ -622,7 +621,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     fn val_line(&mut self) {
         self.open(NodeKind::ValLine);
         // `package val …`, `default val …`
-        while self.at_ident() && matches!(self.next_text().as_str(), "package" | "default") {
+        while self.at_ident() && matches!(self.next_text(), "package" | "default") {
             self.take();
         }
         self.take(); // `val`
@@ -721,7 +720,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     self.take();
                 }
                 if self.at_ident()
-                    && matches!(self.next_text().as_str(), "dyn" | "impl" | "distinct" | "function")
+                    && matches!(self.next_text(), "dyn" | "impl" | "distinct" | "function")
                 {
                     self.take();
                 }

@@ -2,13 +2,9 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 13, session 1): it compiles; 69 tests pass.
-Task 13 (speed) is in progress: `examples/bench.rs` added (repeat all
-fixtures to ~1M lines, print lines/sec per stage); baseline 3.63M
-lines/sec total, then one optimisation in `tree.rs::close` (no temporary
-Vec per close) brings it to **4.47M lines/sec** — under M0's 5M target,
-so task 13 stays unchecked. Next: optimise the lexer (now the slowest
-standalone stage).
+State on 2026-12-12 (task 13, session 2): **task 13 done — 5.09–5.15M
+lines/sec**, over M0's 5M target. No unchecked tasks left; the next
+session is a planning session (read the roadmap milestone table).
 
 - Task 12, session 12 done (statement-`if` lines + blank lines; task 12
   checked off): two new pass-0 paths in `format.rs`.
@@ -535,13 +531,39 @@ standalone stage).
   operators, line breaks in calls, `match` arms, …), and add a test with
   badly formatted input for it. Leave unchecked until it handles every
   construct in the fixtures.
-- [ ] **13. Speed.** M0's target is 5 million lines per second per core.
+- [x] **13. Speed.** M0's target is 5 million lines per second per core.
   Add `crates/azra_syntax/examples/bench.rs`: it repeats all fixtures to
   about 1 million lines, parses them, and prints lines per second. Run it
   with `timeout 120 cargo run --release --example bench`. Record the number
   under "Notes From Past Sessions". Each later session: find the slowest
   part, make one optimisation that keeps every test passing, and record
   the new number. Check this off when it reaches 5 million.
+
+  Task 13 done (session 2): **5.09–5.15M lines/sec** (bench: lex ~73ms,
+  layout ~23ms, parse ~98ms for 1M lines; 69/69). Progression: 3.63M →
+  4.47M (tree::close) → 4.58M (pre-reserving the builder vectors) →
+  4.69M (`[profile.release] codegen-units = 1` in the root Cargo.toml;
+  LTO was tried too — fat/thin — and dropped as noisier and no better)
+  → **5.15M** with two parse-stage changes:
+  1. **`Builder` writes each node once** (`tree.rs`): `open` no longer
+     pushes a placeholder node and `close` no longer rewrites it — the
+     node is pushed at close. `open` returns nothing, `close` returns the
+     id; `Frame` carries the kind and a `root` flag instead of the node
+     id (the outermost frame's close sets `Builder::root`). The one test
+     that used the returned id (`nested_nodes_cover_their_children`) now
+     reads `parse.tree.root`. ~4ms.
+  2. **`next_text` no longer allocates** (`parser.rs`): it returned a
+     `String`, and `declaration` asks for it on every Ident statement —
+     now it returns `&'a str` borrowed from the source (the three
+     `matches!(…as_str())` call sites lost the `.as_str()`). The biggest
+     single win of the session: parse 113ms → 98ms. Keep `next_text`
+     allocation-free in later parser work.
+  Measurement tips: `xctrace` needs Xcode (absent), so stage timings in
+  the bench plus temporary no-op builder hacks in `tree.rs` are the way
+  to decompose parse time (parser logic ~73ms vs builder ops ~40ms at
+  113ms total). Node census for 1M lines: 13.37M nodes — 5.59M tokens,
+  3.50M whitespace, 1.20M `Path` (postfix wraps every atom), the rest
+  structural; `children.len() == nodes.len() - 1` always.
 
 ## Open Questions
 
