@@ -1,0 +1,46 @@
+// src/config.azi
+enum ConfigError
+  | Read io::Error from
+  | Parse toml::Error from
+  | Missing &'static str
+
+val load : &Path -> Result<Config, ConfigError>
+
+// src/config.az
+let load path =
+  let text = fs::read path?                       // an io::Error becomes .Read
+  let table = toml::parse text?                   // a toml::Error becomes .Parse
+  let port = table.get("port") ? .Missing "port"  // None returns Err (.Missing "port")
+  Ok Config { port }
+
+enum CopyError
+  | ReadSource io::Error
+  | WriteTarget io::Error
+
+let copy source target =
+  let data = fs::read_bytes source ? .ReadSource
+  fs::write target data ? .WriteTarget
+  Ok ()
+
+let label = if count == 1 then "item" else "items"
+
+let fee =
+  if order.is_express() then
+    log::debug "express order #{order.id}"
+    carrier.express_fee(order.weight())
+  else
+    carrier.standard_fee(order.weight())
+
+if verbose then log "tick #{n}"
+
+if order.is_late() then
+  notify_customer order
+  order.flag(.Late)
+
+let port = (env::get "PORT").expect("PORT must be set")
+let sum = a + b                          // traps on overflow, always
+let mixed = hash *% 31                   // wraps, and the operator says so
+let x = unsafe items.get_unchecked(i)
+
+let port = configured.unwrap_or(8080)
+let config = cached.unwrap_or_else(fun () -> load_from_disk ())

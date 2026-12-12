@@ -958,7 +958,9 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.close();
         }
         if self.take_punct(Punct::Assign) {
-            self.expression(0);
+            // D204: a line ending in `=` opens a block when the next line
+            // is deeper, so the body may be an indented block here too.
+            self.block_or_body();
         }
         if self.take_kw(Keyword::In) {
             self.open(NodeKind::InBody);
@@ -1828,6 +1830,7 @@ mod tests {
             include_str!("../tests/fixtures/definitions.az"),
             include_str!("../tests/fixtures/blocks-expressions-and-in.az"),
             include_str!("../tests/fixtures/ownership-and-borrowing.az"),
+            include_str!("../tests/fixtures/errors-and-control-flow.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
