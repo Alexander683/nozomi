@@ -1924,3 +1924,6 @@ Decided:
   Full suite now 31 pass / 9 fail (the 9 are parser/lib tests, tasks 5–6),
   no TIMED OUT / KILLED / STACK OVERFLOW. Next: task 5 — list parser
   failures with `scripts/test.sh parser::` and fix one per session.
+
+- Session 66 was interrupted; its unfinished changes are in `git stash
+  list` ("interrupted session 66"). `git stash pop` to continue them.
