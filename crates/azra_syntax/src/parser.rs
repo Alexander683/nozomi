@@ -1892,6 +1892,7 @@ mod tests {
             include_str!("../tests/fixtures/local-functions-and-tail-calls.az"),
             include_str!("../tests/fixtures/pipes.az"),
             include_str!("../tests/fixtures/modules-and-interfaces.az"),
+            include_str!("../tests/fixtures/traits-and-generics.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
