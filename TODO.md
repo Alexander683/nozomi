@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Compile Time" (line 1748 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Storage" (line 1766 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -113,7 +113,8 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   val line and the `.az` definition concatenated; the
   `let bare = connect "db.local" 6543` line skipped with its `// error`
   comment and help line; the `// non-canonical` comment line kept as
-  trivia))
+  trivia); Compile Time (fixture `tests/fixtures/compile-time.az`, the one
+  `text` block; no `// error` lines in the section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -181,6 +182,24 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 19 done: "## Compile Time" fixture
+  `tests/fixtures/compile-time.az` (the one `text` block; no `// error`
+  lines). Passed lossless/no-error and was structurally correct with
+  **zero fixes** — the fourth section needing none. Verified via
+  `dump_trees` (fixture added there permanently): Attribute for
+  `#[derive(Debug, Clone, Eq, Hash)]`, StructItem > Block > Field for
+  `struct TileId` with the indented `value: u32` field, and two ConstItem
+  — `const CRC_TABLE: [u32; 256] = crc32_table ()` gives Type > TypeArray
+  with a nested Path for `u32`, then Path(crc32_table) + Arg > Parens
+  (empty arg, the D206 juxtaposed-call shape); `const ROUTES:
+  RouteTable = parse_routes (input_bytes "data/routes.csv")` gives
+  Path(parse_routes) + Arg > Parens > Path(input_bytes) + Arg(string
+  literal), the nested-call shape from earlier sections. Suite stays
+  42/42. Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 20 — "## Storage" (starts at line 1766 of
+  `syntax-sketch.md`; check where it ends and how many `text` blocks it
+  has): fixture `storage.az`, skip `// error` lines and non-Azra blocks.
 
 - Task 8, section 18 done: "## Labelled Arguments" fixture
   `tests/fixtures/labelled-arguments.az` (both `text` blocks; the
