@@ -1,0 +1,47 @@
+enum Status
+  | Pending
+  | Shipped Time
+  | Cancelled String
+
+struct Item
+  name: String
+  price: Money
+  qty: u32
+
+struct Order
+  id: u64
+  items: Vector<Item>
+  status: Status
+
+type OrderId = distinct u64
+
+impl Order
+  let new id = Self { id, items: [], status: .Pending }
+
+  let total &self =
+    self.items.map(fun item -> item.price * Money::from item.qty).sum()
+
+  let is_empty &self = self.items.is_empty()
+
+enum Hitbox
+  | Circle f32
+  | Rect { x: f32, y: f32, width: f32, height: f32 }
+
+enum Expr
+  | Num i64
+  | Add Box<Expr> Box<Expr>
+  | Mul Box<Expr> Box<Expr>
+
+let rec eval expr =
+  match expr with
+    | .Num n -> n
+    | .Add a b -> eval a + eval b
+    | .Mul a b -> eval a * eval b
+
+let sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum
+
+let mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields
+cursor.x += 0.5
+let order = Order::new 42                  // Order is abstract: a constructor
+
+let shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`

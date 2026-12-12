@@ -50,7 +50,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tests/fixtures/the-shortest-real-program.az`, both `text` blocks, the
   console block skipped); A First Look (fixture
   `tests/fixtures/a-first-look.az`, both `text` blocks — the `.azi`
-  interface and the `.az` bodies concatenated into one file)
+  interface and the `.az` bodies concatenated into one file); Data (fixture
+  `tests/fixtures/data.az`, all five `text` blocks; the `// error[use-after-move]`
+  line in the record-update block skipped, the other `//` comments kept as
+  trivia)
 
 ## Open Questions
 
@@ -65,6 +68,30 @@ in the code. The project owner decides these.
   `layout.rs::reindent`.
 
 ## Notes From Past Sessions
+
+- Task 8, section 3 done: "## Data" fixture `tests/fixtures/data.az` (all
+  five `text` blocks; the `// error[use-after-move]` line skipped). Two
+  parser fixes, both the same bug class — **a keyword compared as text**:
+  1. `parser.rs::record_update_ahead` looked for an `Ident` named "with",
+     but `with` is `Keyword::With`, so `{ order with … }` parsed as a
+     StructLit instead of a RecordUpdate. Now checks `Keyword::With`.
+  2. `parser.rs::type_inner`'s fallback checked `at_ident()` for
+     "dyn"|"impl"|"distinct"|"function", but `distinct`/`function` are
+     keywords — `type OrderId = distinct u64` split into two TypeAliases
+     with an empty Type. Now also takes `Keyword::Distinct`/`Keyword::
+     Function` (the ident check remains for "dyn"/"impl" — `impl` is
+     also `Keyword::Impl` but no fixture needs it yet).
+  Tree verified via `dump_trees` (fixture added there permanently):
+  StructItems with Fields, ImplItem with three Defs each with a
+  DefBody/Receiver for `&self`, EnumItems with EnumVariants, MatchExpr
+  with three Arms, RecordUpdate for the record-update statement.
+  Standing note: `Keyword::With`/`Distinct`/`Function`/`Impl` are
+  keywords, not idents — grep for `next_text() ==` / `at_ident()`
+  comparisons when a keyword construct fails. `take_event_kind` is now
+  dead code (warning); can be deleted opportunistically.
+  Next: task 8, section 4 — "## Variables and Literals" (lines 313–397
+  of `syntax-sketch.md`): five `text` blocks; fixture
+  `variables-and-literals.az`, skip `// error` lines and non-Azra blocks.
 
 - Task 8, section 2 done: "A First Look" fixture
   `tests/fixtures/a-first-look.az` (both `text` blocks concatenated; the
