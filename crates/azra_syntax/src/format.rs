@@ -31,6 +31,16 @@
 //! that crosses a line (the operator ends the line) and a gap that holds a
 //! comment keep their bytes; so does the alignment before a trailing comment.
 //!
+//! Session 5 owns **spacing in match arms**. An arm's structural tokens —
+//! the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
+//! channel (two tokens, D291) and the `->` before the body — each get one
+//! space on both sides, with the two halves of `<-` touching, so
+//! `|.A->"x"` and `| _ when f->"y"` become `| .A -> "x"` and `| _ when f ->
+//! "y"`. The same line-only constraints as operator spacing apply: an `->`
+//! that ends a line keeps its break, and a gap that holds a comment keeps
+//! its bytes. The `|` inside a pattern (an or-pattern) and the commas of a
+//! method call are not owned yet.
+//!
 //! Session 4 owns **spacing inside calls** (D169/D210). Spacing is grammar:
 //! a `(` that touches the expression before it is a call's argument list,
 //! and after a space it starts a new argument. The canonical spellings are:
@@ -68,13 +78,15 @@ use crate::tree::NodeKind;
 /// Format `source` canonically.
 ///
 /// Owns indentation (two spaces per block level, D198/D204), the spacing
-/// around operators (one space on both sides, D210) and the canonical
-/// call spellings (D169/D210). Everything else — continuation-line breaks,
-/// blank lines, other spacing inside a line — is left as the author wrote
-/// it until a later session.
+/// around operators (one space on both sides, D210), the canonical call
+/// spellings (D169/D210) and match-arm head spacing (`|`, `when`, `<-`,
+/// `->`). Everything else — continuation-line breaks, blank lines, other
+/// spacing inside a line — is left as the author wrote it until a later
+/// session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
+    let source = arm_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -484,6 +496,102 @@ fn operator_spacing(source: &str) -> String {
     out
 }
 
+/// Pass 0: spacing in match arm heads (D141, D291).
+///
+/// An arm's structural tokens are direct token children of the `Arm` node:
+/// the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
+/// channel (a `Punct::Lt` followed by a `Punct::Minus`, two tokens), and
+/// the `->` before the body. Each gets one space on both sides, except the
+/// two halves of `<-`, which touch. The pattern, guard expression, channel
+/// expression and body are nodes of their own, so their inner spacing is
+/// other sessions' work — the arm's `|` in an or-pattern is inside the
+/// `Pattern` node and is not touched here.
+///
+/// The same constraints as operator spacing: a gap is rewritten only when
+/// both neighbouring tokens sit on the same line and the gap holds nothing
+/// but spaces and tabs — an `->` at the end of a line keeps its break, and
+/// a gap holding a comment keeps its bytes.
+fn arm_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Arm {
+            continue;
+        }
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token {
+                continue;
+            }
+            let t = text(&child.range);
+            if t != "|" && t != "when" && t != "->" && t != "<" && t != "-" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            let op = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == op.line {
+                    let gap = &source[prev.range.end..op.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        // The two halves of `<-` touch (D291); everything
+                        // else gets one space before it.
+                        let before_is_channel =
+                            t == "-" && &source[prev.range.clone()] == "<";
+                        let replacement = if before_is_channel { "" } else { " " };
+                        edits.push((prev.range.end, op.range.start, replacement));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == op.line {
+                    let gap = &source[op.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        // `<-`: the `-` half touches the `<`. `|`, `when`,
+                        // `-` and `->` get one space after them.
+                        let after_is_channel =
+                            t == "<" && &source[next.range.clone()] == "-";
+                        let replacement = if after_is_channel {
+                            ""
+                        } else if matches!(t, "|" | "when" | "->" | "-") {
+                            " "
+                        } else {
+                            continue;
+                        };
+                        edits.push((op.range.end, next.range.start, replacement));
+                    }
+                }
+            }
+        }
+    }
+
+    // A boundary between two arm tokens can be claimed by both (the gap
+    // after `A` and the gap before `B`); dedupe by range so an edit is
+    // never applied twice.
+    edits.sort_unstable();
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Keep one edit per (start, end) range.
+fn dedupe_by_range(mut edits: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
+    edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    edits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,6 +799,37 @@ let total = order.total()
 let started = Time::now ()
 ";
         assert_eq!(format(source), source);
+    }
+
+    /// Match arm heads get canonical spacing: one space after the `|`, one
+    /// space on both sides of `when` and `->`, and a touching `<-` (D291).
+    /// An `->` that ends a line keeps its break (the body starts the next
+    /// line), and the or-pattern `|` inside a `Pattern` node is not owned.
+    #[test]
+    fn match_arm_heads_get_canonical_spacing() {
+        let bad = "\
+match order.status with
+  | .Pending->\"waiting\"
+  |.Cancelled->\"x\"
+  | _ when flag->\"y\"
+  | () <- rx->1
+  | .Shipped at ->
+    log \"hi\"
+    \"shipped\"
+";
+        let canonical = "\
+match order.status with
+  | .Pending -> \"waiting\"
+  | .Cancelled -> \"x\"
+  | _ when flag -> \"y\"
+  | () <- rx -> 1
+  | .Shipped at ->
+    log \"hi\"
+    \"shipped\"
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
     }
 
     /// The first line of a file is a boundary even when no NEWLINE precedes

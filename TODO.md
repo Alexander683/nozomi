@@ -2,13 +2,34 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 4): it compiles; 57 of 57 tests pass
-(44 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 9 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 4 of N — the formatter now owns canonical call spacing (D169/D210).
-Next: task 12, session 5 — another construct: blank lines, `match` arm
-spacing, or line breaks in long calls (80 columns, D298); add a
-badly-formatted-input test for it.
+State on 2026-12-12 (task 12, session 5): it compiles; 58 of 58 tests pass
+(45 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
++ 10 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 5 of N — the formatter now owns match-arm head spacing. Next: task
+12, session 6 — another construct: blank lines, commas/method-call spacing,
+or line breaks in long calls (80 columns, D298); add a badly-formatted-input
+test for it.
+
+- Task 12, session 5 done (match-arm head spacing): `format.rs` gained
+  `arm_spacing` (pass 0, after `call_spacing` and `operator_spacing`). An
+  `Arm` node's structural tokens — the opening `|`, the `when` keyword, the
+  `<-` halves of a `select` channel (two tokens `<` and `-`, D291) and the
+  `->` before the body — are direct token children of the Arm (verified in
+  `parser.rs::arm`), so the pass walks `Arm` nodes and fixes the whitespace
+  gaps around each: one space on both sides of `|`/`when`/`->`/`-`, one
+  space before `<` and between `<` and `-` so `<-` touches. Same-line and
+  space-only constraints as operator spacing, so an `->` at end of line
+  keeps its break and a comment gap keeps its bytes. A boundary between two
+  arm tokens is claimed by both neighbours, so edits are deduped by range
+  before `apply_edits` (a duplicate would double the space). Not owned:
+  the or-pattern `|` inside a `Pattern` node (pattern tokens are not direct
+  Arm children), commas in method calls, ValLine `->`s. New test:
+  `match_arm_heads_get_canonical_spacing`. Suite 58/58. Why arm spacing and
+  not the status-line candidates: blank lines have no canonical rule in the
+  docs (a DESIGN-Q would be needed), and 80-column breaking is undercut by
+  four fixture lines over 80 columns that format to themselves (the docs'
+  own `val ship_all` and `par_iter` lines).
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 4 done (call spacing): `format.rs` gained
   `call_spacing` (pass 0, runs before operator spacing) plus a shared
