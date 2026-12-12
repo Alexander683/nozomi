@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Pipes" (line 1353 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Modules and Interfaces" (line 1415 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -97,7 +97,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   the body is a bare `…` placeholder); Local Functions and Tail Calls
   (fixture `tests/fixtures/local-functions-and-tail-calls.az`, both
   `text` blocks — the `.azi` interface and the `.az` body concatenated;
-  no `// error` lines in the section))
+  no `// error` lines in the section); Pipes (fixture
+  `tests/fixtures/pipes.az`, both `text` blocks — the `// non-canonical`
+  comments kept as trivia; no `// error` lines in the section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -165,6 +167,30 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 14 done: "## Pipes" fixture `tests/fixtures/pipes.az`
+  (both `text` blocks; the `// non-canonical` comments kept as trivia — the
+  non-canonical lines are valid Azra, unlike the bare-`…` placeholders of
+  earlier sections). One parser fix, no lexer/layout work:
+  **the precedence table contradicted D149.** `expression` recurses with
+  `prec + 1` and loops while `prec >= min`, so larger numbers bind tighter.
+  The old table had `MUL=3 … CARET=6, PIPE=7, COMPARE=8, AND=9, OR=10`,
+  which made `|>` bind *tighter* than arithmetic (`base + (fee |> …)`)
+  and *looser* than comparisons (`price |> (… == expected)`). Renumbered:
+  `COMPARE=3, AND=4, OR=5, PIPE=6, MUL=7, ADD=8, SHIFT=9, CARET=10` —
+  arithmetic tighter than `|>`, `|>` tighter than comparisons and
+  `&&`/`||`, and each group's internal order unchanged. Chains now parse
+  as flat `Path` + sibling `BinOp`s (the representation `expression`
+  already used); D149's two examples group correctly. Note for the
+  "Operators and Equality" section (task 8 section 15): the arithmetic
+  internal order (`MUL < ADD < SHIFT < CARET`) keeps its pre-existing
+  (inverted-from-OCaml) shape — no fixture constrains it yet; revisit if
+  that section's examples need otherwise. Fixture added to `dump_trees`
+  permanently. Suite stays 42/42. Standing note: pre-existing dead-code
+  warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 15 — "## Modules and Interfaces" (lines 1415–1565
+  of `syntax-sketch.md`): fixture `modules-and-interfaces.az`, skip
+  `// error` lines and non-Azra blocks.
 
 - Task 8, section 13 done: "## Local Functions and Tail Calls" fixture
   `tests/fixtures/local-functions-and-tail-calls.az` (both `text`
