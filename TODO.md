@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Ownership and Borrowing", after "## Blocks, Expressions and `in`").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Errors and Control Flow", after "## Ownership and Borrowing").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -76,7 +76,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   and now parses as one ellipsis node); Blocks, Expressions and `in`
   (fixture `tests/fixtures/blocks-expressions-and-in.az`, both `text`
   blocks — the layout-rule snippet with the `~port:6543` continuation line
-  and the multi-line `while` header; no `// error` lines in the section))
+  and the multi-line `while` header; no `// error` lines in the section);
+  Ownership and Borrowing (fixture `tests/fixtures/ownership-and-borrowing.az`,
+  all eleven `text` blocks; the two `// error` lines skipped —
+  `order.total()` with `// error[use-after-move]` and
+  `tx.insert(order)?` with `// error[linear-not-consumed]`))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -140,6 +144,34 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 8 done: "## Ownership and Borrowing" fixture
+  `tests/fixtures/ownership-and-borrowing.az` (all eleven `text` blocks,
+  the two `// error` lines skipped). Two fixes, one per cause:
+  1. **Field views (D85/D213).** `val note : &mut self { log } -> …` left
+     `{ log }` as a stray block and the `->`s as "expected a statement"
+     errors. New `NodeKind::FieldView` in `tree.rs`; `parser.rs::type_inner`'s
+     name branch now takes `{ … }` as a FieldView when the previous token is
+     the ident `self`. The guard keeps `{` after other types out.
+  2. **Layout: `>` closing generics counted as a binary operator.**
+     `ends_with_binop` in `layout.rs` listed `Punct::Gt`, so
+     `struct Parser<'src>` looked like a header ending in a binop: the
+     first field line continued the header (no INDENT) and `pos: usize`
+     became a stray Block at File level. `ends_with_binop` now takes the
+     whole line and returns false for a trailing `<`/`>` when the line's
+     angles balance (generics); `opens_block` and `boundary` pass token
+     slices now.
+  Also a latent parser bug fixed: `TypeOptional` (`T?`) opened *after*
+  taking the `?`, so the node had an empty range and the token sat outside.
+  Now the open wraps the token. Verified via `dump_trees` (fixture added
+  there permanently): StructItem > Block > Field for both structs, Attribute
+  for `#[linear]`, Receiver, InBody for `let … in`, the closure of
+  `db.transaction(fun tx -> …)?` with the outer `?` wrapping the whole call
+  (D208), and `...` as one node (section 6's fix). Suite stays 42/42.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 9 — "## Errors and Control Flow" (lines 871–988 of
+  `syntax-sketch.md`): fixture `errors-and-control-flow.az`, skip
+  `// error` lines and non-Azra blocks.
 
 - Task 8, section 7 done: "## Blocks, Expressions and `in`" fixture
   `tests/fixtures/blocks-expressions-and-in.az` (both `text` blocks, no

@@ -1,0 +1,91 @@
+// src/shop.azi
+val report : &Order -> &Carrier -> ()
+val apply_discount : &mut Order -> u8 -> ()
+val archive : Order -> &mut Archive -> ()
+
+// src/shop.az
+let report order carrier =
+  print "#{order.id}: #{carrier.name}"
+
+let apply_discount order percent =
+  for item in &mut order.items
+    item.price = item.price.discounted(percent)
+
+let archive order store = store.push(order)          // `order` moves into the store
+
+let mut order = load_order 42?
+report order carrier         // `report` borrows: its val line says `&Order`
+apply_discount &mut order 10 // a mutable borrow is always written
+archive order &mut store     // `archive` takes an `Order`: a move
+
+let pixels_copy = pixels.clone()     // deep copy
+let texture_ref = texture.share()    // Arc<Texture>: refcount + 1
+
+for score in &mut self.scores
+  score = 0                          // the score itself, not a copy
+match self.hits.first() with
+  | Some n -> Ok n                   // `n` is a `u32`, copied out of the borrow
+  | None -> Err .NoHits
+
+// src/game.azi
+impl Game
+  val note : &mut self { log } -> &str -> ()
+  val end_round : &mut self -> ()
+
+// src/game.az
+impl Game
+  let note &mut self line = self.log.write(line)
+
+  let end_round &mut self =
+    for player in self.players
+      self.note(player.name)
+
+// src/parser.azi
+struct Parser<'src>
+  input: &'src str
+  pos: usize
+
+impl Parser
+  val new : &'src str -> Self
+  val next_word : &mut self -> &'src str?
+
+val parse : &str -> Parser<'_>
+
+// src/parser.az
+impl Parser
+  let new input = Self { input, pos: 0 }
+
+  let next_word &mut self =
+    ...
+
+let parse source = Parser::new source
+
+let write_report rows =
+  let mut file = File::create "report.csv"?
+  file.write_rows(rows)?
+  Ok ()                      // `file` is closed after this line
+
+let record_hit stats now =
+  let mut guard = stats.lock() in
+    guard.hits += 1
+    guard.last_seen = now
+  log "hit recorded"         // the lock was released above
+
+let conn = pool.take()?
+let rows = conn.query(sql)?
+drop conn                    // back to the pool; `rows` lives on
+for row in rows
+  render row
+
+#[linear]
+struct Transaction
+  id: u64
+
+let tx = db.begin()?
+tx.commit()?
+
+db.transaction(fun tx ->
+  tx.insert(order)?
+  tx.insert(receipt)?
+  Ok ()
+)?

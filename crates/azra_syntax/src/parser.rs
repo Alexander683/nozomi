@@ -683,11 +683,29 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 // With nothing else to consume, a type is just its name.
                 self.name_and_generics();
+                // D85/D213: a field view `{ log }` after a `self` receiver,
+                // e.g. `val note : &mut self { log } -> &str -> ()`.
+                let before_self = self
+                    .previous_token()
+                    .map(|token| {
+                        token.kind == TokenKind::Ident
+                            && token.text(self.lexed.source.as_str()) == "self"
+                    })
+                    .unwrap_or(false);
+                if before_self && self.take_punct(Punct::LBrace) {
+                    self.open(NodeKind::FieldView);
+                    while self.at_token() && !self.at_punct(Punct::RBrace) {
+                        self.take();
+                    }
+                    self.take_punct(Punct::RBrace);
+                    self.close();
+                }
                 if self.at_lifetime() {
                     self.take();
                 }
-                if self.take_punct(Punct::Question) {
+                if self.at_punct(Punct::Question) {
                     self.open(NodeKind::TypeOptional);
+                    self.take(); // `?`
                     self.close();
                 }
             }
@@ -1809,6 +1827,7 @@ mod tests {
             include_str!("../tests/fixtures/calls.az"),
             include_str!("../tests/fixtures/definitions.az"),
             include_str!("../tests/fixtures/blocks-expressions-and-in.az"),
+            include_str!("../tests/fixtures/ownership-and-borrowing.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

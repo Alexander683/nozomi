@@ -148,6 +148,8 @@ pub enum NodeKind {
     Type,
     /// `&T` / `&mut T`.
     TypeRef,
+    /// `{ log }`: the field view of a receiver (D85, D213).
+    FieldView,
     /// `[T]` / `[T; n]`.
     TypeArray,
     /// `(A, B)` / `()`.

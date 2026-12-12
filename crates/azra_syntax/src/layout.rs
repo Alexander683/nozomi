@@ -170,7 +170,7 @@ impl<'a> Layout<'a> {
 
     /// Decide what happens between two consecutive lines, then emit events.
     fn boundary(&mut self, prev: &Line, line: &Line) {
-        let prev_first = &self.lexed.tokens[prev.first as usize];
+        let prev_tokens = &self.lexed.tokens[prev.first as usize..prev.end as usize];
         let prev_last = &self.lexed.tokens[prev.last() as usize];
 
         // Inside brackets, or after a multi-line token: the line continues.
@@ -187,9 +187,9 @@ impl<'a> Layout<'a> {
         }
         if line.indent > prev.indent {
             // A deeper line opens a block, stands alone, or continues.
-            if Self::opens_block(prev_first, prev_last) {
+            if Self::opens_block(prev_tokens) {
                 self.reindent(prev, line, true);
-            } else if Self::is_header(prev_first) && ends_with_binop(prev_last) {
+            } else if Self::is_header(&prev_tokens[0]) && ends_with_binop(prev_tokens) {
                 // A header that ends with a binary operator: this deeper
                 // line continues the header; the line after it starts the
                 // body (D204: the loop header is one logical line).
@@ -276,13 +276,14 @@ impl Layout<'_> {
     /// Does the previous line open a block? A line ending with `=`, `->`,
     /// `then`, `else`, `with` or `in`, or a header line that does not end
     /// with a binary operator.
-    fn opens_block(prev_first: &Token, prev_last: &Token) -> bool {
+    fn opens_block(tokens: &[Token]) -> bool {
+        let prev_last = tokens.last().unwrap();
         match prev_last.kind {
             TokenKind::Punct(Punct::Assign) | TokenKind::Punct(Punct::Arrow) => true,
             TokenKind::Keyword(
                 Keyword::Then | Keyword::Else | Keyword::With | Keyword::In,
             ) => true,
-            _ => Self::is_header(prev_first) && !ends_with_binop(prev_last),
+            _ => Self::is_header(&tokens[0]) && !ends_with_binop(tokens),
         }
     }
 
@@ -341,7 +342,25 @@ impl Layout<'_> {
 
 /// Does the line end with a binary operator? Such a line continues when the
 /// next line is deeper, which is how a loop header stays one logical line.
-fn ends_with_binop(last: &Token) -> bool {
+/// A trailing `<` or `>` that opens or closes generics in the same line is
+/// not a binary operator: `struct Parser<'src>` ends its generics, so the
+/// indented lines below it open a block (Ownership and Borrowing fixture).
+fn ends_with_binop(tokens: &[Token]) -> bool {
+    let last = tokens.last().unwrap();
+    if matches!(last.kind, TokenKind::Punct(Punct::Lt) | TokenKind::Punct(Punct::Gt)) {
+        // Balanced angles in one line are generics, not comparisons.
+        let mut angle = 0i32;
+        for token in tokens {
+            match token.kind {
+                TokenKind::Punct(Punct::Lt) => angle += 1,
+                TokenKind::Punct(Punct::Gt) => angle -= 1,
+                _ => {}
+            }
+        }
+        if angle == 0 {
+            return false;
+        }
+    }
     matches!(
         last.kind,
         TokenKind::Punct(
