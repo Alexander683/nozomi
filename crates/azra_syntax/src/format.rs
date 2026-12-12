@@ -84,7 +84,13 @@
 //! sides; the same line-only constraints as the other spacing passes
 //! apply (an `in`/`else` at the end of a line keeps its break).
 //!
-//! Session 8 also owns **`=` spacing**: every `=` whose role the tree names
+//! Session 11 owns **`then` keyword spacing** (one space on both sides:
+//! `if c then …`, D204 — the same line-only constraints as `in`/`else`)
+//! and **type-arrow `->` spacing** (one space on both sides, D199/D215:
+//! `val cost : &[u8] -> usize`). The `->` is a direct token child of the
+//! `TypeArrow` node (the parser opens it before taking the arrow), so it
+//! joins the arm-spacing pass's tree walk; an `->` at the end of a line
+//! keeps its break. Session 8 also owns **`=` spacing**: every `=` whose role the tree names
 //! by its parent — a binding's value (`let n = 5`, D44), a definition's
 //! body (`let f x = …`), a `const` item, a `type`/`distinct` alias and a
 //! labelled parameter's default (`~port:u16 = 5432`, D216; `~(workers =
@@ -101,7 +107,9 @@
 //! "y"`. The same line-only constraints as operator spacing apply: an `->`
 //! that ends a line keeps its break, and a gap that holds a comment keeps
 //! its bytes. The commas of a method call are owned by session 6; the
-//! or-pattern `|` was picked up by session 8 above.
+//! or-pattern `|` was picked up by session 8 above. Session 11 extends the
+//! pass to **type arrows**: a `TypeArrow` node's `->` is a direct token
+//! child too, and gets the same one-space-on-both-sides spelling.
 //!
 //! Session 4 owns **spacing inside calls** (D169/D210). Spacing is grammar:
 //! a `(` that touches the expression before it is a call's argument list,
@@ -149,9 +157,10 @@ use crate::tree::NodeKind;
 /// around `{`/`}` named-field groups, D198), path and dot spacing
 /// (`::` touching, a dot touching what follows, a lower-case chain's
 /// left side touching, D210) and `in`/`else`
-/// keyword spacing (one space on both sides). Everything else —
-/// continuation-line breaks, blank lines, other spacing inside a line — is
-/// left as the author wrote it until a later session.
+/// keyword spacing (one space on both sides: `in`, `else`, `then`) and
+/// type-arrow `->` spacing (one space on both sides, D199/D215). Everything
+/// else — continuation-line breaks, blank lines, other spacing inside a
+/// line — is left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
@@ -571,7 +580,8 @@ fn operator_spacing(source: &str) -> String {
     out
 }
 
-/// Pass 0: spacing in match arm heads and or-patterns (D141, D291, D182).
+/// Pass 0: spacing in match arm heads, or-patterns, closures and type
+/// arrows (D141, D291, D182, D199/D215).
 ///
 /// An arm's structural tokens are direct token children of the `Arm` node:
 /// the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
@@ -593,6 +603,13 @@ fn operator_spacing(source: &str) -> String {
 /// closure's arms are `Arm`s already), so `fun{ x, .. }->x` gets the same
 /// one-space-on-both-sides spelling as an arm's `->`.
 ///
+/// Session 11 extends it to **type arrows**: a type's `->` is a direct
+/// token child of the `TypeArrow` node (the parser opens it before taking
+/// the arrow, in `parser.rs::type_inner`'s arrow chain), so every arrow in
+/// a `val` line, a definition's result annotation and a type annotation
+/// (`let v: u32 -> u32 = f`) gets the same one-space-on-both-sides
+/// spelling.
+///
 /// The same constraints as operator spacing: a gap is rewritten only when
 /// both neighbouring tokens sit on the same line and the gap holds nothing
 /// but spaces and tabs — an `->` at the end of a line keeps its break, and
@@ -611,6 +628,7 @@ fn arm_spacing(source: &str) -> String {
         if tree.node(id).kind != NodeKind::Arm
             && tree.node(id).kind != NodeKind::OrPattern
             && tree.node(id).kind != NodeKind::Closure
+            && tree.node(id).kind != NodeKind::TypeArrow
         {
             continue;
         }
@@ -1055,15 +1073,16 @@ fn next_is_lower_ident(tokens: &[crate::lexer::Token], index: usize, source: &st
             .is_some_and(|c| c.is_lowercase())
 }
 
-/// Pass 0: spacing around the `in` and `else` keywords.
+/// Pass 0: spacing around the `in`, `else` and `then` keywords.
 ///
-/// Both get exactly one space on both sides: `for item in items` (D146),
-/// a `let … = … in` body opener (D202/D204) and `if c then a else b` /
-/// `let … else …`. The same line-only constraints as the other spacing
-/// passes: an `in` or `else` at the end of a line (D204: it opens a
-/// block) keeps its break, and a gap holding a comment keeps its bytes.
-/// A leading `in`/`else` on a line keeps its indent (the gap crosses the
-/// line).
+/// All get exactly one space on both sides: `for item in items` (D146),
+/// a `let … = … in` body opener (D202/D204), `if c then a else b` and
+/// `if c then` with the `then` alone (session 11: D204 — `then` is one of
+/// the block-opening words). The same line-only constraints as the other
+/// spacing passes: an `in`, `else` or `then` at the end of a line (D204:
+/// it opens a block) keeps its break, and a gap holding a comment keeps
+/// its bytes. A leading keyword on a line keeps its indent (the gap
+/// crosses the line).
 fn keyword_spacing(source: &str) -> String {
     let lexed = lex(source);
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
@@ -1071,7 +1090,9 @@ fn keyword_spacing(source: &str) -> String {
         if token.multiline
             || !matches!(
                 token.kind,
-                TokenKind::Keyword(Keyword::In) | TokenKind::Keyword(Keyword::Else)
+                TokenKind::Keyword(Keyword::In)
+                    | TokenKind::Keyword(Keyword::Else)
+                    | TokenKind::Keyword(Keyword::Then)
             )
         {
             continue;
@@ -1554,6 +1575,37 @@ let body = compute x in
   body * 2
 ";
         assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// The `then` keyword gets exactly one space on both sides (session
+    /// 11, D204: `then` is one of the block-opening words), and a type
+    /// arrow's `->` gets one space on both sides too (D199/D215: a `val`
+    /// line, a definition's result annotation and a binding's type
+    /// annotation all carry `TypeArrow`s). A `then` or `->` at the end of
+    /// a line keeps its break, as in every other keyword pass.
+    #[test]
+    fn then_keywords_and_type_arrows_get_canonical_spacing() {
+        let bad = "\
+let rec gcd a b = if b == 0 then  a else gcd b (a % b)
+let label = if count == 1 then\"item\" else \"items\"
+val cost :&[u8]->usize
+let subtotal (items: &[Item]) :Money->usize = items
+let v: u32 -> u32 = f
+val open : u32->
+  Result<u32, ReadError>
+";
+        let canonical = "\
+let rec gcd a b = if b == 0 then a else gcd b (a % b)
+let label = if count == 1 then \"item\" else \"items\"
+val cost : &[u8] -> usize
+let subtotal (items: &[Item]) : Money -> usize = items
+let v: u32 -> u32 = f
+val open : u32 ->
+  Result<u32, ReadError>
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
         assert_eq!(format(canonical), canonical);
     }
 

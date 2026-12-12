@@ -1954,6 +1954,7 @@ mod tests {
             "let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n",
             "let text = fs::read (args::get 1?)?\n",
             "let packed = (mode << 4) || low\n",
+            "let f a = if a then 1 else 2\nval cost : &[u8] -> usize\nlet v: u32 -> u32 = f\n",
             "let label = if count == 1 then \"item\" else \"items\"\n",
             "let nested: Vector<Vector<u32>> = []\n",
             "let main () =\n  let text = fs::read (args::get 1?)?\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",

@@ -2,15 +2,41 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 10): it compiles; 65 of 63+2 tests
-pass (46 azra_syntax unit + fixtures + mutations integration tests + 4
-`azra` CLI + 17 format tests). Tasks 6–11 done; task 12 (formatter) in
-progress, session 10 of N — the formatter now owns path/dot spacing and
-`in`/`else` keyword spacing. Next: task 12, session 11 — remaining
-candidates: `then` keyword spacing (`if … then`), `->` spacing on val
-lines and type arrows (D199, noted as not owned since session 5), blank
-lines (no canonical rule, DESIGN-Q); 80-column breaking is undercut by
-fixture lines over 80 columns.
+State on 2026-12-12 (task 12, session 11): it compiles; 66 tests pass
+(47 azra_syntax unit + fixtures + mutations integration tests + 4 `azra`
+CLI + 18 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 11 of N — the formatter now owns `then` keyword spacing and
+type-arrow `->` spacing. Next: task 12, session 12 — remaining
+candidates: blank lines (no canonical rule, DESIGN-Q); 80-column breaking
+is undercut by fixture lines over 80 columns.
+
+- Task 12, session 11 done (`then` + type-arrow spacing): two
+  increments, both trivial because the shapes were already right.
+  1. `keyword_spacing` now also takes `Keyword::Then`: one space on both
+    sides (`if c then …`, D204 — `then` is one of the block-opening
+    words), same line-only constraints as `in`/`else` (a `then` at end of
+    line keeps its break). `then` is a direct token child of `IfStmt`
+    (verified via `dump_trees`), but the pass is token-level anyway —
+    `then` never has another role.
+  2. **Type arrows.** Every `->` in a type (a `val` line,
+    `let subtotal … :Money->usize`, a binding annotation `let v: u32 ->
+    u32 = f`) is a direct token child of the `TypeArrow` node
+    (`parser.rs::type_inner`'s arrow chain opens `TypeArrow` before
+    taking `->`), so `arm_spacing`'s tree walk now also matches
+    `NodeKind::TypeArrow` and gives its `->` one space on both sides —
+    the same spelling an arm's `->` already had. No new pass needed.
+  Verified via `dump_trees` (the `let f a = if a then …` / `val cost …`
+  sources added there permanently — shape confirmed: `TypeArrow >
+  Token(->)`, `IfStmt > Token(then)`). All 28 fixtures still format to
+  themselves (they already spell ` -> ` and ` then ` correctly, so the
+  new passes change nothing on them). New test:
+  `then_keywords_and_type_arrows_get_canonical_spacing` (including the
+  end-of-line `->` opener keeping its break). Suite 66/66. Standing note:
+  pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 12, session 12 — blank lines (no canonical rule in the docs;
+  DESIGN-Q candidate) and/or 80-column breaking (fixtures have lines over
+  80 columns, so the rule needs a fixture-free test); the formatter
+  otherwise owns every spacing construct the fixtures use.
 
 - Task 12, session 10 done (path/dot + `in`/`else` spacing): two new
   token-level passes in `format.rs`. 1. `dot_colon_spacing`: `::`
