@@ -25,5 +25,5 @@ let data = fs::read_bytes source ? .ReadSource
 let host = (env::get "HOST").expect("HOST must be set")
 
 (self.on_click) event                   // calls the closure in the field
-log("hi")                               // non-canonical: the formatter writes log "hi"
-serve (pool.share())                    // non-canonical: the formatter writes serve pool.share()
+log "hi"                                // canonical: the doc writes log("hi"), non-canonical
+serve pool.share()                     // canonical: parens around an atom are removed (D210)

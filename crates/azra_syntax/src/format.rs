@@ -31,6 +31,27 @@
 //! that crosses a line (the operator ends the line) and a gap that holds a
 //! comment keep their bytes; so does the alignment before a trailing comment.
 //!
+//! Session 4 owns **spacing inside calls** (D169/D210). Spacing is grammar:
+//! a `(` that touches the expression before it is a call's argument list,
+//! and after a space it starts a new argument. The canonical spellings are:
+//! - a free function (a name or path, not a `.method`) takes its arguments
+//!   juxtaposed, so a touching `(` after it is rewritten: `log("hi")` →
+//!   `log "hi"`, `f(a, b)` → `f a b`; a zero-argument call keeps ` ()`
+//!   (D298), so `now()` → `now ()`. A method keeps its touching parentheses
+//!   and commas (`order.total()`, `carrier.track(order.id)`), untouched.
+//! - a parenthesised *argument* whose content is a single atom (a path or
+//!   method call, a literal) loses the parentheses when the callee is a
+//!   free function: `serve (pool.share())` → `serve pool.share()`; and
+//!   joins to the method when the callee ends in `.name`: `carrier.track
+//!   (order.id)` → `carrier.track(order.id)` (a method name followed by a
+//!   space and `(` is an error, D169). Arguments that are not atoms keep
+//!   their parentheses: `shift (-1)`, `area (w + 1) h`, `order.id
+//!   (Time::now ())` (a nested juxtaposed call), `(self.on_click) event`
+//!   (a parenthesised-expression callee, D210). Which of a callee's `.name`
+//!   is a method and which is a field is a type question the formatter
+//!   cannot answer, so a spaced `.name (atom)` always joins; the docs' own
+//!   examples only ever spell a field access with a nested call after it.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -46,12 +67,14 @@ use crate::tree::NodeKind;
 
 /// Format `source` canonically.
 ///
-/// Owns indentation (two spaces per block level, D198/D204) and the spacing
-/// around operators (one space on both sides, D210). Everything else —
-/// continuation-line breaks, blank lines, other spacing inside a line — is
-/// left as the author wrote it until a later session.
+/// Owns indentation (two spaces per block level, D198/D204), the spacing
+/// around operators (one space on both sides, D210) and the canonical
+/// call spellings (D169/D210). Everything else — continuation-line breaks,
+/// blank lines, other spacing inside a line — is left as the author wrote
+/// it until a later session.
 pub fn format(source: &str) -> String {
-    let source = operator_spacing(source);
+    let source = call_spacing(source);
+    let source = operator_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -111,6 +134,270 @@ pub fn format(source: &str) -> String {
         }
     }
     out
+}
+
+/// Apply `(start, end, replacement)` edits left to right; an edit that
+/// starts before the previous replacement ended is skipped so the pass
+/// never panics.
+fn apply_edits(source: &str, mut edits: Vec<(usize, usize, &'static str)>) -> String {
+    if edits.is_empty() {
+        return source.to_string();
+    }
+    edits.sort_unstable();
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut cursor = 0;
+    for (start, end, replacement) in edits {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&source[cursor..start]);
+        out.push_str(replacement);
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    out
+}
+
+/// Pass 0: spacing inside calls (D169, D210).
+///
+/// Two tree shapes carry the call spellings:
+/// - a **touching** argument list, `f(x)` / `m(x)`: an `Arg` node whose
+///   first token child is a `(` that touches the token before it. The
+///   parser opens that `Arg` inside the callee's `Path` for a free
+///   function and inside a `Member` for a method, so the parent's kind
+///   tells the two apart. A method keeps its parentheses; a free function
+///   gets the juxtaposed spelling (`log("hi")` → `log "hi"`, commas
+///   become spaces, `f()` → `f ()`).
+/// - a **spaced** argument `(x)`: a `Parens` node inside a `Path` inside
+///   an `Arg` (the argument's own parentheses, as in `serve (x)`). When
+///   the content is a single atom (a `Path` — name, path, field access or
+///   method call — or a literal token), the parentheses are removed if the
+///   callee is a free function, or joined to the callee if it ends in a
+///   `Member` (a method name followed by a space and `(` is an error).
+///   Anything else keeps its parentheses: `(-1)`, `(w + 1)`, a nested
+///   juxtaposed call such as `(Time::now ())`, or an empty `()` (D298).
+///
+/// A parenthesised *callee* (`(self.on_click) event`,
+/// `(env::get "HOST").expect(…)`) is never touched: its `Parens` is not
+/// inside an `Arg`.
+fn call_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // Parent of every node, for the shape checks above.
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if parent != u32::MAX {
+            parent_of[id as usize] = parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+        match node.kind {
+            NodeKind::Arg => {
+                // A touching argument list? The first token child is `(`
+                // and nothing but whitespace/newline precedes it.
+                let Some(&open) = children.iter().find(|&&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token
+                        && text(&child.range) == "("
+                }) else {
+                    continue;
+                };
+                let open = tree.node(open);
+                if open.range.start == 0 {
+                    continue;
+                }
+                let before = &tree.source[..open.range.start];
+                let touching = before
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c != ' ' && c != '\t' && c != '\n');
+                if !touching {
+                    continue;
+                }
+                // A method keeps its parentheses (D298); a free function
+                // is rewritten. The parser opens the touching `Arg` inside
+                // the callee `Path` or the `Member`.
+                let parent = parent_of[id as usize];
+                if parent == u32::MAX || tree.node(parent).kind != NodeKind::Path {
+                    continue;
+                }
+                let close = children.iter().rev().find(|&&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token && text(&child.range) == ")"
+                });
+                let Some(close) = close else { continue }; // unbalanced soup
+                let close = tree.node(*close);
+                // Empty contents (only trivia and the brackets)?
+                let empty = children.iter().all(|&c| {
+                    let child = tree.node(c);
+                    matches!(child.kind, NodeKind::Trivia(_))
+                        || (child.kind == NodeKind::Token
+                            && (text(&child.range) == "(" || text(&child.range) == ")"))
+                });
+                if empty {
+                    // `now()` → `now ()` (D298: a zero-argument call keeps
+                    // `()`), but only when the callee ends in a name: a
+                    // turbofish call keeps its touching `()`, as in
+                    // `query::<(&mut Transform, &Velocity)>()`.
+                    let ends_in_name = tree.source[..open.range.start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    if ends_in_name {
+                        edits.push((open.range.start, close.range.end, " ()"));
+                    }
+                } else {
+                    // `log("hi")` → `log "hi"`; top-level commas become
+                    // spaces (juxtaposed arguments, D169): a comma with a
+                    // space or a line break beside it just goes away, a
+                    // touching one becomes the separating space.
+                    edits.push((open.range.start, open.range.end, " "));
+                    for &c in &children {
+                        let child = tree.node(c);
+                        if child.kind == NodeKind::Token && text(&child.range) == "," {
+                            let space_before = child.range.start > 0
+                                && source[..child.range.start]
+                                    .chars()
+                                    .next_back()
+                                    .is_some_and(|c| c == ' ' || c == '\t' || c == '\n');
+                            let space_after = source[child.range.end..]
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c == ' ' || c == '\t' || c == '\n');
+                            let replacement = if space_before || space_after { "" } else { " " };
+                            edits.push((child.range.start, child.range.end, replacement));
+                        }
+                    }
+                    edits.push((close.range.start, close.range.end, ""));
+                }
+            }
+            NodeKind::Parens => {
+                // A spaced argument's parentheses: `Parens` inside a `Path`
+                // inside an `Arg`.
+                let parent = parent_of[id as usize];
+                if parent == u32::MAX || tree.node(parent).kind != NodeKind::Path {
+                    continue;
+                }
+                let grandparent = parent_of[parent as usize];
+                if grandparent == u32::MAX || tree.node(grandparent).kind != NodeKind::Arg {
+                    continue;
+                }
+                // The `(` and `)` tokens and the content between them.
+                let children = tree.child_ids(id).to_vec();
+                let open = children.iter().position(|&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token && text(&child.range) == "("
+                });
+                let close = children.iter().rposition(|&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token && text(&child.range) == ")"
+                });
+                let (Some(open), Some(close)) = (open, close) else { continue };
+                let open_node = tree.node(children[open]);
+                let close_node = tree.node(children[close]);
+                let content: Vec<u32> = children[open + 1..close]
+                    .iter()
+                    .copied()
+                    .filter(|&c| {
+                        let child = tree.node(c);
+                        !matches!(child.kind, NodeKind::Trivia(_))
+                    })
+                    .collect();
+                // A single atom: a path or a literal. A `Path` counts only
+                // when it starts with a name token and carries no struct
+                // literal — a `Path` wrapping a `Closure`, an `IfStmt`, a
+                // `MatchExpr` or a `StructLit` is not an atom (`(fun tasks
+                // -> …)` and `(Db { handle })` keep their parentheses).
+                // Anything else (Prefix, BinOp, a nested juxtaposed call)
+                // keeps them too.
+                let atom = content.len() == 1 && {
+                    let child = tree.node(content[0]);
+                    if child.kind == NodeKind::Path {
+                        let mut first = None;
+                        let mut has_struct_lit = false;
+                        for &c in tree.child_ids(content[0]) {
+                            let kind = tree.node(c).kind;
+                            if matches!(kind, NodeKind::Trivia(_)) {
+                                continue;
+                            }
+                            if first.is_none() {
+                                first = Some(kind);
+                            }
+                            if kind == NodeKind::StructLit {
+                                has_struct_lit = true;
+                            }
+                        }
+                        first == Some(NodeKind::Token) && !has_struct_lit
+                    } else if child.kind == NodeKind::Token {
+                        let t = text(&child.range);
+                        t.starts_with('"')
+                            || t.starts_with('\'')
+                            || t.starts_with(|c: char| c.is_ascii_digit())
+                            || t.starts_with("b\"")
+                            || t == "true"
+                            || t == "false"
+                    } else {
+                        false
+                    }
+                };
+                if !atom {
+                    continue; // empty `()` (D298) or a non-atom argument
+                }
+                // The callee: the last `Path` sibling before the `Arg`.
+                let arg_parent = parent_of[grandparent as usize];
+                let arg_children = tree.child_ids(arg_parent).to_vec();
+                let arg_index = arg_children
+                    .iter()
+                    .position(|&c| c == grandparent)
+                    .unwrap_or(arg_children.len());
+                let callee_id = arg_children[..arg_index]
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&c| tree.node(c).kind == NodeKind::Path);
+                let Some(callee_id) = callee_id else { continue };
+                let callee = tree.node(callee_id);
+                // Does the callee contain a method (a `Member`)? Then the
+                // parentheses join to it; otherwise they come off.
+                let mut member = false;
+                let mut stack: Vec<u32> = vec![callee_id];
+                while let Some(cid) = stack.pop() {
+                    if tree.node(cid).kind == NodeKind::Member {
+                        member = true;
+                        break;
+                    }
+                    stack.extend(tree.child_ids(cid).iter().copied());
+                }
+                if member {
+                    // Join: remove the gap between the callee and `(`.
+                    let gap = &tree.source[callee.range.end..open_node.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((callee.range.end, open_node.range.start, ""));
+                    }
+                } else {
+                    // Remove the parentheses: `serve (pool.share())` →
+                    // `serve pool.share()`.
+                    edits.push((open_node.range.start, open_node.range.end, ""));
+                    edits.push((close_node.range.start, close_node.range.end, ""));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    apply_edits(source, edits)
 }
 
 /// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
@@ -356,6 +643,52 @@ let w = &mut cart.items
         let source = "\
 let total = sum xs
       + length ys
+";
+        assert_eq!(format(source), source);
+    }
+
+    /// Canonical call spellings (D169/D210): a free function takes its
+    /// arguments juxtaposed, so a touching `(` after a name or path is
+    /// rewritten (`log("hi")` → `log "hi"`, `f(a, b)` → `f a b`, `now()` →
+    /// `now ()`); a parenthesised atom argument loses its parentheses after
+    /// a free function and joins a method (`carrier.track (order.id)` →
+    /// `carrier.track(order.id)`).
+    #[test]
+    fn call_spacing_is_canonical() {
+        let bad = "\
+log(\"hi\")
+f(a, b)
+now()
+serve (pool.share())
+carrier.track (order.id)
+";
+        let canonical = "\
+log \"hi\"
+f a b
+now ()
+serve pool.share()
+carrier.track(order.id)
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Parentheses that carry meaning stay: around a non-atom argument
+    /// (`(-1)`, `(w + 1)`, a nested juxtaposed call), around a zero-
+    /// argument call's `()`, and around a parenthesised-expression callee
+    /// (D210). Methods keep their touching parentheses and commas (D298).
+    #[test]
+    fn parens_that_carry_meaning_are_kept() {
+        let source = "\
+shift (-1)
+let bigger = area (w + 1) h
+notify order.id (Time::now ())
+let text = fs::read (path_for user?)?
+(self.on_click) event
+let host = (env::get \"HOST\").expect(\"HOST must be set\")
+let total = order.total()
+let started = Time::now ()
 ";
         assert_eq!(format(source), source);
     }

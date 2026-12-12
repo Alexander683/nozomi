@@ -16,7 +16,7 @@ let dot a b =
   f32::from sum
 
 let closed = !is_open                    // bool: logical not
-let ready = is_open && has_stock()       // bool: has_stock() runs only if is_open
+let ready = is_open && has_stock ()      // bool: has_stock() runs only if is_open
 let mask: u8 = 0b0000_1111
 let inverted = !mask                     // u8: 0b1111_0000
 let low = flags && mask                  // u8: bitwise and, both sides evaluated
