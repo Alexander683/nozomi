@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Modules and Interfaces" (line 1415 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Traits and Generics" (line 1566 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -99,7 +99,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `text` blocks — the `.azi` interface and the `.az` body concatenated;
   no `// error` lines in the section); Pipes (fixture
   `tests/fixtures/pipes.az`, both `text` blocks — the `// non-canonical`
-  comments kept as trivia; no `// error` lines in the section))
+  comments kept as trivia; no `// error` lines in the section); Modules and
+  Interfaces (fixture `tests/fixtures/modules-and-interfaces.az`, all five
+  `text` blocks; the `let total &mut self =` line skipped with its
+  `// error[interface-mismatch]` comment — its `...` body line kept, giving
+  `impl Order` + a Block with one Ellipsis))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -167,6 +171,34 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 15 done: "## Modules and Interfaces" fixture
+  `tests/fixtures/modules-and-interfaces.az` (all five `text` blocks; the
+  `let total &mut self = // error[interface-mismatch]` line skipped, its
+  `...` body kept). Lossless and error-free immediately, but `package val
+  reindex : &mut self -> ()` parsed as a stray `Path` (`package`) plus a
+  separate `ValLine`: `declaration` only routed on `Keyword::Val`, so a line
+  starting with the ident `package` fell through to `statement()`. Fix: a
+  new arm in `declaration` routes `package`/`default` idents to `val_line`
+  (which already skips the modifiers) when the *next event* is the `val`
+  keyword; a bare name without `val` keeps its normal path. Everything else
+  in the section was structurally correct with no fixes, verified via
+  `dump_trees` (fixture added there permanently): ValLine ×5 in the `.azi`
+  impl (with `TypeArrow` chains, `TypeRef` for `&self`/`&mut self`,
+  `TypeTuple` for `()`), StructItem with Fields for `Item` and abstract
+  `Order`, EnumItem with EnumVariants, six Defs in the `.az` impl (incl.
+  `StructLit` for `Self { id, items: [], status: .Pending }`, Receiver, and
+  `...` as one Variant/Ellipsis node), the top-level draft `val ship_all`
+  ValLine with `LabeledParam ~dry_run:bool = false` and `Generics` for
+  `Result<u32, _>` (`_` lexes as an ident), two UseItems, `Map::new ()`,
+  and `by_id[order.id] = order` as Path(Index) + sibling AssignStmt —
+  the pre-existing statement shape, unchanged. Suite stays 42/42. Standing
+  note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 16 — "## Traits and Generics" (lines 1566–1636 of
+  `syntax-sketch.md`): fixture `traits-and-generics.az`, skip `// error`
+  lines and non-Azra blocks. Note: the section introduces `trait`, which
+  `declaration` already routes to `trait_item`; check `default val` bodies
+  and associated types.
 
 - Task 8, section 14 done: "## Pipes" fixture `tests/fixtures/pipes.az`
   (both `text` blocks; the `// non-canonical` comments kept as trivia — the
