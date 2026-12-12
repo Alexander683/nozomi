@@ -2,7 +2,25 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–9 done. Next: task 10, `mutations.rs`.
+State on 2026-12-12: it compiles; 43 of 43 tests pass (41 unit + fixtures + mutations integration tests). Tasks 6–10 done. Next: task 11, `azra check`.
+
+- Task 10 done: `crates/azra_syntax/tests/mutations.rs` — xorshift64 with a
+  fixed seed (`SEED`, mixed with the fixture-name length per file) makes
+  2,000 broken versions of every fixture (delete, duplicate, swap of random
+  byte ranges chosen at char boundaries, or insert of a random character
+  from `()[]{}<>|=-:.'"#\n `); `parse` must not panic (caught via
+  `catch_unwind`) and `tree.to_text()` must equal the broken input. The
+  first failure prints its seed, fixture, version and input. **The test
+  passed on the first run of the parse** — 58,000 mutations, zero panics,
+  zero lost bytes; the only bug was in the test itself: `boundaries` used
+  `i + 1`, which split multi-byte characters (the `…` in doc-decisions.az);
+  it now uses `i + ch.len_utf8()`. So the task-2 progress guards plus the
+  lossless tree already cover broken input. Suite is 43/43. Note for task
+  11: `scripts/test.sh mutations::` matches nothing (the integration test
+  is `mutations_never_panic_or_lose_text`); it takes ~9 s, so the full
+  suite now runs ~10 s.
+  Next: task 11 — `azra check <file.az>` in `crates/azra`; read
+  "## Diagnostics" in `toolchain.md` first.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -168,7 +186,7 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   stays 42/42. Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`.
   Next: task 10 — `mutations.rs`, no new dependencies.
-- [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
+- [x] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
   2,000 broken versions (delete, duplicate or swap random byte ranges,
