@@ -1,0 +1,31 @@
+let limit: u32 = 10
+let mut count: u32 = 0
+count += 1
+
+let mut ids = Vector::new ()
+ids.push(order.id)              // ids: Vector<u64>, from this line
+
+let ratio = f64::from count / 2.0
+
+let input = io::read_line ()?
+let trimmed = input.trim()
+
+let left = x - 1
+shift x (-1)
+
+let initial: char = 'A'
+let unknown: u8 = '?'
+let magic = b"PNG"                // &[u8; 3]
+let code = u32::from initial      // 65: the conversion names its target
+
+let big = u64::from small
+let byte = u8::try_from big ? .TooBig
+let name: String = "Ada"                   // owns nothing: no allocation
+let mut title: String = "Dr. "
+title.push_str(name)                       // copies to the heap here
+
+print "hi #{name}"                         // buffered stdout, no allocation
+eprint "bad input: #{line}"                // stderr
+log "hi #{name}"                       // formats into the log, no allocation
+let greeting: String = "hi #{name}"    // builds a String: #{} shows the allocation
+log::debug "world: #{world.debug()}"
