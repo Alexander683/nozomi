@@ -1462,6 +1462,10 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Punct::LBracket) if self.touches_prev() => {
                     self.open(NodeKind::Index);
                     self.take(); // `[`
+                    // The key is a real expression (D91/D267: `xs[i]`,
+                    // `totals[order.customer]`), so it gets its own nodes.
+                    self.expression(0);
+                    // Anything left before `]` (commas, soup) stays flat.
                     while self.at_token() && !self.at_punct(Punct::RBracket) {
                         self.take();
                     }
@@ -1848,6 +1852,7 @@ mod tests {
             include_str!("../tests/fixtures/ownership-and-borrowing.az"),
             include_str!("../tests/fixtures/errors-and-control-flow.az"),
             include_str!("../tests/fixtures/matching.az"),
+            include_str!("../tests/fixtures/collections-and-strings.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

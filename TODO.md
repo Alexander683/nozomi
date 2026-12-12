@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Collections and Strings", after "## Matching").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Loops, Recursion and Closures", after "## Collections and Strings").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -85,7 +85,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   five `text` blocks; the `let eager = cached.unwrap_or(load_from_disk ())`
   line skipped with its `// error:` comment and help line); Matching
   (fixture `tests/fixtures/matching.az`, all six `text` blocks; the
-  `let state = .Queued` line skipped with its `// error:` comment))
+  `let state = .Queued` line skipped with its `// error:` comment);
+  Collections and Strings (fixture
+  `tests/fixtures/collections-and-strings.az`, all four `text` blocks; the
+  `orders.map(fun o -> o.total())` and `let wrong = totals[customer]` lines
+  skipped with their `// error` comments))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -149,6 +153,34 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 11 done: "## Collections and Strings" fixture
+  `tests/fixtures/collections-and-strings.az` (all four `text` blocks; the
+  `orders.map(fun o -> o.total())  // error[unused-iterator]` line and the
+  `let wrong = totals[customer]  // error: …` line skipped). Lossless and
+  error-free immediately; the tree was structurally correct everywhere
+  except one fix:
+  **Index contents were flat tokens.** `totals[order.customer]` put the key
+  in as raw tokens (`order`, `.`, `customer`) instead of `Path > Member`.
+  `parser.rs`'s `postfix` LBracket arm now runs `self.expression(0)` for the
+  key (D91/D267), keeping the flat take loop as a fallback for leftover
+  tokens (commas, soup). `Index` is now `Index > Path > Member`, and
+  `AssignStmt` follows it correctly inside the `for` body `Block`.
+  Everything else verified via `dump_trees` (fixture added there
+  permanently): TypeAnnot > Generics for `Vector<Job>` /
+  `Map<SessionId, Session, SipHash>` (three type args fine), empty `[]`
+  and `[small, large]` as Array, juxtaposed `Vector::from [small, large]`
+  as Path + Arg, `List::new ()` / `Map::new ()` as Path > Arg > Parens,
+  `.map(…).sum()` and `.lower()` as chained Members, `top_by(3, fun c -> …)`
+  with two args, `sort_with(fun a b -> …)` with a two-Param Closure, the
+  `for (word, n) in counts.top(10)` ForStmt with TuplePattern and indented
+  body Block, and expression-statement calls (`orders.sort_by(…)`).
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 8, section 12 — "## Loops, Recursion and Closures" (lines
+  1145–1303 of `syntax-sketch.md`): fixture
+  `loops-recursion-and-closures.az`, skip `// error` lines and non-Azra
+  blocks.
 
 - Task 8, section 10 done: "## Matching" fixture
   `tests/fixtures/matching.az` (all six `text` blocks; the
