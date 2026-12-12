@@ -220,6 +220,7 @@ pub fn format(source: &str) -> String {
     let source = unless_removal(&source);
     let source = match_borrow_removal(&source);
     let source = labelled_question_removal(&source);
+    let source = wrapping_op_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -1029,6 +1030,135 @@ fn labelled_question_removal(source: &str) -> String {
         }
         let end = close_end + skipped + 1;
         edits.push((tree.node(tokens[0]).range.start, end, format!(" ? .{variant}")));
+    }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 6: wrapping methods become wrapping operators (D180).
+/// `hash.wrapping_mul(31)` becomes `hash *% 31`; `wrapping_add` becomes
+/// `+%` and `wrapping_sub` becomes `-%`. The three operators are single
+/// lexer tokens, so the rewrite is textual: the `.name(` and the `)` come
+/// off and the operator goes between the object and the argument. A
+/// method-call `Member` holds the `.` and the name token, and the call's
+/// `()` sits in an `Arg` child of that `Member` (the same shape
+/// `iter_mut_removal` above reads).
+///
+/// Both the paren-call form (`hash.wrapping_mul(31)`) and the juxtaposed
+/// form (`hash.wrapping_mul 31`, an `Arg` without parens) are rewritten;
+/// calls with no argument or a top-level comma (soup) are left alone. The
+/// result re-parses as a `BinOp` on the single-token operator, so
+/// `operator_spacing` below gives the operator its canonical spacing even
+/// if the author's gaps were odd.
+fn wrapping_op_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    // The first and last token of a node's subtree: the argument's text.
+    fn token_bounds(tree: &crate::tree::Tree, id: u32) -> Option<(usize, usize)> {
+        let mut first: Option<usize> = None;
+        let mut last: Option<usize> = None;
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            for &c in tree.child_ids(id) {
+                let child = tree.node(c);
+                if child.kind == NodeKind::Token {
+                    if first.map_or(true, |f| child.range.start < f) {
+                        first = Some(child.range.start);
+                    }
+                    if last.map_or(true, |l| child.range.end > l) {
+                        last = Some(child.range.end);
+                    }
+                }
+                stack.push(c);
+            }
+        }
+        match (first, last) {
+            (Some(a), Some(b)) => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Member {
+            continue;
+        }
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() < 2 || text(&tree.node(tokens[0]).range) != "." {
+            continue;
+        }
+        let op = match text(&tree.node(tokens[1]).range) {
+            "wrapping_add" => "+%",
+            "wrapping_sub" => "-%",
+            "wrapping_mul" => "*%",
+            _ => continue,
+        };
+
+        // The call's argument, in one of two shapes:
+        // - paren form: an `Arg` inside the `Member`, whose children are
+        //   `(`, the argument's own `Arg` node(s) and raw `,` tokens, `)`;
+        // - juxtaposed form (D206): the `Arg` is a *sibling* of the
+        //   `Member` under the enclosing `Path`.
+        // One argument only: a paren call with two `Arg`s or a comma, or a
+        // Path with two sibling `Arg`s, is soup and stays.
+        let (arg_span, end) = match children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) {
+            Some(&arg) => {
+                let arg_children = tree.child_ids(arg).to_vec();
+                let inner: Vec<u32> = arg_children
+                    .iter()
+                    .copied()
+                    .filter(|&c| tree.node(c).kind == NodeKind::Arg)
+                    .collect();
+                let comma = arg_children.iter().any(|&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token && text(&child.range) == ","
+                });
+                let close = arg_children.iter().rev().find(|&&c| {
+                    let child = tree.node(c);
+                    child.kind == NodeKind::Token && text(&child.range) == ")"
+                });
+                if inner.len() != 1 || comma {
+                    continue;
+                }
+                let Some(span) = token_bounds(tree, inner[0]) else { continue };
+                let Some(close) = close else { continue }; // unbalanced soup
+                (span, tree.node(*close).range.end)
+            }
+            None => {
+                // Juxtaposed form (D206): the `Arg` is a sibling of the
+                // `Path` (the enclosing node of the `Member`), not of it.
+                let path = parent_of_node(tree, id);
+                if path == u32::MAX || tree.node(path).kind != NodeKind::Path {
+                    continue;
+                }
+                let parent = parent_of_node(tree, path);
+                if parent == u32::MAX {
+                    continue;
+                }
+                let siblings = tree.child_ids(parent).to_vec();
+                let args: Vec<u32> = siblings
+                    .iter()
+                    .copied()
+                    .filter(|&c| tree.node(c).kind == NodeKind::Arg)
+                    .collect();
+                if args.len() != 1 {
+                    continue;
+                }
+                let Some(span) = token_bounds(tree, args[0]) else { continue };
+                (span, tree.node(args[0]).range.end)
+            }
+        };
+        let arg_text = &source[arg_span.0..arg_span.1];
+        edits.push((tree.node(tokens[0]).range.start, end, format!(" {op} {arg_text}")));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -2073,6 +2203,49 @@ mod tests {
         // No following `?`: not the non-canonical spelling, so it stays.
         let no_q = "let w = res.map_err(E::Io)\n";
         assert_eq!(format(no_q), no_q);
+    }
+
+    /// D180: the `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
+    /// replaced by the `+%`, `-%` and `*%` operators.
+    #[test]
+    fn wrapping_methods_become_operators() {
+        // The doc's spelling: `hash.wrapping_mul(31)` becomes `hash *% 31`.
+        let bad = "let hash = hash.wrapping_mul(31)\n";
+        let canonical = "let hash = hash *% 31\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        let bad = "let sum = sum.wrapping_add(byte)\n";
+        let canonical = "let sum = sum +% byte\n";
+        assert_eq!(format(bad), canonical);
+
+        let bad = "let n = n.wrapping_sub(1)\n";
+        let canonical = "let n = n -% 1\n";
+        assert_eq!(format(bad), canonical);
+
+        // The juxtaposed (no-paren) call form rewrites too.
+        let bad = "let hash = hash.wrapping_mul 31\n";
+        let canonical = "let hash = hash *% 31\n";
+        assert_eq!(format(bad), canonical);
+
+        // Chained: both members rewrite in one pass.
+        let bad = "let hash = hash.wrapping_mul(2).wrapping_add(1)\n";
+        let canonical = "let hash = hash *% 2 +% 1\n";
+        assert_eq!(format(bad), canonical);
+
+        // An argument that is itself a call keeps its text intact; note
+        // `call_spacing` (which runs first) has already canonicalised the
+        // inner call to the juxtaposed spelling.
+        let bad = "let hash = hash.wrapping_mul(fib n)\n";
+        let canonical = "let hash = hash *% fib n\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Soup stays: no argument, or two arguments.
+        let empty = "let hash = hash.wrapping_mul()\n";
+        assert_eq!(format(empty), empty);
+        let two = "let hash = hash.wrapping_mul(2, 3)\n";
+        assert_eq!(format(two), two);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
