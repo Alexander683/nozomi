@@ -9,6 +9,23 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 14 done: `azra fmt <file.az>` — `main.rs` now dispatches `check`/`fmt`
+  (a bare `<file.az>` still means check); `fmt` reads the file, calls
+  `azra_syntax::format::format` and writes it back in place, exiting 0
+  whatever the parse said (the formatter formats broken code too). Tests in
+  `crates/azra/tests/fmt.rs`: `fmt_rewrites_a_badly_formatted_file`,
+  `fmt_is_stable` and `fmt_formats_broken_code_too`; fixture
+  `tests/fixtures/fmt-bad.az` holds the bad content (tests copy it to a
+  unique temp-dir path so parallel runs don't race — the workspace shares
+  the repo-root `target/`, so a crate-local `target/` is untracked). Suite
+  72/72. Notes for later sessions: `format()` preserves the source's
+  trailing-newline state (a file without a final newline gets no output
+  newline); and `compute( 1,2 )` currently formats to `compute  1 2 ` —
+  the juxtaposed rewrite (D169) leaves the inner spaces of the original
+  argument list, which looks untidy; if canonical form wants single
+  spacing there, that is a `call_spacing` refinement (candidate for task
+  15). Next: task 15 — machine rewrites the formatter doesn't own yet.
+
 - Task 12, session 12 done (statement-`if` lines + blank lines; task 12
   checked off): two new pass-0 paths in `format.rs`.
   1. **Statement-`if` line breaking (D263/D307).** A statement-level `if`

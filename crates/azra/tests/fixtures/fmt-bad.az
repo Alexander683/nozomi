@@ -1,0 +1,5 @@
+let x=1
+let y = x+2
+let double n = n*2
+let s = compute( 1,2 )
+let z:u32 = 0

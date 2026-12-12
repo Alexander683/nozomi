@@ -1,6 +1,9 @@
 //! `azra check <file.az>` — parse a file and report every parse error as
 //! `file:line:column: error: message`, exiting 1 if there were errors.
 //!
+//! `azra fmt <file.az>` — format a file in place ("## `azra fmt`" in
+//! `toolchain.md`: no options, and the formatter formats broken code too).
+//!
 //! A diagnostic is a declared data structure with an owner ("## Diagnostics"
 //! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
 //! the parser reports.
@@ -9,12 +12,13 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // `azra check <file.az>`; a bare `<file.az>` also works for now.
-    let path: &str = match args.len() {
-        2 if args[0] == "check" => &args[1],
-        1 => &args[0],
+    // `azra check <file.az>` or `azra fmt <file.az>`; a bare `<file.az>`
+    // also works for check for now.
+    let (subcommand, path): (&str, &str) = match args.as_slice() {
+        [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
+        [path] => ("check", path),
         _ => {
-            eprintln!("usage: azra check <file.az>");
+            eprintln!("usage: azra check <file.az> | azra fmt <file.az>");
             return ExitCode::FAILURE;
         }
     };
@@ -25,7 +29,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    check(path, &source)
+    match subcommand {
+        "check" => check(path, &source),
+        _ => fmt(path, &source),
+    }
 }
 
 /// Parse `source` and print one diagnostic line per parse error.
@@ -42,6 +49,20 @@ fn check(path: &str, source: &str) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// Format `source` canonically and write it back in place. The formatter
+/// has no options and formats broken code too ("## `azra fmt`"), so this
+/// exits 0 whatever the parse said.
+fn fmt(path: &str, source: &str) -> ExitCode {
+    let formatted = azra_syntax::format::format(source);
+    match std::fs::write(path, &formatted) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{path}: {err}");
+            ExitCode::FAILURE
+        }
     }
 }
 
