@@ -1808,6 +1808,7 @@ mod tests {
             include_str!("../tests/fixtures/variables-and-literals.az"),
             include_str!("../tests/fixtures/calls.az"),
             include_str!("../tests/fixtures/definitions.az"),
+            include_str!("../tests/fixtures/blocks-expressions-and-in.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

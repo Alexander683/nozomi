@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Blocks, Expressions and `in`", after "## Definitions").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Ownership and Borrowing", after "## Blocks, Expressions and `in`").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -73,7 +73,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tests/fixtures/definitions.az`, four of the five `text` blocks — the
   `let finish_all orders = …` line skipped with its `// error` comment and
   help line because its body is a bare `…` placeholder; the `...` line kept
-  and now parses as one ellipsis node))
+  and now parses as one ellipsis node); Blocks, Expressions and `in`
+  (fixture `tests/fixtures/blocks-expressions-and-in.az`, both `text`
+  blocks — the layout-rule snippet with the `~port:6543` continuation line
+  and the multi-line `while` header; no `// error` lines in the section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -137,6 +140,22 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 7 done: "## Blocks, Expressions and `in`" fixture
+  `tests/fixtures/blocks-expressions-and-in.az` (both `text` blocks, no
+  `// error` lines). Passed lossless/no-error immediately and the tree was
+  structurally correct with **no parser fixes**: the `~port:6543`
+  continuation line becomes an extra nested `Arg` of the `connect` call,
+  the `match` arms sit in the `MatchExpr`'s `Block` under the
+  `let ok = i >= s.len() || match … with` line, and the two-line `while`
+  header (ending in `&&`) is one `WhileStmt` whose deeper `process
+  queue.pop()` line is the body `Block` (D204/D205 honoured). Fixture
+  added to `dump_trees` permanently; suite stays 42/42. Standing note:
+  `postfix` wraps every atom in a `Path` node, so a number, string, `if`
+  or `match` appears as `Path > <kind>` — pre-existing, consistent across
+  all fixtures. Next: task 8, section 8 — "## Ownership and Borrowing"
+  (lines 687–871 of `syntax-sketch.md`): fixture
+  `ownership-and-borrowing.az`, skip `// error` lines and non-Azra blocks.
 
 - Task 8, section 6 done: "## Definitions" fixture
   `tests/fixtures/definitions.az` (four of five `text` blocks; the
