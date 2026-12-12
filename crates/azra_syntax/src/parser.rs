@@ -571,7 +571,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                         self.take();
                         continue;
                     }
+                    let before = self.pos;
                     self.type_inner();
+                    if self.pos == before {
+                        // A type that consumes nothing would loop forever;
+                        // leave the token to the caller's recovery.
+                        break;
+                    }
                 }
                 self.take_punct(Punct::RParen);
                 self.close();
@@ -607,6 +613,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 {
                     self.take();
                 }
+                // With nothing else to consume, a type is just its name.
                 self.name_and_generics();
                 if self.at_lifetime() {
                     self.take();
@@ -634,7 +641,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                 | Some(Punct::RBrace) | Some(Punct::Assign) | Some(Punct::Semicolon) => break,
                 _ => {}
             }
+            let before = self.pos;
             self.type_inner();
+            if self.pos == before {
+                // A type that consumes nothing would loop forever; leave the
+                // token to the caller's error recovery.
+                break;
+            }
         }
     }
 
@@ -889,7 +902,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                         self.take();
                         continue;
                     }
+                    let before = self.pos;
                     self.pattern();
+                    if self.pos == before {
+                        // A sub-pattern that consumes nothing would loop
+                        // forever; leave the token to the recovery.
+                        break;
+                    }
                 }
                 self.take_punct(Punct::RParen);
                 self.close();
@@ -1213,8 +1232,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 self.take_punct(Punct::Colon);
             }
+            let before = self.pos;
             self.unary();
             self.close();
+            if self.pos == before {
+                // The argument consumed nothing; stop instead of looping.
+                break;
+            }
         }
         // `?` and `.await` bind to the call (D170).
         while self.at_punct(Punct::Question) {
@@ -1245,13 +1269,14 @@ impl<'a, 'b> Parser<'a, 'b> {
             return false;
         }
         let token = &self.lexed.tokens[event.token as usize];
-        let prev = match self.previous_token() {
-            Some(token) => token,
-            None => return true,
-        };
-        if token.touches(prev) {
-            // Touching `(` is a call's argument list; touching `[` indexes.
-            return false;
+        // Touching `(` is a call's argument list; touching `[` indexes.
+        // With no previous token nothing touches, so the kind check alone
+        // decides; returning `true` unconditionally here looped forever on
+        // input whose first token is no atom at all (e.g. `=`).
+        if let Some(prev) = self.previous_token() {
+            if token.touches(prev) {
+                return false;
+            }
         }
         match token.kind {
             TokenKind::Ident
@@ -1320,6 +1345,12 @@ impl<'a, 'b> Parser<'a, 'b> {
             Some(TokenKind::Literal) | Some(TokenKind::Lifetime) => {
                 self.take();
             }
+            // `true` and `false` are atoms (D147); without this arm `atom`
+            // consumed nothing while `starts_argument` claimed them, and the
+            // argument loop recursed forever on `then true`.
+            Some(TokenKind::Keyword(Keyword::True)) | Some(TokenKind::Keyword(Keyword::False)) => {
+                self.take();
+            }
             Some(TokenKind::Punct(Punct::LParen)) => {
                 if self.operator_ref_ahead() {
                     self.open(NodeKind::OperatorRef);
@@ -1336,7 +1367,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                             self.take();
                             continue;
                         }
+                        let before = self.pos;
                         self.expression(0);
+                        if self.pos == before {
+                            // An element that consumes nothing would loop
+                            // forever; leave the token to the recovery.
+                            break;
+                        }
                     }
                     self.take_punct(Punct::RParen);
                     self.close();
@@ -1365,7 +1402,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                         self.take();
                         continue;
                     }
+                    let before = self.pos;
                     self.expression(0);
+                    if self.pos == before {
+                        // An element that consumes nothing would loop
+                        // forever; leave the token to the recovery.
+                        break;
+                    }
                 }
                 self.take_punct(Punct::RBracket);
                 self.close();
@@ -1379,7 +1422,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                         self.take();
                         continue;
                     }
+                    let before = self.pos;
                     self.expression(0);
+                    if self.pos == before {
+                        // A field that consumes nothing would loop forever
+                        // (e.g. `{ :: }`); leave the token to the recovery.
+                        break;
+                    }
                 }
                 self.take_punct(Punct::RBrace);
                 self.close();
@@ -1439,7 +1488,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.take();
                 continue;
             }
+            let before = self.pos;
             self.expression(0);
+            if self.pos == before {
+                // A field that consumes nothing would loop forever; leave the
+                // token to the recovery.
+                break;
+            }
         }
         self.take_punct(Punct::RBrace);
         self.close();
@@ -1566,8 +1621,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 self.take_punct(Punct::Colon);
             }
+            let before = self.pos;
             self.expression(0);
             self.close();
+            if self.pos == before {
+                // An argument that consumes nothing would loop forever.
+                break;
+            }
         }
         self.take_punct(Punct::RParen);
     }

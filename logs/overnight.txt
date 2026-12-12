@@ -3,3 +3,5 @@
 12-12 01:24 session 1 (attempt 1): - [ ] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
 12-12 01:28 session 1 ended (exit 0), last commit: overnight logs
 12-12 01:28 session 2 (attempt 1): - [ ] **2. Find every parser and lib test that still hangs, crashes or
+12-12 01:35 watchdog: killed test process over 2 GB
+12-12 01:35 watchdog: killed test process over 2 GB

@@ -16,7 +16,7 @@ their real results are unknown until it is fixed.
   from the buffer and *append* the remaining trivia leaves to the root's
   existing children (they are the last entries in `self.children`, so the
   range stays contiguous). Done when `scripts/test.sh tree::` passes.
-- [ ] **2. Find every parser and lib test that still hangs, crashes or
+- [x] **2. Find every parser and lib test that still hangs, crashes or
   eats memory.** Run `scripts/test.sh` and fix each one. A parse function
   that recurses or loops on bad input must always consume at least one
   token first. `parser::tests::broken_input_is_kept_not_dropped` overflowed
@@ -68,3 +68,24 @@ in the code. The project owner decides these.
   `scripts/test.sh tree::` passes (3/3); full suite now 18 pass / 19 fail,
   with `parser::tests::broken_input_is_kept_not_dropped` still overflowing
   the stack (task 2).
+- Task 2 done: three non-progress bugs, all in `parser.rs`.
+  1. `starts_argument` returned `true` unconditionally when no token had
+     been consumed yet, so a file starting with a non-atom (e.g. `=`)
+     looped `call → Arg → unary → call` forever (the stack overflow).
+     Now the kind check alone decides when there is no previous token.
+  2. `atom` did not consume `true`/`false` (they are `Keyword::True` /
+     `Keyword::False`, not literals), while `starts_argument` claimed them
+     as arguments — `then true` recursed forever. `atom` now takes them.
+  3. Every `while … { expression / pattern / type_inner }` loop needed a
+     progress guard (break when the body consumes nothing): tuple, array,
+     struct-literal (both copies), `paren_args`, tuple pattern, type chain,
+     type tuple. Without it, round 0 of `random_token_soup_never_panics`
+     (`{ :: …`) ate 2 GB opening empty Path nodes.
+  Full suite now finishes with no TIMED OUT / KILLED / STACK OVERFLOW:
+  19 pass / 21 fail. `random_token_soup_never_panics` passes; its round-99
+  input `"&& ] { \nlet | ) in ) in while | : \n+ { ~ val ~ \ny "` is no
+  longer lossless — a real failure for task 5, not a hang.
+  Debugging tip: `dbg!` output is lost when a test aborts; run the test
+  binary directly (`target/debug/build/azra_syntax/*/out/azra_syntax-*`,
+  skipping `.rcgu.o` files) with `--nocapture`, or write progress to a file
+  from inside the test.
