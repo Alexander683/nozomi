@@ -9,6 +9,50 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 10 done: **parentheses around an atom are removed**
+  (D210 — "parentheses around an atom" is non-canonical). New
+  `atom_paren_removal` in `format.rs`, run right after `call_spacing`:
+  a `Parens` whose single non-trivia content is an atom (the same
+  predicate `call_spacing` uses — a `Path` starting with a name token,
+  no StructLit, or a literal token) loses its brackets; `(42)`, `(a.b)`,
+  `( pool.share() )` are rewritten. Keepers: a juxtaposed call inside
+  the parens (`(foo x)`, `(Time::now ())` — content is Path + Arg = two
+  non-trivia children), a non-atom (`(-1)`, `(w + 1)`), empty `()`
+  (D298), `(0, 1)` (comma = two children) and **callee position** —
+  `(self.on_click) event` (D210). A comment in either gap also keeps the
+  parens (the deletion would eat it); both gaps must be whitespace-only.
+  New test `format::tests::atom_parens_are_removed` (+ stability); suite
+  82/82. No fixture changed — `(self.on_click) event` in `calls.az` is
+  kept by the guard, the doc-decisions `(await listener.accept(wait))`
+  is an AwaitExpr (not an atom).
+  **Guard-level gotcha (rule 6 lesson):** the first attempt checked the
+  `Parens`' *parent* `Path` for a sibling `Arg`, but the tree wraps the
+  parens in a `Path` whose own sibling carries the juxtaposed `Arg`
+  (`File > Path > Parens`, then `Arg` beside the Path) — so the guard
+  checks the siblings of the parent `Path` (and of the `Parens` itself).
+  Verified with a throwaway `examples/probe.rs` tree dump (deleted).
+  **Note for the next session:** the flagged favourite from session 9 —
+  `String::from("Ada")` → `String::from "Ada"` — is already owned by
+  task 12's `call_spacing` (verified: both touching and spaced spellings
+  rewrite to the juxtaposed form); no work was needed for it.
+  Remaining machine rewrites, all still unowned: nested calls → pipe /
+  pipe over one nesting level → plain call (D138), `let … in` → plain
+  `let` and `in`s added/removed (D202/D206), closure → `function` and
+  closure-that-only-applies-an-operator → `(+)` (D185),
+  `Status::Pending` → `.Pending` wherever that resolves,
+  `Option<User>` → `User?` (D140), `where` → angle brackets, annotation
+  deletion / default move (need the `.azi` declaration), labelled-arg
+  reordering, `&` on a read-only argument, `Box::new` around a recursive
+  payload (D278), `.into()` → `Target::from x`. Typed/skip candidates:
+  `.clone()` on `Rc` → `.share()` (D82), pipes done, `.iter()` removal,
+  `*%` done, `? .V` done, atom parens done (this session). Standing
+  note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 15, session 11 — nested calls → pipe (D138: `render
+  (summarise (parse_rows text))` → `text |> parse_rows |> summarise |
+  > render`) and the reverse (pipe over one level → plain call) are the
+  largest remaining syntactic ones; `Status::Pending` → `.Pending` is
+  next-simplest but "wherever that resolves" needs resolution.
+
 - Task 15, session 9 done: **literal suffix → binding** (D44 — types go on
   the binding; `0_u32` doesn't exist canonically; the second
   `check --canonical` example in `toolchain.md`). Two changes:
