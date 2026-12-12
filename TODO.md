@@ -2,16 +2,34 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 7): it compiles; 60 of 60 tests pass
+State on 2026-12-12 (task 12, session 8): it compiles; 62 of 62 tests pass
 (45 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 12 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 7 of N — the formatter now owns colon spacing, and `paren_group` was
-fixed so a nested `]`/`}` no longer swallows the rest of a definition line.
-Next: task 12, session 8 — remaining candidates: the or-pattern `|` inside a
-`Pattern` node, ValLine `=` defaults (`~port:u16 = 5432`), struct-literal
-`{ x` spacing, or the `in`/`else` keyword spacing in bindings; blank lines
-have no canonical rule (DESIGN-Q) and 80-column breaking is undercut by
-fixture lines over 80 columns. Add a badly-formatted-input test for it.
++ 14 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 8 of N — the formatter now owns or-pattern `|` spacing and `=`
+spacing. Next: task 12, session 9 — remaining candidates: struct-literal
+`{ x` spacing (the space after `{` and before `}` is not owned),
+`in`/`else` keyword spacing in bindings, and `::`-adjacent or dot spacing;
+blank lines have no canonical rule (DESIGN-Q) and 80-column breaking is
+undercut by fixture lines over 80 columns. Add a badly-formatted-input test
+for it.
+
+- Task 12, session 8 done (or-pattern `|` and `=` spacing): two small
+  increments. 1. `arm_spacing`'s tree walk now also matches `OrPattern`
+  nodes: the `|` inside a tuple pattern (`(.Hr | .Si | .At, [only])`, D182)
+  is a direct token child of the OrPattern and gets one space on both sides,
+  the same spelling as an arm's `|`. Note the parser quirk found while
+  testing: a top-level `| .A | .B` (no brackets) is *two* `Arm`s —
+  `pattern`'s OrPattern branch requires `depth > 0` — so it was already
+  owned by the arm-head pass. 2. New pass `equals_spacing` (runs after
+  `colon_spacing`): every `=` whose parent names its role — `LetStmt`
+  (binding value, D44), `Def` (definition body), `ConstItem`, `TypeAlias`
+  and `LabeledParam` (`~port:u16 = 5432`, D216; `~(workers = 4)`) — gets
+  exactly one space on both sides. `AssignStmt`'s `=` stays with
+  `operator_spacing`; `==` is its own token. Same line-only constraints:
+  an `=` at end of line (D204 opener) keeps its break. Two new tests:
+  `or_pattern_pipes_get_canonical_spacing`, `equals_signs_get_canonical_spacing`
+  — both passed first run. Suite 62/62. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 7 done (colon spacing): `format.rs` gained
   `colon_spacing` (pass 0, after `comma_spacing`). The canonical spelling

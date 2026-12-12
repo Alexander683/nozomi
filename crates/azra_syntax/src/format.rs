@@ -51,6 +51,20 @@
 //! bound (`<T: Bound>`) — gets no space before it and exactly one space
 //! after it. The same line-only constraints as the other spacing passes.
 //!
+//! match arms. The `|` of an
+//! or-pattern (an `OrPattern` node, e.g. `(.Hr | .Si | .At, [only])`,
+//! D182) is a direct token child of the OrPattern, so the arm-spacing pass
+//! now walks OrPattern nodes too: one space on both sides of the `|`.
+//!
+//! Session 8 also owns **`=` spacing**: every `=` whose role the tree names
+//! by its parent — a binding's value (`let n = 5`, D44), a definition's
+//! body (`let f x = …`), a `const` item, a `type`/`distinct` alias and a
+//! labelled parameter's default (`~port:u16 = 5432`, D216; `~(workers =
+//! 4)`) — gets exactly one space on both sides. The same line-only
+//! constraints as operator spacing: an `=` at the end of a line (D204: it
+//! opens a block) keeps its break, and a gap holding a comment keeps its
+//! bytes.
+//!
 //! Session 5 owns **spacing in match arms**. An arm's structural tokens —
 //! the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
 //! channel (two tokens, D291) and the `->` before the body — each get one
@@ -58,8 +72,8 @@
 //! `|.A->"x"` and `| _ when f->"y"` become `| .A -> "x"` and `| _ when f ->
 //! "y"`. The same line-only constraints as operator spacing apply: an `->`
 //! that ends a line keeps its break, and a gap that holds a comment keeps
-//! its bytes. The `|` inside a pattern (an or-pattern) and the commas of a
-//! method call are not owned yet.
+//! its bytes. The commas of a method call are owned by session 6; the
+//! or-pattern `|` was picked up by session 8 above.
 //!
 //! Session 4 owns **spacing inside calls** (D169/D210). Spacing is grammar:
 //! a `(` that touches the expression before it is a call's argument list,
@@ -99,17 +113,20 @@ use crate::tree::NodeKind;
 ///
 /// Owns indentation (two spaces per block level, D198/D204), the spacing
 /// around operators (one space on both sides, D210), the canonical call
-/// spellings (D169/D210), match-arm head spacing (`|`, `when`, `<-`,
-/// `->`), comma spacing (no space before, one space after, D145) and colon
-/// spacing (D44/D158/D199/D212). Everything else — continuation-line
-/// breaks, blank lines, other spacing inside a line — is left as the author
-/// wrote it until a later session.
+/// spellings (D169/D210), match-arm head and or-pattern `|` spacing, comma
+/// spacing (no space before, one space after, D145), colon spacing
+/// (D44/D158/D199/D212) and `=` spacing (one space on both sides: binding
+/// values, definition bodies, `const` items, type aliases and
+/// labelled-parameter defaults, D44/D216). Everything else —
+/// continuation-line breaks, blank lines, other spacing inside a line — is
+/// left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
     let source = colon_spacing(&source);
+    let source = equals_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -519,7 +536,7 @@ fn operator_spacing(source: &str) -> String {
     out
 }
 
-/// Pass 0: spacing in match arm heads (D141, D291).
+/// Pass 0: spacing in match arm heads and or-patterns (D141, D291, D182).
 ///
 /// An arm's structural tokens are direct token children of the `Arm` node:
 /// the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
@@ -527,8 +544,14 @@ fn operator_spacing(source: &str) -> String {
 /// the `->` before the body. Each gets one space on both sides, except the
 /// two halves of `<-`, which touch. The pattern, guard expression, channel
 /// expression and body are nodes of their own, so their inner spacing is
-/// other sessions' work — the arm's `|` in an or-pattern is inside the
-/// `Pattern` node and is not touched here.
+/// other sessions' work.
+///
+/// Session 8 extends this to **or-patterns**: a `|` inside a tuple pattern
+/// (`(.Hr | .Si | .At, [only])`) is a direct token child of the `OrPattern`
+/// node, and gets the same one-space-on-both-sides spelling as an arm's
+/// `|`. A top-level `| .A | .B` (no brackets) is two `Arm`s, each with its
+/// own `|`, which this pass already owns — the pattern parser only opens
+/// an `OrPattern` inside brackets (`parser.rs::pattern`'s depth guard).
 ///
 /// The same constraints as operator spacing: a gap is rewritten only when
 /// both neighbouring tokens sit on the same line and the gap holds nothing
@@ -545,7 +568,9 @@ fn arm_spacing(source: &str) -> String {
     while let Some(id) = stack.pop() {
         let children = tree.child_ids(id).to_vec();
         stack.extend(children.iter().copied());
-        if tree.node(id).kind != NodeKind::Arm {
+        if tree.node(id).kind != NodeKind::Arm
+            && tree.node(id).kind != NodeKind::OrPattern
+        {
             continue;
         }
         for &c in &children {
@@ -733,6 +758,80 @@ fn colon_spacing(source: &str) -> String {
                     let gap = &source[child.range.end..next.range.start];
                     if gap.chars().all(|c| c == ' ' || c == '\t') {
                         edits.push((child.range.end, next.range.start, after));
+                    }
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around `=` (D44, D216). Every `=` whose role the tree
+/// names by its parent — the `=` is a direct token child of the owning
+/// node — gets exactly one space on both sides:
+/// - a binding's value (`let n = 5`, D44) — `LetStmt`;
+/// - a definition's body (`let f x = …`) — `Def`;
+/// - a `const` item's value — `ConstItem`;
+/// - a `type`/`distinct` alias — `TypeAlias`;
+/// - a labelled parameter's default (`~port:u16 = 5432`, D216; `~(workers
+///   = 4)`) — `LabeledParam`.
+///
+/// An `AssignStmt`'s `=` (`x = y`, `count += 1`) belongs to the operator
+/// spacing pass already; `==` is its own token. The same constraints as
+/// the other spacing passes: a gap is rewritten only when both neighbouring
+/// tokens sit on the same line and the gap holds nothing but spaces and
+/// tabs — an `=` at the end of a line (D204: the line ends in `=` opens a
+/// block) keeps its break, and a gap holding a comment keeps its bytes.
+fn equals_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let parent_kind = tree.node(id).kind;
+        if !matches!(
+            parent_kind,
+            NodeKind::LetStmt
+                | NodeKind::Def
+                | NodeKind::ConstItem
+                | NodeKind::TypeAlias
+                | NodeKind::LabeledParam
+        ) {
+            continue;
+        }
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != "=" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            let eq = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == eq.line && !prev.multiline {
+                    let gap = &source[prev.range.end..child.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((prev.range.end, child.range.start, " "));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == eq.line && !next.multiline {
+                    let gap = &source[child.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((child.range.end, next.range.start, " "));
                     }
                 }
             }
@@ -1062,6 +1161,60 @@ let v = query::<&mut Transform, &Velocity>()
 ";
         assert_eq!(format(bad), canonical);
         // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// An or-pattern's `|` (an `OrPattern` node inside a tuple pattern,
+    /// D182) gets one space on both sides — the same canonical spelling as
+    /// an arm's opening `|`. A top-level `| .A | .B` is two arms (no
+    /// brackets), so it needs no fix-up beyond the arm heads.
+    #[test]
+    fn or_pattern_pipes_get_canonical_spacing() {
+        let bad = "\
+let fee rate =
+  match rate with
+    | (.Hr|.Si|.At, [only]) when only.is_light() -> 3
+    | (.Hr|.Si, _) -> 7
+    | _ -> 0
+";
+        let canonical = "\
+let fee rate =
+  match rate with
+    | (.Hr | .Si | .At, [only]) when only.is_light() -> 3
+    | (.Hr | .Si, _) -> 7
+    | _ -> 0
+";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Every `=` whose role the tree names (a binding's value, a
+    /// definition's body, a `const` item, a type alias and a labelled
+    /// parameter's default) gets exactly one space on both sides
+    /// (D44/D216). An `=` at the end of a line keeps its break: the line
+    /// ends in `=` opens a block (D204), and the body may sit on the next
+    /// line.
+    #[test]
+    fn equals_signs_get_canonical_spacing() {
+        let bad = "\
+let n=5
+const MAX:u32 =3
+type Alias=u64
+let f ~p:u16=5 = p
+let g x=2
+let h=
+  3
+";
+        let canonical = "\
+let n = 5
+const MAX: u32 = 3
+type Alias = u64
+let f ~p:u16 = 5 = p
+let g x = 2
+let h =
+  3
+";
+        assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical);
     }
 
