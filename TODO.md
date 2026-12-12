@@ -9,6 +9,32 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 5 done: **`.map_err(E::V)?` / `.ok_or(E::V)?` →
+  `? .V`** (D259/D62 — the labelled `?` replaces the combinator spellings,
+  on Result and on Option). `labelled_question_removal` in `format.rs`,
+  run after `match_borrow_removal`: a `Member` named `map_err`/`ok_or`
+  whose `Arg` is exactly `( path )`, where the inner is one `Path` of
+  `ident (:: ident)+` (at least one `::` — a bare ident is a value, not a
+  variant constructor), and the next non-whitespace char after the `)` is
+  `?`, gets the whole `.map_err(…)?` span replaced by ` ? .<last segment>`.
+  Idempotent (the result holds no `map_err`/`ok_or` member). New test
+  `format::tests::map_err_and_ok_or_become_labelled_question` (rewrite,
+  stability, bare-ident stays, no-`?` stays); suite 77/77. Knock-on:
+  `doc-decisions.az` held the doc's non-canonical
+  `.map_err(EchoError::Io)?` lines — fixtures format to themselves, so
+  the three lines became the canonical `? .Io` spelling. Gotcha for the
+  next session: the fixture test failed loudly on this — any rewrite whose
+  non-canonical spelling appears in a doc block needs the fixture updated
+  in the same session. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 15, session 6 — remaining candidates from the Canonical Form
+  list: `*score = 0` → `score = 0` on a binding (D276 — note: a `*` on a
+  raw pointer or an explicit dereference stays, so the rewrite needs the
+  binding check), `hash.wrapping_mul(31)` → `hash *% 31` (D180),
+  `.into_iter()` before `for` → `move place` (D275; the `iter_mut_removal`
+  shape with `move ` instead of `&mut `), `.clone()` on `Rc` → `.share()`,
+  nested calls → pipe (D-something in the list; check the doc).
+
 - Task 15, session 4 done: **`match &x` → `match x`** (D275/D78 — a place
   after `match` is borrowed, so the shared borrow is redundant; `&mut` and
   `move` are the canonical spellings and stay). `match_borrow_removal` in
