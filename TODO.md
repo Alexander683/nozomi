@@ -9,6 +9,42 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 7 done: **`.into_iter()` before `for` → `move place`**
+  (D275/D80 — a place after `for … in` is borrowed; `move place` consumes
+  it, and `.into_iter()` before `for` is non-canonical). New
+  `into_iter_removal` in `format.rs`, run after `iter_mut_removal`:
+  `for item in orders.into_iter()` → `for item in move orders`. The
+  refactor: `iter_mut_removal`'s walk became the shared
+  `member_call_removal(source, method, insert)` helper (the shape check is
+  identical — a `Member` named `method` with an empty `()` Arg that is the
+  last non-trivia child of a `Path` directly under a `ForStmt`); both
+  `iter_mut_removal` (`"iter_mut", "&mut "`) and `into_iter_removal`
+  (`"into_iter", "move "`) are thin wrappers over it. Same `for`-only
+  restriction as `.iter_mut()`: a chain (`orders.into_iter().map(f)`) and
+  a bare value keep their spelling — the machine list gives `.into_iter()`
+  only the `for` case, no DESIGN-Q. New test
+  `format::tests::into_iter_before_for_becomes_move_place` (rewrite, chain
+  place, chain/value stays, stability); suite 79/79. No fixture held
+  `.into_iter()`, so no fixture update was needed (unlike session 5's
+  `.map_err` knock-on — check `grep -rn <spelling> crates/*/tests/` before
+  assuming a fixture update). Remaining machine rewrites from the Canonical
+  Form list, all still unowned: `*score = 0` → `score = 0` on a binding
+  (D276 — the binding check session 6 flagged), literal suffix → binding
+  (`0_u32` → `let count: u32 = 0`, the second toolchain.md output example),
+  nested calls → pipe / pipe over one nesting level → plain call,
+  `let … in` → plain `let` and `in`s added/removed (D202/D206 — the
+  "body is an expression" test in toolchain.md is purely syntactic),
+  closure → `function` and closure-that-only-applies-an-operator → `(+)`
+  (D185 — both look syntactic), parentheses around an atom, and
+  `Status::Pending` → `.Pending` wherever that resolves. Typed/skip
+  candidates: `.clone()` on `Rc` → `.share()` (D82), `Box::new` around a
+  recursive payload (D278), `.into()` → `Target::from x`, `Option<User>`
+  → `User?`, `where` → angle brackets, `&` on a read-only argument,
+  labelled-arg reordering, annotation deletion / default move (need the
+  `.azi` declaration). Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`. Next: task 15, session 8 — the syntactic ones above;
+  `*score = 0` → `score = 0` is the flagged favourite.
+
 - Task 15, session 6 done: **`hash.wrapping_mul(31)` → `hash *% 31`**
   (D180 — the `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
   replaced by the `+%`/`-%`/`*%` operators, which are single lexer
