@@ -1,0 +1,11 @@
+Done. Task 3 complete: `scripts/test.sh lexer::` passes (10/10); full suite 22 pass / 18 fail.
+
+**What I fixed** (all in `crates/azra_syntax/src/lexer.rs`):
+
+1. `literals`: `lex_quote`'s escape branch consumed only the backslash, so `'\n'` lexed as lifetime `'\n` plus a stray `'` and an error. It now consumes the backslash and the whole escaped character. The test also expected 7 tokens from a source with 6 literals; the count is now 6 (D190: one char literal is one token).
+
+2. `spacing_and_touching`: the test asserted `f` and `x` touch in `"f x.len()"`, but a space is a gap — D169 makes a space start a new argument. The assertion is now `!touching`; the second assertion (`.len` touches `x`) already passed and still does.
+
+3. `comments_are_trivia`: `"// a doc\n/// doc\nx"` produced 4 trivia spans (two comments, two newline runs); the test wants 3 with `trivia[1]` a DocComment. The only tiling that fits: a comment absorbs its terminating newline when the next line is another comment. `lex_comment` now consumes that newline into the comment's span; the last comment before code leaves its newline to the whitespace run. The design docs say nothing about trivia ranges (no D-number), so this is my choice — noted in TODO.md.
+
+Layout and parser never read trivia (layout groups tokens by line number), so the change only affects the tree's trivia leaves. No TIMED OUT / KILLED / STACK OVERFLOW. Next session: task 4 (layout, 9 failing tests — `NL`/`DED` order).

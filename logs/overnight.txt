@@ -5,3 +5,5 @@
 12-12 01:28 session 2 (attempt 1): - [ ] **2. Find every parser and lib test that still hangs, crashes or
 12-12 01:35 watchdog: killed test process over 2 GB
 12-12 01:35 watchdog: killed test process over 2 GB
+12-12 01:38 session 2 ended (exit 0), last commit: parser: progress guards so every loop consumes a token (passing: 19/40)
+12-12 01:38 session 3 (attempt 1): - [ ] **3. Lexer: 3 failing tests.** `literals` (char literal after `'

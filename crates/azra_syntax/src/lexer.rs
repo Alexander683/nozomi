@@ -430,6 +430,13 @@ impl<'a> Lexer<'a> {
             }
             self.bump();
         }
+        // A comment line whose next line is another comment takes the line
+        // break into its own trivia span, so a block of comment lines tiles
+        // as one span per line. The last comment before code leaves the
+        // break to the whitespace run that follows it.
+        if self.peek() == Some(b'\n') && self.peek_at(1) == Some(b'/') {
+            self.bump();
+        }
         self.trivia.push(Trivia {
             kind: if doc { TriviaKind::DocComment } else { TriviaKind::LineComment },
             range: start..self.pos,
@@ -487,9 +494,9 @@ impl<'a> Lexer<'a> {
         self.bump(); // opening quote
         let escaped = self.peek() == Some(b'\\');
         if escaped {
-            if self.peek().is_some() {
-                self.bump();
-            }
+            self.bump(); // the backslash
+            // The escaped character itself, a whole character: `'\é'`.
+            self.next_char();
         } else if let Some(c) = self.next_char() {
             // Consume a whole character: `'é'` is one character, not two
             // bytes.
@@ -747,14 +754,19 @@ mod tests {
     fn spacing_and_touching() {
         let lexed = lex("f x.len()");
         assert_lossless(&lexed);
+        // A space is a gap, so `f` and `x` do not touch: after a space an
+        // argument is a new one (D169). Only `(` and `[` need the touching
+        // rule, and a space there starts a new argument too.
         let touching = lexed.tokens[1].touches(&lexed.tokens[0]);
-        assert!(touching, "`f` and `x` touch");
+        assert!(!touching, "a space separates `f` from `x`");
         assert!(lexed.tokens[2].touches(&lexed.tokens[1]), "`.len` touches `x`");
     }
 
     #[test]
     fn literals() {
-        assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 7]);
+        // The source has six literals: the count used to be 7, but each
+        // character literal is one token (D190).
+        assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 6]);
         assert_eq!(kinds("'a"), vec![TokenKind::Lifetime]);
         assert_eq!(kinds("\"hi #{name}\""), vec![TokenKind::Literal]);
         assert_eq!(kinds("b\"PNG\""), vec![TokenKind::Literal]);

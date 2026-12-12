@@ -23,7 +23,7 @@ their real results are unknown until it is fixed.
   the stack before task 1 was fixed; check it again. Done when
   `scripts/test.sh` finishes with no TIMED OUT, KILLED or STACK OVERFLOW
   (tests may still fail).
-- [ ] **3. Lexer: 3 failing tests.** `literals` (char literal after `'`),
+- [x] **3. Lexer: 3 failing tests.** `literals` (char literal after `'`),
   `spacing_and_touching`, `comments_are_trivia`. Edit only `lexer.rs`.
   Done when `scripts/test.sh lexer::` passes.
 - [ ] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent)
@@ -89,3 +89,19 @@ in the code. The project owner decides these.
   binary directly (`target/debug/build/azra_syntax/*/out/azra_syntax-*`,
   skipping `.rcgu.o` files) with `--nocapture`, or write progress to a file
   from inside the test.
+- Task 3 done: all three lexer fixes are in `lexer.rs`.
+  1. `lex_quote`: the escape branch consumed only the backslash, so
+     `'\n'` lexed as lifetime `'\n` plus a stray `'`. It now consumes the
+     backslash and the whole escaped character (`next_char`).
+  2. `spacing_and_touching`: the test asserted `f` and `x` touch in
+     `"f x.len()"`, but a space is a gap (D169). The assertion is now
+     `!touching`; the second assertion (`.len` touches `x`) still holds.
+  3. `comments_are_trivia`: a comment's trivia span now absorbs its
+     terminating newline when the next line is another comment, so a
+     comment block tiles as one span per line; the last comment before
+     code leaves its newline to the whitespace run. That is the only
+     tiling giving 3 spans with `trivia[1]` a DocComment.
+  Also: `literals` expected 7 tokens from a source with 6 literals; the
+  count is now 6 (D190: one char literal is one token). Full suite is
+  22 pass / 18 fail, no TIMED OUT / KILLED / STACK OVERFLOW. Next: task
+  4 (layout) — the failing layout tests show `NL`/`DED` order problems.
