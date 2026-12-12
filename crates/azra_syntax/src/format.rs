@@ -170,6 +170,11 @@
 //! bare `xs.iter_mut()` used as a value keep their spelling, because the
 //! docs only spell the `for` rewrite.
 //!
+//! Task 15, session 4 owns **`match &x` → `match x`** (D275/D78: a place
+//! after `match` is borrowed, so the shared borrow is redundant). `&mut`
+//! and `move` are kept — `match &mut place` and `match move place` are the
+//! canonical spellings for the mutably-borrowed and consumed cases.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -206,6 +211,7 @@ pub fn format(source: &str) -> String {
     let source = iter_removal(&source);
     let source = iter_mut_removal(&source);
     let source = unless_removal(&source);
+    let source = match_borrow_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -802,6 +808,97 @@ fn unless_removal(source: &str) -> String {
             }
         }
         edits.push((token.range.start, end, "if !"));
+    }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 4: `match &x` becomes `match x` (D275/D78). A place
+/// after `match` is borrowed, so the shared borrow `&` is redundant; `&mut`
+/// (the mutable borrow) and `move` (the consume) are the canonical spellings
+/// and stay. When the first non-trivia child after the `match` token of a
+/// `MatchExpr` is a `Prefix` whose operator token is `&` not followed by
+/// `mut`, the `&` token and the same-line gap between it and the operand are
+/// removed (`match &x` becomes `match x`, never `match  x`). A nested
+/// `&&x` loses its outer `&` in this pass and its inner one in the next
+/// format round, so the result is idempotent. The rewrite is a token-range
+/// edit, so it works on broken code too.
+fn match_borrow_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::MatchExpr {
+            continue;
+        }
+        // The scrutinee: the first non-trivia child after the `match` token.
+        let mut seen_match = false;
+        let mut scrutinee = None;
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind == NodeKind::Token {
+                if text(&child.range) == "match" {
+                    seen_match = true;
+                } else if seen_match {
+                    break;
+                }
+            } else if seen_match && !matches!(child.kind, NodeKind::Trivia(_)) {
+                scrutinee = Some(c);
+                break;
+            }
+        }
+        let Some(scrutinee) = scrutinee else { continue };
+        if tree.node(scrutinee).kind != NodeKind::Prefix {
+            continue; // no `&` at all (`match x`, `match move x`, …)
+        }
+        let pre_children = tree.child_ids(scrutinee).to_vec();
+        let Some(amp_idx) = pre_children
+            .iter()
+            .position(|&c| {
+                let child = tree.node(c);
+                child.kind == NodeKind::Token && text(&child.range) == "&"
+            })
+        else {
+            continue; // a `*`, `-` or `!` prefix, not a borrow
+        };
+        // `&mut place` borrows the place mutably (D275): the `mut` stays.
+        let mut_kept = pre_children
+            .iter()
+            .skip(amp_idx + 1)
+            .find_map(|&c| {
+                let child = tree.node(c);
+                if matches!(child.kind, NodeKind::Trivia(_)) {
+                    None
+                } else if child.kind == NodeKind::Token && text(&child.range) == "mut" {
+                    Some(true)
+                } else {
+                    Some(false)
+                }
+            })
+            .unwrap_or(false);
+        if mut_kept {
+            continue;
+        }
+        // Remove the `&` and the same-line gap between it and the operand,
+        // keeping the gap between `match` and `&` (which becomes the one
+        // space before the operand).
+        let operand = pre_children
+            .iter()
+            .skip(amp_idx + 1)
+            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .copied();
+        let amp = pre_children[amp_idx];
+        let mut end = tree.node(amp).range.end;
+        if let Some(operand) = operand {
+            let gap = &tree.source[tree.node(amp).range.end..tree.node(operand).range.start];
+            if gap.chars().all(|c| c == ' ' || c == '\t') {
+                end = tree.node(operand).range.start;
+            }
+        }
+        edits.push((tree.node(amp).range.start, end, ""));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -1804,6 +1901,25 @@ mod tests {
         // that field's only spelling).
         let member = "let it = order.unless\n  log it\n";
         assert_eq!(format(member), member);
+    }
+
+    /// `match &x` becomes `match x` (D275/D78: a place after `match` is
+    /// borrowed, so the shared borrow is redundant).
+    #[test]
+    fn match_borrow_is_removed() {
+        // The redundant `&` goes; the one space stays.
+        let bad = "let describe order =\n  match &order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+        let canonical = "let describe order =\n  match order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // `&mut place` borrows the place mutably: that `&mut` is canonical.
+        let mut_place = "let retry order =\n  match &mut order.status with\n    | .Failed attempts -> attempts += 1\n    | _ -> ()\n";
+        assert_eq!(format(mut_place), mut_place);
+
+        // A non-borrow prefix scrutinee is untouched.
+        let prefix = "match -x with\n  | 0 -> ()\n  | _ -> ()\n";
+        assert_eq!(format(prefix), prefix);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
