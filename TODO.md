@@ -2,11 +2,36 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 48 of 48 tests pass (42 azra_syntax unit
-+ fixtures + mutations integration tests + 4 `azra` CLI tests). Tasks 6–11
-done; task 12 (formatter) started, session 1 of N. Next: task 12, session 2 —
-make the formatter actually own one construct (indentation is the obvious
-first one) and add a badly-formatted-input test for it.
+State on 2026-12-12 (task 12, session 2): it compiles; 51 of 51 tests pass
+(42 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
++ 3 new format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 2 of N — the formatter now owns indentation. Next: task 12,
+session 3 — pick another construct (spacing around operators, line breaks
+in calls, or `match` arms) and add a badly-formatted-input test for it.
+
+- Task 12, session 2 done (indentation): `format.rs` now runs lexer +
+  layout, tracks open-block depth per physical line, and rewrites the
+  leading indentation of *boundary* lines (a line whose first token is
+  preceded by a NEWLINE) to `depth × 2` spaces (D198: two spaces; D204:
+  nesting is grammar, the formatter owns line breaks). Continuation lines
+  (`.method` chains, lines inside brackets), comment-only lines and empty
+  lines keep their bytes. New tests: `four_space_indents_become_two_spaces_per_level`,
+  `tabs_become_two_spaces_per_level`, `continuation_lines_keep_their_indent`
+  (each also checks canonical output formats to itself). Suite 51/51.
+  Byproducts found while fixing fixtures:
+  - `layout.rs`: `select` (an ident, not a keyword) and a line ending with
+    `function` now open blocks (their arms/body indent below them);
+    `opens_block`/`is_header` became `&self` methods so they can compare
+    token text. Module doc updated.
+  - `parser.rs`: the `function` arm loop skips NEWLINE+INDENT and consumes
+    the block's DEDENT (else the outer `statements()` eats the DEDENT and
+    breaks, losing the rest of the file); `run()`'s leftover loop now also
+    passes over layout noise (NL/IND/DED) so every leftover token is kept —
+    that is what makes mutation soups lossless when a DEDENT orphans them.
+  - `modules-and-interfaces.az`: `impl Order` body reindented to 2 spaces
+    (byproduct of the above).
+  Next: another construct for the formatter — spacing around operators is
+  the obvious candidate; check D-numbers in "## `azra fmt"" first.
 
 - Task 12, session 1 done (skeleton): `crates/azra_syntax/src/format.rs`
   with `pub fn format(source: &str) -> String` returning the input

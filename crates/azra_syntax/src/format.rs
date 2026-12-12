@@ -1,28 +1,99 @@
 //! The formatter. M0 requires every doc example to "format to itself"
-//! (`roadmap.md`, M0 row); this skeleton returns its input unchanged, so
-//! every fixture that is already canonical passes. Later sessions make the
-//! formatter own one more construct.
+//! (`roadmap.md`, M0 row).
 //!
 //! What the formatter owns, per "## `azra fmt`" in `toolchain.md`:
-//! indentation width (always two spaces, D198/D204), where long lines
-//! break (80 columns, D298), blank lines, and spacing inside a line —
+//! indentation width (always two spaces per level, D198/D204), where long
+//! lines break (80 columns, D298), blank lines, and spacing inside a line —
 //! while leaving alone the spacing the grammar gives meaning to: a `(` or
 //! `[` that touches the expression before it is a call or index, and after
 //! a space it starts a new argument (D169); a binary operator has a space
-//! on both sides or on neither (D210). Nesting is grammar, so the
-//! formatter never changes indentation depth (D204). The canonical-form
-//! rewrites (`.iter()` removal, `*%`, `? .V`, pipes, …) are spacing- and
-//! spelling-level work that comes with the constructs they touch.
+//! on both sides or on neither (D210). Nesting is grammar, so the formatter
+//! never changes indentation depth (D204) — it changes the *width* of each
+//! level to two spaces, which is all D198 gives the formatter. The
+//! canonical-form rewrites (`.iter()` removal, `*%`, `? .V`, pipes, …) are
+//! spacing- and spelling-level work that comes with the constructs they
+//! touch.
 //!
-//! The formatter works on the lossless syntax tree, so it formats broken
-//! code too; this skeleton works on the source text directly instead,
-//! which is equivalent while it changes nothing.
+//! Session 2 owns **indentation**: every line that starts a statement or a
+//! block (a layout boundary — a NEWLINE, INDENT or DEDENT precedes its
+//! first token) is re-emitted with `depth × 2` spaces of indentation, where
+//! `depth` is the number of blocks layout has open at that line. Continuation
+//! lines — chain lines (`.method`), deeper lines that continue a header or
+//! call above, and lines inside brackets that attach — keep their indent;
+//! "where long lines break" is a later session. Comment-only and empty lines
+//! keep their indent too (they never affect layout, so their width is free).
+//!
+//! The formatter works on the layout pass, so it formats broken code too;
+//! an inconsistent indent that layout rejects keeps the depth it dedents
+//! onto.
 
-/// Format `source` canonically. Skeleton: returns `source` unchanged, so
-/// every construct is trivially canonical. Each later session replaces part
-/// of this with real formatting.
+use crate::layout::{layout, EventKind};
+use crate::lexer::lex;
+
+/// Format `source` canonically.
+///
+/// Owns indentation (two spaces per block level, D198/D204): lines that
+/// open, close or sit between blocks are re-indented to their layout depth.
+/// Everything else — continuation-line breaks, spacing inside a line, blank
+/// lines — is left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
-    source.to_string()
+    let lexed = lex(source);
+    let layouted = layout(&lexed);
+
+    // Pass 1: walk the layout events. INDENT/DEDENT move the block depth;
+    // a NEWLINE or an INDENT means a boundary, so the next line starts a
+    // statement or block. Record, per physical line: whether it is a
+    // boundary line and the block depth at its tokens.
+    let mut line_info = vec![(false, 0u32); lexed.lines.len()];
+    let mut depth = 0u32;
+    let mut pending_boundary = false;
+    let mut prev_line: Option<u32> = None;
+    for event in &layouted.events {
+        match event.kind {
+            // INDENT opens a block; it also marks a boundary: mid-stream an
+            // INDENT always follows the NEWLINE of the header line, but the
+            // first line of a file gets an INDENT with no NEWLINE before it
+            // (layout's `open_first`), and that line is a boundary too.
+            EventKind::Indent => {
+                depth += 1;
+                pending_boundary = true;
+            }
+            EventKind::Dedent => depth = depth.saturating_sub(1),
+            EventKind::Newline => pending_boundary = true,
+            EventKind::Token => {
+                let line = lexed.tokens[event.token as usize].line;
+                if prev_line != Some(line) {
+                    // The first token of a new physical line. A multi-line
+                    // token's later lines carry no tokens and stay as they
+                    // are (they are part of the token's text).
+                    let index = (line - 1) as usize;
+                    if index < line_info.len() {
+                        line_info[index] = (pending_boundary, depth);
+                    }
+                    pending_boundary = false;
+                }
+                prev_line = Some(line);
+            }
+        }
+    }
+
+    // Pass 2: rewrite the leading indentation of every boundary line to
+    // two spaces per open block. Continuation, comment and empty lines keep
+    // their bytes.
+    let mut out = String::with_capacity(source.len() + 16);
+    for (index, line) in source.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if index < line_info.len() && line_info[index].0 && !line.trim().is_empty() {
+            let level = line_info[index].1;
+            out.push_str(&" ".repeat((level * 2) as usize));
+            out.push_str(line.trim_start());
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -56,5 +127,96 @@ mod tests {
                 "{name}: does not format to itself"
             );
         }
+    }
+
+    /// Bad indentation width (four spaces per level) becomes two spaces per
+    /// level (D198); the nesting is unchanged (D204), so the structure the
+    /// layout pass computes decides the width.
+    #[test]
+    fn four_space_indents_become_two_spaces_per_level() {
+        let bad = "\
+struct Point
+    x: i32
+    y: i32
+
+let origin =
+    Point { x: 0, y: 0 }
+
+if origin.x == 0 then
+    true
+else
+    false
+";
+        let canonical = "\
+struct Point
+  x: i32
+  y: i32
+
+let origin =
+  Point { x: 0, y: 0 }
+
+if origin.x == 0 then
+  true
+else
+  false
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Tabs in indentation are errors (D204); the formatter fixes them by
+    /// emitting two spaces per level. The depth is what layout computes from
+    /// the tab columns, so a consistently tab-indented file re-indents
+    /// correctly.
+    #[test]
+    fn tabs_become_two_spaces_per_level() {
+        let bad = "\
+let rec sum n =
+\tif n == 0 then
+\t\t0
+\telse
+\t\tn
+";
+        let canonical = "\
+let rec sum n =
+  if n == 0 then
+    0
+  else
+    n
+";
+        assert_eq!(format(bad), canonical);
+    }
+
+    /// Continuation lines keep their indent: where a call or a chain breaks
+    /// is layout the formatter does not own yet, and a nested block inside
+    /// brackets is re-indented only when it is a boundary line.
+    #[test]
+    fn continuation_lines_keep_their_indent() {
+        let source = "\
+let total = orders
+      .filter(f)
+      .sum()
+while a &&
+        b
+  c
+";
+        // `.filter`/`.sum` attach as chain lines and `b` continues the
+        // `while` header; only `c` is a boundary line (the body block), and
+        // it is already at its depth × 2.
+        assert_eq!(format(source), source);
+    }
+
+    /// The first line of a file is a boundary even when no NEWLINE precedes
+    /// it: layout's `open_first` emits only an INDENT for an indented first
+    /// line, and the formatter re-indents that line like any other boundary
+    /// (D198).
+    #[test]
+    fn indented_first_line_is_reindented() {
+        // No `\`-newline here: the first line's indent is the point.
+        let bad = "    let x = 1\n    if x then\n      true\n";
+        let canonical = "  let x = 1\n  if x then\n    true\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
     }
 }
