@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Calls", line 398 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Definitions", line 498 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -66,8 +66,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   trivia); Variables and Literals (fixture
   `tests/fixtures/variables-and-literals.az`, all five `text` blocks; the
   three `// error` lines skipped — `let n = 42`, `let half = …`,
-  `let input = input.trim()`, `shift x -1`, `let accent: u8 = 'é'`
-  ))
+  `let input = input.trim()`, `shift x -1`, `let accent: u8 = 'é'`;
+  Calls (fixture `tests/fixtures/calls.az`, all six `text` blocks; the
+  `// error` lines `carrier.track (order.id)` (+ its help line) and
+  `let port = Some raw?` skipped))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -124,6 +126,35 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 5 done: "## Calls" fixture `tests/fixtures/calls.az`
+  (all six `text` blocks; the two `// error` lines skipped). Lossless and
+  error-free immediately, but the tree was structurally wrong in two
+  places; both fixed in `parser.rs`:
+  1. **A trailing `?` (or `.await`) belonged to the last argument** instead
+     of the whole juxtaposed call (D170: `(load_order 42)?`). New field
+     `question_guard: u32`: raised around a juxtaposed argument's `unary()`
+     in `call`'s arg loop and around `await`/`unsafe`'s inner `call()` in
+     `atom`; the `?` loop and the `.await` suffix check skip while it is
+     non-zero; and `expression()` saves/resets/restores it, so every fresh
+     expression context (parens, arrays, tuples, struct fields, blocks,
+     closure bodies) re-claims its own `?`. Result: `load_order 42?` →
+     Path+Arg+Question, `await http::get url?` → Path>Await+Question, and
+     in `fs::read (path_for user?)?` the inner `?` attaches inside the
+     parens (sibling of Arg) while the outer `?` wraps the whole call.
+     Pre-existing `?`-label behaviour (D259 `? "ctx"`, `? .Variant`) is
+     untouched and still works.
+  2. **A touching `(` after a name was a stray expression** — `log("hi")`
+     parsed as Path(log) followed by a separate Parens at statement level.
+     `postfix` now has a `Some(Punct::LParen) if touches_prev()` arm that
+     opens an `Arg` and runs `paren_args`, giving `log("hi")` the same
+     shape as a method call's argument list (`Arg > [ (, Arg, ) ]`).
+  Fixture source added to `parser::tests::dump_trees` permanently. Suite
+  stays 42/42. Standing note: pre-existing warnings for dead `CALL`/`PREFIX`
+  constants and an unused `azra_syntax` dependency in `crates/azra`.
+  Next: task 8, section 6 — "## Definitions" (starts at line 498 of
+  `syntax-sketch.md`): fixture `definitions.az`, skip `// error` lines and
+  non-Azra blocks.
 
 - Task 8, section 4 done: "## Variables and Literals" fixture
   `tests/fixtures/variables-and-literals.az` (all five `text` blocks;
