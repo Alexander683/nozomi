@@ -34,6 +34,11 @@ pub struct Parser<'a, 'b> {
     arm_depth: u32,
     /// Set while an `enum` body is parsed: a `|` line is a variant there.
     enum_body: bool,
+    /// Nesting inside a juxtaposed argument, `await` or `unsafe`. A trailing
+    /// `?` (or `.await`) belongs to the whole call, so the nested call that
+    /// parses an argument or the awaited expression leaves it for the outer
+    /// call (D170).
+    question_guard: u32,
 }
 
 /// Operator precedence, tightest first (D147).
@@ -71,6 +76,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             prev_token: None,
             arm_depth: 0,
             enum_body: false,
+            question_guard: 0,
         };
         // Lexing and layout errors are part of the parse; the tree keeps the
         // tokens they point at.
@@ -1176,6 +1182,12 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// An expression at `min` precedence or tighter.
     fn expression(&mut self, min: u8) {
+        // A fresh expression context (the contents of a group, a block, a
+        // closure body): a trailing `?` here belongs to this expression's
+        // call, not to an enclosing juxtaposed argument (D170). Restored on
+        // the way out, so the enclosing call still claims its own `?`.
+        let guard = self.question_guard;
+        self.question_guard = 0;
         self.unary();
         loop {
             let Some(prec) = self.binop_prec() else { break };
@@ -1197,6 +1209,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             self.close();
         }
+        self.question_guard = guard;
     }
 
     fn binop_prec(&self) -> Option<u8> {
@@ -1305,15 +1318,19 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.take_punct(Punct::Colon);
             }
             let before = self.pos;
+            self.question_guard += 1;
             self.unary();
+            self.question_guard -= 1;
             self.close();
             if self.pos == before {
                 // The argument consumed nothing; stop instead of looping.
                 break;
             }
         }
-        // `?` and `.await` bind to the call (D170).
-        while self.at_punct(Punct::Question) {
+        // `?` and `.await` bind to the whole call (D170), even when they
+        // touch the last argument; the argument's own call leaves them for
+        // this loop via `question_guard`.
+        while self.question_guard == 0 && self.at_punct(Punct::Question) {
             self.open(NodeKind::Question);
             self.take();
             // D259: `? "context"` and `? .Variant payload` labels belong
@@ -1337,7 +1354,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             self.close();
         }
-        if self.at_punct(Punct::Dot) {
+        if self.question_guard == 0 && self.at_punct(Punct::Dot) {
             let next = &self.lexed.tokens[self.peek().unwrap().token as usize];
             if matches!(next.kind, TokenKind::Ident)
                 && next.text(self.lexed.source.as_str()) == "await"
@@ -1418,6 +1435,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                         self.take();
                     }
                     self.take_punct(Punct::RBracket);
+                    self.close();
+                }
+                Some(Punct::LParen) if self.touches_prev() => {
+                    // A touching `(` is the argument list of the call before
+                    // it, even after a free function's name — that spelling is
+                    // non-canonical, the formatter writes `log "hi"` (D51).
+                    self.open(NodeKind::Arg);
+                    self.paren_args();
                     self.close();
                 }
                 Some(Punct::ColonColon) => {
@@ -1539,13 +1564,19 @@ impl<'a, 'b> Parser<'a, 'b> {
             Some(TokenKind::Keyword(Keyword::Unsafe)) => {
                 self.open(NodeKind::Unsafe);
                 self.take();
+                // The awaited/unsafe expression is one argument's worth of
+                // call: its trailing `?` belongs to the whole call (D170).
+                self.question_guard += 1;
                 self.call();
+                self.question_guard -= 1;
                 self.close();
             }
             Some(TokenKind::Keyword(Keyword::Await)) => {
                 self.open(NodeKind::Await);
                 self.take();
+                self.question_guard += 1;
                 self.call();
+                self.question_guard -= 1;
                 self.close();
             }
             Some(TokenKind::Keyword(Keyword::Fun)) | Some(TokenKind::Keyword(Keyword::Function)) => {
@@ -1768,6 +1799,7 @@ mod tests {
             "enum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nstruct Item\n  name: String\n  price: Money\n  qty: u32\n\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\ntype OrderId = distinct u64\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let is_empty &self = self.items.is_empty()\n\nenum Hitbox\n  | Circle f32\n  | Rect { x: f32, y: f32, width: f32, height: f32 }\n\nenum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n  | Mul Box<Expr> Box<Expr>\n\nlet rec eval expr =\n  match expr with\n    | .Num n -> n\n    | .Add a b -> eval a + eval b\n    | .Mul a b -> eval a * eval b\n\nlet sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum\n\nlet mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields\ncursor.x += 0.5\nlet order = Order::new 42                  // Order is abstract: a constructor\n\nlet shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`
 ",
             include_str!("../tests/fixtures/variables-and-literals.az"),
+            include_str!("../tests/fixtures/calls.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
