@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`. Next: `principles.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`, `principles.md`. Next: `toolchain.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -137,7 +137,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   no `// error` lines in the doc); `ponko.md` (fixture
   `tests/fixtures/doc-ponko.az`, both `text` blocks — the game block and
   the `Velocity`/`integrate` block concatenated; no `// error` lines in the
-  doc)
+  doc); `principles.md` (fixture `tests/fixtures/doc-principles.az`, all
+  nine `text` blocks — the `// src/…` file-header comments kept as trivia;
+  no `// error` lines in the doc)
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
@@ -197,6 +199,32 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 9, `principles.md` done: fixture `tests/fixtures/doc-principles.az`
+  — all nine `text` blocks concatenated (the `game.azi/.az` pair, the
+  overflow/`*%`/unsafe block, `report.azi/.az`, `const CRC_TABLE`,
+  `shapes.azi` val line, `shapes.azi/.az` trait pair, the match/`?`-label
+  block, `order.azi/.az` ship_all, the pricing block); the `// src/…`
+  header comments kept as trivia; no `// error` lines in the doc.
+  **Passed lossless/no-error and was structurally correct with zero
+  fixes** — the second doc needing none. Verified via `dump_trees`
+  (fixture added there permanently): ImplItem > ValLine with TypeRef >
+  FieldView (`&mut self { log }`) and TypeArrow chains; ImplItem > Defs
+  with Receiver/Param; `let tick` Def > Block > ForStmt (Prefix, indented
+  body Block); LetStmt with BinOp; LetStmt > Path > Unsafe; Def > Block
+  with LetStmts, ForStmt and the juxtaposed `most_common words 10` Arg;
+  ConstItem > TypeArray; ValLine > Generics + TypeArray/TypeArrow/
+  TypeOptional; two TraitItems (`default val describe` ValLine, Def >
+  Receiver + string DefBody); `carrier.print_label(order)?` with trailing
+  Question; `order.region() ? .NoCarrier order.home()` as Question >
+  Variant (D259); MatchExpr with three Arms; ValLine with a LabeledParam
+  inside a TypeArrow chain and a Def with LabeledParam params, its
+  `...` body as Variant/Ellipsis in a Block; `subtotal` Def with a
+  Closure inside an Arg and a chained Member; `let swap (a, b)` with
+  Params and a Tuple body. Suite stays 42/42. Standing note:
+  pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 9, `toolchain.md` — check how many `text` blocks it has and
+  which are Azra; fixture `doc-toolchain.az`.
 
 - Task 9, `ponko.md` done: fixture `tests/fixtures/doc-ponko.az` — both
   `text` blocks concatenated (the Ponko game block and the `Velocity`
