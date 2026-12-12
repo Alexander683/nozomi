@@ -364,6 +364,21 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(TokenKind::Keyword(Keyword::Return)) | Some(TokenKind::Keyword(Keyword::Next)) => {
                     self.jump()
                 }
+                // `package val …`, `default val …` (D179): val_line takes the modifier.
+                Some(TokenKind::Ident)
+                    if matches!(self.next_text().as_str(), "package" | "default")
+                        && matches!(
+                            self.layouted.events.get(self.pos + 1).map(|e| e.kind),
+                            Some(EventKind::Token)
+                        )
+                        && matches!(
+                            self.lexed.tokens[self.layouted.events[self.pos + 1].token as usize]
+                                .kind,
+                            TokenKind::Keyword(Keyword::Val)
+                        ) =>
+                {
+                    self.val_line();
+                }
                 Some(TokenKind::Ident) if self.next_text() == "extern" => self.extern_item(),
                 Some(TokenKind::Ident) if self.next_text() == "select" => self.select_statement(),
                 // `id: u64` — a field line in a struct.
@@ -1876,6 +1891,7 @@ mod tests {
             include_str!("../tests/fixtures/loops-recursion-and-closures.az"),
             include_str!("../tests/fixtures/local-functions-and-tail-calls.az"),
             include_str!("../tests/fixtures/pipes.az"),
+            include_str!("../tests/fixtures/modules-and-interfaces.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
