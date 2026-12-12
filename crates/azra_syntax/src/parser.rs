@@ -41,28 +41,30 @@ pub struct Parser<'a, 'b> {
     question_guard: u32,
 }
 
-/// Operator precedence, tightest first (D147).
+/// Operator precedence. `expression` recurses with `prec + 1`, so a larger
+/// number binds tighter (D147). D149: `|>` binds looser than arithmetic and
+/// tighter than comparisons and `&&`/`||`.
 mod prec {
     /// Juxtaposed call, `?` and `.await` suffixes.
     pub const CALL: u8 = 1;
     /// Prefix `-`, `!` and `*`.
     pub const PREFIX: u8 = 2;
-    /// `*`, `/`, `%`, `*%`.
-    pub const MUL: u8 = 3;
-    /// `+`, `-`, `+%`, `-%`.
-    pub const ADD: u8 = 4;
-    /// `<<`, `>>`.
-    pub const SHIFT: u8 = 5;
-    /// `^`.
-    pub const CARET: u8 = 6;
-    /// `|>`.
-    pub const PIPE: u8 = 7;
     /// `==`, `!=`, `<`, `<=`, `>`, `>=` — non-associating (D175).
-    pub const COMPARE: u8 = 8;
+    pub const COMPARE: u8 = 3;
     /// `&&`.
-    pub const AND: u8 = 9;
+    pub const AND: u8 = 4;
     /// `||`.
-    pub const OR: u8 = 10;
+    pub const OR: u8 = 5;
+    /// `|>` (D149).
+    pub const PIPE: u8 = 6;
+    /// `*`, `/`, `%`, `*%`.
+    pub const MUL: u8 = 7;
+    /// `+`, `-`, `+%`, `-%`.
+    pub const ADD: u8 = 8;
+    /// `<<`, `>>`.
+    pub const SHIFT: u8 = 9;
+    /// `^`.
+    pub const CARET: u8 = 10;
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
@@ -1873,6 +1875,7 @@ mod tests {
             include_str!("../tests/fixtures/collections-and-strings.az"),
             include_str!("../tests/fixtures/loops-recursion-and-closures.az"),
             include_str!("../tests/fixtures/local-functions-and-tail-calls.az"),
+            include_str!("../tests/fixtures/pipes.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
