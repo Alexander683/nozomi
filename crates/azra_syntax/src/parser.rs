@@ -431,7 +431,9 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// `name` with an optional generic list, as in `Vector<T>` or
     /// `largest<T: Shape>`.
     fn name_and_generics(&mut self) {
-        if self.at_ident() {
+        // DESIGN-Q: which keywords may name definitions? `next` is one,
+        // because an iterator's method is named `next`.
+        if self.at_ident() || self.at_kw(Keyword::Next) {
             self.take();
         }
         if self.at_punct(Punct::Lt) {
@@ -756,7 +758,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                             definition = true;
                             scan += 1;
                         }
-                        TokenKind::Ident | TokenKind::Lifetime => {
+                        TokenKind::Ident | TokenKind::Lifetime
+                        | TokenKind::Keyword(Keyword::Next) => {
                             // The name, then either parameters or `=` / `:`.
                             scan += 1;
                             match self.layouted.events.get(scan) {
@@ -828,14 +831,15 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.block_or_body();
             self.close();
         }
-        self.close();
-        // `and is_odd n = …` continues the same definition.
+        // `and is_odd n = …` continues the same definition: the tail is a
+        // Binding *inside* this Def (`let [rec] [async] binding {and binding}`).
         while matches!(self.peek(), Some(event) if event.kind == EventKind::Newline) {
             self.bump();
         }
         if self.at_kw(Keyword::And) {
             self.definition_tail();
         }
+        self.close();
     }
 
     /// One `and …` binding of a definition.
@@ -921,15 +925,22 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// `(a, b)`, `(price: Money)`, `(mut order)`, `()`.
     fn paren_group(&mut self) {
         self.open(NodeKind::Params);
-        self.take(); // `(`
+        // The group closes on the bracket matching its opener: `( … )`,
+        // `[ … ]` or `{ … }` (a closure pattern parameter, D186).
+        let closer = match self.next_punct() {
+            Some(Punct::LBracket) => Punct::RBracket,
+            Some(Punct::LBrace) => Punct::RBrace,
+            _ => Punct::RParen,
+        };
+        self.take(); // opener
         let mut level = 1u32;
         while self.at_token() {
             match self.next_punct() {
-                Some(Punct::LParen) => {
+                Some(Punct::LParen) | Some(Punct::LBracket) | Some(Punct::LBrace) => {
                     level += 1;
                     self.take();
                 }
-                Some(Punct::RParen) => {
+                Some(punct) if punct == closer => {
                     self.take();
                     level -= 1;
                     if level == 0 {
@@ -1853,9 +1864,11 @@ mod tests {
             include_str!("../tests/fixtures/errors-and-control-flow.az"),
             include_str!("../tests/fixtures/matching.az"),
             include_str!("../tests/fixtures/collections-and-strings.az"),
+            include_str!("../tests/fixtures/loops-recursion-and-closures.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
+            dump(&parsed.tree, parsed.tree.root, 0);
             assert!(parsed.errors.is_empty(), "errors in {source:?}: {:?}", parsed.errors);
             assert_eq!(parsed.tree.to_text(), source, "not lossless: {source:?}");
             dump(&parsed.tree, parsed.tree.root, 0);

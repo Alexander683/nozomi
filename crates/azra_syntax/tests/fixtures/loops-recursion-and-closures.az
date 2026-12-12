@@ -1,0 +1,70 @@
+for order in orders                  // borrows `orders`: `order` is a `&Order`
+  ship order
+
+for item in &mut cart.items          // borrows mutably: `item` is the item itself
+  item.qty += 1
+
+for order in move orders             // consumes `orders`
+  archive.push(order)
+
+for (i, line) in text.lines().enumerate()   // a call result is consumed
+  print "#{i}: #{line}"
+
+while queue.has_items()
+  process queue.pop()
+
+while true
+  let msg = rx.recv_blocking()?
+  break if msg.is_quit()
+  handle msg
+
+par for image in &mut images
+  image.resize(800)
+
+struct Countdown
+  n: u32
+
+impl Iterator for Countdown
+  type Item = u32
+
+  let next &mut self =
+    return None if self.n == 0
+    self.n -= 1
+    Some self.n
+
+// src/math.azi
+val sum_to : u64 -> u64 -> u64
+
+// src/math.az
+let rec sum_to n acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
+
+let rec drain queue =
+  let mut guard = queue.lock()
+  guard.clear()
+  drain queue
+
+let rec is_even n = if n == 0 then true else is_odd (n - 1)
+and is_odd n = if n == 0 then false else is_even (n - 1)
+
+let paid_total = orders
+  .filter(fun order -> order.is_paid())
+  .map(fun order -> order.total())
+  .sum()
+
+let longest = pairs.map(fun (name, _) -> name.len()).max()
+let width = points.map(fun { x, .. } -> x).max_with(f32::total_cmp)
+
+let clicks = Rc::new (Cell::new 0)
+let counter = clicks.share()
+button.on_click(move fun event ->
+  counter.set(counter.get() + 1)
+  log::debug "click at #{event.position}"
+)
+
+let used: usize = slots.map(function
+  | Some page -> page.len()
+  | None -> 0
+).sum()
+
+// non-canonical: a closure that only matches
+// the formatter writes it as `function`, one arm per line

@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Loops, Recursion and Closures", after "## Collections and Strings").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: after "## Loops, Recursion and Closures", the section after it — "## Local Functions and Tail Calls" is the next heading in `syntax-sketch.md`; if it is part of task 8's list, do that, else task 9's `interop.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -89,7 +89,12 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   Collections and Strings (fixture
   `tests/fixtures/collections-and-strings.az`, all four `text` blocks; the
   `orders.map(fun o -> o.total())` and `let wrong = totals[customer]` lines
-  skipped with their `// error` comments))
+  skipped with their `// error` comments); Loops, Recursion and Closures
+  (fixture `tests/fixtures/loops-recursion-and-closures.az`, ten of the ten
+  `text` blocks; the `drain queue` line kept with its `// error[not-a-tail-call]`
+  comment dropped, and the `let sizes = slots.map(fun slot -> match slot
+  with …)` line plus its three `// non-canonical` comment lines skipped —
+  the body is a bare `…` placeholder))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -145,6 +150,10 @@ Open (awaiting the owner):
   placeholder (e.g. the Definitions section). Task 8 parses three touching
   dots as a single Variant node in `parser.rs::atom`; the owner may prefer a
   dedicated `Punct::DotDotDot`/`NodeKind::Ellipsis`.
+- **Which keywords may name definitions?** `let_statement`'s scan and
+  `name_and_generics` now accept `Keyword::Next` (a function named `next`,
+  the iterator method). The docs don't say which other keywords may be
+  names; there is a `// DESIGN-Q:` comment in `parser.rs::name_and_generics`.
 
 Decided:
 
@@ -153,6 +162,43 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 12 done: "## Loops, Recursion and Closures" fixture
+  `tests/fixtures/loops-recursion-and-closures.az` (ten `text` blocks; the
+  `drain queue` line kept with its `// error` comment dropped, the
+  `let sizes = … match slot with …` line + its `// non-canonical` comments
+  skipped — bare `…` placeholder). Three parser fixes:
+  1. **`paren_group` only closed on `)`.** `fun { x, .. } -> x` (a closure
+     pattern parameter, D186) ate the arrow and the call's `)`, so the
+     closure reported "expected `->`". `paren_group` now picks the closer
+     matching the opener (`)`/`]`/`}`), counting nested `(`/`[`/`{`.
+  2. **`next` is a keyword.** `let next &mut self =` inside `impl Iterator`
+     made the definition scan see `Keyword::Next` (not `Ident`) and take
+     the binding path. The scan and `name_and_generics` now accept
+     `Keyword::Next` as a name (DESIGN-Q left: which keywords may be
+     names). Now `Def > DefName > Receiver > DefBody > Block`.
+  3. **`and` tails were siblings of `Def`.** `tree.rs` documents `Def` as
+     `let [rec] [async] binding {and binding}`, but `definition()` closed
+     `Def` before parsing the `and …` tail, so `and is_odd n = …` became a
+     top-level sibling Binding. The `close()` now runs after the tail,
+     giving `Def > {first binding + Binding(and …)}`. Note: the *first*
+     binding's name/params/body sit directly in `Def` (pre-existing shape,
+     verified in earlier sections); only the `and` tails get the `Binding`
+     wrapper, per `definition_tail`.
+  Everything else in the section already parsed correctly, verified via
+  `dump_trees` (fixture added there permanently): the four `for` and two
+  `while` loops with indented body `Block`s (incl. `move orders`,
+  `&mut cart.items`, TuplePattern), `par for` as one ForStmt with the `par`
+  token inside, `struct Countdown`, `impl Iterator for Countdown` with
+  `TypeAlias` + `Def`, `let rec sum_to`/`let rec drain` Defs, the
+  `.filter/.map/.sum` chain with `fun` Closures, `fun (name, _)` params,
+  `move fun event ->` indented-block closures (outer wrapper `Closure` >
+  inner `Closure`, pre-existing design in `atom`), and the `function` closure
+  with two `Arm`s. Suite stays 42/42. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 13 — the section after "## Loops, Recursion and
+  Closures" in `syntax-sketch.md`: "## Local Functions and Tail Calls"
+  (check where it ends and what `text` blocks it has; it may be short).
 
 - Task 8, section 11 done: "## Collections and Strings" fixture
   `tests/fixtures/collections-and-strings.az` (all four `text` blocks; the
