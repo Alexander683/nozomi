@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: after "## Loops, Recursion and Closures", the section after it — "## Local Functions and Tail Calls" is the next heading in `syntax-sketch.md`; if it is part of task 8's list, do that, else task 9's `interop.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Pipes" (line 1353 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -94,7 +94,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `text` blocks; the `drain queue` line kept with its `// error[not-a-tail-call]`
   comment dropped, and the `let sizes = slots.map(fun slot -> match slot
   with …)` line plus its three `// non-canonical` comment lines skipped —
-  the body is a bare `…` placeholder))
+  the body is a bare `…` placeholder); Local Functions and Tail Calls
+  (fixture `tests/fixtures/local-functions-and-tail-calls.az`, both
+  `text` blocks — the `.azi` interface and the `.az` body concatenated;
+  no `// error` lines in the section))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -162,6 +165,32 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 13 done: "## Local Functions and Tail Calls" fixture
+  `tests/fixtures/local-functions-and-tail-calls.az` (both `text`
+  blocks concatenated; no `// error` lines). One parser fix:
+  **`definition` ignored a trailing `in`.** `binding` takes `let … = … in
+  body` (D202/D206), but `let rec find p = … in` goes through
+  `definition`, which closed the Def before the `in`, so `in` hit
+  "expected a statement". `definition` now consumes a trailing `in`
+  after the DefBody, taking an `InBody` node the same way `binding`
+  does. Here the `in` is alone at the end of the line, so `InBody` is
+  empty and `find 1` stays a sibling in cost's Block — correct per D206
+  ("when the next line isn't deeper, the body is the rest of the
+  enclosing body"). Not added to `definition_tail` (no fixture needs
+  it); add it there if an `and … = … in` appears later. Everything else
+  in the section parsed correctly with no further fixes, verified via
+  `dump_trees` (fixture added there permanently): two `ValLine` with
+  `TypeRef > TypeArray/TypeArrow`, `let fits s p` as `Def > DefBody >
+  Block` with `LetStmt` for `let mut seen = Vector::filled p '?'`,
+  nested local `Def` for `let rec go i`, its body `BinOp(||) > MatchExpr`
+  with three `Arm`s (`TuplePattern`, multi-line arm body `Block` with
+  Index/AssignStmt, `go (i + 1)` Arg), and `go 0` as sibling Path+Arg.
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 8, section 14 — "## Pipes" (lines 1353–1414 of
+  `syntax-sketch.md`): fixture `pipes.az`, skip `// error` lines and
+  non-Azra blocks.
 
 - Task 8, section 12 done: "## Loops, Recursion and Closures" fixture
   `tests/fixtures/loops-recursion-and-closures.az` (ten `text` blocks; the
