@@ -831,6 +831,13 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.block_or_body();
             self.close();
         }
+        // D202/D206: an expression-only local function's body ends with
+        // `in` (`let rec find p = … in`), the same shape `binding` takes.
+        if self.take_kw(Keyword::In) {
+            self.open(NodeKind::InBody);
+            self.block_or_body();
+            self.close();
+        }
         // `and is_odd n = …` continues the same definition: the tail is a
         // Binding *inside* this Def (`let [rec] [async] binding {and binding}`).
         while matches!(self.peek(), Some(event) if event.kind == EventKind::Newline) {
@@ -1865,6 +1872,7 @@ mod tests {
             include_str!("../tests/fixtures/matching.az"),
             include_str!("../tests/fixtures/collections-and-strings.az"),
             include_str!("../tests/fixtures/loops-recursion-and-closures.az"),
+            include_str!("../tests/fixtures/local-functions-and-tail-calls.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
