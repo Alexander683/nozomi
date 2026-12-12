@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Errors and Control Flow", after "## Ownership and Borrowing").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Matching", after "## Errors and Control Flow").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -80,7 +80,10 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   Ownership and Borrowing (fixture `tests/fixtures/ownership-and-borrowing.az`,
   all eleven `text` blocks; the two `// error` lines skipped —
   `order.total()` with `// error[use-after-move]` and
-  `tx.insert(order)?` with `// error[linear-not-consumed]`))
+  `tx.insert(order)?` with `// error[linear-not-consumed]`); Errors and
+  Control Flow (fixture `tests/fixtures/errors-and-control-flow.az`, all
+  five `text` blocks; the `let eager = cached.unwrap_or(load_from_disk ())`
+  line skipped with its `// error:` comment and help line))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -144,6 +147,26 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 9 done: "## Errors and Control Flow" fixture
+  `tests/fixtures/errors-and-control-flow.az` (all five `text` blocks;
+  the `let eager = …` line with its `// error:` comment and help line
+  skipped). Passed lossless/no-error immediately. One parser fix:
+  **`binding`'s `=` body ignored D204.** `let fee =` followed by an
+  indented block produced `LetStmt` with an empty value and the `Block`
+  as a *sibling*; `binding` now uses `block_or_body()` for the body
+  (definitions already did), giving `LetStmt > Block > IfStmt`. Every
+  other construct in the section was structurally correct with no
+  fixes: enums with `from` variants, `?`-labelled `Question > Variant`
+  (D259), `Ok Config { port }` juxtaposed call with `StructLit`, inline
+  `if … then … else …`, indented `if/else` branches, one-line `if verbose
+  then …` (D263), statement `if` with indented body, `.expect(…)`, `*%`
+  as one lexer token, `Unsafe`, `Closure` in `unwrap_or_else`. Fixture
+  added to `dump_trees` permanently. Suite stays 42/42.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 10 — "## Matching" (lines 989–1078 of
+  `syntax-sketch.md`): fixture `matching.az`, skip `// error` lines and
+  non-Azra blocks.
 
 - Task 8, section 8 done: "## Ownership and Borrowing" fixture
   `tests/fixtures/ownership-and-borrowing.az` (all eleven `text` blocks,

@@ -54,8 +54,8 @@ or continue any work; only wrap up, in a few minutes:
 log() { echo "$(date '+%m-%d %H:%M') $*" | tee -a logs/overnight.txt; }
 
 # --- Ctrl+C handling --------------------------------------------------------
-# Pi runs in its own process group (timeout puts it there), so the terminal's
-# Ctrl+C reaches only this script, and the trap below decides what to stop.
+# Bash makes background jobs ignore Ctrl+C, so Pi never sees it directly: the
+# trap below decides what to stop, and stops Pi with SIGTERM.
 STOPPING=0
 CHILD=""
 on_interrupt() {
@@ -63,12 +63,13 @@ on_interrupt() {
     STOPPING=1
     echo
     log "Ctrl+C: stopping gracefully (Ctrl+C again to stop immediately)"
-    [ -n "$CHILD" ] && kill -INT -- -"$CHILD" 2>/dev/null
+    [ -n "$CHILD" ] && { kill -TERM -- -"$CHILD" 2>/dev/null || kill -TERM "$CHILD" 2>/dev/null; }
   else
     echo
     log "second Ctrl+C: stopping immediately, nothing saved"
     [ -n "$CHILD" ] && kill -9 -- -"$CHILD" 2>/dev/null
-    kill -9 "$CHILD" "$WATCHDOG" 2>/dev/null
+    [ -n "$CHILD" ] && pkill -9 -P "$CHILD" 2>/dev/null
+    kill -9 $CHILD "$WATCHDOG" 2>/dev/null
     trap - EXIT
     exit 130
   fi
@@ -93,7 +94,7 @@ run() {
 
 # Watchdog: whatever runs the tests, a test process over 2 GB is killed.
 (
-  trap - INT
+  trap '' INT
   while true; do
     for pid in $(pgrep -f 'target/debug/.*azra[a-z_]*-[0-9a-f]{16}'); do
       rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
