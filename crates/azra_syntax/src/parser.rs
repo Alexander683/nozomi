@@ -1705,6 +1705,23 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.closure();
                 self.close();
             }
+            Some(TokenKind::Keyword(Keyword::Async))
+                if matches!(
+                    self.layouted.events.get(self.pos + 1).map(|e| e.kind),
+                    Some(EventKind::Token)
+                ) && matches!(
+                    &self.lexed.tokens[
+                        self.layouted.events[self.pos + 1].token as usize
+                    ].kind,
+                    TokenKind::Keyword(Keyword::Fun) | TokenKind::Keyword(Keyword::Function)
+                ) =>
+            {
+                // `async fun …` (D221)
+                self.open(NodeKind::Closure);
+                self.take();
+                self.closure();
+                self.close();
+            }
             Some(TokenKind::Ident) if self.next_text() == "dyn" => {
                 self.open(NodeKind::Type);
                 self.take();
@@ -1949,6 +1966,7 @@ mod tests {
             include_str!("../tests/fixtures/doc-ponko.az"),
             include_str!("../tests/fixtures/doc-principles.az"),
             include_str!("../tests/fixtures/doc-toolchain.az"),
+            include_str!("../tests/fixtures/doc-decisions.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

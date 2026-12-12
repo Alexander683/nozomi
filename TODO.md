@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`, `ponko.md`, `principles.md`, `toolchain.md`. Next: `decisions.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–9 done. Next: task 10, `mutations.rs`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -123,7 +123,7 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   block; no `// error` lines in the section). Every section of
   `syntax-sketch.md` is done — 22 fixtures))
 
-- [ ] **9. Examples in the other design docs become fixtures, one doc per
+- [x] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
   `ponko.md`, `principles.md`, `toolchain.md`, `decisions.md` in
   `../docs/design/`. Fixture name: `doc-<file>.az`. Many `text` blocks in
@@ -144,7 +144,30 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `ship_all` example, the draft `.azi` printout and the `const ROUTES`
   line; the nine diagnostic/`azra check --canonical` output blocks are
   compiler output, not Azra, and are skipped; the `// src/…` and
-  `// draft printed …` header comments kept as trivia)
+  `// draft printed …` header comments kept as trivia); `decisions.md`
+  (fixture `tests/fixtures/doc-decisions.az`, the six current-style
+  `text` blocks — the D201-era and D202 puzzle examples, `record_hit`,
+  the echo server, the word counter and `wake.az`; the three older-style
+  examples before D157/D196–D198 use `fn`, `pub`, return-type colons and
+  `end`, which are not keywords in the lexer, and are skipped as not Azra
+  as it stands; the `// puzzle.azi`, `// src/…` and `// azra/src/…`
+  header comments kept as trivia) — fixture added to `dump_trees`
+  permanently. One parser fix, the cause of both initial parse errors:
+  **`async fun` was not an atom.** `atom` handles `move fun` (outer
+  `Closure` wrapper) but had no `Async` arm, so
+  `await task::scope (async fun scope -> …)` failed with "expected a
+  statement" and the following `let main` failed as a knock-on. A new
+  arm takes `Keyword::Async` when the next token is `fun`/`function`
+  into the same outer-Closure shape as `move fun` (D221: `async fun`).
+  Structural check via `dump_trees`: `Await > Path > Arg > Parens >
+  Path > Closure > Closure` with the `async` token inside the outer
+  wrapper, the closure body a `Block > WhileStmt`, `record_hit`'s
+  `let guard = … in` an `InBody` with the indented `AssignStmt`s, the
+  puzzle blocks as `Def` with nested `let rec go` and `MatchExpr`
+  arms, wake's `Jump` with `Guard` and the one-line `IfStmt`. Suite
+  stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 10 — `mutations.rs`, no new dependencies.
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
