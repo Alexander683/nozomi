@@ -1929,6 +1929,7 @@ mod tests {
             include_str!("../tests/fixtures/concurrency.az"),
             include_str!("../tests/fixtures/interop.az"),
             include_str!("../tests/fixtures/doc-interop.az"),
+            include_str!("../tests/fixtures/doc-performance.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

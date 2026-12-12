@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`. Next: `performance.md`.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Task 9 in progress: task 9, examples from the other design docs become fixtures, one doc per session — docs done so far: `interop.md`, `performance.md`. Next: `ponko.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -132,7 +132,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   unchecked until every doc is done. Docs done: `interop.md` (fixture
   `tests/fixtures/doc-interop.az`, all seven `text` blocks — the
   `// src/…` file-header comments kept as trivia; no `// error` lines in
-  the doc)
+  the doc); `performance.md` (fixture `tests/fixtures/doc-performance.az`,
+  all eleven Azra `text` blocks — the `toml` and `shell` blocks skipped;
+  no `// error` lines in the doc)
 - [ ] **10. Broken input never hangs, crashes or loses text.** Add a test
   `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
@@ -192,6 +194,31 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 9, `performance.md` done: fixture `tests/fixtures/doc-performance.az`
+  — all eleven Azra `text` blocks concatenated (the `toml` and the two
+  `shell` blocks are not Azra; the `// src/…` header comments kept as
+  trivia; no `// error` lines in the doc). **Passed lossless/no-error and
+  was structurally correct with zero fixes** — the first doc needing none.
+  Verified via `dump_trees` (fixture added there permanently): Attribute for
+  `#[layout(soa)]` (top-level sibling of the StructItem, swallowing the
+  trivia before it — pre-existing shape), StructItem > Block > Field, a
+  ForStmt whose `par` token sits inside the ForStmt (concurrency precedent),
+  ConstItem > Type > TypeArray, `let extend_from_slice &mut self items` as
+  Def > Receiver + Param with an IfStmt body (Unsafe arm, else ForStmt),
+  `let rec sum_to n acc` Def, `let fits s p` with the nested `let rec go`
+  Def > DefBody > Block and BinOp(||) > MatchExpr with three TuplePattern
+  Arms, `let decoded … try_collect()?` with a trailing Question wrapping
+  the whole call, EnumItem with `from` EnumVariants, `let async read_header`
+  Def > DefBody > Block with Await + Question and `Ok (Header::parse
+  bytes?)` as Path + Arg with a nested Question inside the Parens, the
+  kernels `let dot a b` Def with `f32::from sum` as sibling Path+Arg (D206),
+  the FNV loop with `*%` as one lexer token and `^` as BinOp, and
+  `let item = unsafe items.get_unchecked(i)` as LetStmt > Path > Unsafe.
+  Suite stays 42/42. Standing note: pre-existing dead-code warnings for
+  `CALL`/`PREFIX`.
+  Next: task 9, `ponko.md` — check how many `text` blocks it has and which
+  are Azra; fixture `doc-ponko.az`.
 
 - Task 9, `interop.md` done: fixture `tests/fixtures/doc-interop.az` — all
   seven `text` blocks concatenated (extern import + struct + `let open`,
