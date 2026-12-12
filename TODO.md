@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Labelled Arguments" (line 1708 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Compile Time" (line 1748 of `syntax-sketch.md`).
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -108,6 +108,11 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `// error` lines in the section); Operators and Equality (fixture
   `tests/fixtures/operators-and-equality.az`, all four `text` blocks; no
   `// error` lines, and the two `// non-canonical` comment lines kept as
+  trivia); Labelled Arguments (fixture
+  `tests/fixtures/labelled-arguments.az`, both `text` blocks — the `.azi`
+  val line and the `.az` definition concatenated; the
+  `let bare = connect "db.local" 6543` line skipped with its `// error`
+  comment and help line; the `// non-canonical` comment line kept as
   trivia))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
@@ -176,6 +181,26 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 18 done: "## Labelled Arguments" fixture
+  `tests/fixtures/labelled-arguments.az` (both `text` blocks; the
+  `let bare …` line + `// error` comment skipped, the `// non-canonical`
+  comment kept as trivia). Passed lossless/no-error and was structurally
+  correct with **zero fixes** — the third section needing none. Verified via
+  `dump_trees` (fixture added there permanently): ValLine > TypeArrow >
+  LabeledParam with types *and* defaults inside (`~port:u16 = 5432` — same
+  shape as the `~dry_run:bool = false` LabeledParam from the Modules section;
+  the default `secs 5` is Path + Arg, the D289 juxtaposed-call shape),
+  `let connect host ~port ~timeout =` as Def > DefName + Param +
+  LabeledParam ×2 + DefBody > Block > Path > Variant for `...`, and all
+  four calls as Path(connect) + Arg with the `~name:value` label tokens
+  flat in nested Args (the blocks-expressions `~port:6543` precedent) and
+  `~timeout:(secs 1)` as Parens > Path + Arg. Suite stays 42/42. Standing
+  note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 19 — "## Compile Time" (lines 1748–1765 of
+  `syntax-sketch.md`): fixture `compile-time.az`, one `text` block with a
+  `#[derive]` attribute, a struct and two `const` lines; `const` may not
+  parse yet (grep the parser for `Keyword::Const`).
 
 - Task 8, section 17 done: "## Operators and Equality" fixture
   `tests/fixtures/operators-and-equality.az` (all four `text` blocks; no
