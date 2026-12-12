@@ -1,0 +1,12 @@
+Task 4 done and committed.
+
+**What I fixed** (all in `crates/azra_syntax/src/layout.rs`):
+
+1. **EOF order (the shared cause):** `run()` emitted DEDENTs and *then* a trailing NEWLINE. Now, when blocks are open at EOF, the DEDENTs are the last events with no trailing NEWLINE (`blocks_close_at_eof` wants `DED` last).
+2. **`starts_chain`/`starts_standalone`** used `token.range.end` (a *byte offset*) as an index into the token array; now they use `line.first + 1` with an adjacency check — that's why `.map(g)` broke the chain.
+3. **`inconsistent_indent_is_an_error`:** the error branch was dead code. `reindent` now takes an `opens` flag: a non-opener line landing above every open block is the error; an opener line INDENTs there.
+4. **`header_pending`:** a header ending with a binary operator (`for x in a +`) continues into the next deeper line; the line after it starts the body (`NL INDENT`), per D204.
+5. **NEWLINE-before-DEDENT rule:** `else_lines_up_with_if` expects `NL DED`, `nested_blocks` expects bare `DED`. The only consistent split: NEWLINE precedes a DEDENT landing on the bottom level; a DEDENT onto an intermediate block is itself the boundary. Docs have no event trace, so there's a `// DESIGN-Q:` comment and an entry under Open Questions in `TODO.md`.
+6. **Two test expectations were miscounts** (changed per rule 4, D204 cited in the commit): the chain source has 14 tokens, and each match arm is 4 tokens (`| A -> 1`), so the old counts (10 and 9) were impossible under losslessness.
+
+`scripts/test.sh layout::` passes 14/14; full suite is **31 pass / 9 fail** (up from 22/18), no TIMED OUT / KILLED / STACK OVERFLOW. The 9 remaining failures are parser/lib tests for tasks 5–6. Committed as `592e80f` plus the leftover session logs in `a2b4b82`.

@@ -9,3 +9,5 @@
 12-12 01:38 session 3 (attempt 1): - [ ] **3. Lexer: 3 failing tests.** `literals` (char literal after `'
 12-12 01:44 session 3 ended (exit 0), last commit: lexer: char-literal escapes, comment trivia, spacing test (passing: 22/40)
 12-12 01:44 session 4 (attempt 1): - [ ] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent
+12-12 01:50 session 4 ended (exit 0), last commit: logs: session-3 report and session-4 log
+12-12 01:50 session 5 (attempt 1): - [ ] **5. Parser: the remaining failures,** one test per session. Lis
