@@ -51,7 +51,15 @@ or continue any work; only wrap up, in a few minutes:
    end of its log is in the newest logs/session-*.txt file.
 3. Commit TODO.md, push, and stop.'
 
-log() { echo "$(date '+%m-%d %H:%M') $*" | tee -a logs/overnight.txt; }
+# fd 3 is the real terminal. The Ctrl+C trap runs while a session's output
+# is redirected to its log file, so log() must not use plain stdout.
+exec 3>&1
+log() {
+  local line
+  line="$(date '+%m-%d %H:%M') $*"
+  echo "$line" >&3
+  echo "$line" >> logs/overnight.txt
+}
 
 # --- Ctrl+C handling --------------------------------------------------------
 # Bash makes background jobs ignore Ctrl+C, so Pi never sees it directly: the
@@ -61,11 +69,11 @@ CHILD=""
 on_interrupt() {
   if [ "$STOPPING" -eq 0 ]; then
     STOPPING=1
-    echo
+    echo >&3
     log "Ctrl+C: stopping gracefully (Ctrl+C again to stop immediately)"
     [ -n "$CHILD" ] && { kill -TERM -- -"$CHILD" 2>/dev/null || kill -TERM "$CHILD" 2>/dev/null; }
   else
-    echo
+    echo >&3
     log "second Ctrl+C: stopping immediately, nothing saved"
     [ -n "$CHILD" ] && kill -9 -- -"$CHILD" 2>/dev/null
     [ -n "$CHILD" ] && pkill -9 -P "$CHILD" 2>/dev/null

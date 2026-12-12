@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Matching", after "## Errors and Control Flow").
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Collections and Strings", after "## Matching").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -83,7 +83,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tx.insert(order)?` with `// error[linear-not-consumed]`); Errors and
   Control Flow (fixture `tests/fixtures/errors-and-control-flow.az`, all
   five `text` blocks; the `let eager = cached.unwrap_or(load_from_disk ())`
-  line skipped with its `// error:` comment and help line))
+  line skipped with its `// error:` comment and help line); Matching
+  (fixture `tests/fixtures/matching.az`, all six `text` blocks; the
+  `let state = .Queued` line skipped with its `// error:` comment))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -147,6 +149,35 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 10 done: "## Matching" fixture
+  `tests/fixtures/matching.az` (all six `text` blocks; the
+  `let state = .Queued // error: …` line skipped). Two parser fixes, both
+  the same bug class — **`{ … }` was not handled after a `.Variant`**:
+  1. **Record pattern** `| .Rect { width, height, .. } -> …`: `pattern()`'s
+     Dot branch consumed `.Rect` and stopped at `{`, so the arm reported
+     "expected `->`". Now, after `.Ident`, a `{` opens a `RecordPattern`
+     that consumes tokens to the `}` (D182 named fields; no substructure
+     inside, matching how the bracket patterns already work).
+  2. **Struct literal** `let tile = .Rect { x: 0.0, … }`: only `atom`'s
+     name branch triggered `struct_literal`, so `.Rect { … }` left `{ x`
+     as a stray Block. `atom`'s Dot branch now calls `struct_literal`
+     when `{` follows (same `!touches_prev()` guard as the name branch),
+     giving `Path > Variant` + sibling `StructLit > Field`s.
+  Everything else in the section already parsed correctly, verified via
+  `dump_trees` (fixture added there permanently): `Def > DefBody > Block >
+  MatchExpr > Arm` with multi-line arm bodies in a `Block`, `Prefix` for
+  `match &mut self.status`, `AssignStmt` for `attempts += 1`, `TuplePattern`
+  with `RecordPattern`/`OrPattern`/`Guard`/`AsPattern` for the
+  shipping_cost arms (`[_, ..] as all`), `IfStmt > Pattern` for `if let`,
+  and `LetStmt` pattern + `Jump` for `let … else return None`. One quirk:
+  an arm body can contain an empty `Path` node (e.g. `Path 549..549`
+  before the `AssignStmt` of `attempts += 1`) — a pre-existing recovery
+  artifact, harmless. Suite stays 42/42.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 8, section 11 — "## Collections and Strings" (lines 1078–1144
+  of `syntax-sketch.md`): fixture `collections-and-strings.az`, skip
+  `// error` lines and non-Azra blocks.
 
 - Task 8, section 9 done: "## Errors and Control Flow" fixture
   `tests/fixtures/errors-and-control-flow.az` (all five `text` blocks;

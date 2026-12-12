@@ -1021,6 +1021,17 @@ impl<'a, 'b> Parser<'a, 'b> {
                     if self.at_ident() {
                         self.take();
                     }
+                    // `.Rect { width, height, .. }`: a record pattern after
+                    // the variant name (D182: named fields).
+                    if self.at_punct(Punct::LBrace) {
+                        self.open(NodeKind::RecordPattern);
+                        self.take();
+                        while self.at_token() && !self.at_punct(Punct::RBrace) {
+                            self.take();
+                        }
+                        self.take_punct(Punct::RBrace);
+                        self.close();
+                    }
                     // Bound names after a variant.
                     while self.at_ident() || self.at_literal() {
                         self.take();
@@ -1587,6 +1598,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                     self.take();
                 }
                 self.close();
+                // `.Rect { x: 0.0 }`: a struct literal after a variant name
+                // (the name branch below does this for `Ok Config { port }`).
+                if self.at_punct(Punct::LBrace) && !self.touches_prev() {
+                    self.struct_literal();
+                }
             }
             Some(TokenKind::Keyword(Keyword::Unsafe)) => {
                 self.open(NodeKind::Unsafe);
@@ -1831,6 +1847,7 @@ mod tests {
             include_str!("../tests/fixtures/blocks-expressions-and-in.az"),
             include_str!("../tests/fixtures/ownership-and-borrowing.az"),
             include_str!("../tests/fixtures/errors-and-control-flow.az"),
+            include_str!("../tests/fixtures/matching.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
