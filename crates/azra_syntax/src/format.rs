@@ -70,6 +70,20 @@
 //! uniform rule is the simplest choice. `#{…}` is one lexer token (D302),
 //! so string interpolation is never touched.
 //!
+//! Session 10 owns **path and dot spacing** and **`in`/`else` keyword
+//! spacing**. A path's `::` touches on both sides (`sqlite::sqlite3`,
+//! the turbofish `::<T>`), and a dot touches what follows (`items.len`,
+//! `? .ReadSource`, `...`). Before a *lower-case* name a dot is a
+//! continued chain (D210), so its left side touches too
+//! (`items . len` → `items.len`); before an *upper-case* name it is a
+//! variant access and the space-or-touch spelling is meaning, so the
+//! author's left side is kept (`status: .Pending` and
+//! `key_down(.Right)` stay as written). The `in` keyword (a `for`
+//! collection, a `let … in` body opener, D204) and the `else` keyword
+//! (`if … then … else …`, `let … else`) get exactly one space on both
+//! sides; the same line-only constraints as the other spacing passes
+//! apply (an `in`/`else` at the end of a line keeps its break).
+//!
 //! Session 8 also owns **`=` spacing**: every `=` whose role the tree names
 //! by its parent — a binding's value (`let n = 5`, D44), a definition's
 //! body (`let f x = …`), a `const` item, a `type`/`distinct` alias and a
@@ -120,7 +134,7 @@
 //! onto.
 
 use crate::layout::{layout, EventKind};
-use crate::lexer::{lex, Punct, TokenKind};
+use crate::lexer::{lex, Keyword, Punct, TokenKind};
 use crate::tree::NodeKind;
 
 /// Format `source` canonically.
@@ -131,8 +145,11 @@ use crate::tree::NodeKind;
 /// spacing (no space before, one space after, D145), colon spacing
 /// (D44/D158/D199/D212) and `=` spacing (one space on both sides: binding
 /// values, definition bodies, `const` items, type aliases and
-/// labelled-parameter defaults, D44/D216) and brace spacing (one space
-/// around `{`/`}` named-field groups, D198). Everything else —
+/// labelled-parameter defaults, D44/D216), brace spacing (one space
+/// around `{`/`}` named-field groups, D198), path and dot spacing
+/// (`::` touching, a dot touching what follows, a lower-case chain's
+/// left side touching, D210) and `in`/`else`
+/// keyword spacing (one space on both sides). Everything else —
 /// continuation-line breaks, blank lines, other spacing inside a line — is
 /// left as the author wrote it until a later session.
 pub fn format(source: &str) -> String {
@@ -143,6 +160,8 @@ pub fn format(source: &str) -> String {
     let source = colon_spacing(&source);
     let source = equals_spacing(&source);
     let source = brace_spacing(&source);
+    let source = dot_colon_spacing(&source);
+    let source = keyword_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -932,6 +951,154 @@ fn brace_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// Pass 0: spacing around path separators and dots (D210).
+///
+/// A path's `::` touches on both sides — `sqlite::sqlite3` is written
+/// touching everywhere, and the turbofish `::<T>` too. A dot touches
+/// what follows: `items.len`, `? .ReadSource`, the `...` body
+/// placeholder and `..` ranges are all written with the dot glued to
+/// what follows.
+///
+/// Before a *lower-case* name a dot is a continued chain (D210: "a dot
+/// after a space is a variant before an upper-case letter and a
+/// continued chain before a lower-case one"), so its left side touches
+/// too: `items . len` → `items.len`. Before an *upper-case* name it is
+/// a variant access and the space-or-touch spelling is the
+/// variant-vs-chain marker itself, so the author's left side is kept:
+/// `status: .Pending`, `? .ReadSource` and `key_down(.Right)` stay as
+/// written, and a chain line that starts with `.map` keeps its break
+/// (the gap crosses the line anyway).
+///
+/// The same line-only constraints as the other spacing passes: a gap is
+/// rewritten only when both neighbouring tokens sit on the same line and
+/// the gap holds nothing but spaces and tabs.
+fn dot_colon_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline {
+            continue;
+        }
+        match token.kind {
+            // `::` touches on both sides.
+            TokenKind::Punct(Punct::ColonColon) => {
+                if index > 0 {
+                    let prev = &lexed.tokens[index - 1];
+                    if prev.line == token.line && !prev.multiline {
+                        let gap = &source[prev.range.end..token.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((prev.range.end, token.range.start, ""));
+                        }
+                    }
+                }
+                if index + 1 < lexed.tokens.len() {
+                    let next = &lexed.tokens[index + 1];
+                    if next.line == token.line && !next.multiline {
+                        let gap = &source[token.range.end..next.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((token.range.end, next.range.start, ""));
+                        }
+                    }
+                }
+            }
+            // A dot touches what follows. Its left side: a dot before a
+            // lower-case name is a continued chain (D210), which touches
+            // on both sides; before an upper-case name it is a variant
+            // access, and the author's space-or-touch spelling is the
+            // variant-vs-chain marker itself, so it is kept (`status:
+            // .Pending`, `key_down(.Right)` stay as written).
+            TokenKind::Punct(Punct::Dot) => {
+                if index + 1 < lexed.tokens.len() {
+                    let next = &lexed.tokens[index + 1];
+                    // A `}` after a dot is owned by `brace_spacing`: a
+                    // named-field group ends with one space before the `}`
+                    // (`fun { x, .. } -> x`, `RecordPattern` alike), so
+                    // the dot leaves that gap alone.
+                    if next.kind != TokenKind::Punct(Punct::RBrace)
+                        && next.line == token.line
+                        && !next.multiline
+                    {
+                        let gap = &source[token.range.end..next.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((token.range.end, next.range.start, ""));
+                        }
+                    }
+                }
+                if index > 0 && next_is_lower_ident(&lexed.tokens, index + 1, source) {
+                    let prev = &lexed.tokens[index - 1];
+                    if prev.line == token.line && !prev.multiline {
+                        let gap = &source[prev.range.end..token.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((prev.range.end, token.range.start, ""));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// A dot before a lower-case name is a continued chain (D210): the name
+/// starts with a lower-case letter. An upper-case name (a variant) or any
+/// other token keeps the author's left-side spelling.
+fn next_is_lower_ident(tokens: &[crate::lexer::Token], index: usize, source: &str) -> bool {
+    let Some(next) = tokens.get(index) else {
+        return false;
+    };
+    next.kind == TokenKind::Ident
+        && source[next.range.start..next.range.end]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_lowercase())
+}
+
+/// Pass 0: spacing around the `in` and `else` keywords.
+///
+/// Both get exactly one space on both sides: `for item in items` (D146),
+/// a `let … = … in` body opener (D202/D204) and `if c then a else b` /
+/// `let … else …`. The same line-only constraints as the other spacing
+/// passes: an `in` or `else` at the end of a line (D204: it opens a
+/// block) keeps its break, and a gap holding a comment keeps its bytes.
+/// A leading `in`/`else` on a line keeps its indent (the gap crosses the
+/// line).
+fn keyword_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline
+            || !matches!(
+                token.kind,
+                TokenKind::Keyword(Keyword::In) | TokenKind::Keyword(Keyword::Else)
+            )
+        {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    edits.push((prev.range.end, token.range.start, " "));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == token.line && !next.multiline {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    edits.push((token.range.end, next.range.start, " "));
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
 /// Keep one edit per (start, end) range.
 fn dedupe_by_range(mut edits: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
     edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
@@ -1345,6 +1512,48 @@ let ok = Ok (Db { handle })
 ";
         assert_eq!(format(bad), canonical);
         // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// A path's `::` touches on both sides and a dot touches what follows;
+    /// a dot's left side keeps the author's spelling, because D210 makes
+    /// the space before a dot meaningful (a variant) versus a touching
+    /// dot (a continued chain).
+    #[test]
+    fn paths_and_dots_get_canonical_spacing() {
+        let bad = "\
+use std::io :: Read
+let n = items . len ()
+let ok = table.get(\"port\") ? .Missing \"port\"
+let label = if count == 1 then \"item\" else \"items\"
+";
+        let canonical = "\
+use std::io::Read
+let n = items.len ()
+let ok = table.get(\"port\") ? .Missing \"port\"
+let label = if count == 1 then \"item\" else \"items\"
+";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// `in` and `else` keywords get exactly one space on both sides; an
+    /// `in` at the end of a line (D204: it opens a block) keeps its break.
+    #[test]
+    fn in_and_else_keywords_get_one_space() {
+        let bad = "\
+let label = if count == 1 then \"item\" else\"items\"
+for i in  xs
+let body = compute x in
+  body * 2
+";
+        let canonical = "\
+let label = if count == 1 then \"item\" else \"items\"
+for i in xs
+let body = compute x in
+  body * 2
+";
+        assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical);
     }
 
