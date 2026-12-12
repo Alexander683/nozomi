@@ -182,6 +182,15 @@
 //! argument (a value, not a variant constructor) and a `.map_err` without
 //! a following `?` keep the author's spelling.
 //!
+//! Task 15, session 10 owns **parentheses around an atom removal** (D210:
+//! "parentheses around an atom" is non-canonical): `let n = (42)` becomes
+//! `let n = 42`, `(a.b)` becomes `a.b`. The atom shape is the one
+//! `call_spacing` owns; a juxtaposed call inside the parens (`(foo x)`),
+//! a non-atom (`(-1)`), empty `()` (D298) and the callee position
+//! (`(self.on_click) event`) keep their parentheses. The parenthesised
+//! *call* spelling (`String::from("Ada")` → `String::from "Ada"`) was
+//! already owned by session 4's `call_spacing`.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -215,6 +224,7 @@ use crate::tree::NodeKind;
 /// later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
+    let source = atom_paren_removal(&source);
     let source = iter_removal(&source);
     let source = iter_mut_removal(&source);
     let source = into_iter_removal(&source);
@@ -555,6 +565,144 @@ fn call_spacing(source: &str) -> String {
             }
             _ => {}
         }
+    }
+
+    apply_edits(source, edits)
+}
+
+/// Pass 0: parentheses around an atom are removed (D210: "parentheses
+/// around an atom" is `non-canonical`): `let n = (42)` becomes
+/// `let n = 42`, `(a.b)` becomes `a.b` and `(pool.share())` becomes
+/// `pool.share()`. Task 15, session 10.
+///
+/// The atom shape is the one `call_spacing` already owns for a
+/// parenthesised argument: a single non-trivia child that is a `Path`
+/// starting with a name token and carrying no struct literal, or a
+/// literal token. A juxtaposed call inside the parens (`(foo x)`,
+/// `(Time::now ())`) has two children — the callee `Path` and its `Arg` —
+/// so it keeps them, as does every non-atom (`(-1)`, `(w + 1)`), empty
+/// `()` (D298) and `(+)`.
+///
+/// Callee position keeps the parens too (D210: `(self.on_click) event`
+/// calls the closure in the field, and without the parens the dot would
+/// bind `on_click` as a method call). The guard is syntactic: the
+/// `Parens` sits inside a `Path` whose siblings include an `Arg` (the
+/// juxtaposed argument). The two gaps around the atom must hold only
+/// whitespace, so a comment inside the parens keeps them (the deletion
+/// would eat the comment).
+fn atom_paren_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // Parent of every node, for the callee-position guard.
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if parent != u32::MAX {
+            parent_of[id as usize] = parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Parens {
+            continue;
+        }
+        let open = children.iter().position(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "("
+        });
+        let close = children.iter().rposition(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == ")"
+        });
+        let (Some(open), Some(close)) = (open, close) else {
+            continue;
+        };
+        let open_node = tree.node(children[open]);
+        let close_node = tree.node(children[close]);
+        let content: Vec<u32> = children[open + 1..close]
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if content.len() != 1 {
+            continue;
+        }
+        let atom = content[0];
+        let child = tree.node(atom);
+        // The atom check: a `Path` starting with a name token and no
+        // struct literal, or a literal token (the same predicate
+        // `call_spacing` applies to a parenthesised argument).
+        let is_atom = if child.kind == NodeKind::Path {
+            let mut first = None;
+            let mut has_struct_lit = false;
+            for &c in tree.child_ids(atom) {
+                let kind = tree.node(c).kind;
+                if matches!(kind, NodeKind::Trivia(_)) {
+                    continue;
+                }
+                if first.is_none() {
+                    first = Some(kind);
+                }
+                if kind == NodeKind::StructLit {
+                    has_struct_lit = true;
+                }
+            }
+            first == Some(NodeKind::Token) && !has_struct_lit
+        } else if child.kind == NodeKind::Token {
+            let t = text(&child.range);
+            t.starts_with('"')
+                || t.starts_with('\'')
+                || t.starts_with(|c: char| c.is_ascii_digit())
+                || t.starts_with("b\"")
+                || t == "true"
+                || t == "false"
+        } else {
+            false
+        };
+        if !is_atom {
+            continue;
+        }
+        // Callee position keeps the parens: a `Path` that holds the
+        // `Parens` has a sibling `Arg` (D210's `(self.on_click) event` —
+        // the parser wraps the parens in a `Path`, and the juxtaposed
+        // argument is a sibling of that wrapper). The `Parens` itself may
+        // also sit beside an `Arg` when its parent is not a `Path`.
+        let parent = parent_of[id as usize];
+        let has_arg_sibling = |node: u32| {
+            let p = parent_of[node as usize];
+            p != u32::MAX
+                && tree
+                    .child_ids(p)
+                    .iter()
+                    .any(|&c| c != node && tree.node(c).kind == NodeKind::Arg)
+        };
+        if (parent != u32::MAX && tree.node(parent).kind == NodeKind::Path
+            && has_arg_sibling(parent))
+            || has_arg_sibling(id)
+        {
+            continue;
+        }
+        // Whitespace-only gaps around the atom: a comment in either gap
+        // keeps the parens (the deletion would eat the comment).
+        let atom_node = tree.node(atom);
+        let left = &tree.source[open_node.range.end..atom_node.range.start];
+        let right = &tree.source[atom_node.range.end..close_node.range.start];
+        let whitespace = |s: &str| s.chars().all(|c| c == ' ' || c == '\t' || c == '\n');
+        if !whitespace(left) || !whitespace(right) {
+            continue;
+        }
+        edits.push((open_node.range.start, atom_node.range.start, ""));
+        edits.push((atom_node.range.end, close_node.range.end, ""));
     }
 
     apply_edits(source, edits)
@@ -2729,6 +2877,43 @@ carrier.track(order.id)
     /// argument call's `()`, and around a parenthesised-expression callee
     /// (D210). Methods keep their touching parentheses and commas (D298).
     #[test]
+    /// Parentheses around an atom are removed (D210: non-canonical).
+    /// Keepers: a non-atom (`(-1)`, `(w + 1)`), a juxtaposed call inside
+    /// the parens (`(foo x)`, `(Time::now ())`), empty `()` (D298) and
+    /// the callee position (`(self.on_click) event`, D210).
+    #[test]
+    fn atom_parens_are_removed() {
+        let bad = "\
+let n = (42)
+let t = (a.b)
+let u = ( pool.share() )
+let s = ('c')
+let v = (-1)
+let w = (w + 1)
+let p = (foo x)
+let q = (Time::now ())
+let e = ()
+(self.on_click) event
+let r = (0, 1)
+";
+        let canonical = "\
+let n = 42
+let t = a.b
+let u = pool.share()
+let s = 'c'
+let v = (-1)
+let w = (w + 1)
+let p = (foo x)
+let q = (Time::now ())
+let e = ()
+(self.on_click) event
+let r = (0, 1)
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
     fn parens_that_carry_meaning_are_kept() {
         let source = "\
 shift (-1)
