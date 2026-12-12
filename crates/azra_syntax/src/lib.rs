@@ -37,12 +37,12 @@ mod tests {
     #[test]
     fn word_counter() {
         check(
-            r#"let main () =
+            r##"let main () =
   let text = fs::read (args::get 1?)?
   for (word, n) in text.lower().words().tally().top(10)
     print "#{n}  #{word}"
   Ok ()
-"#,
+"##,
         );
     }
 

@@ -1,0 +1,62 @@
+# Tasks
+
+Take the first unchecked task. Do only that one (see AGENTS.md).
+
+State on 2026-12-12: it compiles; 12 of 40 tests pass. Every test that
+builds a tree (tree, parser, lib) hangs or eats memory because of task 1, so
+their real results are unknown until it is fixed.
+
+- [ ] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
+  The parser closes the root node itself, and `close()` then pushes the
+  root's id onto `self.buffer`. `finish()` takes the `else if
+  !self.buffer.is_empty()` branch and makes the *whole buffer*, root id
+  included, the root's children. That overwrites the root's real children
+  and makes the root its own child, so `to_text()` walks root → root → …
+  forever while its stack grows. Fix: in that branch, drop the root's own id
+  from the buffer and *append* the remaining trivia leaves to the root's
+  existing children (they are the last entries in `self.children`, so the
+  range stays contiguous). Done when `scripts/test.sh tree::` passes.
+- [ ] **2. Find every parser and lib test that still hangs, crashes or
+  eats memory.** Run `scripts/test.sh` and fix each one. A parse function
+  that recurses or loops on bad input must always consume at least one
+  token first. `parser::tests::broken_input_is_kept_not_dropped` overflowed
+  the stack before task 1 was fixed; check it again. Done when
+  `scripts/test.sh` finishes with no TIMED OUT, KILLED or STACK OVERFLOW
+  (tests may still fail).
+- [ ] **3. Lexer: 3 failing tests.** `literals` (char literal after `'`),
+  `spacing_and_touching`, `comments_are_trivia`. Edit only `lexer.rs`.
+  Done when `scripts/test.sh lexer::` passes.
+- [ ] **4. Layout: 9 failing tests.** Most show `NL` and `DED` (dedent)
+  tokens in the wrong order, also at the end of the file, so look for one
+  shared cause first. The rule is in `../docs/design/syntax-sketch.md`,
+  "### The Layout Rule" (decision D204). Done when
+  `scripts/test.sh layout::` passes.
+- [ ] **5. Parser: the remaining failures,** one test per session. List
+  them with `scripts/test.sh parser::`.
+- [ ] **6. End to end: `tests::word_counter` in `lib.rs`.**
+- [ ] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
+  a test that parses every `.az` file in `crates/azra_syntax/tests/fixtures/`
+  and checks, for each file, that there are no parse errors and that
+  `tree.to_text()` equals the file. It must name the failing file. Add one
+  fixture: the "## The Shortest Real Program" example from
+  `../docs/design/syntax-sketch.md`.
+- [ ] **8. Doc examples become fixtures, one section of
+  `../docs/design/syntax-sketch.md` per session.** Copy the section's Azra
+  code blocks (```` ```text ````) into
+  `tests/fixtures/<section-name>.az`. Skip blocks that are not Azra (shell
+  commands, compiler output) and lines marked `// error`, which show
+  mistakes on purpose. Then fix the lexer, layout or parser until the
+  fixture passes. When a section is done, add it to the list below and
+  leave this task unchecked. Check it off only when every section is done.
+  Sections done: (none yet)
+
+## Open Questions
+
+Design questions the docs didn't answer. Each has a `// DESIGN-Q:` comment
+in the code. The project owner decides these.
+
+- (none yet)
+
+## Notes From Past Sessions
+
+- (none yet)

@@ -167,15 +167,15 @@ impl<'a> Layout<'a> {
 
         if line.indent > prev.indent {
             // A deeper line opens a block, stands alone, or continues.
-            if opens_block(prev_first, prev_last) {
+            if Self::opens_block(prev_first, prev_last) {
                 self.reindent(prev, line);
-            } else if starts_standalone(line) {
+            } else if self.starts_standalone(line) {
                 // A new statement, never a block and never an attachment.
                 self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
             }
             // Otherwise it continues the line above: no event at all.
         } else if line.indent == prev.indent {
-            if starts_chain(line) {
+            if self.starts_chain(line) {
                 // `.method` at the start of a line continues the chain above.
                 return;
             }

@@ -234,7 +234,7 @@ pub enum TokenKind {
 }
 
 /// One lexed token.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Token {
     pub kind: TokenKind,
     /// Byte range of the token in the source.
@@ -246,7 +246,7 @@ pub struct Token {
 }
 
 impl Token {
-    pub fn text(&self, source: &str) -> &str {
+    pub fn text<'a>(&self, source: &'a str) -> &'a str {
         &source[self.range.clone()]
     }
 
@@ -265,7 +265,7 @@ pub enum TriviaKind {
 }
 
 /// One trivia span (whitespace or comment).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Trivia {
     pub kind: TriviaKind,
     pub range: std::ops::Range<usize>,
@@ -297,6 +297,17 @@ impl Lexed {
     }
 }
 
+/// Is this byte a valid identifier start? ASCII letters, `_`, and any
+/// non-ASCII byte, which covers UTF-8 letters such as `é`.
+fn is_ident_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_' || c >= 0x80
+}
+
+/// Is this byte a valid identifier continuation?
+fn is_ident_continue(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80
+}
+
 /// Lex `source`.
 pub fn lex(source: &str) -> Lexed {
     Lexer::new(source).run()
@@ -311,6 +322,12 @@ struct Lexer<'a> {
     trivia: Vec<Trivia>,
     errors: Vec<LexError>,
     lines: Vec<usize>,
+    /// Angle-bracket depth: greater than zero while a generic list is open.
+    /// Inside a list every `>` closes one level and never joins with its
+    /// neighbour, which is what splits `>>` into two `>`.
+    angle_depth: u32,
+    /// Bracket depth, so a generic list can span lines inside `( [ {`.
+    bracket_depth: u32,
 }
 
 impl<'a> Lexer<'a> {
@@ -324,6 +341,8 @@ impl<'a> Lexer<'a> {
             trivia: Vec::new(),
             errors: Vec::new(),
             lines: vec![0],
+            angle_depth: 0,
+            bracket_depth: 0,
         }
     }
 
@@ -346,12 +365,26 @@ impl<'a> Lexer<'a> {
         if byte == b'\n' {
             self.line += 1;
             self.lines.push(self.pos);
+            // Outside brackets a generic list does not span lines, so a stray
+            // `<` in an expression cannot leak its depth into the next line.
+            if self.bracket_depth == 0 {
+                self.angle_depth = 0;
+            }
         }
         byte
     }
 
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
+    }
+
+    /// Consume one whole character and return it.
+    fn next_char(&mut self) -> Option<char> {
+        let c = self.source[self.pos..].chars().next()?;
+        for _ in 0..c.len_utf8() {
+            self.bump();
+        }
+        Some(c)
     }
 
     fn peek_at(&self, offset: usize) -> Option<u8> {
@@ -374,7 +407,7 @@ impl<'a> Lexer<'a> {
                 self.lex_number(start)
             }
             Some(c) if c.is_ascii_digit() => self.lex_number(start),
-            Some(c) if c.is_alphabetic() || c == b'_' => self.lex_ident(start),
+            Some(c) if is_ident_start(c) => self.lex_ident(start),
             _ => self.lex_punct(start),
         }
     }
@@ -457,8 +490,10 @@ impl<'a> Lexer<'a> {
             if self.peek().is_some() {
                 self.bump();
             }
-        } else if self.peek().is_some() {
-            self.bump();
+        } else if let Some(c) = self.next_char() {
+            // Consume a whole character: `'é'` is one character, not two
+            // bytes.
+            let _ = c;
         }
         if self.peek() == Some(b'\'') {
             self.bump();
@@ -467,7 +502,7 @@ impl<'a> Lexer<'a> {
         }
         // Otherwise a lifetime: 'name, no closing quote.
         while let Some(c) = self.peek() {
-            if c.is_alphanumeric() || c == b'_' {
+            if is_ident_continue(c) {
                 self.bump();
             } else {
                 break;
@@ -524,7 +559,7 @@ impl<'a> Lexer<'a> {
 
     fn lex_ident(&mut self, start: usize) {
         while let Some(c) = self.peek() {
-            if c.is_alphanumeric() || c == b'_' {
+            if is_ident_continue(c) {
                 self.bump();
             } else {
                 break;
@@ -539,6 +574,15 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_punct(&mut self, start: usize) {
+        // Inside a generic list `>` closes one level and never forms a
+        // two-character token: `>>` splits into two `>` and `>=` into `>`
+        // and `=`. `Vector<Vector<u32>>` therefore closes both levels.
+        if self.peek() == Some(b'>') && self.angle_depth > 0 {
+            self.bump();
+            self.angle_depth -= 1;
+            self.push_token(TokenKind::Punct(Punct::Gt), start);
+            return;
+        }
         // Two-character punctuation first.
         const TWO: &[(u8, u8, Punct)] = &[
             (b':', b':', Punct::ColonColon),
@@ -562,13 +606,12 @@ impl<'a> Lexer<'a> {
             (b'-', b'%', Punct::MinusPercent),
         ];
         if let Some(first) = self.peek() {
-            if let Some((_, second, punct)) =
+            if let Some((_, _, punct)) =
                 TWO.iter().find(|(a, b, _)| *a == first && self.peek_at(1) == Some(*b))
             {
                 self.bump();
                 self.bump();
-                let _ = punct;
-                self.push_token(TokenKind::Punct(punct), start);
+                self.push_token(TokenKind::Punct(*punct), start);
                 return;
             }
         }
@@ -597,14 +640,39 @@ impl<'a> Lexer<'a> {
             b'?' => Punct::Question,
             b'#' => Punct::Hash,
             b'@' => Punct::At,
-            b'<' => Punct::Lt,
+            b'<' => {
+                if self.opens_generics(start) {
+                    self.angle_depth += 1;
+                }
+                Punct::Lt
+            }
             b'>' => Punct::Gt,
             other => {
                 self.error(start, &format!("unexpected character `{}`", other as char));
                 Punct::Comma // placeholder; the error is what matters
             }
         };
+        self.track_brackets(single);
         self.push_token(TokenKind::Punct(single), start);
+    }
+
+    /// Does the `<` just consumed open a generic list? Only when it touches
+    /// the name before it — `Vector<T>`, `let largest<T: Shape>` — the
+    /// touching rule of D169. Everywhere else `<` compares.
+    fn opens_generics(&self, start: usize) -> bool {
+        self.tokens.last().is_some_and(|prev| {
+            prev.kind == TokenKind::Ident && prev.range.end == start
+        })
+    }
+
+    fn track_brackets(&mut self, punct: Punct) {
+        self.bracket_depth = match punct {
+            Punct::LParen | Punct::LBracket | Punct::LBrace => self.bracket_depth + 1,
+            Punct::RParen | Punct::RBracket | Punct::RBrace => {
+                self.bracket_depth.saturating_sub(1)
+            }
+            _ => self.bracket_depth,
+        };
     }
 
     fn push_token(&mut self, kind: TokenKind, start: usize) {
@@ -758,8 +826,8 @@ mod tests {
     #[test]
     fn line_indent() {
         let lexed = lex("a\n  b");
-        let a = lexed.tokens[0];
-        let b = lexed.tokens[1];
+        let a = &lexed.tokens[0];
+        let b = &lexed.tokens[1];
         assert_eq!(lexed.line_indent(&a), 0);
         assert_eq!(lexed.line_indent(&b), 2);
     }
