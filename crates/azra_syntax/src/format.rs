@@ -40,6 +40,17 @@
 //! operator spacing apply: a comma at the end of a line keeps its break, and
 //! a gap that holds a comment keeps its bytes.
 //!
+//! Session 7 owns **spacing around colons**. The canonical spelling depends
+//! on the colon's role, which the tree names by the colon's parent: a `val`
+//! line's colon (`val cost : &[u8] -> usize`, D199) and a definition's
+//! result annotation (`let subtotal (items: &[Item]) : Money =`, D212) get
+//! one space on both sides; a label's colon (`~port:u16` and `~port:6543`,
+//! D158/D199) touches on both sides; every other colon — a binding's type
+//! annotation (`let n: u32`, D44), a struct field, a struct-literal field,
+//! a parameter annotation (`(items: Type)`), a `const` item and a generics
+//! bound (`<T: Bound>`) — gets no space before it and exactly one space
+//! after it. The same line-only constraints as the other spacing passes.
+//!
 //! Session 5 owns **spacing in match arms**. An arm's structural tokens —
 //! the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
 //! channel (two tokens, D291) and the `->` before the body — each get one
@@ -89,15 +100,16 @@ use crate::tree::NodeKind;
 /// Owns indentation (two spaces per block level, D198/D204), the spacing
 /// around operators (one space on both sides, D210), the canonical call
 /// spellings (D169/D210), match-arm head spacing (`|`, `when`, `<-`,
-/// `->`) and comma spacing (no space before, one space after, D145).
-/// Everything else — continuation-line breaks, blank lines, other
-/// spacing inside a line — is left as the author wrote it until a later
-/// session.
+/// `->`), comma spacing (no space before, one space after, D145) and colon
+/// spacing (D44/D158/D199/D212). Everything else — continuation-line
+/// breaks, blank lines, other spacing inside a line — is left as the author
+/// wrote it until a later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
+    let source = colon_spacing(&source);
     let lexed = lex(&source);
     let layouted = layout(&lexed);
 
@@ -638,6 +650,98 @@ fn comma_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// Pass 0: spacing around colons. The canonical spelling depends on the
+/// colon's role, and the tree names the role by the colon's parent — the
+/// colon is a direct token child of the node that owns it:
+/// - a `val` line (`val cost : &[u8] -> usize`, D199) and a definition's
+///   result annotation (`let subtotal (items: &[Item]) : Money =`, D212)
+///   put **one space on both sides** of the colon;
+/// - a label's colon — `~port:u16` in a parameter list or a `val` line,
+///   `~port:6543` at a call (D158/D199/D216) — **touches on both sides**;
+/// - every other colon — a binding's type annotation (`let n: u32`, D44),
+///   a struct field, a struct-literal field, a parameter annotation
+///   (`(items: Type)`, D212), a `const` item and a generics bound
+///   (`<T: Bound>`) — gets **no space before it and exactly one space
+///   after it**.
+///
+/// A label's colon is recognised by its spelling, not only by its parent:
+/// when the token before the colon is an ident and the one before that is
+/// `~`, the colon belongs to a label. This matters because a definition's
+/// `(host, ~port:u16)` parameter group is one flat `Params` node (the
+/// definition scan routes the group to `paren_group`), so the label's
+/// colon has no `LabeledParam` parent there.
+///
+/// The same constraints as the other spacing passes: a gap is rewritten only
+/// when both neighbouring tokens sit on the same line and the gap holds
+/// nothing but spaces and tabs — a colon at the end of a line keeps its
+/// break, and a gap holding a comment keeps its bytes. `::` is its own
+/// token and is never touched.
+fn colon_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let parent_kind = tree.node(id).kind;
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != ":" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            // A label: `~ name` before the colon, wherever it sits.
+            let is_label = index >= 2
+                && lexed.tokens[index - 1].kind == TokenKind::Ident
+                && lexed.tokens[index - 2].kind == TokenKind::Punct(Punct::Tilde);
+            let (before, after) = if is_label {
+                // `~port:u16` (D199), `~port:6543` (D158): both touch.
+                ("", "")
+            } else {
+                match parent_kind {
+                    // `val name : type` (D199) and a definition's result
+                    // annotation after its parameters (D212).
+                    NodeKind::ValLine | NodeKind::Def => (" ", " "),
+                    // Everything else: `let n: u32` (D44), struct and
+                    // literal fields, parameter annotations, `const`,
+                    // `<T: Bound>`.
+                    _ => ("", " "),
+                }
+            };
+            let colon = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == colon.line && !prev.multiline {
+                    let gap = &source[prev.range.end..child.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((prev.range.end, child.range.start, before));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == colon.line && !next.multiline {
+                    let gap = &source[child.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((child.range.end, next.range.start, after));
+                    }
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
 /// Keep one edit per (start, end) range.
 fn dedupe_by_range(mut edits: Vec<(usize, usize, &'static str)>) -> Vec<(usize, usize, &'static str)> {
     edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
@@ -890,8 +994,8 @@ match order.status with
     /// at the end of a line keeps its break, and a trailing comment keeps
     /// its bytes. The commas inside a juxtaposed free-function call are
     /// gone before this pass runs (`call_spacing` owns them), so
-    /// `f(a, b)` is a rewrite to `f a b`, not a spacing fix; field values
-    /// (`x:0`) keep their spacing because colon spacing is not owned yet.
+    /// `f(a, b)` is a rewrite to `f a b`, not a spacing fix. Field values
+    /// (`x: 0`) are owned by `colon_spacing`, not here.
     #[test]
     fn commas_get_canonical_spacing() {
         let bad = "\
@@ -907,7 +1011,7 @@ let rewritten = f(a, b)
 ";
         let canonical = "\
 let total = carrier.track(order.id, weight)
-let point = Point { x:0, y:0 }
+let point = Point { x: 0, y: 0 }
 let pair = (1, 2)
 let swap (a, b) = a
 let q = query::<(&mut Transform, &Velocity)>()
@@ -915,6 +1019,46 @@ let broken = carrier.track(a, b,
   c)
 let kept = carrier.track(a, b)   // trailing comment
 let rewritten = f a b
+";
+        assert_eq!(format(bad), canonical);
+        // Formatting is stable: canonical code formats to itself.
+        assert_eq!(format(canonical), canonical);
+    }
+
+    /// Colons get canonical spacing (D44/D158/D199/D212): a `val` line's
+    /// colon and a definition's result annotation get one space on both
+    /// sides (`val cost :&[u8]` → `val cost : &[u8]`), a label's colon
+    /// touches on both sides (`~port :u16` → `~port:u16`, `~port : 6543`
+    /// → `~port:6543`), and every other colon gets no space before it and
+    /// exactly one space after it (`x :i32` → `x: i32`). `::` is its own
+    /// token and is never touched.
+    #[test]
+    fn colons_get_canonical_spacing() {
+        let bad = "\
+val cost :&[u8] -> usize
+val new  :  u64 -> Self
+let limit:u32 = 10
+struct Point
+  x :i32
+  y:u32
+let point = Point { x:0, y:1 }
+let subtotal (items:&[Item]) :Money = items
+let ship (host, ~port :u16) = host
+let sized = connect \"db\" ~port : 6543
+let v = query::<&mut Transform, &Velocity>()
+";
+        let canonical = "\
+val cost : &[u8] -> usize
+val new : u64 -> Self
+let limit: u32 = 10
+struct Point
+  x: i32
+  y: u32
+let point = Point { x: 0, y: 1 }
+let subtotal (items: &[Item]) : Money = items
+let ship (host, ~port:u16) = host
+let sized = connect \"db\" ~port:6543
+let v = query::<&mut Transform, &Velocity>()
 ";
         assert_eq!(format(bad), canonical);
         // Formatting is stable: canonical code formats to itself.

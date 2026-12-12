@@ -978,13 +978,6 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// `(a, b)`, `(price: Money)`, `(mut order)`, `()`.
     fn paren_group(&mut self) {
         self.open(NodeKind::Params);
-        // The group closes on the bracket matching its opener: `( … )`,
-        // `[ … ]` or `{ … }` (a closure pattern parameter, D186).
-        let closer = match self.next_punct() {
-            Some(Punct::LBracket) => Punct::RBracket,
-            Some(Punct::LBrace) => Punct::RBrace,
-            _ => Punct::RParen,
-        };
         self.take(); // opener
         let mut level = 1u32;
         while self.at_token() {
@@ -993,7 +986,14 @@ impl<'a, 'b> Parser<'a, 'b> {
                     level += 1;
                     self.take();
                 }
-                Some(punct) if punct == closer => {
+                // Any closer of a nested bracket decrements, so a `]` or
+                // `}` inside the group does not swallow the rest of the
+                // line (the `]` of `&[Item]` in `(items: &[Item]) : Money`
+                // used to leave the group open); the first closer that
+                // brings the level back to 0 closes the group — it matches
+                // the opener in well-formed code (the group closes on the
+                // bracket matching its opener, D186).
+                Some(Punct::RParen) | Some(Punct::RBracket) | Some(Punct::RBrace) => {
                     self.take();
                     level -= 1;
                     if level == 0 {

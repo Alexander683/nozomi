@@ -2,15 +2,41 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 6): it compiles; 59 of 59 tests pass
+State on 2026-12-12 (task 12, session 7): it compiles; 60 of 60 tests pass
 (45 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 11 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 6 of N — the formatter now owns comma spacing. Next: task
-12, session 7 — remaining candidates: colon spacing (field values `x:0`,
-labels), ValLine `->` (TypeArrow chains), ValLine `=` after a type
-annotation, or the or-pattern `|` inside a `Pattern` node; blank lines have
-no canonical rule (DESIGN-Q) and 80-column breaking is undercut by fixture
-lines over 80 columns. Add a badly-formatted-input test for it.
++ 12 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 7 of N — the formatter now owns colon spacing, and `paren_group` was
+fixed so a nested `]`/`}` no longer swallows the rest of a definition line.
+Next: task 12, session 8 — remaining candidates: the or-pattern `|` inside a
+`Pattern` node, ValLine `=` defaults (`~port:u16 = 5432`), struct-literal
+`{ x` spacing, or the `in`/`else` keyword spacing in bindings; blank lines
+have no canonical rule (DESIGN-Q) and 80-column breaking is undercut by
+fixture lines over 80 columns. Add a badly-formatted-input test for it.
+
+- Task 12, session 7 done (colon spacing): `format.rs` gained
+  `colon_spacing` (pass 0, after `comma_spacing`). The canonical spelling
+  depends on the colon's role, which the tree names by the colon's parent
+  (the colon is a direct token child of its owning node): ValLine and Def
+  colons get one space on both sides (D199 `val name : type`, D212 `let
+  subtotal (items: &[Item]) : Money =`); a label's colon touches on both
+  sides (D158/D199/D216 `~port:u16`, `~port:6543`); every other colon —
+  binding annotation (D44 `let n: u32`), struct/literal fields, parameter
+  annotations, `const`, `<T: Bound>` — gets no space before and one space
+  after. A label is recognised by spelling too (`~ ident` before the
+  colon), because a definition's `(host, ~port:u16)` group is one flat
+  `Params` node with no `LabeledParam` parent. Same line-only constraints
+  as the other spacing passes. New test: `colons_get_canonical_spacing`;
+  `commas_get_canonical_spacing` updated (field values are owned now).
+  **Parser fix (latent bug):** `paren_group` only decremented its bracket
+  level on the *matching* closer, so the `]` of `&[Item]` in
+  `(items: &[Item]) : Money` left the group open and `Params` swallowed the
+  whole rest of the line (annotation and body inside Params — lossless but
+  structurally wrong). It now decrements on any closer; the group closes at
+  level 0. Verified: the annotation colon is a `Def` child again, so the
+  D212 spacing rule applies. Suite 60/60. Deliberate choices: the space
+  after `{` in `Point {x: 0}` is not owned (test spells it canonically);
+  `::` is its own token and untouched. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 6 done (comma spacing): `format.rs` gained
   `comma_spacing` (pass 0, last of the spacing passes — after
