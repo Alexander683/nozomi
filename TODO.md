@@ -9,6 +9,28 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 3 done: **`.iter_mut()` before `for` → `&mut place`**
+  (D275). `iter_mut_removal` in `format.rs`, run after `iter_removal`: a
+  `Member` named `iter_mut` with an empty `Arg` that is the last non-trivia
+  child of a `Path` directly under a `ForStmt` gets the `.iter_mut()`
+  removed and `&mut ` inserted touching the place's first token (`for item
+  in cart.items.iter_mut()` → `for item in &mut cart.items`). Only the
+  `for` case rewrites — the docs' machine list gives `.iter()` the chain
+  case (D264) but `.iter_mut()` only the `for` case, so `xs.iter_mut()
+  .map(f)` and a bare `xs.iter_mut()` keep their spelling (no DESIGN-Q).
+  Added a `parent_of_node(tree, id)` helper (fresh walk) for the shape
+  check. New test `format::tests::iter_mut_before_for_becomes_mut_place`
+  (for collection, chained place, chain/value stays, stability); suite
+  75/75. Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Note for later sessions: **`.into_iter()` before `for`** is still
+  unowned, and session 2's note called it "the removal" — but D275 says a
+  call result is consumed and `move place` consumes, so `.into_iter()`
+  should become `move place`, not a plain removal (the docs' machine list
+  omits it; the comment in `format.rs` records this).
+  Next: task 15, session 4 — easiest remaining candidates: `match &x` →
+  `match x` (D275, same Member/shape machinery) or `*score = 0` →
+  `score = 0` (D278 — check the D-number in decisions.md first).
+
 - Task 15, session 2 done: **`unless c` → `if !c`** (D38 — note: the
   TODO previously cited D256 for this, but D256 is "Borrows at a call";
   the removal of `unless` is D38, "`unless` is removed; `if !` is the one
