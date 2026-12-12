@@ -214,22 +214,15 @@ impl<'a> Layout<'a> {
     /// if the line opens a new block. A line that does not open a block must
     /// dedent onto an open block's indentation; anything else is an error.
     ///
-    /// A NEWLINE separates logical lines, so it precedes a DEDENT that lands
-    /// on the bottom level (the whole nesting ends). A DEDENT that lands on
-    /// an intermediate open block is itself the boundary: no NEWLINE. The
-    /// docs give no event trace for this (DESIGN-Q below); the layout tests
-    /// `else_lines_up_with_if` and `nested_blocks` are the spec.
+    /// Every logical line ends with NEWLINE, then any DEDENTs (Python's
+    /// tokenizer rule, decided by the owner — see task 7b in `TODO.md`),
+    /// also when only an inner block closes.
     fn reindent(&mut self, prev: &Line, line: &Line, opens: bool) {
         let mut closed: Vec<u32> = Vec::new();
         while self.stack.len() > 1 && line.indent < *self.stack.last().unwrap() {
             closed.push(self.stack.pop().unwrap());
         }
-        // DESIGN-Q: is "DEDENT onto an intermediate block needs no NEWLINE"
-        // the right rule, or should the NEWLINE column mean something else?
-        let boundary = opens || closed.is_empty() || self.stack.len() == 1;
-        if boundary {
-            self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-        }
+        self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
         for column in closed {
             self.push_event(EventKind::Dedent, NO_TOKEN, column);
         }
@@ -489,11 +482,13 @@ mod tests {
     #[test]
     fn nested_blocks() {
         let (events, _) = layout_of("let f x =\n  let y =\n    x\n  y\n");
+        // Task 7b in TODO.md: every logical line ends with NEWLINE, then any
+        // DEDENTs (Python's rule), also when only an inner block closes.
         assert_eq!(
             shapes(&events),
             vec![
-                "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "NL", "IND", "T", "DED", "T",
-                "DED",
+                "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "NL", "IND", "T", "NL",
+                "DED", "T", "DED",
             ]
         );
     }

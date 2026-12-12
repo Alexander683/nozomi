@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7 done. Next: task 8, doc examples as fixtures, one section per session.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session (next: "## Variables and Literals").
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -38,7 +38,7 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tree.to_text()` equals the file. It must name the failing file. Add one
   fixture: the "## The Shortest Real Program" example from
   `../docs/design/syntax-sketch.md`.
-- [ ] **7b. Layout: always NEWLINE before DEDENT (decided by the owner,
+- [x] **7b. Layout: always NEWLINE before DEDENT (decided by the owner,
   2026-12-12).** Every logical line ends with NEWLINE, then any DEDENTs,
   as in Python's tokenizer, also when only an inner block closes. In
   `layout.rs::reindent`, emit NEWLINE unconditionally and remove the
@@ -120,6 +120,22 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 7b done: `layout.rs::reindent` now emits NEWLINE unconditionally
+  before any DEDENTs; the DESIGN-Q comment is gone (the owner already
+  decided the question — it's under "Decided" at the bottom).
+  `nested_blocks` is the only test that needed a new expectation (its
+  col-4 DEDENT onto an intermediate block now has a preceding NL);
+  `else_lines_up_with_if` was unchanged — all its DEDENTs land on the
+  bottom level, where NEWLINE was already emitted. The parser needed no
+  logic change: `statements` already consumed a block's own DEDENT (the
+  extra takes were removed in task 8 section 2), so the single shape
+  NL* DED just works. Simplification done: deleted the dead
+  `take_event_kind` helper and documented the one shape in
+  `statements`/`block`. Suite stays 42/42. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX` constants in `parser.rs`.
+  Next: task 8, section 4 — "## Variables and Literals" (lines 313–397
+  of `syntax-sketch.md`).
 
 - Task 8, section 3 done: "## Data" fixture `tests/fixtures/data.az` (all
   five `text` blocks; the `// error[use-after-move]` line skipped). Two

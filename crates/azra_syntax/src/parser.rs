@@ -257,7 +257,10 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// A run of statements, ending at a DEDENT or the end of the stream.
     ///
     /// Newlines carry no tokens, so they are simply passed over; the layout
-    /// pass has already decided where the statements end (D204).
+    /// pass has already decided where the statements end (D204). Under the
+    /// NEWLINE-before-DEDENT rule (task 7b in `TODO.md`), a block always
+    /// ends with NEWLINEs followed by one DEDENT, which this loop consumes;
+    /// the header that opened the block does not eat it.
     fn statements(&mut self) {
         loop {
             match self.peek() {
@@ -279,16 +282,11 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
     }
 
-    fn take_event_kind(&mut self, kind: EventKind) {
-        if matches!(self.peek(), Some(event) if event.kind == kind) {
-            self.bump();
-        }
-    }
-
     /// The indented body under a header, when one follows.
     ///
     /// Returns false when no block is there, leaving the parser on the line
-    /// that follows the header.
+    /// that follows the header. The header line ends with exactly one
+    /// NEWLINE; the block starts at an INDENT (task 7b in `TODO.md`).
     fn block(&mut self) -> bool {
         // Pass over the newline that ends the header line.
         while matches!(self.peek(), Some(event) if event.kind == EventKind::Newline) {
