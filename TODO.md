@@ -2,14 +2,38 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 9): it compiles; 63 of 63 tests pass
-(46 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 15 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 9 of N — the formatter now owns brace spacing and closure `->`
-spacing. Next: task 12, session 10 — remaining candidates: `in`/`else`
-keyword spacing in bindings (`let … in`, `if … else`), `::`-adjacent and
-dot spacing, and blank lines (no canonical rule, DESIGN-Q); 80-column
-breaking is undercut by fixture lines over 80 columns.
+State on 2026-12-12 (task 12, session 10): it compiles; 65 of 63+2 tests
+pass (46 azra_syntax unit + fixtures + mutations integration tests + 4
+`azra` CLI + 17 format tests). Tasks 6–11 done; task 12 (formatter) in
+progress, session 10 of N — the formatter now owns path/dot spacing and
+`in`/`else` keyword spacing. Next: task 12, session 11 — remaining
+candidates: `then` keyword spacing (`if … then`), `->` spacing on val
+lines and type arrows (D199, noted as not owned since session 5), blank
+lines (no canonical rule, DESIGN-Q); 80-column breaking is undercut by
+fixture lines over 80 columns.
+
+- Task 12, session 10 done (path/dot + `in`/`else` spacing): two new
+  token-level passes in `format.rs`. 1. `dot_colon_spacing`: `::`
+  touches on both sides (`sqlite::sqlite3`, turbofish `::<T>`); a dot
+  touches what follows (`items.len`, `? .ReadSource`, `...`, `..`);
+  before a *lower-case* ident a dot is a continued chain (D210: "a dot
+  after a space is a variant before an upper-case letter and a continued
+  chain before a lower-case one"), so its left side touches too
+  (`items . len` → `items.len`); before an *upper-case* name (a variant)
+  the author's left-side spelling is kept — `status: .Pending`,
+  `key_down(.Right)` and `| .Pending` all differ in fixtures, so the
+  space is meaning, not style. Two guard lessons: (a) `next_is_lower_ident`
+  must check the token's first *character*, not just `TokenKind::Ident`
+  (every Ident is an Ident — the first run joined `.Pending` too and broke
+  four tests); (b) a `}` after a dot is owned by `brace_spacing` (one
+  space before `}`: `fun { x, .. } -> x`), so the dot pass skips that gap.
+  2. `keyword_spacing`: `Keyword::In` and `Keyword::Else` get one space on
+  both sides (`for … in`, `let … in` openers, `if … else`), same line-only
+  constraints (an `in`/`else` at end of line keeps its D204 break).
+  Both tests (`paths_and_dots_get_canonical_spacing`,
+  `in_and_else_keywords_get_one_space`) passed after the two guards; all
+  28 fixtures still format to themselves. Suite 65/65. Standing note:
+  pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 9 done (brace spacing + closure `->`): two increments.
   1. New pass `brace_spacing` (pass 0, after `equals_spacing`): braces mean
