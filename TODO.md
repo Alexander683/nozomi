@@ -38,7 +38,7 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `tree.to_text()` equals the file. It must name the failing file. Add one
   fixture: the "## The Shortest Real Program" example from
   `../docs/design/syntax-sketch.md`.
-- [ ] **8. Doc examples become fixtures, one section of
+- [!] **8. Doc examples become fixtures, one section of
   `../docs/design/syntax-sketch.md` per session.** Copy the section's Azra
   code blocks (```` ```text ````) into
   `tests/fixtures/<section-name>.az`. Skip blocks that are not Azra (shell
