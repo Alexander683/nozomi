@@ -9,6 +9,38 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 2 done: **`unless c` → `if !c`** (D38 — note: the
+  TODO previously cited D256 for this, but D256 is "Borrows at a call";
+  the removal of `unless` is D38, "`unless` is removed; `if !` is the one
+  way to negate"). `unless_removal` in `format.rs`, run after
+  `iter_removal`: a token-range rewrite of every Ident token whose text is
+  `unless` to `if !`, skipping a `.unless` member access (a field named
+  `unless`); the same-line whitespace gap between `unless` and its condition
+  is consumed by the edit, so the result is `if !open`, never `if ! open`
+  (no later pass touches a prefix `!`'s spacing — prefix ops keep what the
+  author wrote). `unless` is not a keyword, so no parser/layout change.
+  New test `format::tests::unless_becomes_if_not` (inline form incl.
+  stability, one-line negated statement, `.unless` member kept); suite
+  74/74. Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Remaining Canonical Form rewrites (pick one per session): `.iter_mut()`
+  before `for` → `&mut place` and `.into_iter()` removal (D80/D275 — same
+  Member machinery as the `.iter()` removal); `match &x` → `match x`
+  (D275); `*score = 0` → `score = 0` (D278?); `hash.wrapping_mul(31)` →
+  `hash *% 31` (D264-adjacent, check D-number); `.map_err(E::V)?` /
+  `.ok_or(E::V)?` → `? .V` (D259); nested calls → pipes and the reverse
+  (D275-ish; a *literal suffix → binding* rewrite like `0_u32` → `: u32`
+  on the binding). Typed rewrites the layout formatter cannot answer yet —
+  consider skipping with a reason once reached: `.into()` → `Target::from
+  x`, `Box::new` around a recursive payload, `.clone()` on `Rc` →
+  `.share()`, `Status::Pending` → `.Pending`, labelled args reordering
+  (needs the declaration from the `.azi`), annotation deletion / default
+  move on `val` lines, `let … in` → plain `let`, `in`s added/removed
+  (D202/D206), `where` → angle brackets, `&` on a read-only argument,
+  closure → `function` / `(+)` (D185), parentheses around atoms (also
+  `Option<User>` → `User?` — needs the type question).
+  Next: task 15, session 3 — `.iter_mut()`/`.into_iter()` removal is the
+  easiest (same Member-walk shape as `iter_removal`); grep D80/D275 first.
+
 - Task 15, session 1 done: **`.iter()` removal** (D264, D80/D275) —
   `iter_removal` in `format.rs`, run after `call_spacing`. A `Member`
   named `iter` with an empty `Arg` loses its `.iter()` when the next
