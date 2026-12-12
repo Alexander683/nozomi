@@ -2,9 +2,9 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 2): it compiles; 51 of 51 tests pass
+State on 2026-12-12 (task 12, session 2): it compiles; 52 of 52 tests pass
 (42 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 3 new format tests). Tasks 6–11 done; task 12 (formatter) in progress,
++ 4 new format tests). Tasks 6–11 done; task 12 (formatter) in progress,
 session 2 of N — the formatter now owns indentation. Next: task 12,
 session 3 — pick another construct (spacing around operators, line breaks
 in calls, or `match` arms) and add a badly-formatted-input test for it.
@@ -16,8 +16,9 @@ in calls, or `match` arms) and add a badly-formatted-input test for it.
   nesting is grammar, the formatter owns line breaks). Continuation lines
   (`.method` chains, lines inside brackets), comment-only lines and empty
   lines keep their bytes. New tests: `four_space_indents_become_two_spaces_per_level`,
-  `tabs_become_two_spaces_per_level`, `continuation_lines_keep_their_indent`
-  (each also checks canonical output formats to itself). Suite 51/51.
+  `tabs_become_two_spaces_per_level`, `continuation_lines_keep_their_indent`,
+  `indented_first_line_is_reindented` (each also checks canonical output
+  formats to itself). Suite 52/52.
   Byproducts found while fixing fixtures:
   - `layout.rs`: `select` (an ident, not a keyword) and a line ending with
     `function` now open blocks (their arms/body indent below them);
