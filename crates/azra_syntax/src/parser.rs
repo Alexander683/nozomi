@@ -452,6 +452,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         // because an iterator's method is named `next`.
         if self.at_ident() || self.at_kw(Keyword::Next) {
             self.take();
+            // A path of segments: `sqlite::sqlite3` (the same shape `atom`
+            // builds for expressions).
+            while self.at_punct(Punct::ColonColon) {
+                self.take();
+                if self.at_ident() || self.at_kw(Keyword::Next) {
+                    self.take();
+                }
+            }
         }
         if self.at_punct(Punct::Lt) {
             self.generics();
@@ -630,6 +638,19 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.open(NodeKind::TypeRef);
                 self.take(); // `&`
                 self.take_kw(Keyword::Mut);
+                if self.at_lifetime() {
+                    self.take();
+                }
+                self.type_inner();
+                self.close();
+            }
+            Some(Punct::Star) => {
+                // `*mut T` / `*const T`: raw pointer types (D276: `*` remains
+                // for raw pointers).
+                self.open(NodeKind::TypePtr);
+                self.take(); // `*`
+                self.take_kw(Keyword::Mut);
+                self.take_kw(Keyword::Const);
                 if self.at_lifetime() {
                     self.take();
                 }
@@ -1907,6 +1928,7 @@ mod tests {
             include_str!("../tests/fixtures/storage.az"),
             include_str!("../tests/fixtures/concurrency.az"),
             include_str!("../tests/fixtures/interop.az"),
+            include_str!("../tests/fixtures/doc-interop.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

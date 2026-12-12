@@ -148,6 +148,8 @@ pub enum NodeKind {
     Type,
     /// `&T` / `&mut T`.
     TypeRef,
+    /// `*mut T` / `*const T`: a raw pointer (D276).
+    TypePtr,
     /// `{ log }`: the field view of a receiver (D85, D213).
     FieldView,
     /// `[T]` / `[T; n]`.
