@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 41 of 41 tests pass. Task 6 (`tests::word_counter`) is done. Next: task 7, doc fixtures.
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7 done. Next: task 8, doc examples as fixtures, one section per session.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -32,7 +32,7 @@ State on 2026-12-12: it compiles; 41 of 41 tests pass. Task 6 (`tests::word_coun
 - [x] **5. Parser: the remaining failures,** one test per session. List
   them with `scripts/test.sh parser::`.
 - [x] **6. End to end: `tests::word_counter` in `lib.rs`.**
-- [ ] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
+- [x] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
   a test that parses every `.az` file in `crates/azra_syntax/tests/fixtures/`
   and checks, for each file, that there are no parse errors and that
   `tree.to_text()` equals the file. It must name the failing file. Add one
@@ -61,6 +61,23 @@ in the code. The project owner decides these.
   `layout.rs::reindent`.
 
 ## Notes From Past Sessions
+
+- Task 7 done: `crates/azra_syntax/tests/fixtures.rs` reads every `.az` file
+  in `tests/fixtures/` (via `CARGO_MANIFEST_DIR`, sorted), asserts no parse
+  errors, `to_text() == source` and the root is a `File` node, and names the
+  failing file in each assertion message. One fixture added:
+  `tests/fixtures/shortest-real-program.az` — the "## The Shortest Real
+  Program" word-counter program from `syntax-sketch.md` (only the main
+  `text` block, not the later `?`-label snippet; task 8 copies section blocks
+  anyway). Filter caveat: `scripts/test.sh fixtures::` matches nothing — the
+  integration test is named `doc_fixtures_parse_losslessly` with no module
+  prefix — so run the full suite. Suite is now 42/42.
+  Next: task 8 — pick the first not-yet-done section of `syntax-sketch.md`,
+  copy its `text` blocks into `tests/fixtures/<section-name>.az`, skip
+  non-Azra blocks and `// error` lines, fix whatever fails. Naming decision
+  for task 8: section files are kebab-case section names; this section would
+  be `the-shortest-real-program.az` if task 8 redoes it, but the fixture
+  already exists — reuse or rename rather than duplicate.
 
 - Task 6 done: `tests::word_counter` already passed the lossless/no-error check
   after task 5 (it was part of the 41/41 run), so the work was verifying the
