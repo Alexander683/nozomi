@@ -536,6 +536,9 @@ impl<'a> Lexer<'a> {
         }
         loop {
             match self.peek() {
+                // A `_` followed by a letter starts a type suffix (`0_u32`,
+                // D44); it is consumed below, after the whole number.
+                Some(b'_') if self.peek_at(1).is_some_and(|n| n.is_ascii_alphabetic()) => break,
                 Some(c) if c.is_ascii_hexdigit() || c == b'_' => {
                     self.bump();
                 }
@@ -546,7 +549,7 @@ impl<'a> Lexer<'a> {
         if !hex && self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
             self.bump();
             while let Some(c) = self.peek() {
-                if c.is_ascii_digit() || c == b'_' {
+                if c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead()) {
                     self.bump();
                 } else {
                     break;
@@ -560,14 +563,40 @@ impl<'a> Lexer<'a> {
                 self.bump();
             }
             if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                while self.peek().is_some_and(|c| c.is_ascii_digit() || c == b'_') {
+                while self
+                    .peek()
+                    .is_some_and(|c| c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead()))
+                {
                     self.bump();
                 }
             } else {
                 self.pos = save;
             }
         }
+        self.suffix();
         self.push_token(TokenKind::Literal, start);
+    }
+
+    /// Is the next byte a `_` that starts a type suffix (`0_u32`)? A `_`
+    /// followed by a letter is the suffix; followed by a digit it is the
+    /// digit separator (`1_000`).
+    fn suffix_ahead(&self) -> bool {
+        self.peek() == Some(b'_') && self.peek_at(1).is_some_and(|n| n.is_ascii_alphabetic())
+    }
+
+    /// Consume a type suffix (`_u32`), keeping it part of the Literal token
+    /// (D44: suffixes are accepted; the formatter moves them to the binding).
+    fn suffix(&mut self) {
+        if self.suffix_ahead() {
+            self.bump(); // the `_`
+            while let Some(c) = self.peek() {
+                if is_ident_continue(c) {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+        }
     }
 
     fn lex_ident(&mut self, start: usize) {
@@ -774,6 +803,12 @@ mod tests {
         // character literal is one token (D190).
         assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 6]);
         assert_eq!(kinds("'a"), vec![TokenKind::Lifetime]);
+        // A type suffix (`0_u32`) is part of the literal token (D44: the
+        // formatter moves the suffix to the binding).
+        assert_eq!(kinds("0_u32"), vec![TokenKind::Literal]);
+        assert_eq!(kinds("0.5_f64"), vec![TokenKind::Literal]);
+        // A `_`-then-digit stays a digit separator inside one literal.
+        assert_eq!(kinds("1_000"), vec![TokenKind::Literal]);
         assert_eq!(kinds("\"hi #{name}\""), vec![TokenKind::Literal]);
         assert_eq!(kinds("b\"PNG\""), vec![TokenKind::Literal]);
     }

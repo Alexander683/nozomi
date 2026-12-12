@@ -223,6 +223,7 @@ pub fn format(source: &str) -> String {
     let source = labelled_question_removal(&source);
     let source = wrapping_op_removal(&source);
     let source = deref_assign_removal(&source);
+    let source = literal_suffix_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -1279,6 +1280,100 @@ fn deref_assign_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// Pass 0: a literal's type suffix moves to the binding (D44): types go on
+/// the binding (`let n: u32 = 0`) or come from context, and suffixes like
+/// `0_u32` don't exist canonically (the second `check --canonical` example
+/// in `toolchain.md`). The lexer keeps the suffix inside the Literal token
+/// (`0_u32` is one token), so this pass reads it from the token text: a
+/// `_` followed by an ASCII letter is the suffix (`1_000` and `0b0000_1111`
+/// are digit separators, `_`-then-digit). The suffix is deleted everywhere;
+/// when the literal is the direct value of a `let` binding with no type
+/// annotation, `: type` is inserted after the pattern (`let mut count =
+/// 0_u32` → `let mut count: u32 = 0`). When the binding already has an
+/// annotation, or the literal is not a binding's direct value, the suffix
+/// is only deleted (the type comes from context or the annotation).
+fn literal_suffix_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    // (node, parent, grandparent).
+    let mut stack: Vec<(u32, u32, u32)> = vec![(tree.root, u32::MAX, u32::MAX)];
+    while let Some((id, parent, grandparent)) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push((c, id, parent));
+        }
+        let node = tree.node(id);
+        if node.kind != NodeKind::Token {
+            continue;
+        }
+        let bytes = tree.source.as_bytes();
+        let range = node.range.clone();
+        // A literal starts with a digit (`0_u32`, `0x_ff`, `1.5`).
+        if !bytes.get(range.start).is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let text = &tree.source[range.clone()];
+        // Its `_`-then-letter suffix, if any. `1_000` and `0b0000_1111`
+        // are digit separators (`_`-then-digit) and never match.
+        let suffix = (0..text.len()).find(|&i| {
+            text.as_bytes()[i] == b'_'
+                && text.as_bytes().get(i + 1).is_some_and(|n| n.is_ascii_alphabetic())
+        });
+        let Some(suffix) = suffix else {
+            continue;
+        };
+        let type_name = &text[suffix + 1..];
+
+        // Move the type onto the binding when this literal is the value of
+        // a `let` that has no annotation yet. The parser wraps every atom
+        // in a `Path` node (pre-existing shape), so the literal's parent
+        // is that Path and the grandparent is the LetStmt.
+        if parent != u32::MAX
+            && grandparent != u32::MAX
+            && tree.node(parent).kind == NodeKind::Path
+            && tree.node(grandparent).kind == NodeKind::LetStmt
+        {
+            let siblings = tree.child_ids(grandparent).to_vec();
+            let has_annotation = siblings
+                .iter()
+                .any(|&c| tree.node(c).kind == NodeKind::TypeAnnot);
+            // The Path must be the binding's value: every other child of the
+            // LetStmt is trivia, the pattern, a keyword (`let`/`mut`) or the
+            // `=` token — nothing else.
+            let is_value = siblings.contains(&parent)
+                && siblings.iter().copied().all(|c| {
+                    let n = tree.node(c);
+                    match n.kind {
+                        NodeKind::Trivia(_) | NodeKind::Pattern => true,
+                        NodeKind::Path => c == parent,
+                        NodeKind::Token => {
+                            let t = &tree.source[n.range.clone()];
+                            c == parent || t == "let" || t == "mut" || t == "="
+                        }
+                        _ => false,
+                    }
+                });
+            if !has_annotation && is_value {
+                if let Some(pattern) = siblings.iter().copied().find(|&c| {
+                    tree.node(c).kind == NodeKind::Pattern
+                }) {
+                    edits.push((
+                        tree.node(pattern).range.end,
+                        tree.node(pattern).range.end,
+                        format!(": {type_name}"),
+                    ));
+                }
+            }
+        }
+        // Delete `_suffix`; the digits stay.
+        edits.push((range.start + suffix, range.end, String::new()));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
 /// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
 /// first *token* child is its operator token (the parser opens the node just
 /// before taking the operator; whitespace trivia that preceded the operator
@@ -2324,6 +2419,44 @@ mod tests {
         let ptr = "*ptr = 0\n";
         let canonical = "ptr = 0\n";
         assert_eq!(format(ptr), canonical);
+    }
+
+    /// A literal's type suffix moves to the binding (D44: types go on the
+    /// binding; suffixes like `0_u32` don't exist canonically — the second
+    /// `check --canonical` example in `toolchain.md`).
+    #[test]
+    fn literal_suffix_moves_to_the_binding() {
+        // The doc example (toolchain.md, "## Canonical Form").
+        let bad = "let mut count = 0_u32\n";
+        let canonical = "let mut count: u32 = 0\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // Digit separators are not suffixes (`_`-then-digit).
+        let sep = "let a = 1_000\nlet b = 0b0000_1111\n";
+        assert_eq!(format(sep), sep);
+
+        // A float suffix works the same way.
+        let bad = "let y = 1.5_f64\n";
+        let canonical = "let y: f64 = 1.5\n";
+        assert_eq!(format(bad), canonical);
+
+        // An existing annotation stays; the suffix is only dropped (the
+        // type comes from the annotation, D44).
+        let annotated = "let x: u8 = 0_u32\n";
+        assert_eq!(format(annotated), "let x: u8 = 0\n");
+
+        // Not a binding's direct value: the type comes from context, so the
+        // suffix is only dropped.
+        let ctx = "log 0_u32\n";
+        assert_eq!(format(ctx), "log 0\n");
+
+        // Inside a block, the annotation lands on the binding and the
+        // indentation stays.
+        let bad = "let make =\n  let mut n = 0_u32\n  n\n";
+        let canonical = "let make =\n  let mut n: u32 = 0\n  n\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
     }
 
     /// `unless c` becomes `if !c` (D38: `unless` is removed).
