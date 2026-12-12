@@ -9,6 +9,47 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 8 done: **`*score = 0` → `score = 0` on a binding**
+  (D276 — a name bound through `&mut` stands for the place itself). New
+  `deref_assign_removal` in `format.rs`, run after `wrapping_op_removal`:
+  an `AssignStmt`'s LHS is the sibling `Prefix` in front of it (`statement`
+  parses the expression first, then opens the AssignStmt around operator
+  and RHS), so the pass walks the tree with parents, finds each
+  `AssignStmt`, and deletes the `*` token plus any space between it and a
+  single-identifier operand. Covers `=` and every compound op (`+=` etc.),
+  spaced spellings (`* score`), and blocks (indentation stays — the pass
+  runs before layout). Guards: the operand `Path` must have exactly one
+  non-trivia child, so `*self.score = 0` (Path > Token + Member) keeps its
+  `*` (D276: explicit dereference of a reference value); a `*` prefixing an
+  expression (`let y = *x`) is never touched. New test
+  `format::tests::deref_assign_becomes_plain` (plain, compound, spaced,
+  in a block, field stays, expression stays, raw-pointer rewrite);
+  suite 80/80. **The binding check decision:** the machine rewrite says
+  "on a binding", but the formatter cannot see types and a raw-pointer
+  write cannot be told apart from a `&mut`-bound place syntactically (both
+  are bindings; only the type differs), so every single-identifier
+  `*x = …` is rewritten — DESIGN-Q left in `format.rs` and added under
+  Open Questions. No doc or fixture writes through a raw pointer, so no
+  fixture update was needed. Gotcha for the next session: editing
+  `parser.rs` with python `rstrip`+append spliced the file in half — when
+  a temp edit garbles a file, `git checkout -- <file>` restores it (the
+  probe was temporary, so the restore was safe).
+  Remaining machine rewrites from the Canonical Form list, all still
+  unowned: literal suffix → binding (`0_u32` → `let count: u32 = 0`, the
+  second toolchain.md output example), nested calls → pipe / pipe over one
+  nesting level → plain call (D138), `let … in` → plain `let` and `in`s
+  added/removed (D202/D206), closure → `function` and closure-that-only-
+  applies-an-operator → `(+)` (D185), parentheses around an atom, `Status::
+  Pending` → `.Pending` wherever that resolves, annotation deletion / default
+  move (need the `.azi` declaration), labelled-arg reordering, `Option<User>`
+  → `User?` (D140), `where` → angle brackets, `&` on a read-only argument,
+  `Box::new` around a recursive payload (D278). Typed/skip candidates:
+  `.clone()` on `Rc` → `.share()` (D82), `.into()` → `Target::from x`,
+  `unless` done, pipes done… Standing note: pre-existing dead-code warnings
+  for `CALL`/`PREFIX`. Next: task 15, session 9 — the literal-suffix →
+  binding rewrite is the flagged favourite (the second `check --canonical`
+  output example in toolchain.md shows it).
+
 - Task 15, session 7 done: **`.into_iter()` before `for` → `move place`**
   (D275/D80 — a place after `for … in` is borrowed; `move place` consumes
   it, and `.into_iter()` before `for` is non-canonical). New
@@ -842,6 +883,13 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Does a raw-pointer write keep its `*`?** D276 says `*` remains for raw
+  pointers, but the formatter cannot see types, so `deref_assign_removal`
+  (task 15, session 8) rewrites every single-identifier `*x = …` target,
+  including a raw-pointer write (`*ptr = 0` → `ptr = 0`). There is a
+  `// DESIGN-Q:` comment in `format.rs`; the owner may want a guard (e.g.
+  only rewrite when the name carries a non-pointer annotation, or never
+  rewrite inside `unsafe`).
 - **Which blank lines does the canonical form want?** `toolchain.md` hands
   blank lines to the formatter but no example spells a rule; the formatter
   collapses runs of empty lines to one and removes an EOF blank line
