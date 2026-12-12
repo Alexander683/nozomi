@@ -46,7 +46,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   mistakes on purpose. Then fix the lexer, layout or parser until the
   fixture passes. When a section is done, add it to the list below and
   leave this task unchecked. Check it off only when every section is done.
-  Sections done: (none yet)
+  Sections done: The Shortest Real Program (fixture
+  `tests/fixtures/the-shortest-real-program.az`, both `text` blocks, the
+  console block skipped)
 
 ## Open Questions
 
@@ -61,6 +63,24 @@ in the code. The project owner decides these.
   `layout.rs::reindent`.
 
 ## Notes From Past Sessions
+
+- Task 8, section 1 done: renamed the task-7 fixture
+  `shortest-real-program.az` → `the-shortest-real-program.az` (kebab-case
+  section name) and added the section's second `text` block (the `?`-label
+  snippet); the `console` block is not Azra and was skipped. It passed the
+  lossless/no-error check immediately, but the tree was structurally wrong:
+  `? "label"` put the label in a stray juxtaposed `Arg`. Fix in
+  `parser.rs::call`'s `?` loop: a string literal right after `?` is taken
+  into the `Question` node (D259: `x ? "context"`). Suite stays 42/42.
+  Note: D259 also allows `? .Variant payload` labels (e.g. `? .Read`,
+  D223); not handled yet — `// DESIGN-Q:` not needed, just missing. If a
+  later section uses `? .Variant`, extend that loop. Also note a top-level
+  bare `let` binding (no `val` line) parses fine as `LetStmt` at file top
+  level — the section's snippet relies on that.
+  Next: task 8, section 2 — "## A First Look" (lines ~105–206 of
+  `syntax-sketch.md`): one `.azi`-style block with `struct`/`enum`/`impl`/
+  `val` lines and one `.az` block with struct fields and bodies. Fixture
+  name `a-first-look.az`; skip `// error` lines and non-Azra blocks.
 
 - Task 7 done: `crates/azra_syntax/tests/fixtures.rs` reads every `.az` file
   in `tests/fixtures/` (via `CARGO_MANIFEST_DIR`, sorted), asserts no parse

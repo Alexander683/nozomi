@@ -3,3 +3,6 @@ let main () =
   for (word, n) in text.lower().words().tally().top(10)
     print "#{n}  #{word}"
   Ok ()
+
+let path = args::get 1 ? "usage: wc FILE"
+let text = fs::read path ? "reading #{path}"

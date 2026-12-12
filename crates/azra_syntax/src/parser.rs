@@ -1315,6 +1315,12 @@ impl<'a, 'b> Parser<'a, 'b> {
         while self.at_punct(Punct::Question) {
             self.open(NodeKind::Question);
             self.take();
+            // D259: `? "context"` — a string label belongs to the `?`,
+            // not to a following juxtaposed argument. `? .Variant payload`
+            // labels are not handled yet (no fixture needs them).
+            if self.at_literal() && self.next_text().starts_with('"') {
+                self.take();
+            }
             self.close();
         }
         if self.at_punct(Punct::Dot) {
@@ -1743,6 +1749,7 @@ mod tests {
             "let label = if count == 1 then \"item\" else \"items\"\n",
             "let nested: Vector<Vector<u32>> = []\n",
             "let main () =\n  let text = fs::read (args::get 1?)?\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
+            "let path = args::get 1 ? \"usage: wc FILE\"\n",
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
