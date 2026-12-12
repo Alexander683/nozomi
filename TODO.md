@@ -9,6 +9,47 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 9 done: **literal suffix → binding** (D44 — types go on
+  the binding; `0_u32` doesn't exist canonically; the second
+  `check --canonical` example in `toolchain.md`). Two changes:
+  1. **lexer.rs**: a `_` followed by an ASCII letter is now a type suffix
+    (`suffix_ahead`/`suffix` helpers in `lex_number`), kept inside the one
+    Literal token (`0_u32`, `0.5_f64`, `0xff_u8`); `_`-then-digit stays a
+    digit separator (`1_000`, `0b0000_1111`). Previously `0_u32` split into
+    `0_u` + `32`. The tree keeps no structure for the suffix — the formatter
+    re-derives it from the token text.
+  2. **format.rs**: new `literal_suffix_removal` pass (runs after
+    `deref_assign_removal`, before the spacing passes). It deletes every
+    `_suffix` from a digit-leading Token, and when the literal is the value
+    of a `let` with no TypeAnnot it inserts `: type` after the Pattern
+    (`let mut count = 0_u32` → `let mut count: u32 = 0`). Guard details: the
+    literal's parent must be a `Path` (the parser wraps every atom in Path —
+    the grandparent is the LetStmt), and every other LetStmt child must be
+    trivia/Pattern/`let`/`mut`/`=` (an `is_value` check — first version
+    forgot the Path arm and always failed; debugged with eprintln, per rule
+    6). With an existing annotation, or not a direct value (`log 0_u32`,
+    `let x =\n  0_u32` block bodies), the suffix is only deleted (type
+    comes from context/annotation, D44). New test
+    `format::tests::literal_suffix_moves_to_the_binding` (doc example,
+    separators untouched, float suffix, existing annotation, context, in a
+    block); lexer test additions in `literals`. Suite 81/81.
+  Remaining machine rewrites, all still unowned: nested calls → pipe / pipe
+  over one nesting level → plain call (D138), `let … in` → plain `let` and
+  `in`s added/removed (D202/D206), closure → `function` and closure-that-
+  only-applies-an-operator → `(+)` (D185), parentheses around an atom,
+  `String::from("x")` → `String::from "x"`, `Status::Pending` → `.Pending`,
+  `Option<User>` → `User?` (D140), `where` → angle brackets, annotation
+  deletion / default move (need the `.azi` declaration), labelled-arg
+  reordering, `&` on a read-only argument, `Box::new` around a recursive
+  payload (D278), `.into()` → `Target::from x`. Typed/skip candidates:
+  `.clone()` on `Rc` → `.share()` (D82), `unless` done, pipes done,
+  `.iter()` removal, `*%` done, `? .V` done. Standing note:
+  pre-existing dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 15, session 10 — parentheses around an atom (e.g.
+  `String::from("Ada")` → `String::from "Ada"`, D51/D212) is the simplest
+  remaining rewrite: find a `Parens`-wrapped atom with a single non-trivia
+  child and delete the brackets; check the D206/`log "hi"` precedent first.
+
 - Task 15, session 8 done: **`*score = 0` → `score = 0` on a binding**
   (D276 — a name bound through `&mut` stands for the place itself). New
   `deref_assign_removal` in `format.rs`, run after `wrapping_op_removal`:
