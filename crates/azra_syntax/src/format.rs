@@ -154,6 +154,15 @@
 //! value keeps its spelling — the docs only spell the two removals. The
 //! remaining Canonical Form rewrites come one per session (task 15).
 //!
+//! Task 15, session 2 owns **`unless` removal** (D38: `unless` is removed,
+//! `if !` is the one way to negate): an ident `unless` in front of a
+//! condition becomes `if !` (`unless done` → `if !done`, `unless c then a
+//! else b` → `if !c then a else b`). The rest of the condition and the
+//! `then`/`else` spelling is untouched, and a member access `.unless` (a
+//! field or variant named `unless`) is left alone. Since `unless` is not a
+//! keyword, the pass is a pure token rewrite; the condition follows the
+//! same canonical spelling as under `if`.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -188,6 +197,7 @@ use crate::tree::NodeKind;
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = iter_removal(&source);
+    let source = unless_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -636,6 +646,43 @@ fn iter_removal(source: &str) -> String {
     }
 
     apply_edits(source, edits)
+}
+
+/// Task 15, session 2: `unless` removal (D38). `unless` is not a keyword;
+/// `if !` is the one way to negate, so every ident `unless` becomes `if !`.
+/// A `.unless` member access (the token after a `.`) is a name, not the
+/// removed construct, and stays. The rewrite is a token-range edit, so it
+/// works on broken code too; the original gap between `unless` and its
+/// condition is kept, giving `if !cond` when the author wrote `unless cond`.
+fn unless_removal(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.kind != TokenKind::Ident
+            || source[token.range.clone()] != *"unless"
+            || token.multiline
+        {
+            continue;
+        }
+        // `foo.unless` is a member access (a field named `unless`).
+        if index > 0 && lexed.tokens[index - 1].kind == TokenKind::Punct(Punct::Dot) {
+            continue;
+        }
+        // `if !` touches its operand: a plain-whitespace gap on the same
+        // line between `unless` and the condition is consumed by the
+        // rewrite (`if !open`, never `if ! open`).
+        let mut end = token.range.end;
+        if let Some(next) = lexed.tokens.get(index + 1) {
+            if next.line == token.line && !next.multiline {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    end = next.range.start;
+                }
+            }
+        }
+        edits.push((token.range.start, end, "if !"));
+    }
+    apply_edits(source, dedupe_by_range(edits))
 }
 
 /// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
@@ -1585,6 +1632,29 @@ mod tests {
         // spellings the docs list, so it stays.
         let bare = "let it = xs.iter()\n  drop it\n";
         assert_eq!(format(bare), bare);
+    }
+
+    /// `unless c` becomes `if !c` (D38: `unless` is removed).
+    #[test]
+    fn unless_becomes_if_not() {
+        // Inline form.
+        let bad = "unless open then greet \"x\" else greet \"y\"\n";
+        let canonical = "if !open then greet \"x\" else greet \"y\"\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A single-line negated condition statement.
+        let bad = "unless done
+  report \"still open\"
+";
+        let out = format(bad);
+        assert!(out.contains("if !done"), "got: {out}");
+
+        // A `.unless` member access is a name, not the construct (D34:
+        // every meaning has one spelling, and `unless` as a field name is
+        // that field's only spelling).
+        let member = "let it = order.unless\n  log it\n";
+        assert_eq!(format(member), member);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
