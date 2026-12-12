@@ -2,13 +2,56 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (task 12, session 3): it compiles; 55 of 55 tests pass
-(42 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
-+ 7 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
-session 3 of N — the formatter now owns indentation and operator spacing.
-Next: task 12, session 4 — another construct: line breaks in calls, blank
-lines, or spacing around `(`/`[` per D169; add a badly-formatted-input test
-for it.
+State on 2026-12-12 (task 12, session 4): it compiles; 57 of 57 tests pass
+(44 azra_syntax unit + fixtures + mutations integration tests + 4 `azra` CLI
++ 9 format tests). Tasks 6–11 done; task 12 (formatter) in progress,
+session 4 of N — the formatter now owns canonical call spacing (D169/D210).
+Next: task 12, session 5 — another construct: blank lines, `match` arm
+spacing, or line breaks in long calls (80 columns, D298); add a
+badly-formatted-input test for it.
+
+- Task 12, session 4 done (call spacing): `format.rs` gained
+  `call_spacing` (pass 0, runs before operator spacing) plus a shared
+  `apply_edits` helper. Two tree shapes carry the call spellings:
+  1. **Touching argument lists** (`Arg` whose first token child is `(`
+     touching the token before it). The parser opens that `Arg` inside the
+     callee's `Path` (free function) or inside a `Member` (method), so the
+     parent's kind decides: a method keeps its parentheses and commas
+     (D298); a free function is rewritten juxtaposed — `log("hi")` →
+     `log "hi"`, `f(a, b)` → `f a b` (a comma with a space or line break
+     beside it just goes away; a touching one becomes the separating
+     space), and a zero-argument call becomes `name ()` — but only when the
+     callee ends in a name, so a turbofish keeps its touching `()`
+     (`query::<(&mut Transform, &Velocity)>()`, doc-ponko fixture).
+  2. **Spaced argument parentheses** (`Parens` inside a `Path` inside an
+     `Arg`). When the content is a single atom, the parentheses are removed
+     if the callee is a free function (`serve (pool.share())` →
+     `serve pool.share()`) or joined to the callee if it contains a `Member`
+     (`carrier.track (order.id)` → `carrier.track(order.id)`, D169's error
+     case). An atom is a `Path` whose first non-trivia child is a Token
+     *and* which carries no `StructLit` — a `Path` wrapping a `Closure`,
+     `IfStmt`, `MatchExpr` or `StructLit` is not an atom, so `(fun tasks ->
+     …)`, `(Db { handle })` and `(Time::now ())` (Path + Arg siblings) keep
+     their parentheses; `(-1)` and `(w + 1)` (Prefix/BinOp) keep theirs;
+     empty `()` keeps (D298). A parenthesised *callee* (`(self.on_click)
+     event`, `(env::get …).expect(…)`) is never touched: its `Parens` is
+     not inside an `Arg`. New tests: `call_spacing_is_canonical`,
+     `parens_that_carry_meaning_are_kept`. Suite 57/57 — note the session
+     commit message says 58/58 because the run that counted 58 included a
+     throwaway dump test; the real count is 57.
+  Fixture edits (the docs show non-canonical spellings; fixtures must format
+  to themselves): `calls.az` last two lines are now canonical (`log "hi"`,
+  `serve pool.share()`) with updated comments, and `operators-and-equality.az`
+  `has_stock()` → `has_stock ()` (D210: a `(` touching a free function's
+  name is non-canonical; the doc's own example is non-canonical).
+  Deliberate choices: a spaced `.name (atom)` always joins — whether the
+  `.name` is a method or a field is a type question the formatter cannot
+  answer (the docs only ever spell a field access with a nested call after
+  it); `carrier.track (order.id)` is the doc's error example and joining is
+  its help. Rustc quirk found while debugging: a multi-line
+  `let Some(..) = f(|x| { … }) else { continue; }` needs the `;` after the
+  else block's `}` (the codebase already writes `};` in `operator_spacing`).
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 12, session 3 done (operator spacing): `format.rs` gained
   `operator_spacing` (pass 0, runs before the indentation pass): it parses
