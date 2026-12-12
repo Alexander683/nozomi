@@ -163,6 +163,13 @@
 //! keyword, the pass is a pure token rewrite; the condition follows the
 //! same canonical spelling as under `if`.
 //!
+//! Task 15, session 3 owns **`.iter_mut()` before `for`** (D275: `&mut
+//! place` borrows it mutably): `for x in xs.iter_mut()` becomes `for x in
+//! &mut xs`. Only the `for`-collection spelling is canonical — `.iter_mut()`
+//! before an iterator method (the `.iter()` removal's chain case) and a
+//! bare `xs.iter_mut()` used as a value keep their spelling, because the
+//! docs only spell the `for` rewrite.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -197,6 +204,7 @@ use crate::tree::NodeKind;
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = iter_removal(&source);
+    let source = iter_mut_removal(&source);
     let source = unless_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
@@ -551,8 +559,10 @@ fn call_spacing(source: &str) -> String {
 /// A bare `xs.iter()` bound to a name or used as a value elsewhere stays
 /// as the author wrote it: the docs only spell the two removals above
 /// (D264: "writing `.iter()` before them is non-canonical"; D80/D275 list
-/// `for`). `.iter_mut()` and `.into_iter()` before `for` are separate
-/// rewrites (`&mut place` and the removal), left for their own sessions.
+/// `for`). `.iter_mut()` before `for` is its own rewrite below; `.into_iter()`
+/// before `for` is still unowned (D275 implies `move place`, since a call
+/// result is consumed and `move place` consumes — the docs' machine-rewrite
+/// list only names `iter`/`iter_mut`, so it waits for its session).
 fn iter_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -646,6 +656,117 @@ fn iter_removal(source: &str) -> String {
     }
 
     apply_edits(source, edits)
+}
+
+/// Task 15, session 3: `.iter_mut()` before a `for` collection (D275).
+///
+/// `for x in xs` borrows the place, `for x in &mut xs` borrows it mutably,
+/// so `.iter_mut()` before a `for` collection becomes `&mut place`:
+/// `for item in items.iter_mut()` → `for item in &mut items`. The pass
+/// removes the whole `.iter_mut()` (the `.` token, the name token and the
+/// empty `()` argument list — the same shape `iter_removal` checks) and
+/// inserts `&mut ` touching the place's first token, so `&mut cart.items`
+/// keeps one touching spelling.
+///
+/// Only the `for`-collection spelling is canonical: the docs' machine list
+/// says "`.iter_mut()` before `for` becomes `&mut place`" and gives no
+/// chain case (unlike `.iter()`, D264), so `xs.iter_mut().map(f)` and a
+/// bare `xs.iter_mut()` keep their spelling.
+fn iter_mut_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Member {
+            continue;
+        }
+        let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() < 2
+            || text(&tree.node(tokens[0]).range) != "."
+            || text(&tree.node(tokens[1]).range) != "iter_mut"
+        {
+            continue;
+        }
+        let Some(&arg) = children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) else {
+            continue;
+        };
+        let arg_children = tree.child_ids(arg).to_vec();
+        let has_open = arg_children.iter().any(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "("
+        });
+        let only_parens = arg_children.iter().all(|&c| {
+            let child = tree.node(c);
+            matches!(child.kind, NodeKind::Trivia(_))
+                || (child.kind == NodeKind::Token
+                    && (text(&child.range) == "(" || text(&child.range) == ")"))
+        });
+        if !has_open || !only_parens {
+            continue;
+        }
+        let close = arg_children.iter().rev().find(|&&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == ")"
+        });
+        let Some(close) = close else { continue }; // unbalanced soup
+        let close = tree.node(*close);
+
+        // The member is the last non-trivia child of a `Path` that is a
+        // direct child of a `ForStmt` (the `for`'s collection, D275).
+        let parent = parent_of_node(tree, id);
+        if parent == u32::MAX || tree.node(parent).kind != NodeKind::Path {
+            continue;
+        }
+        let path_children = tree.child_ids(parent).to_vec();
+        let last = path_children
+            .iter()
+            .copied()
+            .rev()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+        let grandparent = parent_of_node(tree, parent);
+        let is_for_collection = last == Some(id)
+            && grandparent != u32::MAX
+            && tree.node(grandparent).kind == NodeKind::ForStmt;
+        if !is_for_collection {
+            continue;
+        }
+
+        // The place's first token: the insert point for `&mut `.
+        let Some(&place) = path_children.iter().find(|&&c| tree.node(c).kind == NodeKind::Token)
+        else {
+            continue; // no real tokens (soup)
+        };
+        let place_start = tree.node(place).range.start;
+
+        edits.push((place_start, place_start, "&mut "));
+        edits.push((tree.node(tokens[0]).range.start, close.range.end, ""));
+    }
+
+    apply_edits(source, edits)
+}
+
+/// The parent node id of `node` (a fresh walk; both removal passes use it).
+fn parent_of_node(tree: &crate::tree::Tree, node: u32) -> u32 {
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if id == node && parent != u32::MAX {
+            return parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+    u32::MAX
 }
 
 /// Task 15, session 2: `unless` removal (D38). `unless` is not a keyword;
@@ -1631,6 +1752,34 @@ mod tests {
         // A bare `xs.iter()` bound to a name is not one of the two
         // spellings the docs list, so it stays.
         let bare = "let it = xs.iter()\n  drop it\n";
+        assert_eq!(format(bare), bare);
+    }
+
+    /// `.iter_mut()` before a `for` collection becomes `&mut place` (D275);
+    /// the chain spelling and a bare `xs.iter_mut()` as a value keep theirs,
+    /// because the docs only spell the `for` rewrite.
+    #[test]
+    fn iter_mut_before_for_becomes_mut_place() {
+        // The `for` collection (D275: `&mut place` borrows it mutably).
+        let bad = "for item in items.iter_mut()\n  item.qty += 1\n";
+        let canonical = "for item in &mut items\n  item.qty += 1\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A chain place keeps its dots (`&mut cart.items`).
+        let bad = "for item in cart.items.iter_mut()\n  item.qty += 1\n";
+        let canonical = "for item in &mut cart.items\n  item.qty += 1\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Before an iterator method: `.iter_mut()` is not removed there (the
+        // machine list gives `.iter()` the chain case, `.iter_mut()` only
+        // the `for` case), so the whole line stays.
+        let chain = "let xs = items.iter_mut().map(fun i -> i.qty)\n  drop xs\n";
+        assert_eq!(format(chain), chain);
+
+        // A bare `xs.iter_mut()` used as a value stays.
+        let bare = "let it = items.iter_mut()\n  drop it\n";
         assert_eq!(format(bare), bare);
     }
 
