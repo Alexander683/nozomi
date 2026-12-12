@@ -147,6 +147,13 @@
 //! one), so the simplest choice is taken — a run of consecutive empty lines
 //! collapses to one. See the DESIGN-Q below.
 //!
+//! Task 15, session 1 owns **`.iter()` removal** (D264, D80/D275): a
+//! `.iter()` before an iterator method comes off (`orders.iter().map(f)`
+//! → `orders.map(f)`), and one before a `for` collection comes off too
+//! (`for x in xs.iter()` → `for x in xs`). A bare `xs.iter()` used as a
+//! value keeps its spelling — the docs only spell the two removals. The
+//! remaining Canonical Form rewrites come one per session (task 15).
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -180,6 +187,7 @@ use crate::tree::NodeKind;
 /// later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
+    let source = iter_removal(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -510,6 +518,120 @@ fn call_spacing(source: &str) -> String {
                 }
             }
             _ => {}
+        }
+    }
+
+    apply_edits(source, edits)
+}
+
+/// Pass 0: `.iter()` removal (D264, D80/D275). Collections offer every
+/// iterator method directly, so `.iter()` before them is
+/// non-canonical — `orders.iter().map(f)` becomes `orders.map(f)` — and
+/// `for … in` already borrows its place, so `.iter()` before a `for`
+/// collection comes off too: `for x in xs.iter()` becomes `for x in xs`.
+///
+/// The method-call shape carries both cases: a `Member` node holds the
+/// `.` and the name token, and a touching `()` opens an `Arg` inside that
+/// `Member`. The pass removes the whole `.iter()` when
+/// - the next token after the `()` is a `.` (the chain continues with an
+///   iterator method, D264), or
+/// - the `.iter()` call is the last element of a `Path` that is a direct
+///   child of a `ForStmt` (the `for`'s collection, D80/D275).
+///
+/// A bare `xs.iter()` bound to a name or used as a value elsewhere stays
+/// as the author wrote it: the docs only spell the two removals above
+/// (D264: "writing `.iter()` before them is non-canonical"; D80/D275 list
+/// `for`). `.iter_mut()` and `.into_iter()` before `for` are separate
+/// rewrites (`&mut place` and the removal), left for their own sessions.
+fn iter_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // Parent of every node, for the `for`-collection shape check.
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if parent != u32::MAX {
+            parent_of[id as usize] = parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Member {
+            continue;
+        }
+        let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+        // The member's tokens: `.` then the name `iter`.
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() < 2
+            || text(&tree.node(tokens[0]).range) != "."
+            || text(&tree.node(tokens[1]).range) != "iter"
+        {
+            continue;
+        }
+        // The empty `()` argument list inside the member.
+        let Some(&arg) = children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) else {
+            continue;
+        };
+        let arg_children = tree.child_ids(arg).to_vec();
+        let has_open = arg_children.iter().any(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "("
+        });
+        let only_parens = arg_children.iter().all(|&c| {
+            let child = tree.node(c);
+            matches!(child.kind, NodeKind::Trivia(_))
+                || (child.kind == NodeKind::Token
+                    && (text(&child.range) == "(" || text(&child.range) == ")"))
+        });
+        if !has_open || !only_parens {
+            continue;
+        }
+        let close = arg_children.iter().rev().find(|&&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == ")"
+        });
+        let Some(close) = close else { continue }; // unbalanced soup
+        let close = tree.node(*close);
+
+        // Case 1: the chain continues with an iterator method — the next
+        // token after the `()` is a `.` (chains may cross lines).
+        let chain_continues = source[close.range.end..]
+            .chars()
+            .find(|c| !c.is_whitespace())
+            == Some('.');
+
+        // Case 2: the `.iter()` call is the whole `for` collection — the
+        // member is the last non-trivia child of its `Path`, and that
+        // `Path` is a direct child of a `ForStmt`.
+        let mut for_collection = false;
+        let parent = parent_of[id as usize];
+        if parent != u32::MAX && tree.node(parent).kind == NodeKind::Path {
+            let last = tree
+                .child_ids(parent)
+                .iter()
+                .copied()
+                .rev()
+                .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+            for_collection = last == Some(id)
+                && parent_of[parent as usize] != u32::MAX
+                && tree.node(parent_of[parent as usize]).kind == NodeKind::ForStmt;
+        }
+
+        if chain_continues || for_collection {
+            edits.push((tree.node(tokens[0]).range.start, close.range.end, ""));
         }
     }
 
@@ -1434,6 +1556,35 @@ mod tests {
         assert_eq!(format(canonical), canonical);
         // A file without a trailing newline keeps that.
         assert_eq!(format("let a = 1\n\n\nlet b = 2"), "let a = 1\n\nlet b = 2");
+    }
+
+    /// `.iter()` is removed before iterator methods (D264) and before a
+    /// `for` collection (D80/D275); a bare `xs.iter()` as a value keeps its
+    /// spelling.
+    #[test]
+    fn iter_calls_are_removed() {
+        // Before an iterator method (D264: collections offer the methods
+        // directly).
+        let bad = "let total = orders.iter().map(fun o -> o.price).sum()\n";
+        let canonical = "let total = orders.map(fun o -> o.price).sum()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // Before a `for` collection (D275: `for … in` borrows the place).
+        let bad = "for order in orders.iter()\n  notify order\n";
+        let canonical = "for order in orders\n  notify order\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A chain line stays a chain after the removal.
+        let bad = "let total = orders.iter()\n  .map(fun o -> o.price)\n  .sum()\n";
+        let canonical = "let total = orders\n  .map(fun o -> o.price)\n  .sum()\n";
+        assert_eq!(format(bad), canonical);
+
+        // A bare `xs.iter()` bound to a name is not one of the two
+        // spellings the docs list, so it stays.
+        let bare = "let it = xs.iter()\n  drop it\n";
+        assert_eq!(format(bare), bare);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
