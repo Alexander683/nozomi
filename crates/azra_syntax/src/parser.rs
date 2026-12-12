@@ -1906,6 +1906,7 @@ mod tests {
             include_str!("../tests/fixtures/compile-time.az"),
             include_str!("../tests/fixtures/storage.az"),
             include_str!("../tests/fixtures/concurrency.az"),
+            include_str!("../tests/fixtures/interop.az"),
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);

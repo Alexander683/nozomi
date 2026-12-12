@@ -2,7 +2,7 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–7b done. Next: task 8, doc examples as fixtures, one section per session — next: "## Interop" (line 1900 of `syntax-sketch.md`).
+State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixtures integration test). Tasks 6–8 done. Next: task 9, examples from the other design docs become fixtures, one doc per session — first: `interop.md`.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
   The parser closes the root node itself, and `close()` then pushes the
@@ -48,7 +48,7 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   `statements`) so it expects exactly this one shape. Done when
   `scripts/test.sh` passes and `grep -n DESIGN-Q crates` finds nothing in
   `layout.rs`.
-- [ ] **8. Doc examples become fixtures, one section of
+- [x] **8. Doc examples become fixtures, one section of
   `../docs/design/syntax-sketch.md` per session.** Copy the section's Azra
   code blocks (```` ```text ````) into
   `tests/fixtures/<section-name>.az`. Skip blocks that are not Azra (shell
@@ -119,7 +119,9 @@ State on 2026-12-12: it compiles; 42 of 42 tests pass (41 unit + the doc-fixture
   at end of scope` comment-only line kept as trivia); Concurrency (fixture
   `tests/fixtures/concurrency.az`, all four `text` blocks — the `.azi`
   interfaces and the `.az` bodies concatenated; no `// error` lines in the
-  section))
+  section); Interop (fixture `tests/fixtures/interop.az`, the one `text`
+  block; no `// error` lines in the section). Every section of
+  `syntax-sketch.md` is done — 22 fixtures))
 
 - [ ] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
@@ -187,6 +189,24 @@ Decided:
   2026-12-12; implemented in task 7b.
 
 ## Notes From Past Sessions
+
+- Task 8, section 22 done (last section of `syntax-sketch.md`, so task 8
+  is checked off): "## Interop" fixture `tests/fixtures/interop.az` (the
+  one `text` block; no `// error` lines). One fix: **raw strings
+  `r"…"` (D53) were not lexed** — `r` came out as an ident token and the
+  string as a second token, so `(Regex::new r"id-\d+").expect(…)` split
+  and the closing `)` raised "expected a statement". `lexer.rs::step`
+  now takes `r` followed by `"` as a raw string (same shape as the
+  existing `b"` case). The second error (the ` in` of `let len = … in`)
+  was a knock-on of the same split, not a separate bug. Structure verified
+  via `dump_trees` (fixture added there permanently): ValLine ×2, UseItem,
+  ExternItem for `extern import "zlib.h" as zlib`, Def > DefBody > Block >
+  LetStmt with `InBody` empty and the `in` body a sibling Path in the
+  block (the D206 shape from section 13), Attribute for
+  `#[export(c, cpp)]`, Unsafe call with juxtaposed args. Suite stays 42/42.
+  Next: task 9 — fixtures from `../docs/design/interop.md` first
+  (`doc-interop.az`); check what `text` blocks it has and which are Azra.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 8, section 21 done: "## Concurrency" fixture
   `tests/fixtures/concurrency.az` (all four `text` blocks; the `// src/…`

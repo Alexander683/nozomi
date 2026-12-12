@@ -1,0 +1,17 @@
+// src/scan.azi
+val find_ids : &str -> Vector<&str>
+val checksum : &[u8] -> u32
+
+// src/scan.az
+use rust::regex::Regex
+extern import "zlib.h" as zlib
+
+let find_ids text =
+  let re = (Regex::new r"id-\d+").expect("static regex is valid") in
+  re.find_iter(text).map(fun found -> found.as_str()).collect()
+
+#[export(c, cpp)]
+let checksum data =
+  let len = (u32::try_from data.len()).expect("buffer under 4 GiB") in
+  // SAFETY: zlib reads `data` only during this call.
+  unsafe zlib::crc32 0 data.as_ptr() len

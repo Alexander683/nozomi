@@ -402,6 +402,12 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 self.lex_string(start, true)
             }
+            // D53: `r"…"` is a raw string literal (regexes, paths), one
+            // token like any other string.
+            Some(b'r') if self.peek_at(1) == Some(b'"') => {
+                self.bump();
+                self.lex_string(start, false)
+            }
             Some(b'\'') => self.lex_quote(start),
             Some(b'0') if matches!(self.peek_at(1), Some(b'x') | Some(b'X')) => {
                 self.lex_number(start)
