@@ -1453,6 +1453,13 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.take(); // `.`
                 self.take(); // the variant name
                 self.close();
+                // D259: the payload belongs to the labelled `?` too —
+                // `x ? .Variant payload` wraps the failure in that variant.
+                // Without this the payload escapes the Question (and the
+                // binding above it) as a sibling.
+                if self.starts_argument() {
+                    self.unary();
+                }
             }
             self.close();
         }

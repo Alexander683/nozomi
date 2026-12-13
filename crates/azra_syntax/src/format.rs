@@ -202,7 +202,7 @@
 
 use crate::layout::{layout, EventKind};
 use crate::lexer::{lex, Keyword, Punct, TokenKind};
-use crate::tree::NodeKind;
+use crate::tree::{NodeKind, Tree};
 
 /// Format `source` canonically.
 ///
@@ -235,6 +235,7 @@ pub fn format(source: &str) -> String {
     let source = wrapping_op_removal(&source);
     let source = deref_assign_removal(&source);
     let source = literal_suffix_removal(&source);
+    let source = let_in_canonicalization(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
     let source = comma_spacing(&source);
@@ -2008,6 +2009,361 @@ fn literal_suffix_removal(source: &str) -> String {
     }
 
     apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 12 owns **`let … in` ↔ plain `let`** (D202/D203/D206).
+///
+/// A body is an **expression** when every line but the last is a `let`
+/// without `mut` and the last line is an expression (D206 — purely
+/// syntactic, types play no part); otherwise it is a **block**. In an
+/// expression-only body every local binding uses `in` (D203); in a block,
+/// `in` is written only when its body is a nested, indented region shorter
+/// than the rest of the block, and a `let … in` whose body would run to the
+/// end of the block becomes a plain `let` (D203).
+///
+/// The pass walks every `Block` node, computes its statement lines from the
+/// layout events (boundary lines at the block's own depth — deeper lines
+/// belong to nested blocks, continuation lines are not boundaries), applies
+/// the D206 test, and edits the block's direct `LetStmt`/`Def` bindings:
+///
+/// - **remove `in`**: a binding with an inline `InBody` (the body continues
+///   on following lines, not a nested indented `Block`) inside a block that
+///   is not an expression-only body — or inside any non-body block (an
+///   `if`/`for`/`while` body, D203) — loses its `in` and the whitespace
+///   before it; when the `in` sits alone on its line (a multi-line binding,
+///   D206), the whole line goes.
+/// - **add `in`**: a binding without an `InBody` inside an expression-only
+///   body gets ` in` after its last token, or `in` alone at the binding's
+///   indentation when the binding spans lines (D206).
+///
+/// Kept: a nested-region `InBody` (an indented `Block`) always keeps its
+/// `in` — D203's scoped form (the `record_hit` example). Removing one whose
+/// region runs to the end of the block would need the region dedented, and
+/// no doc example spells that (DESIGN-Q below). A same-line `in` body
+/// (`let a = e in h a`) keeps its `in` — deleting it would merge the body
+/// into the binding's value. `let … else` bindings are left alone.
+///
+/// DESIGN-Q: a nested-region `let … in` whose region runs to the end of its
+/// block is non-canonical per D203, but canonicalising it needs the region
+/// dedented (the `let` line no longer opens a block once the `in` is gone).
+/// The owner may want that rewrite; no doc example shows it.
+fn let_in_canonicalization(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // ---- layout facts per physical line ----
+    // A boundary line is one whose first token is preceded by a NEWLINE or
+    // an INDENT (the indentation pass's rule); the depth recorded is the
+    // number of blocks open at the line's tokens.
+    let lexed = lex(source);
+    let layouted = layout(&lexed);
+    let mut boundary = vec![false; lexed.lines.len()];
+    let mut depth = vec![0u32; lexed.lines.len()];
+    let mut first_token = vec![None; lexed.lines.len()];
+    let mut open = 0u32;
+    let mut pending_boundary = false;
+    let mut prev_line: Option<u32> = None;
+    for event in &layouted.events {
+        match event.kind {
+            EventKind::Indent => {
+                open += 1;
+                pending_boundary = true;
+            }
+            EventKind::Dedent => open = open.saturating_sub(1),
+            EventKind::Newline => pending_boundary = true,
+            EventKind::Token => {
+                let line = lexed.tokens[event.token as usize].line;
+                if prev_line != Some(line) {
+                    let index = (line - 1) as usize;
+                    if index < boundary.len() {
+                        boundary[index] = pending_boundary;
+                        depth[index] = open;
+                        first_token[index] = Some(event.token);
+                    }
+                    pending_boundary = false;
+                }
+                prev_line = Some(line);
+            }
+        }
+    }
+
+    // ---- every node's parent ----
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    {
+        let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+        while let Some((id, parent)) = stack.pop() {
+            parent_of[id as usize] = parent;
+            for &c in tree.child_ids(id) {
+                stack.push((c, id));
+            }
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    // ---- walk every Block ----
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children: Vec<u32> = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push(c);
+        }
+        if tree.node(id).kind != NodeKind::Block {
+            continue;
+        }
+        let Some((block_start, block_end)) = token_span(tree, id) else {
+            continue;
+        };
+        let first_line = line_of(source, block_start);
+        let last_line = line_of(source, block_end);
+
+        // The block's statement lines: boundary lines at the block's own
+        // depth. The first boundary line in the span is the block's first
+        // statement, so its depth is the block's own depth; deeper boundary
+        // lines belong to nested blocks and are skipped.
+        let mut stmt_lines: Vec<usize> = Vec::new();
+        let mut own_depth: Option<u32> = None;
+        for line in first_line..=last_line {
+            let index = line - 1;
+            if index >= boundary.len() || !boundary[index] {
+                continue;
+            }
+            if own_depth.is_none() {
+                own_depth = Some(depth[index]);
+            }
+            if own_depth == Some(depth[index]) {
+                stmt_lines.push(index);
+            }
+        }
+        if stmt_lines.is_empty() {
+            continue;
+        }
+
+        // A body block is the indented body of a function, local function,
+        // match arm or closure (D202); every other block is an ordinary
+        // block (D203's rule applies to it directly).
+        let parent = parent_of[id as usize];
+        let body_block = matches!(
+            tree.node(parent).kind,
+            NodeKind::DefBody | NodeKind::Arm | NodeKind::Closure
+        );
+        let is_expression = body_block
+            && is_expression_body(source, &lexed.tokens, &first_token, &stmt_lines);
+        if std::env::var("AZRA_DBG").is_ok() {
+            let texts: Vec<&str> = stmt_lines.iter().map(|&i| source.lines().nth(i).unwrap_or("?")).collect();
+            eprintln!("block parent {:?} body={body_block} expr={is_expression} stmts={texts:?} span={block_start}..{block_end}", tree.node(parent).kind);
+        }
+
+        for &c in &children {
+            let kind = tree.node(c).kind;
+            if !matches!(kind, NodeKind::LetStmt | NodeKind::Def) {
+                continue;
+            }
+            let binding_children: Vec<u32> = tree.child_ids(c).to_vec();
+            let in_body = binding_children
+                .iter()
+                .copied()
+                .find(|&x| tree.node(x).kind == NodeKind::InBody);
+            let in_token = binding_children.iter().copied().find(|&x| {
+                let n = tree.node(x);
+                n.kind == NodeKind::Token && source.get(n.range.clone()) == Some("in")
+            });
+
+            match (in_token, in_body) {
+                (Some(in_token), Some(in_body)) => {
+                    // A nested-region body keeps its `in` (D203): the
+                    // InBody node wraps an indented `Block` child.
+                    let nested = tree.child_ids(in_body).iter().any(|&x| {
+                        tree.node(x).kind == NodeKind::Block
+                    });
+                    if nested {
+                        continue;
+                    }
+                    // The body must start on a following line; a same-line
+                    // body (`let a = e in h a`) would merge into the value
+                    // when the `in` is deleted. An empty InBody means the
+                    // body is the rest of the enclosing body (D206), which
+                    // always starts after the `in`.
+                    let body_on_following_line = match token_span(tree, in_body) {
+                        Some((body_start, _)) => source[tree.node(in_token).range.end..body_start].contains('\n'),
+                        None => true,
+                    };
+                    if !body_on_following_line {
+                        continue;
+                    }
+                    let remove = if body_block {
+                        !is_expression
+                    } else {
+                        true
+                    };
+                    if remove {
+                        plan_in_removal(tree, in_token, source, &mut edits);
+                    }
+                }
+                (None, _) => {
+                    // Add `in` only inside an expression-only body (D203);
+                    // a `let … else` binding is left alone.
+                    if !is_expression {
+                        continue;
+                    }
+                    if binding_children.iter().copied().any(|x| {
+                        let n = tree.node(x);
+                        n.kind == NodeKind::Jump
+                            || (n.kind == NodeKind::Token && source.get(n.range.clone()) == Some("else"))
+                    }) {
+                        continue;
+                    }
+                    plan_in_addition(tree, c, source, &mut edits);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Delete one `let … in`'s `in` token. When the `in` sits alone on its line
+/// (a multi-line binding, D206), the whole line goes; otherwise only the
+/// `in` and the whitespace run before it.
+fn plan_in_removal(
+    tree: &Tree,
+    in_token: u32,
+    source: &str,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    let range = tree.node(in_token).range.clone();
+    let (in_start, in_end) = (range.start, range.end);
+    let line_start = source[..in_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line_end = source[in_end..]
+        .find('\n')
+        .map(|i| in_end + i)
+        .unwrap_or(source.len());
+    // The `in` is alone on its line when only whitespace precedes it on the
+    // line (a multi-line binding's lone `in`, D206) and nothing but
+    // whitespace follows it.
+    let alone = source[line_start..in_start]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+        && source[in_end..line_end].chars().all(|c| c == ' ' || c == '\t');
+    if alone {
+        // The `in` line goes entirely; the newline after it goes too when
+        // there is one.
+        let end = if source[in_end..].starts_with('\n') {
+            in_end + 1
+        } else {
+            in_end
+        };
+        edits.push((line_start, end, String::new()));
+    } else {
+        // Delete the `in` and the spaces/tabs before it, keeping any
+        // trailing comment.
+        let mut ws = in_start;
+        while ws > line_start && matches!(source.as_bytes()[ws - 1], b' ' | b'\t') {
+            ws -= 1;
+        }
+        edits.push((ws, in_end, String::new()));
+    }
+}
+
+/// Insert the `in` a plain `let` binding of an expression-only body needs:
+/// ` in` on the binding's last line when the binding fits on one line, or
+/// `in` alone at the binding's indentation when it spans lines (D206).
+fn plan_in_addition(tree: &Tree, binding: u32, source: &str, edits: &mut Vec<(usize, usize, String)>) {
+    let Some((binding_start, binding_end)) = token_span(tree, binding) else {
+        return;
+    };
+    let let_line_start = source[..binding_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let indent = &source[let_line_start..binding_start];
+    if !indent.chars().all(|c| c == ' ' || c == '\t') {
+        return;
+    }
+    if line_of(source, binding_end) == line_of(source, binding_start) {
+        edits.push((binding_end, binding_end, " in".to_string()));
+    } else {
+        edits.push((binding_end, binding_end, format!("\n{indent}in")));
+    }
+}
+
+/// The 1-based line a byte offset starts on.
+fn line_of(source: &str, byte: usize) -> usize {
+    source[..byte].matches('\n').count() + 1
+}
+
+/// Is the line a plain `let` line (D202/D206: a `let` without `mut`)?
+fn plain_let_line(
+    tokens: &[crate::lexer::Token],
+    first_token: &[Option<u32>],
+    line: usize,
+) -> bool {
+    let Some(token_index) = first_token[line] else {
+        return false;
+    };
+    if tokens[token_index as usize].kind != TokenKind::Keyword(Keyword::Let) {
+        return false;
+    }
+    // `let mut` is not a plain let.
+    !matches!(
+        tokens.get(token_index as usize + 1).map(|t| &t.kind),
+        Some(TokenKind::Keyword(Keyword::Mut))
+    )
+}
+
+/// The D206 test: every statement line but the last is a plain `let`
+/// without `mut`, and the last line is an expression (not a `let`, a loop,
+/// a jump or an assignment).
+fn is_expression_body(
+    source: &str,
+    tokens: &[crate::lexer::Token],
+    first_token: &[Option<u32>],
+    stmt_lines: &[usize],
+) -> bool {
+    let last = *stmt_lines.last().unwrap();
+    for &line in &stmt_lines[..stmt_lines.len() - 1] {
+        // A lone `in` line belongs to the binding above it (D206: "a
+        // binding that spans several lines ends with `in` alone"), not to
+        // the body's statements, so it does not have to be a plain `let`.
+        if let Some(token_index) = first_token[line] {
+            if tokens[token_index as usize].kind == TokenKind::Keyword(Keyword::In) {
+                continue;
+            }
+        }
+        if !plain_let_line(tokens, first_token, line) {
+            return false;
+        }
+    }
+    let Some(token_index) = first_token[last] else {
+        return false;
+    };
+    let last_token = &tokens[token_index as usize];
+    if matches!(
+        last_token.kind,
+        TokenKind::Keyword(Keyword::Let)
+            | TokenKind::Keyword(Keyword::For)
+            | TokenKind::Keyword(Keyword::Par)
+            | TokenKind::Keyword(Keyword::While)
+            | TokenKind::Keyword(Keyword::Return)
+            | TokenKind::Keyword(Keyword::Next)
+    ) {
+        return false;
+    }
+    if last_token.kind == TokenKind::Ident && last_token.text(source) == "break" {
+        return false;
+    }
+    // An assignment on the last line makes it a statement, not an expression.
+    // (`stmt_lines` holds 0-based indices; `Token::line` is 1-based.)
+    !tokens.iter().any(|t| {
+        t.line as usize == last + 1
+            && matches!(
+                t.kind,
+                TokenKind::Punct(Punct::Assign)
+                    | TokenKind::Punct(Punct::PlusAssign)
+                    | TokenKind::Punct(Punct::MinusAssign)
+                    | TokenKind::Punct(Punct::StarAssign)
+                    | TokenKind::Punct(Punct::SlashAssign)
+                    | TokenKind::Punct(Punct::PercentAssign)
+            )
+    })
 }
 
 /// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's

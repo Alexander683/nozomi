@@ -11,7 +11,7 @@ val cost : &[u8] -> usize
 
 // puzzle.az
 let fits s p =
-  let mut seen = Vec::filled p '?' in
+  let mut seen = Vec::filled p '?'
   let rec go i =
     i >= s.len() || match (s[i], seen[i % p]) with
       | ('?', _) -> go (i + 1)
@@ -19,7 +19,6 @@ let fits s p =
         seen[i % p] = c
         go (i + 1)
       | (c, known) -> c == known && go (i + 1)
-  in
   go 0
 
 let cost s =
