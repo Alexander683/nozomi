@@ -1,6 +1,13 @@
 //! `azra check <file.az>` — parse a file and report every parse error as
 //! `file:line:column: error: message`, exiting 1 if there were errors.
 //!
+//! `azra check --canonical <file.az>` — also report every region the
+//! formatter rewrites as `file:line:column: error[non-canonical]: …`,
+//! naming the pass that rewrote it ("## Canonical Form" in
+//! `toolchain.md`: CI runs this, so committed code still has one
+//! spelling). Parse errors are reported too — the formatter formats
+//! broken code, and CI wants both.
+//!
 //! `azra fmt <file.az>` — format a file in place ("## `azra fmt`" in
 //! `toolchain.md`: no options, and the formatter formats broken code too).
 //!
@@ -12,13 +19,19 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `--canonical` is a flag on `check`; strip it before matching.
+    let canonical = args.iter().any(|arg| arg == "--canonical");
+    let args: Vec<String> = args
+        .into_iter()
+        .filter(|arg| arg != "--canonical")
+        .collect();
     // `azra check <file.az>` or `azra fmt <file.az>`; a bare `<file.az>`
     // also works for check for now.
     let (subcommand, path): (&str, &str) = match args.as_slice() {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: azra check <file.az> | azra fmt <file.az>");
+            eprintln!("usage: azra check [--canonical] <file.az> | azra fmt <file.az>");
             return ExitCode::FAILURE;
         }
     };
@@ -30,13 +43,18 @@ fn main() -> ExitCode {
         }
     };
     match subcommand {
-        "check" => check(path, &source),
+        "check" => check(path, &source, canonical),
         _ => fmt(path, &source),
     }
 }
 
-/// Parse `source` and print one diagnostic line per parse error.
-fn check(path: &str, source: &str) -> ExitCode {
+/// Parse `source` and print one diagnostic line per parse error. With
+/// `canonical`, also print one `error[non-canonical]` line per region the
+/// formatter rewrites, naming the pass that rewrote it. The parser has no
+/// symbolic codes and the formatter's edits are whitespace ranges, so one
+/// `non-canonical` code naming the pass is the simplest report
+/// ("## Canonical Form" in `toolchain.md`).
+fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
     let parsed = azra_syntax::parse(source);
     let mut errors = parsed.errors.clone();
     // Report errors in source order, whatever order the recovery found them.
@@ -45,7 +63,19 @@ fn check(path: &str, source: &str) -> ExitCode {
         let (line, column) = line_and_column(source, err.range.start);
         println!("{path}:{line}:{column}: error: {}", err.message);
     }
-    if errors.is_empty() {
+    let mut regions = 0;
+    if canonical {
+        let (_, changes) = azra_syntax::format::format_report(source);
+        for change in &changes {
+            let (line, column) = line_and_column(source, change.start);
+            println!(
+                "{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region",
+                change.pass
+            );
+            regions += 1;
+        }
+    }
+    if errors.is_empty() && regions == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

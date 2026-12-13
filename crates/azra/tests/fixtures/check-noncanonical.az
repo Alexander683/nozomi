@@ -1,0 +1,3 @@
+for order in orders.iter()
+  notify order
+let count = 0_u32

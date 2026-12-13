@@ -9,6 +9,42 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 16 done: **`azra check --canonical`**. `format.rs` gained the
+  reporting machinery: the layout tail of `format` was extracted as a named
+  pass `indentation`, the 32-pass pipeline became a `PASSES` table
+  (name + `fn(&str) -> String`), and `format_report(source) -> (String,
+  Vec<CanonicalChange>)` runs the passes one by one, LCS-diffs consecutive
+  versions on lines (`diff_regions`, whole-line regions), and maps each
+  region's boundaries back to the original source through every earlier
+  pass's diff (`invert_point`, composed in reverse; `start` is the first
+  differing byte inside the region — the report points at the rewrite, not
+  at the line's start; a point inside a changed region lands on the
+  region's old start, points outside shift by the length delta). Overlapping
+  regions from different passes merge into one, keeping the first pass's
+  name. `format` is now `format_report(source).0`. Two bugs found by the
+  tests (rule 6, evidence beats thinking): an open diff region's ends at
+  loop exit must be the last offsets (`old_starts[n]`, `new_starts[m]`),
+  not the current line indices — a replacement region came out with the
+  new end at the region's start; and `invert_point`'s shift underflows in
+  usize when a region grows (an insertion), so it works in `isize`.
+  `main.rs`: `--canonical` is stripped before the subcommand match (it is
+  ignored by `fmt`); canonical mode prints the parse errors **and** one
+  `file:line:column: error[non-canonical]: `<pass>` rewrote this region`
+  line per region, exiting 1 if either is non-empty (decision: CI wants
+  both; the formatter formats broken code too). Fixture
+  `check-noncanonical.az`; tests `canonical_file_exits_zero_with_no_output`
+  (check-good.az is canonical),
+  `non_canonical_file_exits_one_and_reports_regions` (exactly two lines:
+  `iter_removal` at 1:20 — the `.iter()` — and `literal_suffix_removal`
+  at 3:10 — the ` =` of `0_u32`; the canonical line 2 reports nothing) and
+  `canonical_mode_also_reports_parse_errors`. New unit test
+  `format_report_names_the_pass_that_rewrote`. Suite 97/97.
+  **Note for the next session:** `scripts/test.sh check::` matches **0**
+  tests — integration-test names carry no `check::` prefix (cargo filters
+  match the fn name only), so that completion command is vacuous; run the
+  full suite (`scripts/test.sh`) to cover `crates/azra/tests/check.rs`.
+  Next: task 17 — the fuzz harness (`crates/azra_syntax/examples/fuzz.rs`).
+
 - Task 15, session 21 done: **`.clone()` on an `Rc` → `.share()`** (D82 —
   `Rc`/`Arc` don't implement `Clone`, so `.clone()` on one is the
   reference-count `.share()`). `rc_clone_removal` in `format.rs`, run
@@ -1293,7 +1329,7 @@ Tasks 14–18 added to close M0.
   with a non-canonical input (fixtures format to themselves, so they can't
   hold non-canonical spellings). D293/D307 first. Done when
   `scripts/test.sh format::` passes after each rewrite.
-- [ ] **16. `azra check --canonical`.** In `crates/azra/src/main.rs`: a
+- [x] **16. `azra check --canonical`.** In `crates/azra/src/main.rs`: a
   `--canonical` flag on `check` that parses the file, formats it, and on a
   difference reports each rewritten region as
   `file:line:column: error[non-canonical]: <message>`, exit 1. Follow
