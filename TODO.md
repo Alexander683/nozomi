@@ -9,6 +9,44 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 19 done: **`Box::new` around a recursive enum's payload
+  is removed** (D278 — the allocation is written once, in the enum; D77's
+  amendment). `box_new_removal` in `format.rs`, run after `call_spacing`
+  and `call_borrow_removal` and before `atom_paren_removal`, so a touching
+  `Box::new(x)` is already juxtaposed and `Box::new (5)` becomes `(5)` and
+  then `5` (D210). One guard, two walks: pass 1 finds a recursive enum —
+  an `EnumItem` whose `EnumVariant` carries the tokens `Box`, `<`, the
+  enum's own name, `>` in a row (D182 payloads are flat tokens inside the
+  `EnumVariant`, no `Type` node — verified via `dump_trees`, whose source
+  list gained a `Box::new` example permanently); when the file has one,
+  pass 2 removes every `Box::new` Path (exactly the three tokens `Box`,
+  `::`, `new` — the same guard as `variant_path_removal`) whose next
+  non-trivia sibling is an `Arg`, replacing `[Box::new .. argument]` with
+  "". The argument's effective start is its first non-trivia child
+  (session 17's lesson). Results: `Box::new (.Num 1)` → `(.Num 1)` (the
+  parens stay — `.Num 1` is a call, not an atom), `Box::new build` →
+  `build`, `Box::new(5)` → `5`. Kept: a file without a recursive enum
+  (D278 amends D77 for enum payloads only), an enum whose payload is
+  `Box` of *another* type (`Vector<Box<Expr>>` in `Tree` — the guard wants
+  the enum's own name), and a line comment in the gap (the deeper argument
+  line becomes a separate statement, so there is no `Arg` sibling).
+  Evidence: a block comment does not guard — `/* … */` is not trivia
+  (task 19) — so `Box::new (* keep *) (.Num 1)` → `(* keep * ) (.Num 1)`.
+  New test `box_new_around_recursive_payload_is_removed` (incl. stability
+  for every kept and rewritten shape). Suite 91/91. DESIGN-Q left in the
+  pass and under Open Questions: does a `Box::new` around a non-payload
+  value keep its spelling once the file declares a recursive enum? The
+  formatter cannot see types, so the guard removes every `Box::new` in the
+  file (the D256 syntactic-guard precedent).
+  Remaining machine rewrites, still unowned (5): `.into()` → `Target::from
+  x` (needs the target type), `.clone()` on an `Rc` → `.share()` (D82 —
+  needs a type/scope answer), labelled arguments in declaration order
+  (needs the declaration), annotation deletion and default move (both need
+  the `.azi` declaration). Next: task 15, session 20 — `.into()` →
+  `Target::from x` is the closest: a binding's type annotation is in the
+  tree (`let x: String = y.into()` could become `String::from y`), but
+  check whether the docs want the target only from the annotation.
+
 - Task 15, session 18 done: **`Status::Pending` → `.Pending` wherever
   that resolves** (D257 — `.V` works everywhere; it resolves to the one
   enum in scope with a variant of that name, and when two enums do, the
@@ -1232,6 +1270,13 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Does a `Box::new` around a non-payload value keep its spelling once the
+  file declares a recursive enum?** `box_new_removal` (task 15, session
+  19) removes every `Box::new` in a file that declares a recursive enum,
+  because the formatter cannot see which values are payloads (the D256
+  syntactic-guard precedent). D278 says "a `Box` payload is built … without
+  `Box::new`" — a std `Box` around another type may still want the
+  spelling. One `// DESIGN-Q:` comment in `format.rs`.
 - **Does `std::Option<User>` rewrite to `std::User?`?** `optional_type_removal`
   (task 15, session 15) rewrites only a bare `Option<User>`; an `Option`
   preceded by `::` is a path segment (`std::Option<User>`) and keeps its path,
