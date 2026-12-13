@@ -9,6 +9,29 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 13 done: **`let … in` ↔ plain `let`** (D202/D203/D206 —
+  session 12's interrupted pass, finished). `let_in_canonicalization`
+  (`format.rs`) adds `in` to every binding of an expression-only body:
+  single-line bindings get ` in` appended; a multi-line binding gets `in`
+  alone at the `let`'s indentation (D206), and an attached `in` on the
+  value's last line (non-canonical; the parser leaves it as an error token
+  inside the value) is removed and the lone line replaces it. It removes
+  `in` whose body runs to the block end, keeps nested-region `InBody`s
+  (D203) and same-line `in` bodies, and skips `let … else` (D43). The
+  DESIGN-Q (dedenting a nested-region `let … in` whose region runs to the
+  block end) is kept — no doc example shows the dedent. Fixture
+  `errors-and-control-flow.az` updated to canonical spellings. Parser fix
+  (D259): `x ? .Variant payload` keeps the payload inside the `Question`
+  (it escaped as a sibling of the `LetStmt`), so `? .Missing "port"`
+  formats as `? .Missing "port" in`. New test `let_in_is_canonical`
+  (`format.rs`); throwaway `examples/probe*.rs` deleted. Suite 84/84.
+  `stash@{0}` consumed (its two files taken). Next rewrite of task 15:
+  unowned candidates from "## Canonical Form" (`toolchain.md`) include
+  `Option<User>` → `User?`, out-of-order labelled arguments, `Status::Pending`
+  → `.Pending`, `Box::new` around a recursive enum's payload, `.clone()` on
+  an `Rc` → `.share()`, and closures that only match or only apply an
+  operator.
+
 - Task 15, session 11 done: **pipe canonicalization** (D138/D149/D177 —
   nested calls become pipes; one-step pipes and one-level pipes become
   plain calls). New `pipe_canonicalization` in `format.rs`, run after
@@ -1927,7 +1950,7 @@ Decided:
 
 - Session 66 was interrupted mid-way through task 15; its unfinished
   formatter work is in stash@{0} ("interrupted session 66"). It broke 1
-  test when stopped. To continue it, take only these two files (the stash
-  also holds an old AGENTS.md and script, which must not come back):
-  `git checkout 'stash@{0}' -- crates/azra_syntax/src/format.rs
-  crates/azra_syntax/tests/fixtures/doc-decisions.az`
+  test when stopped. **Consumed by session 13**: its two files
+  (`format.rs`, `doc-decisions.az`) were taken with
+  `git checkout 'stash@{0}' -- …`; the old AGENTS.md and script in the
+  stash stay out (the committed versions are newer).

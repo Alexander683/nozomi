@@ -8,9 +8,9 @@ val load : &Path -> Result<Config, ConfigError>
 
 // src/config.az
 let load path =
-  let text = fs::read path?                       // an io::Error becomes .Read
-  let table = toml::parse text?                   // a toml::Error becomes .Parse
-  let port = table.get("port") ? .Missing "port"  // None returns Err (.Missing "port")
+  let text = fs::read path? in                       // an io::Error becomes .Read
+  let table = toml::parse text? in                   // a toml::Error becomes .Parse
+  let port = table.get("port") ? .Missing "port" in  // None returns Err (.Missing "port")
   Ok Config { port }
 
 enum CopyError

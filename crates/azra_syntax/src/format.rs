@@ -2034,7 +2034,10 @@ fn literal_suffix_removal(source: &str) -> String {
 ///   D206), the whole line goes.
 /// - **add `in`**: a binding without an `InBody` inside an expression-only
 ///   body gets ` in` after its last token, or `in` alone at the binding's
-///   indentation when the binding spans lines (D206).
+///   indentation when the binding spans lines (D206). An attached `in` on
+///   the last line of a multi-line binding (non-canonical; the parser
+///   leaves it as an error token inside the value) is removed and the lone
+///   line takes its place.
 ///
 /// Kept: a nested-region `InBody` (an indented `Block`) always keeps its
 /// `in` — D203's scoped form (the `record_hit` example). Removing one whose
@@ -2149,11 +2152,6 @@ fn let_in_canonicalization(source: &str) -> String {
         );
         let is_expression = body_block
             && is_expression_body(source, &lexed.tokens, &first_token, &stmt_lines);
-        if std::env::var("AZRA_DBG").is_ok() {
-            let texts: Vec<&str> = stmt_lines.iter().map(|&i| source.lines().nth(i).unwrap_or("?")).collect();
-            eprintln!("block parent {:?} body={body_block} expr={is_expression} stmts={texts:?} span={block_start}..{block_end}", tree.node(parent).kind);
-        }
-
         for &c in &children {
             let kind = tree.node(c).kind;
             if !matches!(kind, NodeKind::LetStmt | NodeKind::Def) {
@@ -2281,6 +2279,30 @@ fn plan_in_addition(tree: &Tree, binding: u32, source: &str, edits: &mut Vec<(us
     if line_of(source, binding_end) == line_of(source, binding_start) {
         edits.push((binding_end, binding_end, " in".to_string()));
     } else {
+        // A multi-line binding ends with `in` alone at the indentation of
+        // its `let` (D206). When the last line already carries an attached
+        // `in` — the parser leaves it as an error token inside the value,
+        // so the binding has no `InBody` — that `in` goes: the lone line
+        // replaces it (the attached spelling is non-canonical).
+        let before = &source[..binding_end];
+        let last_line_start = source[..binding_end.saturating_sub(2)]
+            .rfind('\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let attached = !source[last_line_start..binding_end.saturating_sub(2)]
+            .chars()
+            .all(|c| c == ' ' || c == '\t');
+        let word_boundary = !before[..before.len().saturating_sub(2)]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        if before.ends_with("in") && attached && word_boundary {
+            let mut ws = binding_end - 2;
+            while ws > last_line_start && matches!(source.as_bytes()[ws - 1], b' ' | b'\t') {
+                ws -= 1;
+            }
+            edits.push((ws, binding_end, String::new()));
+        }
         edits.push((binding_end, binding_end, format!("\n{indent}in")));
     }
 }
@@ -3639,6 +3661,68 @@ mod tests {
         // this uses a line comment; see the TODO.)
         let inside = "let nested = render (parse_rows // keep\n  text)\n";
         assert_eq!(format(inside), inside);
+    }
+
+    /// **`let … in` ↔ plain `let`** (D202/D203/D206): in an expression-only
+    /// body every local binding uses `in`; in a block, `in` goes when its
+    /// body would run to the end of the block, and a multi-line binding
+    /// ends with `in` alone at the indentation of its `let`.
+    #[test]
+    fn let_in_is_canonical() {
+        // An expression-only body (every line but the last a plain `let`,
+        // the last an expression) gets `in` on every binding (D203).
+        let bad = "let load path =\n  let text = fs::read path?\n  Ok Config { port }\n";
+        let canonical = "let load path =\n  let text = fs::read path? in\n  Ok Config { port }\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A `let … in` whose body runs to the end of the block is
+        // non-canonical: it becomes a plain `let` (D203). The body here
+        // is two calls, so the block is not an expression-only body.
+        let bad = "let f x =\n  let a = x in\n  g a\n  h a\n";
+        let canonical = "let f x =\n  let a = x\n  g a\n  h a\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A nested, indented region keeps its `in` (D203's record_hit):
+        // the lock is released before the last line.
+        let scoped = "let record_hit stats now =\n  let guard = stats.lock() in\n    guard.hits += 1\n  log::info \"hit recorded\"\n";
+        assert_eq!(format(scoped), scoped);
+
+        // A same-line `in` body stays: deleting it would merge the body
+        // into the binding's value.
+        let inline = "let g x =\n  let a = x in a + a\n";
+        assert_eq!(format(inline), inline);
+
+        // `let … else` is left alone (D43's unwrap-or-exit).
+        let else_binding = "let tracking_url order carrier =\n  let .Shipped at = order.status else return None\n  Some carrier.track(order.id, at)\n";
+        assert_eq!(format(else_binding), else_binding);
+
+        // A local function of an expression-only body ends with `in`
+        // (D202's `cost` example).
+        let local_fn = "let cost s =\n  let rec find p = if fits s p then p else find (p + 1) in\n  find 1\n";
+        assert_eq!(format(local_fn), local_fn);
+
+        // A multi-line binding ends with `in` alone at the indentation of
+        // its `let` (D206).
+        let bad = "let f x =\n  let a =\n    g x\n    h x\n  Ok a\n";
+        let canonical = "let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // An attached `in` on the last line of a multi-line binding is
+        // non-canonical; the lone line replaces it.
+        let bad = "let f x =\n  let a =\n    g x\n    h x in\n  Ok a\n";
+        let canonical = "let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A word ending in `in` is not the keyword: `within` keeps its
+        // binding and gets the appended ` in`.
+        let word = "let f x =\n  let a = within\n  Ok a\n";
+        let canonical = "let f x =\n  let a = within in\n  Ok a\n";
+        assert_eq!(format(word), canonical);
+        assert_eq!(format(canonical), canonical);
     }
 
     /// Bad indentation width (four spaces per level) becomes two spaces per
