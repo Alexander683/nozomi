@@ -77,6 +77,19 @@ is in `target/last-build.txt`.
     the task list in `TODO.md` (at most 2 per session), in the format
     below, and carry on with your own task.
 
+11. **`scripts/` and `AGENTS.md` belong to the owner.** Never edit,
+    revert, stash or pop changes to them, even if `git status` shows them
+    as leftovers: the overnight script may be running from that very file,
+    and changing it under a running script breaks it. If one of them needs
+    a change, describe it under "Open Questions" in `TODO.md`. A stash you
+    didn't make: leave it alone unless `TODO.md` says what to take from it.
+12. **The owner writes the standard library.** Don't write std code
+    (`.az` or `.azi` for `Vector`, `String`, maps, iterators, formatting,
+    I/O and so on), don't add std tasks, and don't edit a `std/` folder if
+    one appears. When compiler work needs a std type, use the smallest
+    stand-in inside the test itself and note under "Open Questions" in
+    `TODO.md` what the std needs to provide.
+
 ## Planning Sessions
 
 When a session is told to plan, `TODO.md` has no unchecked tasks left.
@@ -96,8 +109,8 @@ Don't write code in a planning session; only add tasks.
      types::` passes" or "a fixture for every example in section X".
    A task must fit in one session. Bigger work is a repeating task: "one
    X per session; leave this unchecked until every X is done", like task 8.
-4. Never add tasks that change the design or the docs, need a new
-   dependency, or only tidy code without bringing a milestone closer.
+4. Never add tasks that change the design or the docs, write the
+   standard library (rule 12), need a new dependency, or only tidy code without bringing a milestone closer.
 5. Update the "State on …" line at the top of `TODO.md`, then commit and
    push.
 

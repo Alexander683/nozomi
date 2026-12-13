@@ -1925,5 +1925,9 @@ Decided:
   no TIMED OUT / KILLED / STACK OVERFLOW. Next: task 5 — list parser
   failures with `scripts/test.sh parser::` and fix one per session.
 
-- Session 66 was interrupted; its unfinished changes are in `git stash
-  list` ("interrupted session 66"). `git stash pop` to continue them.
+- Session 66 was interrupted mid-way through task 15; its unfinished
+  formatter work is in stash@{0} ("interrupted session 66"). It broke 1
+  test when stopped. To continue it, take only these two files (the stash
+  also holds an old AGENTS.md and script, which must not come back):
+  `git checkout 'stash@{0}' -- crates/azra_syntax/src/format.rs
+  crates/azra_syntax/tests/fixtures/doc-decisions.az`
