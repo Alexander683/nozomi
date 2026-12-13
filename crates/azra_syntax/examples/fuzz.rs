@@ -81,6 +81,14 @@ const INSERT_CHARS: &[char] = &['(', ')', '[', ']', '{', '}', '<', '>', '|', '='
 /// One mutation of `source`: delete, duplicate, swap or insert.
 fn mutate(rng: &mut Rng, source: &str) -> String {
     let bounds = boundaries(source);
+    if bounds.len() < 2 {
+        // A chained mutation can delete the whole fixture, leaving "":
+        // its boundaries are `[0]`, so the range mutations would index
+        // `bounds[1]` and panic (task 18's first crash found). Only the
+        // insertion applies to an empty source.
+        let ch = INSERT_CHARS[rng.below(INSERT_CHARS.len())];
+        return ch.to_string();
+    }
     match rng.below(4) {
         0 => {
             // Delete a random range.
