@@ -309,6 +309,7 @@ use crate::tree::{NodeKind, Tree};
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
     let source = call_borrow_removal(&source);
+    let source = box_new_removal(&source);
     let source = atom_paren_removal(&source);
     let source = pipe_canonicalization(&source);
     let source = iter_removal(&source);
@@ -740,6 +741,159 @@ fn call_borrow_removal(source: &str) -> String {
             end = operand_start;
         }
         edits.push((op_range.start, end, ""));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: `Box::new` around a recursive enum's payload is removed
+/// (D278). A recursive enum writes its allocation once, in the
+/// declaration: a payload declared `Box<Expr>` is built as
+/// `.Add left right` with no `Box::new` (D77's amendment). The guard is
+/// file-local, like `variant_path_removal`'s: the file must declare a
+/// recursive enum — an `EnumItem` whose `EnumVariant` carries the tokens
+/// `Box`, `<`, the enum's own name, `>` in a row (D182 payloads are flat
+/// tokens inside the `EnumVariant`, no `Type` node) — and then every
+/// `Box::new` call in the file loses its `Box::new`, because the
+/// formatter cannot see which values are payloads (the D256 precedent:
+/// the rule is syntactic). A comment or a line break in the gap between
+/// `new` and the argument keeps the author's spelling (the rewrite would
+/// eat it). // DESIGN-Q: once the file declares a recursive enum, does a
+/// `Box::new` around a value that is *not* a payload (a std `Box` for
+/// another type) keep its spelling? The formatter cannot see types, so
+/// this pass removes every `Box::new` in the file; the D256 precedent (a
+/// syntactic guard) is the basis.
+/// The pass runs after `call_spacing` (so a touching
+/// `Box::new(x)` is already the juxtaposed `Box::new x`) and after
+/// `call_borrow_removal` (so `Box::new &x` is already `Box::new x`),
+/// and before `atom_paren_removal`, so `Box::new (5)` becomes `(5)` and
+/// then `5` (D210: parens around an atom go).
+fn box_new_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    // Pass 1: does the file declare a recursive enum? An enum's name is
+    // the token after the `enum` keyword; a variant is recursive when its
+    // payload tokens hold `Box`, `<`, that name, `>` in a row.
+    let mut recursive = false;
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::EnumItem {
+            continue;
+        }
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        let Some(&name_id) = tokens.get(1) else {
+            continue;
+        };
+        let name = text(&tree.node(name_id).range).to_string();
+        let mut vstack: Vec<u32> = vec![id];
+        while let Some(vid) = vstack.pop() {
+            let vchildren = tree.child_ids(vid).to_vec();
+            vstack.extend(vchildren.iter().copied());
+            if tree.node(vid).kind != NodeKind::EnumVariant {
+                continue;
+            }
+            let vtokens: Vec<String> = vchildren
+                .iter()
+                .copied()
+                .filter(|&c| tree.node(c).kind == NodeKind::Token)
+                .map(|c| text(&tree.node(c).range).to_string())
+                .collect();
+            for window in vtokens.windows(4) {
+                if window[0] == "Box"
+                    && window[1] == "<"
+                    && window[2] == name
+                    && window[3] == ">"
+                {
+                    recursive = true;
+                }
+            }
+        }
+    }
+    if !recursive {
+        return source.to_string();
+    }
+
+    // Pass 2: every `Box::new` Path whose next non-trivia sibling is an
+    // `Arg` loses the `Box::new` (and the whitespace-only gap before the
+    // argument). The argument's effective start is its first non-trivia
+    // child (session 17's lesson: the `Arg` range starts at its leading
+    // trivia).
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if parent != u32::MAX {
+            parent_of[id as usize] = parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Path {
+            continue;
+        }
+        // Exactly the three tokens `Box`, `::`, `new` and no other
+        // non-trivia child: a generics list or a member chain keeps the
+        // author's spelling (the same guard as `variant_path_removal`).
+        let sig: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if sig.len() != 3
+            || !sig.iter().all(|&c| tree.node(c).kind == NodeKind::Token)
+            || text(&tree.node(sig[0]).range) != "Box"
+            || text(&tree.node(sig[1]).range) != "::"
+            || text(&tree.node(sig[2]).range) != "new"
+        {
+            continue;
+        }
+        // The argument is the next non-trivia sibling of the Path.
+        let parent = parent_of[id as usize];
+        if parent == u32::MAX {
+            continue;
+        }
+        let siblings = tree.child_ids(parent).to_vec();
+        let Some(pos) = siblings.iter().position(|&c| c == id) else {
+            continue;
+        };
+        let Some(arg) = siblings[pos + 1..]
+            .iter()
+            .copied()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .filter(|&c| tree.node(c).kind == NodeKind::Arg)
+        else {
+            continue;
+        };
+        let Some(content) = tree
+            .child_ids(arg)
+            .iter()
+            .copied()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        else {
+            continue;
+        };
+        let content_start = tree.node(content).range.start;
+        // The gap between `new` and the argument is whitespace on one
+        // line; a comment or a line break keeps the author's spelling.
+        let gap = &source[tree.node(sig[2]).range.end..content_start];
+        if !gap.chars().all(|c| c == ' ' || c == '\t') {
+            continue;
+        }
+        edits.push((tree.node(id).range.start, content_start, ""));
     }
 
     apply_edits(source, dedupe_by_range(edits))
@@ -5677,6 +5831,67 @@ val open : u32 ->
         let tconst = "if T::IS_COPY then\n  x\n";
         assert_eq!(format(tconst), "if T::IS_COPY then x\n");
         assert_eq!(format("if T::IS_COPY then x\n"), "if T::IS_COPY then x\n");
+    }
+
+    /// D278: `Box::new` around a recursive enum's payload is removed —
+    /// the allocation is written once, in the enum (D77's amendment).
+    #[test]
+    fn box_new_around_recursive_payload_is_removed() {
+        let decl = "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n";
+
+        // A payload value in parens: the `Box::new` goes and the parens
+        // stay — `.Num 1` is a call (Variant + Arg), not an atom (D210).
+        let bad = format!("{decl}\nlet x = Box::new (.Num 1)\n");
+        let canonical = format!("{decl}\nlet x = (.Num 1)\n");
+        assert_eq!(format(&bad), canonical);
+        assert_eq!(format(&canonical), canonical); // stable
+
+        // A juxtaposed payload: the whole `Box::new` goes away.
+        let bad = format!("{decl}\nlet y = Box::new build\n");
+        let canonical = format!("{decl}\nlet y = build\n");
+        assert_eq!(format(&bad), canonical);
+        assert_eq!(format(&canonical), canonical); // stable
+
+        // A touching call is juxtaposed by `call_spacing` first, then the
+        // `Box::new` is removed.
+        let touching = format!("{decl}\nlet z = Box::new(5)\n");
+        assert_eq!(format(&touching), format!("{decl}\nlet z = 5\n"));
+
+        // Parens around an atom go afterwards (D210): `Box::new (5)` →
+        // `(5)` → `5`.
+        let atom = format!("{decl}\nlet w = Box::new (5)\n");
+        assert_eq!(format(&atom), format!("{decl}\nlet w = 5\n"));
+
+        // Kept: the file declares no recursive enum — `Box::new` is a std
+        // allocation there (D278 amends D77 for enum payloads only).
+        let plain = "let n = Box::new 5\n";
+        assert_eq!(format(plain), plain);
+
+        // Kept: an enum whose payload is `Box` of *another* type is not
+        // recursive (the guard wants the enum's own name inside the
+        // `Box<…>`).
+        let other =
+            "enum Tree\n  | Leaf\n  | Node Vector<Box<Expr>>\nlet t = Box::new 5\n";
+        assert_eq!(format(other), other);
+
+        // A block comment does not guard the rewrite: `/* … */` is not
+        // trivia (task 19), so the gap check sees tokens and `Box::new`
+        // goes; the comment's own spacing is the spacing passes' work.
+        let block_comment = format!("{decl}\nlet c = Box::new (* keep *) (.Num 1)\n");
+        assert_eq!(
+            format(&block_comment),
+            format!("{decl}\nlet c = (* keep * ) (.Num 1)\n")
+        );
+        let block_canonical = format!("{decl}\nlet c = (* keep * ) (.Num 1)\n");
+        assert_eq!(format(&block_canonical), block_canonical); // stable
+        // A line comment in the gap: `(.Num 1)` on the deeper line is a
+        // separate statement (layout), so the `Box::new` has no argument
+        // and keeps its spelling; the indent rewrite is the indentation
+        // pass's own work.
+        let line_commented = format!("{decl}\nlet c = Box::new // why\n  (.Num 1)\n");
+        let line_canonical = format!("{decl}\nlet c = Box::new // why\n(.Num 1)\n");
+        assert_eq!(format(&line_commented), line_canonical);
+        assert_eq!(format(&line_canonical), line_canonical); // stable
     }
 }
 

@@ -2010,6 +2010,7 @@ mod tests {
             include_str!("../tests/fixtures/doc-principles.az"),
             include_str!("../tests/fixtures/doc-toolchain.az"),
             include_str!("../tests/fixtures/doc-decisions.az"),
+            "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n\nlet x = Box::new (.Num 1)\nlet y = Box::new (.Num 1)\n", 
         ] {
             eprintln!("=== {source:?}");
             let parsed = parse(source);
