@@ -30,5 +30,5 @@ impl Vector
       for item in items
         self.push(item.clone())
 
-let shape: &dyn Shape = dyn &circle
+let shape: &dyn Shape = dyn circle  // a read-only borrow isn't written at the call (D256)
 let text = Display::to_string distance

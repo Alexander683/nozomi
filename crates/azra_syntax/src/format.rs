@@ -230,6 +230,22 @@
 //! (`std::Option<User>`) keep their spelling; a top-level comma (`Option<A,
 //! B>`) and a comment inside the span also keep the author's spelling.
 //!
+//! Task 15, session 17 owns **`&` on a read-only argument removal**
+//! (D256: "A written `&` on a read-only argument is non-canonical, and the
+//! formatter removes it"). A `Prefix` whose operator is `&` — and whose next
+//! token is not `mut`, since `&mut` is always written — loses the `&` and the
+//! same-line whitespace gap between it and its operand when the Prefix sits
+//! inside an argument (`Arg` node) of a call: `report &order carrier` →
+//! `report order carrier`, `f(&x, y)` → `f x y` (call_spacing juxtaposes
+//! first), `carrier.label_for(&order)` → `carrier.label_for(order)` (a method
+//! keeps its parentheses, D298), `serve (&order)` → `serve (order)` and then
+//! `serve order` (the parentheses around an atom go, D210). Kept: `&mut` in
+//! any position, a `&` that is not an argument — a binding's value
+//! (`let y = &x`), a `&self` receiver (a `Receiver` node), a `for` collection
+//! and a `match` scrutinee outside an argument (the `match_borrow_removal`
+//! pass owns the inside-argument case too, idempotently) — and a comment in
+//! the gap between `&` and the operand, which keeps its bytes.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -263,6 +279,7 @@ use crate::tree::{NodeKind, Tree};
 /// later session.
 pub fn format(source: &str) -> String {
     let source = call_spacing(source);
+    let source = call_borrow_removal(&source);
     let source = atom_paren_removal(&source);
     let source = pipe_canonicalization(&source);
     let source = iter_removal(&source);
@@ -612,6 +629,90 @@ fn call_spacing(source: &str) -> String {
     }
 
     apply_edits(source, edits)
+}
+
+/// Task 15, session 17: a read-only borrow is not written at the call
+/// (D256): `report order carrier`, `Response::json .Ok user`,
+/// `apply_discount &mut order 10` — `&mut` is always written, and a written
+/// `&` on a read-only argument is non-canonical. Every `Prefix` whose
+/// operator token is `&`, whose next non-trivia token is not `mut`, and which
+/// sits inside an argument (`Arg` node — the argument of a call, at any depth:
+/// a juxtaposed argument, a parenthesised call's argument, or an expression
+/// inside one) loses the `&` and the same-line whitespace-only gap between it
+/// and the operand, so `f(&x)` becomes `f x`, never `f  x`. A comment or a
+/// line break in the gap keeps its bytes (the rewrite would eat them). The
+/// formatter cannot see types, but D256 makes the rule syntactic: a written
+/// `&` at the call is a read-only borrow by definition — the mutable one is
+/// written `&mut` — so every `&` inside an argument goes. A `&` that is not
+/// inside an argument keeps its spelling: a binding's value (`let y = &x`),
+/// a `&self` receiver (a `Receiver` node, not a `Prefix`), a `for`
+/// collection, and a `match` scrutinee outside an argument.
+fn call_borrow_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+
+    // Walk with an "inside an argument" flag: the flag turns on at an `Arg`
+    // node and stays on for its whole subtree, so a `&` Prefix anywhere
+    // inside a call's argument is found, however deep the expression nests.
+    let mut stack: Vec<(u32, bool)> = vec![(tree.root, false)];
+    while let Some((id, in_arg)) = stack.pop() {
+        let in_arg = in_arg || tree.node(id).kind == NodeKind::Arg;
+        let children = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push((c, in_arg));
+        }
+        if !in_arg || tree.node(id).kind != NodeKind::Prefix {
+            continue;
+        }
+        // The operator token must be `&`.
+        let Some(op) = children.iter().copied().find(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "&"
+        }) else {
+            continue;
+        };
+        // The operand is the next non-trivia child; `mut` after the `&` is
+        // the mutable borrow, which is always written (D256).
+        let Some(operand) = children
+            .iter()
+            .copied()
+            .skip_while(|&c| c != op)
+            .skip(1)
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        else {
+            continue;
+        };
+        if text(&tree.node(operand).range) == "mut" {
+            continue;
+        }
+        // Drop the `&` and, when the gap between it and the operand is
+        // whitespace-only (one line, no comment), the gap too. A comment or
+        // a line break in the gap keeps its bytes. Note: the whitespace
+        // between `&` and the operand is a Trivia child *inside* the
+        // operand's node, so the operand's range starts at the whitespace —
+        // the effective start is the operand's first non-trivia child's
+        // start (`& order` must become `order`, never leave ` order`).
+        let op_range = tree.node(op).range.clone();
+        let operand_start = tree
+            .child_ids(operand)
+            .iter()
+            .copied()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .map(|c| tree.node(c).range.start)
+            .unwrap_or(tree.node(operand).range.start);
+        let mut end = op_range.end;
+        if source[op_range.end..operand_start]
+            .chars()
+            .all(|c| c == ' ' || c == '\t')
+        {
+            end = operand_start;
+        }
+        edits.push((op_range.start, end, ""));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
 }
 
 /// Pass 0: parentheses around an atom are removed (D210: "parentheses
@@ -5279,6 +5380,77 @@ val open : u32 ->
         let comment = "let f x where T : Shape = // why\n  x\n";
         assert_eq!(format(comment), "let f<T: Shape> x = // why\n  x\n");
         assert_eq!(format("let f<T: Shape> x = // why\n  x\n"), "let f<T: Shape> x = // why\n  x\n");
+    }
+
+    /// A read-only borrow is not written at the call (D256): a written `&`
+    /// on an argument is removed, `&mut` is always written, and a `&` that
+    /// is not an argument keeps its spelling.
+    #[test]
+    fn read_only_argument_borrows_are_removed() {
+        // D256's own example: the call borrows without writing `&`.
+        let bad = "report &order carrier\n";
+        let canonical = "report order carrier\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // The spaced spelling: the gap is consumed, never a double space.
+        let spaced = "report & order carrier\n";
+        assert_eq!(format(spaced), canonical);
+
+        // `&mut` is always written — at the call and in any position.
+        let mut_call = "apply_discount &mut order 10\n";
+        assert_eq!(format(mut_call), mut_call);
+        let mut_paren = "apply_discount(&mut order, 10)\n";
+        assert_eq!(format(mut_paren), "apply_discount &mut order 10\n");
+
+        // A parenthesised call: call_spacing juxtaposes first, then the `&`
+        // goes (D169 + D256).
+        let paren = "f(&x, y)\n";
+        assert_eq!(format(paren), "f x y\n");
+        assert_eq!(format("f x y\n"), "f x y\n");
+
+        // A method keeps its parentheses (D298) and loses its `&`.
+        let method = "carrier.label_for(&order)\n";
+        assert_eq!(format(method), "carrier.label_for(order)\n");
+        assert_eq!(format("carrier.label_for(order)\n"), "carrier.label_for(order)\n");
+
+        // A parenthesised argument: the `&` goes, then the parentheses
+        // around the atom go (D210) — `serve order`.
+        let paren_arg = "serve (&order)\n";
+        assert_eq!(format(paren_arg), "serve order\n");
+        assert_eq!(format("serve order\n"), "serve order\n");
+
+        // A `&` nested in an argument expression is still at the call.
+        let nested = "f(a, &b)\n";
+        assert_eq!(format(nested), "f a b\n");
+
+        // Kept: a `&` that is not an argument — a binding's value, a
+        // `&self` receiver and a `for` collection — keeps its spelling.
+        let value = "let y = &x\n";
+        assert_eq!(format(value), value);
+        let receiver = "let total &self =\n  x\n";
+        assert_eq!(format(receiver), receiver);
+        let for_place = "for item in &mut orders\n  log item\n";
+        assert_eq!(format(for_place), for_place);
+
+        // A comment in the gap between `&` and the operand keeps its bytes
+        // (the rewrite would eat it); only the `&` token goes. The gap holds
+        // a line break too, which also keeps its bytes. (A block comment
+        // cannot show this — `/* … */` is unstable under `format` on its
+        // own, session 15's note — so this uses a line comment.)
+        let comment = "report & // why\n  order\n";
+        assert_eq!(format(comment), "report  // why\n  order\n");
+        assert_eq!(format("report  // why\n  order\n"), "report  // why\n  order\n");
+
+        // A `match` scrutinee inside an argument loses its `&` the same way
+        // as the bare `match &x` case (match_borrow_removal owns that one);
+        // call_spacing juxtaposes the call first, parens included.
+        let match_arg = "f(match &x with\n  .A -> 1\n)\n";
+        assert_eq!(format(match_arg), "f match x with\n  .A -> 1\n");
+        assert_eq!(
+            format("f match x with\n  .A -> 1\n"),
+            "f match x with\n  .A -> 1\n"
+        );
     }
 }
 
