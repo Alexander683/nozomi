@@ -9,6 +9,34 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 17 done: **fuzz harness** `crates/azra_syntax/examples/fuzz.rs`.
+  Takes seed + iteration count; xorshift64 (the `tests/mutations.rs`
+  pattern, copied — examples can't use the test module). Half the
+  iterations mutate a random fixture (1–4 delete/duplicate/swap/insert
+  byte-range mutations), half are token soup over the lexer's alphabet
+  (the `parser::tests::random_token_soup_never_panics` vocabulary plus
+  `*%`, 1–6 lines with random 0–8-space indentation). Each input runs
+  `parse` (lex → layout → parse) and `format` under `catch_unwind`,
+  checks `to_text() == input` and `format(format(x)) == format(x)`;
+  progress every 10%, a reason histogram, and the first failure printed
+  with a **shrink** (drop lines, then tokens, while it still fails) so
+  task 18's fix sessions get a minimal reproducer. Exit 1 when any
+  failure was seen. `timeout 60 cargo run --release --example fuzz --
+  1 100000` finishes in ~41 s.
+  **Findings for task 18:** seeds 1/2/7/99 × 100 000 iterations each:
+  ~5.7–5.9k failures every time, and **every failure is "format is not
+  idempotent" — zero panics, zero lossless failures** (the lexer, layout
+  and parser survive all the soup). Shrunk reproducer (seed 1,
+  iteration 30): `"-\n   while \n        > && + , val . then enum\n"` —
+  `format` leaves the `while` line at its original 3-space indent
+  (continuation lines keep their indent) but re-indents the body line to
+  depth×2 = 2 spaces; re-parsing sees 2 < 3, so `while` no longer opens
+  a block and the body dedents to 0. The indentation pass's depth model
+  and the "continuations keep their indent" rule diverge on mutated
+  soup — task 18's sessions must decide whether that is a formatter bug
+  or inherent, and fix per crash found.
+  Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
+
 - Task 16 done: **`azra check --canonical`**. `format.rs` gained the
   reporting machinery: the layout tail of `format` was extracted as a named
   pass `indentation`, the 32-pass pipeline became a `PASSES` table
@@ -1340,7 +1368,7 @@ Tasks 14–18 added to close M0.
   the simplest option. Tests in `crates/azra/tests/`: exit 0 and no output
   on a canonical file, exit 1 plus one error line per changed region on a
   non-canonical file. Done when `scripts/test.sh check::` passes.
-- [ ] **17. Fuzz harness.** Add `crates/azra_syntax/examples/fuzz.rs`:
+- [x] **17. Fuzz harness.** Add `crates/azra_syntax/examples/fuzz.rs`:
   takes a seed and an iteration count as arguments; generates random
   sources — byte-range mutations of the fixtures (the xorshift pattern
   already in `tests/mutations.rs`, seeded from the arguments) plus random
@@ -1370,6 +1398,13 @@ Tasks 14–18 added to close M0.
   the end is the operand's first non-trivia child's start. Add the spaced-form
   case to `match_borrow_is_removed`. Done when
   `scripts/test.sh match_borrow` passes.
+- [ ] **21. Format idempotency on mutated soup.** The task-17 fuzz harness
+  fails ~6% of iterations on every seed, all with "format is not
+  idempotent" (no panics, no lossless failures); the shrunk reproducer is
+  under "Notes From Past Sessions" (task 17). Decide whether the
+  indentation pass's depth×2 re-indent versus "continuation lines keep
+  their indent" divergence is a formatter bug, and fix it. Done when
+  `timeout 60 cargo run --release --example fuzz -- 1 100000` exits 0.
 
 ## Open Questions
 
