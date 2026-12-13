@@ -246,6 +246,35 @@
 //! pass owns the inside-argument case too, idempotently) — and a comment in
 //! the gap between `&` and the operand, which keeps its bytes.
 //!
+//! Task 15, session 18 owns **`Status::Pending` → `.Pending` wherever
+//! that resolves** (D257: `.V` works everywhere — with no expected type
+//! written it resolves to the one enum in scope that has a variant of
+//! that name, and when two enums do, the error names both and never
+//! chooses silently, so the path `Job::Queued` is the canonical spelling
+//! there). The formatter cannot see the whole scope, so the guard is
+//! file-local: every `enum` item declared in the same file contributes
+//! its name (the token after the `enum` keyword) and its variant names
+//! (the token after each `|`, D182) to a map, and a path whose token
+//! children are exactly `E`, `::` and `V` — both names starting with a
+//! capital letter, since enum names and variants are PascalCase
+//! (D16/D182) — is rewritten to `.V` exactly when the file declares one
+//! enum named `E` that has the variant `V`. The gap between the tokens
+//! must be whitespace on one line; a comment or a line break keeps its
+//! bytes. Kept, with the reason: a path when no enum in the file declares
+//! the variant (`.V` would not resolve — `Job::Queued` with `Job` and
+//! `Ticket` both declaring it, `T::IS_COPY` where `T` is a type
+//! parameter, `sqlite::SQLITE_OK` whose first segment is lower-case);
+//! a qualified path (`a::b::Status::Pending`) or a path carrying a
+//! member chain or a generics list (the guard wants exactly the three
+//! tokens); `Self::Pending` (`Self` names the impl's type, not a
+//! declared enum); a `use`-imported enum (the file cannot see its
+//! variants, so uniqueness is unknown); and the built-in variants written
+//! bare (D65: `Some`, `None`, `Ok`, `Err`) are not special-cased — the
+//! formatter cannot tell which enum is the built-in one, and a file that
+//! declares them gets the uniform `.V` spelling. This pass runs after
+//! `labelled_question_removal` (session 5): `.map_err(E::V)?` → `? .V`
+//! needs the `E::V` path shape intact first.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -293,6 +322,7 @@ pub fn format(source: &str) -> String {
     let source = deref_assign_removal(&source);
     let source = literal_suffix_removal(&source);
     let source = optional_type_removal(&source);
+    let source = variant_path_removal(&source);
     let source = where_clause_removal(&source);
     let source = let_in_canonicalization(&source);
     let source = operator_spacing(&source);
@@ -2622,6 +2652,126 @@ fn group_key(source: &str, tokens: &[Token], group: &[usize]) -> Option<String> 
         TokenKind::Ident | TokenKind::Lifetime => Some(tokens[group[0]].text(source).to_string()),
         _ => None,
     }
+}
+
+/// Task 15, session 18: `Status::Pending` becomes `.Pending` wherever
+/// that resolves (D257). `.V` resolves to the one enum in scope that has
+/// a variant of that name; when two enums do, the error names both and the
+/// path picks one, so the path form is canonical there. The formatter
+/// cannot see the whole scope, so the guard is file-local: the enums
+/// declared in this file (an `enum` item's name is the token after the
+/// `enum` keyword; each `|` line's first token after `|` is a variant
+/// name, D182) go into a variant-name → enum-names map, and a path whose
+/// non-trivia children are exactly the three tokens `E`, `::`, `V` — both
+/// names starting with a capital letter (PascalCase, D16/D182) — is
+/// rewritten to `.V` exactly when the map has one enum named `E` declaring
+/// `V`. The gap between the tokens must be whitespace on one line (the
+/// rewrite replaces `E::` with `.` and would eat a comment or a line
+/// break); anything else — an undeclared variant (`Job::Queued`,
+/// `T::IS_COPY`, `sqlite::SQLITE_OK`), a qualified path, a member chain,
+/// a generics list, `Self::Pending`, a `use`-imported enum — keeps its
+/// spelling. Idempotent: `.V` is a `Variant`, not a three-token `Path`.
+fn variant_path_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    // The file-local scope: a variant name and the enums declared in this
+    // file that carry it.
+    let mut owners: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::EnumItem {
+            continue;
+        }
+        // The enum's name is the first token after the `enum` keyword.
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        let Some(&name_id) = tokens.get(1) else {
+            continue;
+        };
+        let name = text(&tree.node(name_id).range).to_string();
+        // Every `|` line under the enum names a variant (D182); the
+        // variant's name is the token after the `|`.
+        let mut vstack: Vec<u32> = vec![id];
+        while let Some(vid) = vstack.pop() {
+            let vchildren = tree.child_ids(vid).to_vec();
+            vstack.extend(vchildren.iter().copied());
+            if tree.node(vid).kind != NodeKind::EnumVariant {
+                continue;
+            }
+            let vtokens: Vec<u32> = vchildren
+                .iter()
+                .copied()
+                .filter(|&c| tree.node(c).kind == NodeKind::Token)
+                .collect();
+            if let Some(&vname_id) = vtokens.get(1) {
+                let vname = text(&tree.node(vname_id).range).to_string();
+                owners.entry(vname).or_default().push(name.clone());
+            }
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Path {
+            continue;
+        }
+        // Exactly three token children — `E`, `::`, `V` — and no other
+        // non-trivia child: a generics list or a member chain keeps the
+        // author's spelling.
+        let sig: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if sig.len() != 3
+            || !sig.iter().all(|&c| tree.node(c).kind == NodeKind::Token)
+        {
+            continue;
+        }
+        let e = text(&tree.node(sig[0]).range);
+        if text(&tree.node(sig[1]).range) != "::" {
+            continue;
+        }
+        let v = text(&tree.node(sig[2]).range);
+        if !e.chars().next().is_some_and(|c| c.is_uppercase())
+            || !v.chars().next().is_some_and(|c| c.is_uppercase())
+        {
+            continue;
+        }
+        // The gap between the tokens is whitespace on one line: the
+        // rewrite replaces `E::` with `.` and would eat a comment or a
+        // line break.
+        let gap = &source[tree.node(sig[0]).range.end..tree.node(sig[2]).range.start];
+        if !gap.replace("::", "").chars().all(|c| c == ' ' || c == '\t') {
+            continue;
+        }
+        // `.V` resolves: exactly one enum in the file declares the
+        // variant, and the path names it.
+        let Some(enums) = owners.get(v) else {
+            continue;
+        };
+        if enums.len() != 1 || enums[0] != e {
+            continue;
+        }
+        edits.push((
+            tree.node(sig[0]).range.start,
+            tree.node(sig[2]).range.start,
+            ".",
+        ));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
 }
 
 /// Task 15, session 16: `where` clause → angle brackets (D41/D215).
@@ -5451,6 +5601,82 @@ val open : u32 ->
             format("f match x with\n  .A -> 1\n"),
             "f match x with\n  .A -> 1\n"
         );
+    }
+
+    /// Task 15, session 18: `Status::Pending` becomes `.Pending` wherever
+    /// that resolves (D257). The guard is file-local: the enum must be
+    /// declared in the same file, carry the variant, and be the only enum
+    /// in the file carrying it.
+    #[test]
+    fn variant_paths_become_dot_variants() {
+        let decl = "enum Status\n  | Pending\n  | Shipped Time\n";
+
+        // D257's own example: `.Pending` resolves to the one enum in scope.
+        let bad = format!("{decl}\nlet fallback = Status::Pending\n");
+        let canonical = format!("{decl}\nlet fallback = .Pending\n");
+        assert_eq!(format(&bad), canonical);
+        assert_eq!(format(&canonical), canonical); // stable
+
+        // The spaced `::` spelling: the gap is consumed, never a double
+        // space before the dot.
+        let spaced = format!("{decl}\nlet fallback = Status :: Pending\n");
+        assert_eq!(format(&spaced), canonical);
+
+        // A field assignment keeps the canonical `.Pending` (D176: the
+        // field's type decides; D257 removes the need to write it).
+        let assign = format!("{decl}\norder.status = Status::Pending\n");
+        assert_eq!(
+            format(&assign),
+            format!("{decl}\norder.status = .Pending\n")
+        );
+
+        // Kept: two enums in the file declare the variant — `.Queued`
+        // would error naming both, so the path picks one (the
+        // matching.az shape, D257).
+        let two = "enum Job\n  | Queued\nenum Ticket\n  | Queued\nlet state = Job::Queued\n";
+        assert_eq!(format(two), two);
+
+        // Kept: no enum in the file declares the variant — `.V` would not
+        // resolve, and the path is the only spelling.
+        let undeclared = "let state = Job::Queued\n";
+        assert_eq!(format(undeclared), undeclared);
+
+        // Kept: a qualified path and a member chain keep their spelling
+        // (the guard wants exactly the three tokens `E`, `::`, `V`).
+        let qualified = format!("{decl}\nlet x = order::Status::Pending\n");
+        assert_eq!(format(&qualified), qualified);
+        let chained = format!("{decl}\nlet n = Status::Pending.len()\n");
+        assert_eq!(format(&chained), chained);
+
+        // Kept: `Self::Pending` — `Self` names the impl's type, not a
+        // declared enum.
+        let self_path = format!("{decl}\nimpl Status\n  let go &self = Self::Pending\n");
+        assert_eq!(format(&self_path), self_path);
+
+        // Kept: a comment in the gap keeps its bytes (the rewrite would
+        // eat it). A block comment cannot show this — `/* … */` splits
+        // under `format` (task 19, session 15's note) — so this uses a
+        // line comment: the parser's `::` loop runs over tokens, so the
+        // path stays whole across the comment and the newline.
+        let commented = format!("{decl}\nlet fallback = Status // why\n  :: Pending\n");
+        // The rewrite keeps its bytes, and `dot_colon_spacing` still
+        // touches the `::` to what follows (session 10).
+        let commented_canonical =
+            format!("{decl}\nlet fallback = Status // why\n  ::Pending\n");
+        assert_eq!(format(&commented), commented_canonical);
+        assert_eq!(format(&commented_canonical), commented_canonical);
+
+        // Kept: a `use`-imported enum — the file cannot see its variants,
+        // so uniqueness is unknown.
+        let imported = "use crate::order::Status\nlet fallback = Status::Pending\n";
+        assert_eq!(format(imported), imported);
+
+        // Kept: a type parameter's constant (`T::IS_COPY`) is not a
+        // variant of any declared enum. The `if` joins to one line
+        // (D263/D307) — that is `statement_if_lines`, not this pass.
+        let tconst = "if T::IS_COPY then\n  x\n";
+        assert_eq!(format(tconst), "if T::IS_COPY then x\n");
+        assert_eq!(format("if T::IS_COPY then x\n"), "if T::IS_COPY then x\n");
     }
 }
 
