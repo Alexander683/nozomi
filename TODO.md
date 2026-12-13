@@ -9,6 +9,36 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 16 done: **`where` clause → angle brackets** (D41/D215 —
+  "Inline `<T: Trait>` only. No `where` clauses"). `where_clause_removal`
+  in `format.rs`, run after `optional_type_removal`. A `where` ident after a
+  declaration's parameters opens a clause that runs up to the `=` that opens
+  the body (D204) or to the end of the `where` line (a `val` line or an item
+  header ends there); the clause moves into angle brackets after the
+  declaration's name (`let f x where T: Shape =` → `let f<T: Shape> x =`).
+  The whitespace-only gaps around the clause are consumed, so the `=`
+  spacing pass puts the signature's spacing back and no double or trailing
+  space is left. When the name has an existing generics list the bounds merge
+  into it: a bound whose leading name matches an entry replaces that entry
+  (`f<T> where T: Shape` → `f<T: Shape>`), a bound that matches nothing is
+  appended (`f<T> where U: Ord` → `f<T, U: Ord>`). Kept: `.where` (member
+  access), `where::foo` (path segment), a `where` in the name position
+  (`let where x =`), a bare `where` with no bound, and a comment inside the
+  clause or inside the generics list. `rec`/`async`/`mut` modifiers are
+  skipped when walking back to the name. New test
+  `where_clauses_move_into_angle_brackets`. Suite 88/88. Note: a `where`
+  clause on its own line after a binding (`let f x\nwhere T: Shape = 1`)
+  leaves the `= 1` on the next line — lossless but odd; the clause belongs
+  to the signature line above.
+  Remaining machine rewrites, still unowned (8): `.into()` →
+  `Target::from x`, `&` on a read-only argument (D256), `Box::new` around a
+  recursive payload (D278), `.clone()` on an `Rc` → `.share()` (D82),
+  labelled arguments in declaration order, `Status::Pending` → `.Pending`
+  wherever that resolves (D176/D257), annotation deletion and default move
+  (both need the `.azi` declaration). Next: task 15, session 17 — the `&`
+  on a read-only call argument (D256) is the next purely syntactic one; the
+  `.azi`-dependent ones wait for declarations.
+
 - Task 15, session 15 done: **`Option<User>` → `User?`** (D140).
   `optional_type_removal` in `format.rs`, run after `literal_suffix_removal`.
   Every `Option` ident that opens a generics list in a type position (binding
