@@ -9,6 +9,41 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 21 done: **`.clone()` on an `Rc` → `.share()`** (D82 —
+  `Rc`/`Arc` don't implement `Clone`, so `.clone()` on one is the
+  reference-count `.share()`). `rc_clone_removal` in `format.rs`, run
+  after `variant_path_removal` and before `where_clause_removal`. The
+  formatter cannot see types, so the guard is file-local (the D256/D278
+  precedent): pass 1 collects every name bound to an `Rc`/`Arc` in the
+  file — a `LetStmt` whose annotation opens an `Rc`/`Arc` generics list
+  (`let texture: Arc<Texture>` — the annotation's real children are the
+  token and a `Generics` node, verified via `dump_trees`) or whose value is
+  an `Rc::new`/`Arc::new` path (the `Box::new` guard's three-token shape);
+  pass 2 renames the `clone` token to `share` on a `Member` whose tokens
+  are exactly `.` `clone`, whose empty `()` has one of `into_removal`'s two
+  shapes (touching `Arg` inside the `Member`; juxtaposed spaced `Arg`
+  sibling of the `Path`, D206), and whose `Path`'s first non-trivia child
+  is a single Token in the collected set with the `Member` as the next
+  non-trivia child. The edit is a token-range rename only, so gaps and
+  comments survive and the pass is idempotent. Kept: a deep copy on another
+  name (`pixels.clone()`, D81) and a file without an `Rc`/`Arc` binding;
+  a receiver chain or field (`self.texture.clone()` — the formatter cannot
+  see the field's type, DESIGN-Q); `.clone()` with an argument or a comment
+  inside the `()`; a `.azi` parameter type. New test
+  `rc_clones_become_shares` (incl. stability for every kept and rewritten
+  shape). Suite 93/93. No fixture changed — the fixtures' `.clone()`s are
+  on names the files do not bind to `Rc`/`Arc`.
+  **Task 15 is now closed:** the three remaining machine rewrites are all
+  `.azi`-dependent and skipped with reasons — labelled arguments in
+  declaration order (the declaration order is in the `.azi` val line),
+  annotation deletion on a function with a `val` line (the `val` line is in
+  the `.azi`), and a default written in the `.az` moved to its `val` line
+  (cross-file). `azra fmt` formats one file, so the formatter cannot see
+  them; they belong to `azra fix`/the compiler, which has the declarations.
+  DESIGN-Q added under Open Questions: does a `.clone()` on a field or
+  chain whose element type is an `Rc`/`Arc` keep its spelling?
+  Next: task 16 — `azra check --canonical`.
+
 - Task 15, session 20 done: **`.into()` → `Target::from x`** (D45 —
   conversions name their target; D44 — the type goes on the binding, so
   the annotation is the only place the formatter can see the target).
@@ -1244,7 +1279,7 @@ Tasks 14–18 added to close M0.
   `crates/azra/tests/fixtures/`, not the azra_syntax fixture dir) to its
   canonical form, and the output is stable (`format(format(x)) ==
   format(x)`). Done when `scripts/test.sh` passes.
-- [ ] **15. Machine rewrites the formatter doesn't own yet, one per
+- [x] **15. Machine rewrites the formatter doesn't own yet, one per
   session;** leave this unchecked until every rewrite in "## Canonical
   Form" in `../docs/design/toolchain.md` (the long list around the D-numbers
   D82–D278) is owned or deliberately skipped with a reason written here.
@@ -1309,6 +1344,13 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Does a `.clone()` on a field or chain whose element type is an
+  `Rc`/`Arc` keep its spelling?** `rc_clone_removal` (task 15, session 21)
+  rewrites only a `.clone()` whose receiver is a single name the file binds
+  to an `Rc`/`Arc` (annotation or `Rc::new`/`Arc::new` value); a field or
+  chain (`self.texture.clone()`, `make ().clone()`) keeps its spelling,
+  because the formatter cannot see the field's type (the D256
+  syntactic-guard precedent). One `// DESIGN-Q:` comment in `format.rs`.
 - **Does a `.into()` whose target is not the binding's annotation keep its
   spelling?** `into_removal` (task 15, session 20) rewrites only a
   `.into()` whose owner's annotation is exactly one token (`String`,

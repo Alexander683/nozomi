@@ -275,6 +275,24 @@
 //! `labelled_question_removal` (session 5): `.map_err(E::V)?` → `? .V`
 //! needs the `E::V` path shape intact first.
 //!
+//! Task 15, session 21 owns **`.clone()` on an `Rc` → `.share()`**
+//! (D82: `Rc` and `Arc` don't implement `Clone`, so a `.clone()` on one is
+//! the non-canonical spelling of the reference-count increment
+//! `.share()`). The formatter cannot see types, so the guard is file-local
+//! on the D256/D278 precedent: pass 1 collects every name bound to an
+//! `Rc`/`Arc` in this file — a binding whose annotation opens an `Rc` or
+//! `Arc` generics list (`let texture: Arc<Texture> = …`) and a binding
+//! whose value is an `Rc::new` / `Arc::new` path (`let clicks = Rc::new
+//! (…)`); pass 2 renames the `clone` token of a `.clone()` member call
+//! whose receiver is exactly one of those names to `share` — the touching
+//! form (`texture.clone()`) and the juxtaposed spaced form
+//! (`texture.clone ()`, D206) alike. Kept, with the reason: a `.clone()` on
+//! any other name — a deep copy is still `.clone()` (D81: `pixels.clone()`),
+//! and a file without an `Rc`/`Arc` binding rewrites nothing; a receiver
+//! chain or field (`self.texture.clone()`, `make ().clone()`) — the
+//! formatter cannot see the field's type; and a `.clone()` with an argument
+//! or a comment inside the `()`.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -325,6 +343,7 @@ pub fn format(source: &str) -> String {
     let source = into_removal(&source);
     let source = optional_type_removal(&source);
     let source = variant_path_removal(&source);
+    let source = rc_clone_removal(&source);
     let source = where_clause_removal(&source);
     let source = let_in_canonicalization(&source);
     let source = operator_spacing(&source);
@@ -3170,6 +3189,240 @@ fn variant_path_removal(source: &str) -> String {
             tree.node(sig[0]).range.start,
             tree.node(sig[2]).range.start,
             ".",
+        ));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 21 owns **`.clone()` on an `Rc` → `.share()`** (D82:
+/// "`Rc` and `Arc` don't implement `Clone`, so `.clone()` always means a
+/// real copy" — on an `Rc`/`Arc` the increment is the reference-count
+/// `.share()`, and the machine list says `.clone()` on an `Rc` becomes
+/// `.share()`). The formatter cannot see types, so the guard is file-local
+/// on the D256/D278 precedent.
+///
+/// Pass 1 collects the names bound to an `Rc`/`Arc` in this file:
+/// - a binding whose annotation opens an `Rc` or `Arc` generics list
+///   (`let texture: Arc<Texture> = …` — the annotation's real children are
+///   the `Rc`/`Arc` token and a `Generics` node);
+/// - a binding whose value is an `Rc::new` / `Arc::new` path (the three
+///   tokens in a row, the `Box::new` guard's shape — `let clicks = Rc::new
+///   (…)`).
+///
+/// Pass 2 renames the `clone` token to `share` on a `Member` whose tokens
+/// are exactly `.` `clone`, whose empty `()` has one of the two shapes
+/// (`into_removal`'s: the touching form's `Arg` inside the `Member`, or
+/// the juxtaposed spaced form's empty `Arg` sibling of the `Path`, D206),
+/// and whose `Path`'s first non-trivia child is a single Token whose text
+/// is one of the collected names, with the `Member` as the next
+/// non-trivia child — the receiver is exactly one such name. The rewrite is
+/// a token-range edit on the method name only, so gaps, comments and the
+/// spacing passes are untouched, and the pass is idempotent (no `clone`
+/// member is left).
+///
+/// Kept, with the reason: a `.clone()` on any other name — a deep copy is
+/// still `.clone()` (D81: `pixels.clone()`), and a file without an
+/// `Rc`/`Arc` binding rewrites nothing; a receiver chain or field
+/// (`self.texture.clone()`, `make ().clone()`) — the formatter cannot see
+/// the field's type; a `.clone()` with an argument, a comment inside the
+/// `()`, or a non-whitespace gap between the member and its `()`; and a
+/// parameter type from the `.azi` (`push (z.clone ())`) — D44's dependency.
+///
+/// DESIGN-Q: does a `.clone()` on a field or chain whose element type is an
+/// `Rc`/`Arc` keep its spelling? The formatter cannot see the type of
+/// `self.texture`, so only single-name receivers bound to an `Rc`/`Arc` in
+/// this file are rewritten (the D256 syntactic-guard precedent).
+fn rc_clone_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    // Pass 1: the names bound to an `Rc` or `Arc` in this file.
+    let mut rc_names: Vec<String> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::LetStmt {
+            continue;
+        }
+        // The binding's name: the first token inside its Pattern.
+        let name = children
+            .iter()
+            .copied()
+            .find(|&c| tree.node(c).kind == NodeKind::Pattern)
+            .and_then(|pattern| {
+                tree.child_ids(pattern)
+                    .iter()
+                    .copied()
+                    .find(|&c| tree.node(c).kind == NodeKind::Token)
+                    .map(|c| text(&tree.node(c).range).to_string())
+            });
+        let Some(name) = name else { continue };
+
+        // The annotation: a token `Rc` or `Arc` followed by a generics
+        // list.
+        let annotated = children
+            .iter()
+            .copied()
+            .find(|&c| matches!(tree.node(c).kind, NodeKind::TypeAnnot | NodeKind::Type))
+            .map(|annot| {
+                let real: Vec<u32> = tree
+                    .child_ids(annot)
+                    .iter()
+                    .copied()
+                    .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+                    .collect();
+                real.len() >= 2
+                    && tree.node(real[0]).kind == NodeKind::Token
+                    && (text(&tree.node(real[0]).range) == "Rc"
+                        || text(&tree.node(real[0]).range) == "Arc")
+                    && tree.node(real[1]).kind == NodeKind::Generics
+            })
+            .unwrap_or(false);
+
+        // The value: an `Rc::new` / `Arc::new` path (the three tokens in a
+        // row, a direct child of the binding).
+        let built = children.iter().copied().any(|c| {
+            if tree.node(c).kind != NodeKind::Path {
+                return false;
+            }
+            let tokens: Vec<String> = tree
+                .child_ids(c)
+                .iter()
+                .copied()
+                .filter(|&t| tree.node(t).kind == NodeKind::Token)
+                .map(|t| text(&tree.node(t).range).to_string())
+                .collect();
+            tokens.len() >= 3
+                && (tokens[0] == "Rc" || tokens[0] == "Arc")
+                && tokens[1] == "::"
+                && tokens[2] == "new"
+        });
+
+        if annotated || built {
+            rc_names.push(name);
+        }
+    }
+    if rc_names.is_empty() {
+        return source.to_string();
+    }
+
+    // An empty `()` argument (the `into_removal` shape): every token under
+    // the `Arg` is `(` then `)`, and every non-token leaf is whitespace
+    // trivia — a comment keeps the author's spelling.
+    let empty_arg = |arg: u32| -> bool {
+        let mut tokens: Vec<u32> = Vec::new();
+        let mut stack = vec![arg];
+        let mut ok = true;
+        while let Some(id) = stack.pop() {
+            for &c in tree.child_ids(id) {
+                let node = tree.node(c);
+                match node.kind {
+                    NodeKind::Token => tokens.push(c),
+                    NodeKind::Trivia(TriviaKind::Whitespace) => {}
+                    NodeKind::Path | NodeKind::Parens => stack.push(c),
+                    _ => ok = false,
+                }
+            }
+        }
+        ok && tokens.len() == 2
+            && text(&tree.node(tokens[0]).range) == "("
+            && text(&tree.node(tokens[1]).range) == ")"
+    };
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Member {
+            continue;
+        }
+        // A member whose tokens are exactly `.` and `clone`.
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() != 2
+            || text(&tree.node(tokens[0]).range) != "."
+            || text(&tree.node(tokens[1]).range) != "clone"
+        {
+            continue;
+        }
+
+        // The receiver: the `Member` is the second non-trivia child of a
+        // `Path` whose first non-trivia child is one Token whose text is a
+        // name bound to an `Rc`/`Arc` in this file. A chain or a field
+        // (`self.texture.clone()`, `make ().clone()`) keeps its spelling.
+        let path = parent_of_node(tree, id);
+        if path == u32::MAX || tree.node(path).kind != NodeKind::Path {
+            continue;
+        }
+        let real: Vec<u32> = tree
+            .child_ids(path)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if real.len() < 2 || real[1] != id {
+            continue;
+        }
+        if tree.node(real[0]).kind != NodeKind::Token
+            || !rc_names.iter().any(|n| n == text(&tree.node(real[0]).range))
+        {
+            continue;
+        }
+
+        // The empty `()`: inside the `Member` (the touching form) or the
+        // `Path`'s next non-trivia sibling (the juxtaposed spaced form,
+        // D206 — `into_removal`'s two shapes).
+        let has_empty = match children
+            .iter()
+            .copied()
+            .find(|&c| tree.node(c).kind == NodeKind::Arg)
+        {
+            Some(arg) => empty_arg(arg),
+            None => {
+                let path_parent = parent_of_node(tree, path);
+                if path_parent == u32::MAX {
+                    false
+                } else {
+                    let siblings = tree.child_ids(path_parent).to_vec();
+                    let pos = siblings.iter().position(|&c| c == path);
+                    let next = pos.and_then(|pos| {
+                        siblings[pos + 1..]
+                            .iter()
+                            .copied()
+                            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+                    });
+                    match next {
+                        Some(next)
+                            if tree.node(next).kind == NodeKind::Arg && empty_arg(next) =>
+                        {
+                            // The gap between the member and the `()` must
+                            // be whitespace on one line.
+                            source[tree.node(id).range.end..tree.node(next).range.start]
+                                .chars()
+                                .all(|c| c == ' ' || c == '\t')
+                        }
+                        _ => false,
+                    }
+                }
+            }
+        };
+        if !has_empty {
+            continue;
+        }
+
+        // Rename the method: `clone` → `share`. The gap, the `()` and
+        // everything else stay as the author wrote them.
+        edits.push((
+            tree.node(tokens[1]).range.start,
+            tree.node(tokens[1]).range.end,
+            "share",
         ));
     }
 
@@ -6231,6 +6484,59 @@ val open : u32 ->
         // non-canonical form for it, so it keeps its spelling.
         let try_from = "let x: String = y.try_from()\n";
         assert_eq!(format(try_from), try_from);
+    }
+
+    #[test]
+    fn rc_clones_become_shares() {
+        // An annotation-bound name (D82: `Rc`/`Arc` don't implement
+        // `Clone`, so `.clone()` on one is the reference-count `.share()`).
+        let bad = "let texture: Arc<Texture> = load ()\nlet r = texture.clone()\n";
+        let canonical = "let texture: Arc<Texture> = load ()\nlet r = texture.share()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // An `Rc::new` value (syntax-sketch: `let clicks = Rc::new (…)`).
+        let bad = "let clicks = Rc::new (Cell::new 0)\nlet c = clicks.clone()\n";
+        let canonical = "let clicks = Rc::new (Cell::new 0)\nlet c = clicks.share()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A `mut` binding and an `Rc` annotation.
+        let bad = "let mut tc: Rc<Cell> = make ()\nlet d = tc.clone()\n";
+        let canonical = "let mut tc: Rc<Cell> = make ()\nlet d = tc.share()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // The juxtaposed spaced form (D206: `tc.clone ()` is `tc.clone`
+        // plus an empty `Arg` sibling; `call_spacing` leaves it alone).
+        let spaced = "let texture: Arc<Texture> = load ()\nlet r = texture.clone ()\n";
+        let spaced_canonical =
+            "let texture: Arc<Texture> = load ()\nlet r = texture.share ()\n";
+        assert_eq!(format(spaced), spaced_canonical);
+        assert_eq!(format(spaced_canonical), spaced_canonical);
+
+        // Kept: a deep copy on another name (D81: `pixels.clone()`), a
+        // name the file does not bind to an `Rc`/`Arc`, and a file without
+        // one at all — the fixtures' spellings.
+        let stays =
+            "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+        let kept =
+            "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+        assert_eq!(format(stays), kept);
+        assert_eq!(format(kept), kept); // stable
+
+        // Kept: a receiver chain or field — the formatter cannot see the
+        // field's type (DESIGN-Q).
+        let chain =
+            "let texture: Arc<Texture> = load ()\nlet r = self.texture.clone()\n";
+        assert_eq!(format(chain), chain);
+
+        // Kept: a `.clone()` with an argument, and a comment inside the
+        // `()` (the rewrite would eat it).
+        let with_arg = "let texture: Arc<Texture> = load ()\nlet r = texture.clone(1)\n";
+        assert_eq!(format(with_arg), with_arg);
+        let comment = "let texture: Arc<Texture> = load ()\nlet r = texture.clone( # keep )\n";
+        assert_eq!(format(comment), comment);
     }
 }
 
