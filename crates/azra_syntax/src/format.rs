@@ -202,6 +202,21 @@
 //! `operator_ref_ahead` grew to every operator `binop_prec` accepts, so
 //! `(==)`, `(|>)` and `(&&)` are operator references too (D185).
 //!
+//! Task 15, session 16 owns **`where` clause → angle brackets** (D41/D215):
+//! a `where` clause moves into the angle brackets after the declaration's
+//! name (`let f x where T: Shape =` → `let f<T: Shape> x =`). The clause is
+//! the run of tokens after the `where` ident up to the `=` that opens the
+//! body (D204) or to the end of the `where` line (a `val` line or an item
+//! header ends there), and the whitespace-only gaps around the clause are
+//! consumed so the rewrite leaves no double or trailing space. A bound whose leading
+//! name matches an existing generics entry replaces that entry (`f<T>
+//! where T: Shape` → `f<T: Shape>`); a bound that matches nothing is
+//! appended (`f<T> where U: Ord` → `f<T, U: Ord>`). Kept: `.where` (a member
+//! access), `where::foo` (a path segment), a `where` in the declaration's
+//! name position (`let where x =`), a bare `where` with no bound, and a
+//! comment inside the clause or inside the generics list (the rewrite would
+//! eat or rebuild it).
+//!
 //! Task 15, session 15 owns **`Option<T>` → `T?`** (D140: "`T?` is the one
 //! spelling of `Option<T>`"). Every `Option` ident that opens a generics
 //! list in a type position becomes `T?` — binding annotations, `val` lines,
@@ -225,7 +240,7 @@
 //! onto.
 
 use crate::layout::{layout, EventKind};
-use crate::lexer::{lex, Keyword, Punct, TokenKind};
+use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
 use crate::tree::{NodeKind, Tree};
 
 /// Format `source` canonically.
@@ -261,6 +276,7 @@ pub fn format(source: &str) -> String {
     let source = deref_assign_removal(&source);
     let source = literal_suffix_removal(&source);
     let source = optional_type_removal(&source);
+    let source = where_clause_removal(&source);
     let source = let_in_canonicalization(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
@@ -2465,6 +2481,306 @@ fn optional_type_round(source: &str) -> String {
             format!("{inner_text}?")
         };
         edits.push((tree.node(id).range.start, tree.node(gt).range.end, replacement));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Split token indices into top-level comma-separated groups; the commas
+/// themselves are dropped. An empty group (a trailing comma) stays empty.
+fn comma_groups(tokens: &[Token], indices: &[usize]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut depth = 0u32;
+    for &i in indices {
+        match tokens[i].kind {
+            TokenKind::Punct(Punct::Lt | Punct::LBracket | Punct::LParen | Punct::LBrace) => depth += 1,
+            TokenKind::Punct(Punct::Gt | Punct::RBracket | Punct::RParen | Punct::RBrace) => depth = depth.saturating_sub(1),
+            TokenKind::Punct(Punct::Comma) if depth == 0 => {
+                groups.push(Vec::new());
+                continue;
+            }
+            _ => {}
+        }
+        groups.last_mut().unwrap().push(i);
+    }
+    groups
+}
+
+/// The source text of a comma group, verbatim.
+fn group_text(source: &str, tokens: &[Token], group: &[usize]) -> String {
+    if group.is_empty() {
+        return String::new();
+    }
+    source[tokens[group[0]].range.start..tokens[*group.last().unwrap()].range.end].to_string()
+}
+
+/// A group's leading name: its first token when it is an identifier or a
+/// lifetime, so a bound can be matched against a generics entry.
+fn group_key(source: &str, tokens: &[Token], group: &[usize]) -> Option<String> {
+    match tokens.get(*group.first()?)?.kind {
+        TokenKind::Ident | TokenKind::Lifetime => Some(tokens[group[0]].text(source).to_string()),
+        _ => None,
+    }
+}
+
+/// Task 15, session 16: `where` clause → angle brackets (D41/D215).
+///
+/// D41 spells trait bounds inline only — `<T: Bound>` after the name
+/// (D215) — so a `where` clause is the non-canonical spelling, and the
+/// formatter moves it into the angle brackets: `let f x where T: Shape =`
+/// becomes `let f<T: Shape> x =`. The clause is the run of tokens after the
+/// `where` ident up to the `=` that opens the body (D204), or to the end of
+/// the `where` line (a `val` line or an item header ends there); the
+/// whitespace-only gap after the content is consumed, so the rewrite leaves
+/// no double space (`let f x =`). A `.where` member access, a `where::foo`
+/// path segment and a `where` in the declaration's name position (right
+/// after a declaration keyword, e.g. `let where x =`) are names and stay.
+///
+/// When the name already has a generics list, the bounds merge into it: a
+/// bound whose leading name matches an existing entry replaces that entry
+/// (`f<T> where T: Shape` → `f<T: Shape>`); a bound that matches nothing is
+/// appended (`f<T> where U: Ord` → `f<T, U: Ord>`). A comment inside the
+/// clause or inside the generics list keeps the author's spelling (the
+/// rewrite would eat or rebuild it), and so does a bare `where` with no
+/// bound. The rewrite is a token-range edit, so it works on broken code
+/// too, and it is idempotent: after the move no `where` ident is left in
+/// the signature.
+fn where_clause_removal(source: &str) -> String {
+    let lexed = lex(source);
+    let tokens = &lexed.tokens;
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    for (index, token) in tokens.iter().enumerate() {
+        if token.kind != TokenKind::Ident || token.text(source) != "where" || token.multiline {
+            continue;
+        }
+        // `.where` and `::where` are a member access and a path segment;
+        // `where::foo` is a path segment; a `where` right after a
+        // declaration keyword is the declaration's own name.
+        if index > 0
+            && matches!(
+                tokens[index - 1].kind,
+                TokenKind::Punct(Punct::Dot)
+                    | TokenKind::Punct(Punct::ColonColon)
+                    | TokenKind::Keyword(_)
+            )
+        {
+            continue;
+        }
+        if tokens
+            .get(index + 1)
+            .is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon))
+        {
+            continue;
+        }
+
+        // The clause content: the tokens after `where`, up to the `=` that
+        // opens the body (D204) or to the end of the `where` line. A bare
+        // `where` with no bound stays.
+        let mut depth = 0u32;
+        let mut content: Vec<usize> = Vec::new();
+        for (offset, t) in tokens.iter().enumerate().skip(index + 1) {
+            if t.line != token.line {
+                break;
+            }
+            match t.kind {
+                TokenKind::Punct(Punct::Lt | Punct::LBracket | Punct::LParen | Punct::LBrace) => {
+                    depth += 1;
+                }
+                TokenKind::Punct(Punct::Gt | Punct::RBracket | Punct::RParen | Punct::RBrace) => {
+                    depth = depth.saturating_sub(1);
+                }
+                TokenKind::Punct(Punct::Assign) if depth == 0 => break,
+                _ => {}
+            }
+            content.push(offset);
+        }
+        if content.is_empty() {
+            continue;
+        }
+
+        // The deletion region: the whitespace-only gap before `where`, the
+        // `where` and its content, and the whitespace-only gap after the
+        // content up to the `=` or the end of the line, so the rewrite
+        // leaves no double space and no trailing space (the `=` spacing
+        // pass puts the signature's spacing back). A comment inside the
+        // region keeps the author's spelling.
+        let bytes = source.as_bytes();
+        let mut region_start = token.range.start;
+        while region_start > 0 && (bytes[region_start - 1] == b' ' || bytes[region_start - 1] == b'\t') {
+            region_start -= 1;
+        }
+        let region_end = tokens[*content.last().unwrap()].range.end;
+        let mut gap_end = region_end;
+        while gap_end < bytes.len() && (bytes[gap_end] == b' ' || bytes[gap_end] == b'\t') {
+            gap_end += 1;
+        }
+        let commented = lexed.trivia.iter().any(|t| {
+            matches!(t.kind, TriviaKind::LineComment | TriviaKind::DocComment)
+                && t.range.start < gap_end
+                && region_start < t.range.end
+        });
+        if commented {
+            continue;
+        }
+
+        // Walk back from `where` to the declaration's name: parameter
+        // tokens are skipped; a declaration keyword or a `package`/`default`
+        // modifier stops the walk.
+        let mut depth = 0u32;
+        let mut stop: Option<usize> = None;
+        let mut i = index;
+        while i > 0 {
+            i -= 1;
+            let t = &tokens[i];
+            match t.kind {
+                TokenKind::Keyword(Keyword::Rec | Keyword::Async | Keyword::Mut) => {}
+                TokenKind::Keyword(_) => {
+                    stop = Some(i);
+                    break;
+                }
+                TokenKind::Ident if t.text(source) == "package" || t.text(source) == "default" => {
+                    stop = Some(i);
+                    break;
+                }
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace | Punct::Gt) => {
+                    depth += 1;
+                }
+                TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace | Punct::Lt) => {
+                    if depth == 0 {
+                        stop = Some(i);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                TokenKind::Ident | TokenKind::Lifetime | TokenKind::Literal => {}
+                TokenKind::Punct(_) => {}
+            }
+        }
+        let Some(stop) = stop else { continue };
+
+        // The declaration name: skip the start keyword's modifiers, then the
+        // name and its path segments (generics attach after the last one).
+        let start = &tokens[stop];
+        let mut j = stop + 1;
+        if start.kind == TokenKind::Ident {
+            // `package`/`default`: a `val` keyword follows.
+            if !matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::Keyword(Keyword::Val))) {
+                continue;
+            }
+            j += 1;
+        }
+        if !matches!(
+            start.kind,
+            TokenKind::Keyword(
+                Keyword::Let
+                    | Keyword::Val
+                    | Keyword::Struct
+                    | Keyword::Enum
+                    | Keyword::Trait
+                    | Keyword::Impl
+                    | Keyword::Const
+                    | Keyword::Type
+                    | Keyword::And
+                    | Keyword::Distinct
+                    | Keyword::Function
+            )
+        ) {
+            continue;
+        }
+        while j < tokens.len()
+            && matches!(
+                tokens[j].kind,
+                TokenKind::Keyword(Keyword::Rec | Keyword::Async | Keyword::Mut)
+            )
+        {
+            j += 1;
+        }
+        let name = match tokens.get(j) {
+            Some(t) if t.kind == TokenKind::Ident || matches!(t.kind, TokenKind::Keyword(Keyword::Next)) => t,
+            _ => continue,
+        };
+        let mut name_end = name.range.end;
+        j += 1;
+        while tokens.get(j).is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon))
+            && tokens
+                .get(j + 1)
+                .is_some_and(|t| t.kind == TokenKind::Ident || matches!(t.kind, TokenKind::Keyword(Keyword::Next)))
+        {
+            name_end = tokens[j + 1].range.end;
+            j += 2;
+        }
+
+        let content_text = group_text(source, tokens, &content);
+        if tokens.get(j).is_some_and(|t| t.kind == TokenKind::Punct(Punct::Lt)) {
+            // An existing generics list: find its closing `>` (the lexer
+            // splits `>>` into two tokens, so the scan counts nesting).
+            let lt = j;
+            let mut depth = 1u32;
+            let mut gt: Option<usize> = None;
+            let mut k = lt + 1;
+            while k < tokens.len() {
+                match tokens[k].kind {
+                    TokenKind::Punct(Punct::Lt) => depth += 1,
+                    TokenKind::Punct(Punct::Gt) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            gt = Some(k);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                k += 1;
+            }
+            let Some(gt) = gt else { continue };
+            // A comment inside the generics list keeps the author's
+            // spelling (the rebuild would eat it).
+            let generics_commented = lexed.trivia.iter().any(|t| {
+                matches!(t.kind, TriviaKind::LineComment | TriviaKind::DocComment)
+                    && t.range.start < tokens[gt].range.end
+                    && tokens[lt].range.start < t.range.end
+            });
+            if generics_commented {
+                continue;
+            }
+
+            // Merge: a bound whose leading name matches an existing entry
+            // replaces it; a bound that matches nothing is appended.
+            let entry_indices: Vec<usize> = (lt + 1..gt).collect();
+            let mut entries: Vec<String> = comma_groups(tokens, &entry_indices)
+                .iter()
+                .map(|g| group_text(source, tokens, g))
+                .filter(|t| !t.trim().is_empty())
+                .collect();
+            let mut keys: Vec<Option<String>> = comma_groups(tokens, &entry_indices)
+                .iter()
+                .filter(|g| !group_text(source, tokens, g).trim().is_empty())
+                .map(|g| group_key(source, tokens, g))
+                .collect();
+            for bg in comma_groups(tokens, &content) {
+                let btext = group_text(source, tokens, &bg);
+                if btext.trim().is_empty() {
+                    continue;
+                }
+                let bkey = group_key(source, tokens, &bg);
+                match bkey.as_deref().and_then(|k| keys.iter().position(|ek| ek.as_deref() == Some(k))) {
+                    Some(pos) => entries[pos] = btext,
+                    None => {
+                        entries.push(btext);
+                        keys.push(None);
+                    }
+                }
+            }
+            let rebuilt = format!("<{}>", entries.join(", "));
+            edits.push((tokens[lt].range.start, tokens[gt].range.end, rebuilt));
+        } else {
+            // No generics list: `<content>` touches the name (D215).
+            edits.push((name_end, name_end, format!("<{}>", content_text)));
+        }
+
+        // Delete the clause.
+        edits.push((region_start, gap_end, String::new()));
     }
 
     apply_edits(source, dedupe_by_range(edits))
@@ -4899,6 +5215,70 @@ val open : u32 ->
         // (the rewrite would eat it).
         let comment = "let x: Option<User // why\n> = None\n";
         assert_eq!(format(comment), comment);
+    }
+
+    /// D41/D215: trait bounds are inline `<T: Bound>` after the name, so a
+    /// `where` clause is the non-canonical spelling and moves into the angle
+    /// brackets.
+    #[test]
+    fn where_clauses_move_into_angle_brackets() {
+        // A definition without existing generics: the clause moves into
+        // angle brackets after the name, and the spacing is normalised by
+        // the later passes.
+        let bad = "let largest shapes where T : Shape =\n  shapes[0]\n";
+        let canonical = "let largest<T: Shape> shapes =\n  shapes[0]\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A definition with existing generics: a bound whose name matches an
+        // entry replaces it.
+        let bad = "let largest<T> shapes where T : Shape =\n  shapes[0]\n";
+        let canonical = "let largest<T: Shape> shapes =\n  shapes[0]\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A bound that matches nothing is appended.
+        let bad = "let pair<T> a b where U : Ord =\n  a\n";
+        let canonical = "let pair<T, U: Ord> a b =\n  a\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Several bounds at once.
+        let bad = "let f x where T : Shape, U : Ord =\n  x\n";
+        let canonical = "let f<T: Shape, U: Ord> x =\n  x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A `val` line's clause (the line ends there — no `=`).
+        let bad = "val largest : &[T] -> &T? where T : Shape\n";
+        let canonical = "val largest<T: Shape> : &[T] -> &T?\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // An item header's clause opens its indented body (D204).
+        let bad = "struct Wrapper where T : Shape\n  inner: T\n";
+        let canonical = "struct Wrapper<T: Shape>\n  inner: T\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Kept: `.where` is a member access, `where::foo` a path segment,
+        // and a `where` in the name position is the declaration's name.
+        let member = "let n = foo.where\n";
+        assert_eq!(format(member), member);
+        let path = "let n = where::foo\n";
+        assert_eq!(format(path), path);
+        let name = "let where x =\n  x\n";
+        assert_eq!(format(name), name);
+
+        // Kept: a bare `where` with no bound stays.
+        let bare = "let f x where =\n  x\n";
+        assert_eq!(format(bare), bare);
+
+        // A comment after the `=` is outside the rewritten region, so the
+        // rewrite applies and the comment stays.
+        let comment = "let f x where T : Shape = // why\n  x\n";
+        assert_eq!(format(comment), "let f<T: Shape> x = // why\n  x\n");
+        assert_eq!(format("let f<T: Shape> x = // why\n  x\n"), "let f<T: Shape> x = // why\n  x\n");
     }
 }
 
