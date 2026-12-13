@@ -299,6 +299,9 @@ fn main() {
     let mut failures = 0usize;
     let mut reasons: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut first_failure: Option<(String, String, String)> = None; // (which, reason, source)
+    // A panic's reason is "…panicked…"; remember its source too, so the
+    // fix session gets a reproducer even when a later iteration panics.
+    let mut first_panic: Option<(String, String)> = None; // (which, source)
     let progress_step = iters.div_ceil(10).max(1);
 
     for i in 0..iters {
@@ -312,6 +315,9 @@ fn main() {
         if let Err(reason) = check(&source) {
             failures += 1;
             *reasons.entry(reason.clone()).or_default() += 1;
+            if reason.contains("panicked") && first_panic.is_none() {
+                first_panic = Some((format!("iteration {i} ({kind})"), source.clone()));
+            }
             if first_failure.is_none() {
                 first_failure = Some((format!("iteration {i} ({kind})"), reason, source));
             }
@@ -345,6 +351,11 @@ fn main() {
             println!("format(source):\n{f1}");
             println!("format(format(source)):\n{f2}");
         }
+    }
+    if let Some((which, source)) = first_panic {
+        println!("first panic — {which}:\n{source}");
+        let shrunk = shrink(&source);
+        println!("panic shrunk:\n{shrunk}");
     }
     if failures > 0 {
         std::process::exit(1);

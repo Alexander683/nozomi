@@ -4139,14 +4139,18 @@ fn plan_in_addition(tree: &Tree, binding: u32, source: &str, edits: &mut Vec<(us
         // so the binding has no `InBody` — that `in` goes: the lone line
         // replaces it (the attached spelling is non-canonical).
         let before = &source[..binding_end];
-        let last_line_start = source[..binding_end.saturating_sub(2)]
+        // `binding_end - 2` assumes the last two bytes are ASCII (`in`);
+        // on soup they can land inside a multi-byte char (the fuzz found
+        // `—` at the panic site), so snap to a char boundary first.
+        let cut = floor_char_boundary(source, binding_end.saturating_sub(2));
+        let last_line_start = source[..cut]
             .rfind('\n')
             .map(|i| i + 1)
             .unwrap_or(0);
-        let attached = !source[last_line_start..binding_end.saturating_sub(2)]
+        let attached = !source[last_line_start..cut]
             .chars()
             .all(|c| c == ' ' || c == '\t');
-        let word_boundary = !before[..before.len().saturating_sub(2)]
+        let word_boundary = !before[..floor_char_boundary(before, before.len().saturating_sub(2))]
             .chars()
             .next_back()
             .is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -4164,6 +4168,15 @@ fn plan_in_addition(tree: &Tree, binding: u32, source: &str, edits: &mut Vec<(us
 /// The 1-based line a byte offset starts on.
 fn line_of(source: &str, byte: usize) -> usize {
     source[..byte].matches('\n').count() + 1
+}
+
+/// The largest offset ≤ `byte` that is a char boundary.
+fn floor_char_boundary(source: &str, byte: usize) -> usize {
+    let mut i = byte.min(source.len());
+    while i > 0 && !source.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
 }
 
 /// Is the line a plain `let` line (D202/D206: a `let` without `mut`)?
