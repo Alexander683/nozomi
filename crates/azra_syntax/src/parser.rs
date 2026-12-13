@@ -1811,7 +1811,9 @@ impl<'a, 'b> Parser<'a, 'b> {
         false
     }
 
-    /// `(+)`, `(-)`, `(*)` — an operator as a value (D177).
+    /// `(+)`, `(-)`, `(*)`, `(==)` — an operator as a value (D177/D185:
+    /// the built-in operators can be passed as functions). Every operator
+    /// `binop_prec` accepts counts, so `(|>)`, `(<)` and `(&&)` are too.
     fn operator_ref_ahead(&self) -> bool {
         match self.layouted.events.get(self.pos + 1) {
             Some(event) if event.kind == EventKind::Token => {
@@ -1822,6 +1824,21 @@ impl<'a, 'b> Parser<'a, 'b> {
                         | TokenKind::Punct(Punct::Star)
                         | TokenKind::Punct(Punct::Slash)
                         | TokenKind::Punct(Punct::Percent)
+                        | TokenKind::Punct(Punct::StarPercent)
+                        | TokenKind::Punct(Punct::PlusPercent)
+                        | TokenKind::Punct(Punct::MinusPercent)
+                        | TokenKind::Punct(Punct::ShiftLeft)
+                        | TokenKind::Punct(Punct::ShiftRight)
+                        | TokenKind::Punct(Punct::Caret)
+                        | TokenKind::Punct(Punct::PipeArrow)
+                        | TokenKind::Punct(Punct::EqEq)
+                        | TokenKind::Punct(Punct::NotEq)
+                        | TokenKind::Punct(Punct::Lt)
+                        | TokenKind::Punct(Punct::LtEq)
+                        | TokenKind::Punct(Punct::Gt)
+                        | TokenKind::Punct(Punct::GtEq)
+                        | TokenKind::Punct(Punct::DoubleAmp)
+                        | TokenKind::Punct(Punct::Pipe)
                 ) && matches!(
                     self.layouted.events.get(self.pos + 2),
                     Some(event) if event.kind == EventKind::Token

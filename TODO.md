@@ -9,6 +9,50 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 14 done: **the closure rewrites** (D183/D185).
+  `closure_canonicalization` in `format.rs`, run after `match_borrow_removal`.
+  1. **D183 — match-only closure → `function`:** `fun slot -> match slot
+     with` → `function`, the arms following indented (the indentation pass
+     owns their width; `function` opens a block, D204). Guard: the closure's
+     first token is `fun` (a `move fun`/`async fun` wraps the `fun` Closure
+     in an outer one — the inner still rewrites, giving `move function` /
+     `async function`; DESIGN-Q), exactly one `Param`/`Params` parameter,
+     the body is exactly one MatchExpr (possibly Path-wrapped — the parser
+     wraps every atom in a Path), the MatchExpr's shape is `match` + one
+     scrutinee + `with` + one Block of only Arms, the scrutinee's token text
+     equals the parameter's (so a tuple pattern `(a, b)` matches its tuple
+     scrutinee, D186), and the first arm starts on its own line (D183's
+     example is one arm per line; same-line arms stay). A comment inside the
+     span keeps the author's spelling.
+  2. **D185 — operator-only closure → `(op)`:** `fun a b -> a + b` → `(+)`.
+     Guard: exactly two `Param` parameters, each one identifier token; the
+     body is exactly `Path(param1)` + `BinOp(<op>, Path(param2))` with the
+     operands equal to the parameters in order — a swapped pair (`fun a b
+     -> b - a`) keeps its spelling (DESIGN-Q), and a one-operand closure
+     (`fun x -> x + 1`) is not a single operator application.
+  **Parser fix:** `operator_ref_ahead` (parser.rs) accepted only `+ - * /
+  %`; `(==)` parsed as Parens + BinOp, so operator_spacing spelled it
+  `( == )`. It now accepts every operator `binop_prec` accepts (D185: "the
+  other built-in operators"), so `(==)`, `(|>)`, `(&&)`, `(<)` are
+  OperatorRefs. Fixture `operators-and-equality.az` held the non-canonical
+  `prices.fold(0, fun a b -> a + b)` — updated to the canonical `(+)`
+  spelling with the comment describing the rule instead of the mapping.
+  New tests `match_only_closures_become_function` and
+  `operator_only_closures_become_operator_refs` (each checks stability;
+  deeper nesting keeps its depth, D204). Suite 86/86.
+  Remaining machine rewrites, still unowned: `Option<User>` → `User?`
+  (D140), `Status::Pending` → `.Pending` wherever that resolves, out-of-order
+  labelled arguments and annotation deletion / default move (need the `.azi`
+  declaration), `Box::new` around a recursive payload (D278), `.clone()` on
+  an `Rc` → `.share()` (D82), `.into()` → `Target::from x`, `where` → angle
+  brackets, `&` on a read-only argument. Typed/skip: pipes, `let … in`,
+  closures (both done here), `.iter()`, `.iter_mut()`, `.into_iter()`,
+  `*%`, `? .V`, atom parens, literal suffix, `*score = 0`, `unless`,
+  `match &x`, operator refs done. Standing note: pre-existing
+  dead-code warnings for `CALL`/`PREFIX`.
+  Next: task 15, session 15 — `Option<User>` → `User?` (D140) is the next
+  simplest syntactic one; `where` → angle brackets is also syntactic.
+
 - Task 15, session 13 done: **`let … in` ↔ plain `let`** (D202/D203/D206 —
   session 12's interrupted pass, finished). `let_in_canonicalization`
   (`format.rs`) adds `in` to every binding of an expression-only body:
@@ -1047,6 +1091,13 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Do `move function` / `async function` and a swapped operator closure
+  rewrite?** `closure_canonicalization` (task 15, session 14) rewrites the
+  inner closure of a `move fun` / `async fun` to `function` (no doc example
+  spells the combination), and keeps a swapped pair (`fun a b -> b - a`)
+  because `(−)` takes its arguments in order and there is no currying
+  (D145) — but "only applies an operator" could mean the swapped pair too.
+  Two `// DESIGN-Q:` comments in `format.rs`.
 - **Does a raw-pointer write keep its `*`?** D276 says `*` remains for raw
   pointers, but the formatter cannot see types, so `deref_assign_removal`
   (task 15, session 8) rewrites every single-identifier `*x = …` target,

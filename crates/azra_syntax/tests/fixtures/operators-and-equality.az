@@ -26,6 +26,6 @@ let mixed = hash ^ seed                  // integers only
 let total: u32 = prices.fold(0, (+))
 let busiest = counts.map(fun n -> n + 1).max()
 
-let summed: u32 = prices.fold(0, fun a b -> a + b)
-                     // non-canonical: a closure that only applies `+`
-                     // the formatter writes: (+)
+let summed: u32 = prices.fold(0, (+))
+                     // D185: a closure that only applies an operator is
+                     // non-canonical — `fun a b -> a + b` rewrites to (+)

@@ -191,6 +191,17 @@
 //! *call* spelling (`String::from("Ada")` → `String::from "Ada"`) was
 //! already owned by session 4's `call_spacing`.
 //!
+//! Task 15, session 14 owns **the closure rewrites** (D183/D185): a
+//! closure whose whole body matches on its one parameter becomes
+//! `function` (the scrutinee must be the parameter itself; a tuple or
+//! struct pattern matches too, D186; the first arm must start on its own
+//! line — one arm per line), and a closure that only applies an operator
+//! to its two parameters becomes the operator reference (`fun a b -> a +
+//! b` → `(+)`; swapped operands keep their spelling). `move fun` / `async
+//! fun` keep their prefix and rewrite the inner closure. The parser's
+//! `operator_ref_ahead` grew to every operator `binop_prec` accepts, so
+//! `(==)`, `(|>)` and `(&&)` are operator references too (D185).
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -231,6 +242,7 @@ pub fn format(source: &str) -> String {
     let source = into_iter_removal(&source);
     let source = unless_removal(&source);
     let source = match_borrow_removal(&source);
+    let source = closure_canonicalization(&source);
     let source = labelled_question_removal(&source);
     let source = wrapping_op_removal(&source);
     let source = deref_assign_removal(&source);
@@ -1569,6 +1581,203 @@ fn match_borrow_removal(source: &str) -> String {
             }
         }
         edits.push((tree.node(amp).range.start, end, ""));
+    }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 14: the closure rewrites (D183 and D185).
+///
+/// D183: a closure whose whole body matches on its one parameter is
+/// written `function` — `fun slot -> match slot with` → `function`, with
+/// the arms following indented below it (the indentation pass owns their
+/// width; `function` opens a block, D204). The scrutinee must be the
+/// parameter itself (compared by token text, so a tuple or struct pattern
+/// matches too, D186), the match must be the closure's whole body, and the
+/// first arm must start on its own line — the docs' canonical example is
+/// one arm per line, and `function` opens its block on the break. A
+/// `move fun` / `async fun` wraps this Closure in an outer one whose first
+/// token is `move` / `async`, so the outer is skipped and the inner still
+/// rewrites — `move function` / `async function`; no doc example spells
+/// those, so that is the simplest reading.
+///
+/// D185: a closure that only applies an operator to its two parameters
+/// becomes the operator reference — `fun a b -> a + b` → `(+)`. The body
+/// must be exactly `param1 <op> param2`: the operands are the parameters
+/// themselves, in parameter order. A swapped pair (`fun a b -> b - a`)
+/// keeps its spelling — `(−)` takes its arguments in order and there is no
+/// currying to flip them (D145); a one-operand closure (`fun x -> x + 1`)
+/// is not a single operator application either.
+///
+/// A comment inside the rewritten span keeps the author's spelling (the
+/// rewrite would eat it). The rewrite is idempotent: the result holds no
+/// `fun … -> match …` or `fun a b -> a <op> b` closure.
+///
+/// DESIGN-Q: no doc example spells `move function` / `async function`, so
+/// the inner closure of a `move fun` / `async fun` rewrites anyway.
+/// DESIGN-Q: a swapped pair (`fun a b -> b - a`) keeps its spelling —
+/// `(−)` takes its arguments in order — but the docs' "only applies an
+/// operator" could mean it too.
+fn closure_canonicalization(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| tree.source[r.clone()].to_string();
+
+    // The concatenation of every token text below `node`, trivia-free —
+    // the comparison of a parameter against its scrutinee/operands.
+    let token_text = |node: u32| -> String {
+        let mut out = String::new();
+        let mut stack = vec![node];
+        while let Some(id) = stack.pop() {
+            let child = tree.node(id);
+            if child.kind == NodeKind::Token {
+                out.push_str(&tree.source[child.range.clone()]);
+            }
+            for &c in tree.child_ids(id) {
+                stack.push(c);
+            }
+        }
+        out
+    };
+
+    let real_children = |id: u32| -> Vec<u32> {
+        tree.child_ids(id)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect()
+    };
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Closure {
+            continue;
+        }
+        let real = real_children(id);
+        // The first token must be `fun`: `function` is already canonical,
+        // and `move fun` / `async fun` wrap this Closure in an outer one
+        // (whose own walk skips it on the `move` / `async` token).
+        let Some(&first) = real.first() else { continue };
+        let first_node = tree.node(first);
+        if first_node.kind != NodeKind::Token || text(&first_node.range) != "fun" {
+            continue;
+        }
+        // The `->` token splits the parameters from the body.
+        let Some(arrow_at) = real.iter().position(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "->"
+        }) else {
+            continue;
+        };
+        let params = &real[1..arrow_at];
+        let body = &real[arrow_at + 1..];
+
+        // D183: `function`.
+        if params.len() == 1
+            && matches!(tree.node(params[0]).kind, NodeKind::Param | NodeKind::Params)
+            && body.len() == 1
+        {
+            let body_node = body[0];
+            let match_node = match tree.node(body_node).kind {
+                NodeKind::MatchExpr => Some(body_node),
+                // The parser wraps every atom in a `Path`.
+                NodeKind::Path => {
+                    let inner = real_children(body_node);
+                    if inner.len() == 1 && tree.node(inner[0]).kind == NodeKind::MatchExpr {
+                        Some(inner[0])
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let Some(match_node) = match_node else { continue };
+            let match_children = real_children(match_node);
+            // `match` token, one scrutinee, `with` token, one Block.
+            let m0 = tree.node(match_children[0]);
+            if m0.kind != NodeKind::Token || text(&m0.range) != "match" {
+                continue;
+            }
+            let Some(with_at) = match_children.iter().position(|&c| {
+                let child = tree.node(c);
+                child.kind == NodeKind::Token && text(&child.range) == "with"
+            }) else {
+                continue;
+            };
+            if with_at < 2 { continue; }
+            let scrutinee = &match_children[1..with_at];
+            if scrutinee.len() != 1 { continue; }
+            let block = &match_children[with_at + 1..];
+            if block.len() != 1 || tree.node(block[0]).kind != NodeKind::Block {
+                continue;
+            }
+            let arms = real_children(block[0]);
+            if arms.is_empty()
+                || !arms.iter().all(|&c| tree.node(c).kind == NodeKind::Arm)
+            {
+                continue;
+            }
+            // The body matches on the parameter itself.
+            if token_text(params[0]) != token_text(scrutinee[0]) {
+                continue;
+            }
+            // One arm per line: the first arm starts below the `with` line.
+            let with_tok = tree.node(match_children[with_at]);
+            let Some(arm_span) = token_span(tree, arms[0]) else { continue };
+            if line_of(source, arm_span.0) == line_of(source, with_tok.range.end) {
+                continue;
+            }
+            let span_start = tree.node(first).range.start;
+            let span = &source[span_start..with_tok.range.end];
+            if span.contains("//") || span.contains("/*") {
+                continue;
+            }
+            edits.push((span_start, with_tok.range.end, "function".to_string()));
+            continue;
+        }
+
+        // D185: `(op)`.
+        if params.len() == 2 && body.len() == 2 {
+            // Each parameter is one identifier token.
+            let single_ident = |p: u32| -> bool {
+                let kids = real_children(p);
+                kids.len() == 1 && tree.node(kids[0]).kind == NodeKind::Token
+            };
+            if !single_ident(params[0]) || !single_ident(params[1]) {
+                continue;
+            }
+            // The body is `param1 <op> param2`.
+            if tree.node(body[0]).kind != NodeKind::Path {
+                continue;
+            }
+            if tree.node(body[1]).kind != NodeKind::BinOp {
+                continue;
+            }
+            let rhs_children = real_children(body[1]);
+            if rhs_children.len() != 2 {
+                continue;
+            }
+            let op_tok = tree.node(rhs_children[0]);
+            if op_tok.kind != NodeKind::Token {
+                continue;
+            }
+            if token_text(body[0]) != token_text(params[0])
+                || token_text(rhs_children[1]) != token_text(params[1])
+            {
+                continue;
+            }
+            let Some(end) = token_span(tree, body[1]).map(|s| s.1) else {
+                continue;
+            };
+            let span_start = tree.node(first).range.start;
+            let span = &source[span_start..end];
+            if span.contains("//") || span.contains("/*") {
+                continue;
+            }
+            edits.push((span_start, end, format!("({})", text(&op_tok.range))));
+        }
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -3725,6 +3934,95 @@ mod tests {
         assert_eq!(format(canonical), canonical);
     }
 
+    /// A closure whose whole body matches on its one parameter becomes
+    /// `function` (D183: the one way to write such a closure, one arm per
+    /// line).
+    #[test]
+    fn match_only_closures_become_function() {
+        // The doc example (syntax-sketch.md, "Loops, Recursion and
+        // Closures"): `fun slot -> match slot with …` is non-canonical and
+        // the formatter writes it as `function`.
+        let bad =
+            "let sizes = slots.map(fun slot -> match slot with\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
+        let canonical =
+            "let sizes = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // Deeper nesting: the arms keep their depth (D204 — the formatter
+        // owns the width, not the nesting).
+        let bad =
+            "let f x =\n  orders.map(fun o -> match o with\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+        let canonical =
+            "let f x =\n  orders.map(function\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A tuple parameter matches its tuple scrutinee (D186: a closure
+        // parameter can be any pattern that always matches).
+        let bad = "let x = pairs.map(fun (a, b) -> match (a, b) with\n  | (p, q) -> p + q\n)\n";
+        let canonical = "let x = pairs.map(function\n  | (p, q) -> p + q\n)\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // `move fun` keeps its `move` (D79); the closure itself still
+        // rewrites.
+        let bad = "button.on_click(move fun event -> match event with\n  | .Click -> 1\n)\n";
+        let canonical = "button.on_click(move function\n  | .Click -> 1\n)\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A scrutinee that is not the parameter stays (D183: the body
+        // matches on its one parameter).
+        let stays = "xs.map(fun slot -> match other with\n  | .A -> 1\n)\n";
+        assert_eq!(format(stays), stays);
+
+        // Arms on the same line as `with` stay: `function` opens its block
+        // on the break, and the docs' example is one arm per line.
+        let inline = "xs.map(fun slot -> match slot with | .A -> 1 | .B -> 2)\n";
+        assert_eq!(format(inline), inline);
+
+        // A body that is not only a match stays.
+        let body = "xs.map(fun o -> o.len())\n";
+        assert_eq!(format(body), body);
+    }
+
+    /// A closure that only applies an operator becomes the operator
+    /// reference (D185: `fun a b -> a + b` → `(+)`).
+    #[test]
+    fn operator_only_closures_become_operator_refs() {
+        let bad = "xs.map(fun a b -> a + b)\n";
+        let canonical = "xs.map((+))\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // The doc example's shape (D185: `fold(0, (+))`); `.iter()` comes
+        // off first (D264).
+        let bad = "prices.iter().fold(0, fun a b -> a * b)\n";
+        let canonical = "prices.fold(0, (*))\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Equality is an operator too.
+        let bad = "xs.map(fun a b -> a == b)\n";
+        let canonical = "xs.map((==))\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Swapped operands keep their spelling: `(−)` takes its arguments
+        // in order, and there is no currying to flip them (D145).
+        let swapped = "xs.map(fun a b -> b - a)\n";
+        assert_eq!(format(swapped), swapped);
+
+        // One operand is not a single operator application.
+        let one = "xs.map(fun x -> x + 1)\n";
+        assert_eq!(format(one), one);
+
+        // A non-identifier operand stays.
+        let operand = "xs.map(fun a b -> a + total)\n";
+        assert_eq!(format(operand), operand);
+    }
+
     /// Bad indentation width (four spaces per level) becomes two spaces per
     /// level (D198); the nesting is unchanged (D204), so the structure the
     /// layout pass computes decides the width.
@@ -4225,3 +4523,4 @@ val open : u32 ->
         assert_eq!(format(canonical), canonical);
     }
 }
+
