@@ -9,6 +9,48 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 17 done: **`&` on a read-only argument** (D256 —
+  "A written `&` on a read-only argument is non-canonical, and the formatter
+  removes it"). `call_borrow_removal` in `format.rs`, run right after
+  `call_spacing` and before `atom_paren_removal`. It walks the tree with an
+  "inside an argument" flag (on at an `Arg` node, staying on for its whole
+  subtree, so a `&` anywhere inside a call's argument is found — juxtaposed
+  argument, paren call, nested expression, labelled argument value) and
+  removes every `Prefix` whose operator is `&` and whose next non-trivia
+  token is not `mut` (`&mut` is always written): `report &order carrier` →
+  `report order carrier`, `f(&x, y)` → `f x y`, `carrier.label_for(&order)`
+  → `carrier.label_for(order)` (a method keeps its parens, D298),
+  `serve (&order)` → `serve order` (the parens around an atom go afterwards,
+  D210). Kept: `&mut` in any position, a `&self` receiver (a `Receiver` node,
+  not a `Prefix`), a `&` that is not an argument — `let y = &x`, a `for`
+  collection, a `match` scrutinee outside an argument — and a comment or line
+  break in the gap (bytes kept). **Key tree fact (rule 6 lesson):** the
+  whitespace between `&` and the operand is a Trivia child *inside* the
+  operand's `Path`, so the operand's range starts at the whitespace — the
+  edit's end must be the operand's **first non-trivia child's start**, else
+  `& order` leaves ` order` and a double space (found by the test failing;
+  fixed with the effective-start lookup). The formatter cannot see types, but
+  D256 makes the rule syntactic: a written `&` at the call is a read-only
+  borrow by definition (the mutable one is written `&mut`), so no DESIGN-Q.
+  Fixture `traits-and-generics.az` held `dyn &circle` — now `dyn circle` with
+  a comment naming D256 (session 5's knock-on precedent). A block comment
+  cannot show the comment guard (session 15's instability note — `/* … */`
+  splits under `format`), so the test uses a line comment. New test
+  `read_only_argument_borrows_are_removed` (incl. stability). Suite 89/89.
+  Remaining machine rewrites, still unowned (7): `.into()` → `Target::from x`,
+  `Box::new` around a recursive payload (D278), `.clone()` on an `Rc` →
+  `.share()` (D82), labelled arguments in declaration order,
+  `Status::Pending` → `.Pending` wherever that resolves (D176/D257),
+  annotation deletion and default move (both need the `.azi` declaration).
+  Next: task 15, session 18 — all seven left are type-, scope- or
+  declaration-dependent; `Status::Pending` → `.Pending` is the closest
+  (D257: `.V` resolves to the one enum in scope with a variant of that name —
+  check whether a syntactic guard suffices, e.g. an upper-case path whose
+  second segment is a variant-shaped name, else skip with a reason).
+  Found bug (task 20): `match_borrow_removal` has the same gap bug —
+  `match & x` (spaced) formats to `match  x`, because the gap is inside the
+  operand's Path; its test only covers the touching form.
+
 - Task 15, session 16 done: **`where` clause → angle brackets** (D41/D215 —
   "Inline `<T: Trait>` only. No `where` clauses"). `where_clause_removal`
   in `format.rs`, run after `optional_type_removal`. A `where` ident after a
@@ -1135,6 +1177,14 @@ Tasks 14–18 added to close M0.
   only check the span textually. Make block comments trivia (lexer.rs),
   then a fixture or test can hold one. Done when `scripts/test.sh` passes
   and `format("let x = f /* c */ (y)\n")` keeps the comment untouched.
+- [ ] **20. `match_borrow_removal`'s spaced form leaves a double space.**
+  `match & x` formats to `match  x`: the whitespace between `&` and the
+  operand is a Trivia child *inside* the operand's `Path`, so the operand's
+  range starts at the whitespace and the gap check sees an empty gap. Apply
+  the effective-start fix from `call_borrow_removal` (task 15, session 17):
+  the end is the operand's first non-trivia child's start. Add the spaced-form
+  case to `match_borrow_is_removed`. Done when
+  `scripts/test.sh match_borrow` passes.
 
 ## Open Questions
 
