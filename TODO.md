@@ -1378,12 +1378,20 @@ Tasks 14–18 added to close M0.
   idempotent (`format(format(x)) == format(x)` — the formatter formats
   broken code too). Print a progress count. Done when
   `timeout 60 cargo run --release --example fuzz -- 1 100000` finishes.
-- [ ] **18. 24 hours of fuzzing without a crash.** M0's acceptance test.
-  Run task 17's harness for 24 hours of wall clock (one long run or
-  several chunks; each crash found is fixed in its own session), then
-  record the iteration count and the seed under "Notes From Past
-  Sessions". Done when the number is recorded and `scripts/test.sh`
-  passes.
+- [ ] **18. The formatter is idempotent on broken input, one cause per
+  session.** (Replaces "24 hours of fuzzing" and the old task 21; decided
+  by the owner on 2026-12-13.) The task-17 fuzz harness fails ~6% of
+  iterations on every seed, all "format is not idempotent" (no panics, no
+  lossless failures). Each session: run
+  `timeout 300 cargo run --release --example fuzz -- <seed> 100000`, take
+  the shrunk reproducer, find the one cause, add it as a test in
+  `format.rs`, fix it, commit. Never run the fuzzer longer than 10 minutes
+  in one go, and never start the 24-hour run: **the owner runs the 24-hour
+  fuzz themselves**, once this task is done. If a cause needs a design
+  decision (e.g. depth×2 re-indent vs "continuation lines keep their
+  indent"), write it under Open Questions and move to the next cause.
+  Done when `timeout 600 cargo run --release --example fuzz -- 1 500000`
+  and the same with seed 2 both exit 0, and `scripts/test.sh` passes.
 - [ ] **19. Block comments are trivia.** `/* … */` is not trivia — the
   lexer has only `LineComment`/`DocComment` — so the spacing passes split
   `/* keep */` into `/ * keep *  /` and the pipe pass's comment guard can
@@ -1398,13 +1406,6 @@ Tasks 14–18 added to close M0.
   the end is the operand's first non-trivia child's start. Add the spaced-form
   case to `match_borrow_is_removed`. Done when
   `scripts/test.sh match_borrow` passes.
-- [ ] **21. Format idempotency on mutated soup.** The task-17 fuzz harness
-  fails ~6% of iterations on every seed, all with "format is not
-  idempotent" (no panics, no lossless failures); the shrunk reproducer is
-  under "Notes From Past Sessions" (task 17). Decide whether the
-  indentation pass's depth×2 re-indent versus "continuation lines keep
-  their indent" divergence is a formatter bug, and fix it. Done when
-  `timeout 60 cargo run --release --example fuzz -- 1 100000` exits 0.
 
 ## Open Questions
 
