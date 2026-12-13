@@ -9,6 +9,45 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 20 done: **`.into()` → `Target::from x`** (D45 —
+  conversions name their target; D44 — the type goes on the binding, so
+  the annotation is the only place the formatter can see the target).
+  `into_removal` in `format.rs`, run after `literal_suffix_removal` and
+  before `optional_type_removal`. It finds every `Member` whose tokens
+  are exactly `.` `into` whose parent `Path` holds it as its last
+  non-trivia child, with an operand before it; the owner must be a
+  `LetStmt`, a `Def` (through its `DefBody`) or a `ConstItem`, whose
+  annotation is exactly one token starting with an ASCII letter
+  (`String`, `u32`). It inserts `Target::from ` before the operand's
+  first non-trivia child (session 17's lesson) and deletes the `Member`
+  with its leading gap and its `()`. Two `()` shapes: the touching form's
+  `()` is an `Arg` inside the `Member`; the juxtaposed spaced form's
+  (D206) is an empty `Arg` sibling of the `Path` — wrapped in
+  `Path`/`Parens`, so `empty_arg` walks the `Arg` for exactly the tokens
+  `(` `)`. Results: `let x: String = y.into()` → `let x: String =
+  String::from y`, `u32::from initial`, `String::from self.raw` (operand
+  chain), `let f x : String = …` (the ` : ` is D212's result-annotation
+  spacing, pre-existing), `const X: String = …`, an impl binding, `y.into
+  ()` and `y . into()` both → canonical, and composition with `let_in`
+  (`let a: String = String::from y in`). Kept: no annotation (inference),
+  a generics annotation (`Vector<u32>` — a `Generics` node is not one
+  token), an optional annotation (`String?` — two tokens), a call
+  argument (the parameter type is in the `.azi`), a multi-line Block value
+  (D204, like `literal_suffix_removal`), a comment inside the `()` or in
+  the operand→dot gap, and `.try_from()` (not in the machine list — the
+  docs spell no non-canonical form for it). New test
+  `into_calls_become_target_from` (incl. stability for every kept and
+  rewritten shape). Suite 92/92. DESIGN-Q left in the pass and under Open
+  Questions: does a `.into()` whose target is not the binding's annotation
+  keep its spelling? Remaining machine rewrites, still unowned (4):
+  `.clone()` on an `Rc` → `.share()` (D82 — needs a type/scope answer),
+  labelled arguments in declaration order (needs the declaration),
+  annotation deletion and default move (both need the `.azi`
+  declaration). Next: task 15, session 21 — `.clone()` on an `Rc` →
+  `.share()` is next on the list, but like `Box::new` it needs a
+  type/scope answer the formatter cannot see; the alternative is to close
+  task 15 by skipping the four with reasons if the owner agrees.
+
 - Task 15, session 19 done: **`Box::new` around a recursive enum's payload
   is removed** (D278 — the allocation is written once, in the enum; D77's
   amendment). `box_new_removal` in `format.rs`, run after `call_spacing`
@@ -1270,6 +1309,16 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Does a `.into()` whose target is not the binding's annotation keep its
+  spelling?** `into_removal` (task 15, session 20) rewrites only a
+  `.into()` whose owner's annotation is exactly one token (`String`,
+  `u32`); an unannotated binding (`let x = y.into()` — the target comes
+  from inference), a generics annotation (`Vector<u32>` — a `Generics`
+  node), an optional annotation (`String?` — two tokens) and a call
+  argument (the parameter type is in the `.azi`) keep their spelling,
+  because the formatter cannot see the target elsewhere. The D256
+  syntactic-guard precedent is the basis. One `// DESIGN-Q:` comment in
+  `format.rs`.
 - **Does a `Box::new` around a non-payload value keep its spelling once the
   file declares a recursive enum?** `box_new_removal` (task 15, session
   19) removes every `Box::new` in a file that declares a recursive enum,
