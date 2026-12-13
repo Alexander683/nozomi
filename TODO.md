@@ -9,6 +9,30 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 15 done: **`Option<User>` → `User?`** (D140).
+  `optional_type_removal` in `format.rs`, run after `literal_suffix_removal`.
+  Every `Option` ident that opens a generics list in a type position (binding
+  annotation, `val` line, struct field, parameter / labelled-parameter type,
+  `const` item, `type` alias, array element) becomes `T?`; a flat list inside
+  `Vector<Option<u32>>` or a `Params` group is rewritten too. The pass reruns
+  until stable, so nested `Option<Option<u32>>` reaches `u32??` in one `format`
+  call. A reference to an option is parenthesised: `&Option<User>` →
+  `&(User?)` (D140), and `&mut` / `*mut` too. Kept: a declaration name
+  (`struct Option<T>`, `type Option<T> = T`), an expression path (`let y =
+  Option<User>`), a path segment (`std::Option<User>` — DESIGN-Q), a
+  top-level comma (`Option<A, B>`), and a comment inside the span. New test
+  `optional_types_become_question_marks`. Suite 87/87. **Block comments are
+  unstable under `format` on their own** (`/*` lexes as `/` `*` tokens that
+  `operator_spacing` spaces out — `/* keep */User?` formats differently on
+  two runs), so no test covers a block comment; that is task 19's territory.
+  Remaining machine rewrites, still unowned: `Status::Pending` → `.Pending`
+  wherever that resolves, out-of-order labelled arguments and annotation
+  deletion / default move (need the `.azi` declaration), `Box::new` around a
+  recursive payload (D278), `.clone()` on an `Rc` → `.share()` (D82), `.into()`
+  → `Target::from x`, `where` → angle brackets, `&` on a read-only argument.
+  Next: task 15, session 16 — `where` → angle brackets is the next syntactic
+  one; `Status::Pending` → `.Pending` needs to know what it resolves to.
+
 - Task 15, session 14 done: **the closure rewrites** (D183/D185).
   `closure_canonicalization` in `format.rs`, run after `match_borrow_removal`.
   1. **D183 — match-only closure → `function`:** `fun slot -> match slot
@@ -1091,6 +1115,12 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Does `std::Option<User>` rewrite to `std::User?`?** `optional_type_removal`
+  (task 15, session 15) rewrites only a bare `Option<User>`; an `Option`
+  preceded by `::` is a path segment (`std::Option<User>`) and keeps its path,
+  because `std::User?` would read as the optional `std::User` (a different
+  type). The docs spell only the bare `Option<User>`. One `// DESIGN-Q:`
+  comment in `format.rs`.
 - **Do `move function` / `async function` and a swapped operator closure
   rewrite?** `closure_canonicalization` (task 15, session 14) rewrites the
   inner closure of a `move fun` / `async fun` to `function` (no doc example

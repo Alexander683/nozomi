@@ -202,6 +202,19 @@
 //! `operator_ref_ahead` grew to every operator `binop_prec` accepts, so
 //! `(==)`, `(|>)` and `(&&)` are operator references too (D185).
 //!
+//! Task 15, session 15 owns **`Option<T>` → `T?`** (D140: "`T?` is the one
+//! spelling of `Option<T>`"). Every `Option` ident that opens a generics
+//! list in a type position becomes `T?` — binding annotations, `val` lines,
+//! struct fields, parameter and labelled-parameter types, `const` items,
+//! `type` aliases and array element types; a flat list inside
+//! `Vector<Option<u32>>` or a `Params` group is rewritten too. A reference
+//! to an option is `&(User?)` (D140), so `&`/`*mut`/`*const` pointees are
+//! parenthesised. Nested `Option`s reach their fixed point (`u32??`) because
+//! the pass reruns until no edit applies. Declaration names (`struct
+//! Option<T>`), expression paths (`let y = Option<User>`) and path segments
+//! (`std::Option<User>`) keep their spelling; a top-level comma (`Option<A,
+//! B>`) and a comment inside the span also keep the author's spelling.
+//!
 //! DESIGN-Q: D210 allows "a space on both sides or on neither" for a binary
 //! operator; the formatter normalises the touching spelling to one space on
 //! both sides, because every fixture writes both sides. The owner may prefer
@@ -247,6 +260,7 @@ pub fn format(source: &str) -> String {
     let source = wrapping_op_removal(&source);
     let source = deref_assign_removal(&source);
     let source = literal_suffix_removal(&source);
+    let source = optional_type_removal(&source);
     let source = let_in_canonicalization(&source);
     let source = operator_spacing(&source);
     let source = arm_spacing(&source);
@@ -2215,6 +2229,242 @@ fn literal_suffix_removal(source: &str) -> String {
         }
         // Delete `_suffix`; the digits stay.
         edits.push((range.start + suffix, range.end, String::new()));
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 15 owns **`Option<T>` → `T?`** (D140: "`T?` is the one
+/// spelling of `Option<T>`"). The rewrite finds every `Option` ident that
+/// opens a generics list in a type position and replaces `Option<inner>`
+/// with `inner?`. Two tree shapes carry the list: a `Generics` node after
+/// the `Option` token (annotations, `val` lines, fields, parameters, alias
+/// right-hand sides), or flat `<`…`>` tokens inside a `Params` group or an
+/// outer `Generics` list (`Vector<Option<u32>>`).
+///
+/// Guards:
+/// - the parent must be a type position. A declaration name (`struct
+///   Option<T>`, `type Option<T> = …`, `let Option<T> x`) and an expression
+///   path (`let y = Option<User>`, `use Option<User>`) keep their spelling —
+///   D140's rewrite is "Option<User> in a type".
+/// - `::` before `Option` makes it a path segment (`std::Option<User>`):
+///   the segment keeps its path (DESIGN-Q below).
+/// - the list must hold one argument: a top-level comma (`Option<A, B>`) is
+///   not the `Option<T>` shape.
+/// - a line or doc comment inside the span keeps the author's spelling (the
+///   rewrite would eat it); block comments are tokens until task 19 makes
+///   them trivia, and survive inside the replacement.
+///
+/// D140: "`?` applies to the whole type before it, so `&User?` is an
+/// optional reference, and a reference to an option is written `&(User?)`".
+/// `&Option<User>` is a reference to an option, so under `&`/`*mut`/`*const`
+/// the replacement is parenthesised: `&(User?)`.
+///
+/// Nested `Option<Option<u32>>` reaches its fixed point `u32??`: one round
+/// rewrites the outermost `Option` (the inner one's edit overlaps the outer
+/// one's span and is skipped by `apply_edits`), and the pass reruns on the
+/// result until no edit applies. Every round that edits shortens the source
+/// by at least five bytes, so the loop stops.
+///
+/// DESIGN-Q: `std::Option<User>` keeps its path — the rewrite replaces the
+/// `Option` ident with a suffix on its argument, which does not compose with
+/// a path segment (`std::User?` would read as the optional `std::User`, a
+/// different type). The docs spell only the bare `Option<User>`.
+fn optional_type_removal(source: &str) -> String {
+    let mut current = source.to_string();
+    for _ in 0..1000 {
+        let once = optional_type_round(&current);
+        if once == current {
+            break;
+        }
+        current = once;
+    }
+    current
+}
+
+fn optional_type_round(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |c: u32| tree.source[tree.node(c).range.clone()].to_string();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push((c, id));
+        }
+        let node = tree.node(id);
+        if node.kind != NodeKind::Token || tree.source[node.range.clone()] != *"Option" {
+            continue;
+        }
+        if parent == u32::MAX {
+            continue;
+        }
+        let parent_kind = tree.node(parent).kind;
+        // Type positions only (D140: "Option<User> in a type"). A
+        // declaration name (StructItem/EnumItem/TraitItem/ImplItem/
+        // TypeAlias/DefName) and an expression path (Path — `let y =
+        // Option<User>`, `use Option<User>`) keep their spelling.
+        if !matches!(
+            parent_kind,
+            NodeKind::Type
+                | NodeKind::TypeRef
+                | NodeKind::TypePtr
+                | NodeKind::TypeArray
+                | NodeKind::TypeTuple
+                | NodeKind::TypeArrow
+                | NodeKind::TypeAnnot
+                | NodeKind::ValLine
+                | NodeKind::Field
+                | NodeKind::LabeledParam
+                | NodeKind::Params
+                | NodeKind::Generics
+        ) {
+            continue;
+        }
+        // D140: a reference to an option is `&(User?)`, so under `&`/`*mut`/
+        // `*const` the replacement is parenthesised and `?` binds to the
+        // argument, not to the reference.
+        let parenthesised = matches!(parent_kind, NodeKind::TypeRef | NodeKind::TypePtr);
+
+        let siblings = tree.child_ids(parent).to_vec();
+        let Some(idx) = siblings.iter().position(|&c| c == id) else {
+            continue;
+        };
+        // `std::Option<User>`: `Option` preceded by `::` is a path segment
+        // and keeps its path.
+        let prev = siblings[..idx]
+            .iter()
+            .rev()
+            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+        if prev.is_some_and(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "::") {
+            continue;
+        }
+        // The next non-trivia sibling opens the generics list: a `Generics`
+        // node, or a flat `<` token inside a `Params` group or an outer
+        // `Generics` list.
+        let Some(&next) = siblings[idx + 1..]
+            .iter()
+            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        else {
+            continue;
+        };
+
+        // `lt`/`gt`: the opening `<` and the `>` that closes it; `inner`:
+        // the children between them; `zone`: every child between the
+        // `Option` token and `gt` (the comment check).
+        let (lt, gt, inner, zone): (u32, u32, Vec<u32>, Vec<u32>);
+        match tree.node(next).kind {
+            NodeKind::Generics => {
+                let gchildren = tree.child_ids(next).to_vec();
+                let lp = gchildren
+                    .iter()
+                    .position(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "<");
+                let gp = gchildren
+                    .iter()
+                    .rposition(|&c| tree.node(c).kind == NodeKind::Token && text(c) == ">");
+                let (Some(lp), Some(gp)) = (lp, gp) else {
+                    continue;
+                };
+                if lp >= gp {
+                    continue;
+                }
+                lt = gchildren[lp];
+                gt = gchildren[gp];
+                inner = gchildren[lp + 1..gp].to_vec();
+                zone = siblings[idx + 1..]
+                    .iter()
+                    .take_while(|&&c| c != next)
+                    .copied()
+                    .chain(inner.iter().copied())
+                    .collect();
+            }
+            NodeKind::Token if text(next) == "<" => {
+                // A flat `<`…`>` list: scan the siblings after `<` for the
+                // `>` that closes it (the lexer splits `>>` into two
+                // tokens, so the scan counts nesting depth).
+                lt = next;
+                let lp = siblings
+                    .iter()
+                    .position(|&c| c == lt)
+                    .expect("the opening `<` is a sibling");
+                let mut depth = 1u32;
+                let mut gp = None;
+                for (k, &c) in siblings[lp + 1..].iter().enumerate() {
+                    if tree.node(c).kind == NodeKind::Token {
+                        match text(c).as_str() {
+                            "<" => depth += 1,
+                            ">" => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    gp = Some(lp + 1 + k);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let Some(gp) = gp else {
+                    continue;
+                };
+                gt = siblings[gp];
+                inner = siblings[lp + 1..gp].to_vec();
+                zone = siblings[idx + 1..lp]
+                    .iter()
+                    .copied()
+                    .chain(inner.iter().copied())
+                    .collect();
+            }
+            _ => continue,
+        }
+
+        // A line or doc comment inside the span keeps the author's spelling:
+        // the rewrite would eat it. Block comments are tokens until task 19
+        // makes them trivia, and survive inside the replacement.
+        let has_comment = zone.iter().any(|&c| {
+            matches!(
+                tree.node(c).kind,
+                NodeKind::Trivia(crate::lexer::TriviaKind::LineComment)
+                    | NodeKind::Trivia(crate::lexer::TriviaKind::DocComment)
+            )
+        });
+        if has_comment {
+            continue;
+        }
+
+        // One argument only: a top-level comma (`Option<A, B>`) is not the
+        // `Option<T>` shape.
+        let mut depth = 0i32;
+        let mut top_comma = false;
+        for &c in &inner {
+            if tree.node(c).kind != NodeKind::Token {
+                continue;
+            }
+            match text(c).as_str() {
+                "<" | "(" | "[" | "{" => depth += 1,
+                ">" | ")" | "]" | "}" => depth -= 1,
+                "," if depth == 0 => top_comma = true,
+                _ => {}
+            }
+        }
+        if top_comma {
+            continue;
+        }
+
+        let inner_text = tree.source[tree.node(lt).range.end..tree.node(gt).range.start]
+            .trim()
+            .to_string();
+        if inner_text.is_empty() {
+            continue;
+        }
+        let replacement = if parenthesised {
+            format!("({inner_text}?)")
+        } else {
+            format!("{inner_text}?")
+        };
+        edits.push((tree.node(id).range.start, tree.node(gt).range.end, replacement));
     }
 
     apply_edits(source, dedupe_by_range(edits))
@@ -4521,6 +4771,134 @@ val open : u32 ->
         let canonical = "  let x = 1\n  if x then\n    true\n";
         assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical);
+    }
+
+    /// `Option<T>` becomes `T?` in a type (D140: "`T?` is the one spelling
+    /// of `Option<T>`"). Declaration names, expression paths and path
+    /// segments keep their spelling; a reference to an option is `&(User?)`
+    /// (D140); nested `Option`s reach their fixed point in one `format`
+    /// call.
+    #[test]
+    fn optional_types_become_question_marks() {
+        // A binding annotation (D140: `fn find(id: u64): User?`).
+        let bad = "let x: Option<User> = None\n";
+        let canonical = "let x: User? = None\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A `val` line's return type.
+        let bad = "val find : u64 -> Option<User>\n";
+        let canonical = "val find : u64 -> User?\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A struct field.
+        let bad = "struct S\n  x: Option<User>\n";
+        let canonical = "struct S\n  x: User?\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A parameter annotation (the `Params` group is flat tokens).
+        let bad = "let f (x: Option<User>) = x\n";
+        let canonical = "let f (x: User?) = x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A labelled parameter's type (`~port:u16?`, D216).
+        let bad = "let f (~port:Option<u16>) = f\n";
+        let canonical = "let f (~port:u16?) = f\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A `const` item's type.
+        let bad = "const MAX: Option<u8> = None\n";
+        let canonical = "const MAX: u8? = None\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A `type` alias's right-hand side.
+        let bad = "type Friends = Option<User>\n";
+        let canonical = "type Friends = User?\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // An array element type.
+        let bad = "let xs: [Option<u8>] = []\n";
+        let canonical = "let xs: [u8?] = []\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A tuple argument: its comma sits inside `(`, so the list has one
+        // argument — the `Option<T>` shape.
+        let bad = "let t: Option<(A, B)> = x\n";
+        let canonical = "let t: (A, B)? = x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Nested generics: the inner `Option` is a flat `<`…`>` inside the
+        // outer `Generics` list.
+        let bad = "let v: Vector<Option<u32>> = []\n";
+        let canonical = "let v: Vector<u32?> = []\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A reference to an option is `&(User?)` (D140: the reference stays
+        // outside the option); `&mut` and `*mut` too.
+        let bad = "let a: &Option<User> = x\n";
+        let canonical = "let a: &(User?) = x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        let bad = "let b: &mut Option<u8> = x\n";
+        let canonical = "let b: &mut (u8?) = x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        let bad = "let c: *mut Option<u8> = x\n";
+        let canonical = "let c: *mut (u8?) = x\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Nested `Option`s reach their fixed point `u32??` in one call: one
+        // round rewrites the outermost `Option`, the next round the inner
+        // one (the first round's edit overlaps the inner one and skips it).
+        let bad = "let e: Option<Option<u32>> = None\n";
+        let canonical = "let e: u32?? = None\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A comment after the list is outside the rewritten span, so it does
+        // not keep the author's spelling.
+        let bad = "let w: Option<User> // keep\n = None\n";
+        let canonical = "let w: User? // keep\n = None\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // Kept: a top-level comma (`Option<A, B>`) is not the `Option<T>`
+        // shape.
+        let two = "let g: Option<A, B> = x\n";
+        assert_eq!(format(two), two);
+
+        // Kept: an expression path is not a type (D140: "Option<User> in a
+        // type").
+        let expr = "let y = Option<User>\n";
+        assert_eq!(format(expr), expr);
+
+        // Kept: a declaration name (D140 rewrites the type, not the name).
+        let name = "struct Option<T>\n  x: T\n";
+        assert_eq!(format(name), name);
+        let alias = "type Option<T> = T\n";
+        assert_eq!(format(alias), alias);
+
+        // Kept: `::` before `Option` is a path segment (`std::Option<User>`
+        // keeps its path — DESIGN-Q).
+        let path = "let j: std::Option<User> = None\n";
+        assert_eq!(format(path), path);
+
+        // Kept: a line comment inside the span keeps the author's spelling
+        // (the rewrite would eat it).
+        let comment = "let x: Option<User // why\n> = None\n";
+        assert_eq!(format(comment), comment);
     }
 }
 
