@@ -9,6 +9,43 @@ crash" is not done, and M0's listed deliverable `azra check --canonical`
 (D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
 Tasks 14–18 added to close M0.
 
+- Task 15, session 18 done: **`Status::Pending` → `.Pending` wherever
+  that resolves** (D257 — `.V` works everywhere; it resolves to the one
+  enum in scope with a variant of that name, and when two enums do, the
+  error names both and the path picks one, so the path form is canonical
+  there). `variant_path_removal` in `format.rs`, run after
+  `optional_type_removal` and before `where_clause_removal` — and after
+  `labelled_question_removal` (session 5), because `.map_err(E::V)?` →
+  `? .V` needs the `E::V` path shape intact first. The formatter cannot
+  see the whole scope, so the guard is file-local: walk the tree, collect
+  every `EnumItem`'s name (the token after `enum`) and its variant names
+  (the token after each `|`, D182) into a variant → enum-names map; a
+  `Path` whose non-trivia children are exactly the three tokens `E`, `::`,
+  `V` — both names starting upper-case (PascalCase, D16/D182) — is
+  rewritten to `.V` (replace `E::` with `.`) exactly when the map holds
+  one enum named `E` carrying `V`. The gap between the tokens must be
+  whitespace on one line (the rewrite would eat a comment or a line
+  break). Kept, with reasons: an undeclared variant (`Job::Queued` when
+  Job and Ticket both carry it — matching.az keeps its path; `T::IS_COPY`;
+  `sqlite::SQLITE_OK` whose first segment is lower-case), a qualified
+  path, a member chain or a generics list (the guard wants exactly three
+  tokens), `Self::Pending` (`Self` is not a declared enum), a `use`-
+  imported enum (its variants are invisible in this file), and D65's bare
+  `Some`/`None`/`Ok`/`Err` are not special-cased (the formatter cannot
+  tell which enum is the built-in one). New test
+  `variant_paths_become_dot_variants` (incl. stability, the spaced `::`
+  form, and the comment-in-gap case — a line comment, since `/* … */`
+  splits under `format`; the comment case's canonical form ends `::Pending`
+  because `dot_colon_spacing` still touches the `::`). Suite 90/90.
+  Remaining machine rewrites, still unowned (6): `.into()` → `Target::from
+  x` (needs the target type), `Box::new` around a recursive payload (D278
+  — a payload declared `Box<T>` where `T` is the enum itself), `.clone()`
+  on an `Rc` → `.share()` (D82 — needs a type/scope answer), labelled
+  arguments in declaration order (needs the declaration), annotation
+  deletion and default move (both need the `.azi` declaration). Next:
+  task 15, session 19 — `Box::new` around a recursive enum's payload is
+  the closest (reuses this session's EnumItem/EnumVariant walk).
+
 - Task 15, session 17 done: **`&` on a read-only argument** (D256 —
   "A written `&` on a read-only argument is non-canonical, and the formatter
   removes it"). `call_borrow_removal` in `format.rs`, run right after
