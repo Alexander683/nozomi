@@ -322,6 +322,7 @@ pub fn format(source: &str) -> String {
     let source = wrapping_op_removal(&source);
     let source = deref_assign_removal(&source);
     let source = literal_suffix_removal(&source);
+    let source = into_removal(&source);
     let source = optional_type_removal(&source);
     let source = variant_path_removal(&source);
     let source = where_clause_removal(&source);
@@ -2533,6 +2534,253 @@ fn literal_suffix_removal(source: &str) -> String {
     }
 
     apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Task 15, session 20 owns **`.into()` → `Target::from x`** (D45:
+/// "`Target::from(x)` and `Target::try_from(x)` only. No `.into()`, no
+/// `as` casts"). A conversion always names its target (syntax-sketch:
+/// "Conversions always name the target type"), and the formatter can see
+/// the target only where it is written: the type annotation of the binding
+/// or definition the `.into()` is the value of (D44: the type goes on the
+/// binding). The rewrite replaces the `.into()` member call with
+/// `Target::from `, written touching the operand: `let x: String =
+/// y.into()` → `let x: String = String::from y`.
+///
+/// Shapes handled (all verified with `dump_trees`):
+/// - the value `Path` is a direct child of its owner — a statement binding
+///   (`LetStmt`), a definition or impl binding (`Def`, through its
+///   `DefBody`) and a `const` item (`ConstItem`, whose annotation is a
+///   `Type` node). A multi-line value — a deeper line after `=` opens a
+///   Block (D204) — keeps its spelling, like `literal_suffix_removal`.
+/// - the touching form (`y.into()`: the empty `()` is an `Arg` inside the
+///   `Member`) and the juxtaposed spaced form (`y.into ()`: the `()` is an
+///   `Arg` sibling of the `Path`, D206 — `call_spacing` leaves it alone,
+///   because its `Arg` branch wants a `Path` parent).
+/// - an operand chain (`self.raw.into()` → `String::from self.raw`): the
+///   insert goes before the operand's first non-trivia child (session 17's
+///   lesson) and the `.into()` `Member` — the last non-trivia child of the
+///   `Path` — goes with its leading gap.
+///
+/// Guards:
+/// - the owner's annotation must be exactly one token whose text starts
+///   with an ASCII letter (`String`, `u32`): a generics annotation
+///   (`Vector<u32>` — a `Generics` node), an optional annotation
+///   (`String?` — two tokens) and no annotation at all keep their spelling
+///   (DESIGN-Q below).
+/// - the operand→dot gap and the `into`→`()` gap must be whitespace on one
+///   line, and the `()` must hold only whitespace trivia: a comment keeps
+///   the author's spelling (the rewrite would eat it).
+/// - `.try_from()` is not in the machine list: the docs spell no
+///   non-canonical form for it, so nothing rewrites it here.
+///
+/// DESIGN-Q: does a `.into()` whose target is not the binding's annotation
+/// keep its spelling? The formatter cannot see inference (`let x =
+/// y.into()`) or a parameter type from the `.azi` (`push (z.into ())`), so
+/// every other `.into()` keeps its spelling; the D256 syntactic-guard
+/// precedent is the basis.
+fn into_removal(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    // An empty `()` argument: every token under the `Arg` is exactly `(`
+    // then `)`, and every non-token leaf is whitespace trivia — a comment
+    // keeps the author's spelling. The juxtaposed form wraps the `()` in a
+    // `Path`/`Parens` (every atom is a Path), so the check walks the `Arg`.
+    let empty_arg = |arg: u32| -> bool {
+        let mut tokens: Vec<u32> = Vec::new();
+        let mut stack = vec![arg];
+        let mut ok = true;
+        while let Some(id) = stack.pop() {
+            for &c in tree.child_ids(id) {
+                let node = tree.node(c);
+                match node.kind {
+                    NodeKind::Token => tokens.push(c),
+                    NodeKind::Trivia(TriviaKind::Whitespace) => {}
+                    NodeKind::Path | NodeKind::Parens => stack.push(c),
+                    _ => ok = false,
+                }
+            }
+        }
+        ok && tokens.len() == 2
+            && text(&tree.node(tokens[0]).range) == "("
+            && text(&tree.node(tokens[1]).range) == ")"
+    };
+
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::Member {
+            continue;
+        }
+        // A member whose tokens are exactly `.` and `into`.
+        let tokens: Vec<u32> = children
+            .iter()
+            .copied()
+            .filter(|&c| tree.node(c).kind == NodeKind::Token)
+            .collect();
+        if tokens.len() != 2
+            || text(&tree.node(tokens[0]).range) != "."
+            || text(&tree.node(tokens[1]).range) != "into"
+        {
+            continue;
+        }
+
+        // The gap before the dot — the `Member`'s leading trivia — must be
+        // whitespace on one line; a comment or a line break keeps the
+        // author's spelling (the rewrite would eat it).
+        let dot = tokens[0];
+        if children
+            .iter()
+            .copied()
+            .take_while(|&c| c != dot)
+            .any(|c| {
+                let node = tree.node(c);
+                !(matches!(node.kind, NodeKind::Trivia(TriviaKind::Whitespace))
+                    && source[node.range.clone()].chars().all(|c| c == ' ' || c == '\t'))
+            })
+        {
+            continue;
+        }
+
+        // The `Member` is the last non-trivia child of a `Path`, with an
+        // operand before it.
+        let path = parent_of_node(tree, id);
+        if path == u32::MAX || tree.node(path).kind != NodeKind::Path {
+            continue;
+        }
+        let path_children = tree.child_ids(path).to_vec();
+        let last = path_children
+            .iter()
+            .copied()
+            .rev()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+        let Some(operand) = path_children
+            .iter()
+            .copied()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        else {
+            continue; // no operand (soup)
+        };
+        if last != Some(id) || operand == id {
+            continue;
+        }
+
+        // The operand's effective start: its first non-trivia child's start
+        // — whitespace between tokens is a Trivia child inside the
+        // operand's node (session 17's lesson).
+        let operand_start = tree
+            .child_ids(operand)
+            .iter()
+            .copied()
+            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .map(|c| tree.node(c).range.start)
+            .unwrap_or(tree.node(operand).range.start);
+
+        // The owner of the value position: a statement binding (`LetStmt`),
+        // a definition's body (`DefBody`, under a `Def`) or a `const` item's
+        // value (`ConstItem`). A multi-line value (a Block, D204) keeps its
+        // spelling, like `literal_suffix_removal`.
+        let path_parent = parent_of_node(tree, path);
+        let owner = if path_parent != u32::MAX && tree.node(path_parent).kind == NodeKind::DefBody {
+            parent_of_node(tree, path_parent)
+        } else {
+            path_parent
+        };
+        if owner == u32::MAX
+            || !matches!(
+                tree.node(owner).kind,
+                NodeKind::LetStmt | NodeKind::Def | NodeKind::ConstItem
+            )
+        {
+            continue;
+        }
+
+        // The annotation names the target: exactly one token whose text
+        // starts with an ASCII letter.
+        let annot = tree
+            .child_ids(owner)
+            .iter()
+            .copied()
+            .find(|&c| matches!(tree.node(c).kind, NodeKind::TypeAnnot | NodeKind::Type));
+        let Some(annot) = annot else { continue };
+        let real: Vec<u32> = tree
+            .child_ids(annot)
+            .iter()
+            .copied()
+            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+            .collect();
+        if real.len() != 1 || tree.node(real[0]).kind != NodeKind::Token {
+            continue;
+        }
+        let target = text(&tree.node(real[0]).range);
+        if !target
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+
+        // The deletion end: the touching form's `()` is inside the `Member`;
+        // the juxtaposed spaced form's empty `()` (D206) is the `Path`'s
+        // next non-trivia sibling.
+        let deletion_end = match children
+            .iter()
+            .copied()
+            .find(|&c| tree.node(c).kind == NodeKind::Arg)
+        {
+            Some(arg) => {
+                if !empty_arg(arg) {
+                    continue; // `y.into(x)`: `into` takes no argument
+                }
+                let close = tree
+                    .child_ids(arg)
+                    .iter()
+                    .copied()
+                    .rev()
+                    .find(|&c| {
+                        let node = tree.node(c);
+                        node.kind == NodeKind::Token && text(&node.range) == ")"
+                    });
+                let Some(close) = close else { continue }; // unbalanced soup
+                tree.node(close).range.end
+            }
+            None => {
+                let owner_children = tree.child_ids(path_parent).to_vec();
+                let Some(pos) = owner_children.iter().position(|&c| c == path) else {
+                    continue;
+                };
+                let next = owner_children[pos + 1..]
+                    .iter()
+                    .copied()
+                    .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+                let Some(next) = next else { continue };
+                if tree.node(next).kind != NodeKind::Arg || !empty_arg(next) {
+                    continue;
+                }
+                // The gap between the `Member` and the `()` must be
+                // whitespace on one line.
+                if !source[tree.node(id).range.end..tree.node(next).range.start]
+                    .chars()
+                    .all(|c| c == ' ' || c == '\t')
+                {
+                    continue;
+                }
+                tree.node(next).range.end
+            }
+        };
+
+        // `Target::from ` touching the operand; the `.into()` goes with its
+        // leading gap and its `()`.
+        edits.push((operand_start, operand_start, format!("{target}::from ")));
+        edits.push((tree.node(id).range.start, deletion_end, String::new()));
+    }
+
+    apply_edits(source, edits)
 }
 
 /// Task 15, session 15 owns **`Option<T>` → `T?`** (D140: "`T?` is the one
@@ -5892,6 +6140,97 @@ val open : u32 ->
         let line_canonical = format!("{decl}\nlet c = Box::new // why\n(.Num 1)\n");
         assert_eq!(format(&line_commented), line_canonical);
         assert_eq!(format(&line_canonical), line_canonical); // stable
+    }
+
+    /// A `.into()` on a binding whose annotation names the target becomes
+    /// `Target::from x` (D45: conversions name their target; D44: the type
+    /// goes on the binding — the annotation is the only place the formatter
+    /// can see it).
+    #[test]
+    fn into_calls_become_target_from() {
+        // A statement binding: the annotation is the target.
+        let bad = "let x: String = y.into()\n";
+        let canonical = "let x: String = String::from y\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical); // stable
+
+        // A lower-case primitive target (syntax-sketch: `u32::from initial`
+        // — the conversion names its target).
+        let bad = "let code: u32 = initial.into()\n";
+        let canonical = "let code: u32 = u32::from initial\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // `mut` bindings and an operand chain (the insert goes before the
+        // operand's first token, session 17's lesson).
+        let bad = "let mut name: String = self.raw.into()\n";
+        let canonical = "let mut name: String = String::from self.raw\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // A definition's return annotation and a `const` item carry the
+        // target the same way. The definition's result annotation keeps its
+        // ` : ` spacing (D212).
+        let bad = "let f x: String = y.into()\nconst X: String = z.into()\n";
+        let canonical =
+            "let f x : String = String::from y\nconst X: String = String::from z\n";
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+
+        // An impl binding.
+        let impl_bad = "impl Order\n  let name &self: String = self.raw.into()\n";
+        let impl_canonical =
+            "impl Order\n  let name &self : String = String::from self.raw\n";
+        assert_eq!(format(impl_bad), impl_canonical);
+        assert_eq!(format(impl_canonical), impl_canonical);
+
+        // The juxtaposed spaced form (D206: `y.into ()` is `y.into` plus an
+        // empty `Arg` sibling; `call_spacing` leaves it alone) and the
+        // spaced dot (`y . into()`, whose gap the rewrite consumes).
+        let spaced = "let x: String = y.into ()\n";
+        assert_eq!(format(spaced), "let x: String = String::from y\n");
+        let dot_gap = "let x: String = y . into()\n";
+        assert_eq!(format(dot_gap), "let x: String = String::from y\n");
+
+        // The rewrite composes with the other canonicalisation passes: the
+        // result stays the binding's value in a binop, and `let_in` adds
+        // the `in` (D203).
+        let binop = "let x: String = y.into() + 1\n";
+        assert_eq!(format(binop), "let x: String = String::from y + 1\n");
+        let block = "let f x =\n  let a: String = y.into()\n  Ok a\n";
+        assert_eq!(
+            format(block),
+            "let f x =\n  let a: String = String::from y in\n  Ok a\n"
+        );
+
+        // Kept: no annotation (the target comes from inference, which the
+        // formatter cannot see), a generics annotation (a `Generics` node
+        // is not one token), an optional annotation (`String?` — two
+        // tokens) and a call argument (the parameter type is in the
+        // `.azi`).
+        let stays =
+            "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: Option<String> = d.into()\npush (e.into ())\n";
+        let kept =
+            "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: String? = d.into()\npush (e.into ())\n";
+        assert_eq!(format(stays), kept);
+        assert_eq!(format(kept), kept); // stable
+
+        // A multi-line value (a Block, D204) keeps its spelling, like
+        // `literal_suffix_removal`.
+        let multiline = "let x: String =\n  y.into()\n";
+        assert_eq!(format(multiline), multiline);
+
+        // A comment keeps the author's spelling: inside the `()` or in the
+        // operand→dot gap (the rewrite would eat it).
+        let comment = "let x: String = y.into( # keep )\n";
+        assert_eq!(format(comment), comment);
+        let gap = "let x: String = y # keep\n.into()\n";
+        assert_eq!(format(gap), gap);
+
+        // `.try_from()` is not in the machine list: the docs spell no
+        // non-canonical form for it, so it keeps its spelling.
+        let try_from = "let x: String = y.try_from()\n";
+        assert_eq!(format(try_from), try_from);
     }
 }
 
