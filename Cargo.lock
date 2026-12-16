@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "azra"
+name = "nozomi"
 version = "0.1.0"
 dependencies = [
- "azra_syntax",
+ "nozomi_syntax",
 ]
 
 [[package]]
-name = "azra_syntax"
+name = "nozomi_syntax"
 version = "0.1.0"

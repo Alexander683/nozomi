@@ -1,5 +1,5 @@
 #!/bin/bash
-# Let Pi work on azra unattended, forever: one fresh Pi session per task.
+# Let Pi work on nozomi unattended, forever: one fresh Pi session per task.
 #
 #   scripts/overnight.sh
 #
@@ -104,7 +104,7 @@ run() {
 (
   trap '' INT
   while true; do
-    for pid in $(pgrep -f 'target/debug/.*azra[a-z_]*-[0-9a-f]{16}'); do
+    for pid in $(pgrep -f 'target/debug/.*nozomi[a-z_]*-[0-9a-f]{16}'); do
       rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
       [ -n "$rss" ] && [ "$rss" -gt 2097152 ] && kill -9 "$pid" &&
         echo "$(date '+%m-%d %H:%M') watchdog: killed test process over 2 GB" >> logs/overnight.txt

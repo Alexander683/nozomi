@@ -9,7 +9,7 @@ without arguments, leading-dot chains, `for mut`, `fail`, `deriving`, format
 specs, tagged strings, `main` takes the command line, shadowing, `.name`
 shorthand, `_` partial application, `|> .method`, `>>`). D326 reopens M0:
 the design docs were rewritten into the new syntax, and every doc block must
-again parse and format to itself. Azra compiles natively, not to Rust
+again parse and format to itself. Nozomi compiles natively, not to Rust
 (D324). Task 18 was dropped; tasks 21–27 move the front end to the new
 syntax. Read D308–D326 and `../docs/research/ux-polish.md` Parts 1–2
 before any of them.
@@ -18,7 +18,7 @@ Earlier state (2026-12-12): M0's acceptance tests were two thirds met —
 every doc block parsed and formatted to itself (tasks 8/9/12) and
 5.09–5.15M lines/sec (task 13). Tasks 14–18 were added to close M0.
 
-- Task 17 done: **fuzz harness** `crates/azra_syntax/examples/fuzz.rs`.
+- Task 17 done: **fuzz harness** `crates/nozomi_syntax/examples/fuzz.rs`.
   Takes seed + iteration count; xorshift64 (the `tests/mutations.rs`
   pattern, copied — examples can't use the test module). Half the
   iterations mutate a random fixture (1–4 delete/duplicate/swap/insert
@@ -46,7 +46,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   or inherent, and fix per crash found.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
-- Task 16 done: **`azra check --canonical`**. `format.rs` gained the
+- Task 16 done: **`nozomi check --canonical`**. `format.rs` gained the
   reporting machinery: the layout tail of `format` was extracted as a named
   pass `indentation`, the 32-pass pipeline became a `PASSES` table
   (name + `fn(&str) -> String`), and `format_report(source) -> (String,
@@ -69,8 +69,8 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `file:line:column: error[non-canonical]: `<pass>` rewrote this region`
   line per region, exiting 1 if either is non-empty (decision: CI wants
   both; the formatter formats broken code too). Fixture
-  `check-noncanonical.az`; tests `canonical_file_exits_zero_with_no_output`
-  (check-good.az is canonical),
+  `check-noncanonical.nz`; tests `canonical_file_exits_zero_with_no_output`
+  (check-good.nz is canonical),
   `non_canonical_file_exits_one_and_reports_regions` (exactly two lines:
   `iter_removal` at 1:20 — the `.iter()` — and `literal_suffix_removal`
   at 3:10 — the ` =` of `0_u32`; the canonical line 2 reports nothing) and
@@ -79,8 +79,8 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   **Note for the next session:** `scripts/test.sh check::` matches **0**
   tests — integration-test names carry no `check::` prefix (cargo filters
   match the fn name only), so that completion command is vacuous; run the
-  full suite (`scripts/test.sh`) to cover `crates/azra/tests/check.rs`.
-  Next: task 17 — the fuzz harness (`crates/azra_syntax/examples/fuzz.rs`).
+  full suite (`scripts/test.sh`) to cover `crates/nozomi/tests/check.rs`.
+  Next: task 17 — the fuzz harness (`crates/nozomi_syntax/examples/fuzz.rs`).
 
 - Task 15, session 21 done: **`.clone()` on an `Rc` → `.share()`** (D82 —
   `Rc`/`Arc` don't implement `Clone`, so `.clone()` on one is the
@@ -102,20 +102,20 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   name (`pixels.clone()`, D81) and a file without an `Rc`/`Arc` binding;
   a receiver chain or field (`self.texture.clone()` — the formatter cannot
   see the field's type, DESIGN-Q); `.clone()` with an argument or a comment
-  inside the `()`; a `.azi` parameter type. New test
+  inside the `()`; a `.nzi` parameter type. New test
   `rc_clones_become_shares` (incl. stability for every kept and rewritten
   shape). Suite 93/93. No fixture changed — the fixtures' `.clone()`s are
   on names the files do not bind to `Rc`/`Arc`.
   **Task 15 is now closed:** the three remaining machine rewrites are all
-  `.azi`-dependent and skipped with reasons — labelled arguments in
-  declaration order (the declaration order is in the `.azi` val line),
+  `.nzi`-dependent and skipped with reasons — labelled arguments in
+  declaration order (the declaration order is in the `.nzi` val line),
   annotation deletion on a function with a `val` line (the `val` line is in
-  the `.azi`), and a default written in the `.az` moved to its `val` line
-  (cross-file). `azra fmt` formats one file, so the formatter cannot see
-  them; they belong to `azra fix`/the compiler, which has the declarations.
+  the `.nzi`), and a default written in the `.nz` moved to its `val` line
+  (cross-file). `nozomi fmt` formats one file, so the formatter cannot see
+  them; they belong to `nozomi fix`/the compiler, which has the declarations.
   DESIGN-Q added under Open Questions: does a `.clone()` on a field or
   chain whose element type is an `Rc`/`Arc` keep its spelling?
-  Next: task 16 — `azra check --canonical`.
+  Next: task 16 — `nozomi check --canonical`.
 
 - Task 15, session 20 done: **`.into()` → `Target::from x`** (D45 —
   conversions name their target; D44 — the type goes on the binding, so
@@ -140,7 +140,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   (`let a: String = String::from y in`). Kept: no annotation (inference),
   a generics annotation (`Vector<u32>` — a `Generics` node is not one
   token), an optional annotation (`String?` — two tokens), a call
-  argument (the parameter type is in the `.azi`), a multi-line Block value
+  argument (the parameter type is in the `.nzi`), a multi-line Block value
   (D204, like `literal_suffix_removal`), a comment inside the `()` or in
   the operand→dot gap, and `.try_from()` (not in the machine list — the
   docs spell no non-canonical form for it). New test
@@ -150,7 +150,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   keep its spelling? Remaining machine rewrites, still unowned (4):
   `.clone()` on an `Rc` → `.share()` (D82 — needs a type/scope answer),
   labelled arguments in declaration order (needs the declaration),
-  annotation deletion and default move (both need the `.azi`
+  annotation deletion and default move (both need the `.nzi`
   declaration). Next: task 15, session 21 — `.clone()` on an `Rc` →
   `.share()` is next on the list, but like `Box::new` it needs a
   type/scope answer the formatter cannot see; the alternative is to close
@@ -189,7 +189,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   x` (needs the target type), `.clone()` on an `Rc` → `.share()` (D82 —
   needs a type/scope answer), labelled arguments in declaration order
   (needs the declaration), annotation deletion and default move (both need
-  the `.azi` declaration). Next: task 15, session 20 — `.into()` →
+  the `.nzi` declaration). Next: task 15, session 20 — `.into()` →
   `Target::from x` is the closest: a binding's type annotation is in the
   tree (`let x: String = y.into()` could become `String::from y`), but
   check whether the docs want the target only from the annotation.
@@ -211,7 +211,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   one enum named `E` carrying `V`. The gap between the tokens must be
   whitespace on one line (the rewrite would eat a comment or a line
   break). Kept, with reasons: an undeclared variant (`Job::Queued` when
-  Job and Ticket both carry it — matching.az keeps its path; `T::IS_COPY`;
+  Job and Ticket both carry it — matching.nz keeps its path; `T::IS_COPY`;
   `sqlite::SQLITE_OK` whose first segment is lower-case), a qualified
   path, a member chain or a generics list (the guard wants exactly three
   tokens), `Self::Pending` (`Self` is not a declared enum), a `use`-
@@ -227,7 +227,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   — a payload declared `Box<T>` where `T` is the enum itself), `.clone()`
   on an `Rc` → `.share()` (D82 — needs a type/scope answer), labelled
   arguments in declaration order (needs the declaration), annotation
-  deletion and default move (both need the `.azi` declaration). Next:
+  deletion and default move (both need the `.nzi` declaration). Next:
   task 15, session 19 — `Box::new` around a recursive enum's payload is
   the closest (reuses this session's EnumItem/EnumVariant walk).
 
@@ -254,7 +254,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   fixed with the effective-start lookup). The formatter cannot see types, but
   D256 makes the rule syntactic: a written `&` at the call is a read-only
   borrow by definition (the mutable one is written `&mut`), so no DESIGN-Q.
-  Fixture `traits-and-generics.az` held `dyn &circle` — now `dyn circle` with
+  Fixture `traits-and-generics.nz` held `dyn &circle` — now `dyn circle` with
   a comment naming D256 (session 5's knock-on precedent). A block comment
   cannot show the comment guard (session 15's instability note — `/* … */`
   splits under `format`), so the test uses a line comment. New test
@@ -263,7 +263,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `Box::new` around a recursive payload (D278), `.clone()` on an `Rc` →
   `.share()` (D82), labelled arguments in declaration order,
   `Status::Pending` → `.Pending` wherever that resolves (D176/D257),
-  annotation deletion and default move (both need the `.azi` declaration).
+  annotation deletion and default move (both need the `.nzi` declaration).
   Next: task 15, session 18 — all seven left are type-, scope- or
   declaration-dependent; `Status::Pending` → `.Pending` is the closest
   (D257: `.V` resolves to the one enum in scope with a variant of that name —
@@ -299,9 +299,9 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   recursive payload (D278), `.clone()` on an `Rc` → `.share()` (D82),
   labelled arguments in declaration order, `Status::Pending` → `.Pending`
   wherever that resolves (D176/D257), annotation deletion and default move
-  (both need the `.azi` declaration). Next: task 15, session 17 — the `&`
+  (both need the `.nzi` declaration). Next: task 15, session 17 — the `&`
   on a read-only call argument (D256) is the next purely syntactic one; the
-  `.azi`-dependent ones wait for declarations.
+  `.nzi`-dependent ones wait for declarations.
 
 - Task 15, session 15 done: **`Option<User>` → `User?`** (D140).
   `optional_type_removal` in `format.rs`, run after `literal_suffix_removal`.
@@ -321,7 +321,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   two runs), so no test covers a block comment; that is task 19's territory.
   Remaining machine rewrites, still unowned: `Status::Pending` → `.Pending`
   wherever that resolves, out-of-order labelled arguments and annotation
-  deletion / default move (need the `.azi` declaration), `Box::new` around a
+  deletion / default move (need the `.nzi` declaration), `Box::new` around a
   recursive payload (D278), `.clone()` on an `Rc` → `.share()` (D82), `.into()`
   → `Target::from x`, `where` → angle brackets, `&` on a read-only argument.
   Next: task 15, session 16 — `where` → angle brackets is the next syntactic
@@ -352,7 +352,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   %`; `(==)` parsed as Parens + BinOp, so operator_spacing spelled it
   `( == )`. It now accepts every operator `binop_prec` accepts (D185: "the
   other built-in operators"), so `(==)`, `(|>)`, `(&&)`, `(<)` are
-  OperatorRefs. Fixture `operators-and-equality.az` held the non-canonical
+  OperatorRefs. Fixture `operators-and-equality.nz` held the non-canonical
   `prices.fold(0, fun a b -> a + b)` — updated to the canonical `(+)`
   spelling with the comment describing the rule instead of the mapping.
   New tests `match_only_closures_become_function` and
@@ -360,7 +360,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   deeper nesting keeps its depth, D204). Suite 86/86.
   Remaining machine rewrites, still unowned: `Option<User>` → `User?`
   (D140), `Status::Pending` → `.Pending` wherever that resolves, out-of-order
-  labelled arguments and annotation deletion / default move (need the `.azi`
+  labelled arguments and annotation deletion / default move (need the `.nzi`
   declaration), `Box::new` around a recursive payload (D278), `.clone()` on
   an `Rc` → `.share()` (D82), `.into()` → `Target::from x`, `where` → angle
   brackets, `&` on a read-only argument. Typed/skip: pipes, `let … in`,
@@ -382,7 +382,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   (D203) and same-line `in` bodies, and skips `let … else` (D43). The
   DESIGN-Q (dedenting a nested-region `let … in` whose region runs to the
   block end) is kept — no doc example shows the dedent. Fixture
-  `errors-and-control-flow.az` updated to canonical spellings. Parser fix
+  `errors-and-control-flow.nz` updated to canonical spellings. Parser fix
   (D259): `x ? .Variant payload` keeps the payload inside the `Question`
   (it escaped as a sibling of the `LetStmt`), so `? .Missing "port"`
   formats as `? .Missing "port" in`. New test `let_in_is_canonical`
@@ -424,7 +424,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   both to `ask`; the concurrency fixture's call form stays). The name-shaped
   callee check also excludes `Vec4::new 1.0 2.0` (a literal head is a
   juxtaposed argument chain).
-  Fixture: `pipes.az` held three non-canonical lines by design; they are now
+  Fixture: `pipes.nz` held three non-canonical lines by design; they are now
   canonical, and the comments describe the rule instead of the mapping.
   New test `format::tests::pipes_are_canonical`; the operators test's
   `xs|>map f` expectation became `map xs f` (D138 — a one-step pipe is a
@@ -436,7 +436,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   → `.Pending` wherever that resolves, `Option<User>` → `User?` (D140),
   `where` → angle brackets, labelled-arg reordering, `&` on a read-only
   argument, `Box::new` around a recursive payload (D278), `.into()` →
-  `Target::from x`, annotation deletion / default move (need the `.azi`
+  `Target::from x`, annotation deletion / default move (need the `.nzi`
   declaration). Typed/skip: `.clone()` on `Rc` → `.share()` (D82),
   pipes done, `.iter()` done, `*%` done, `? .V` done, atom parens done,
   literal suffix done, `*score = 0` done. Standing note: pre-existing
@@ -457,7 +457,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `(self.on_click) event` (D210). A comment in either gap also keeps the
   parens (the deletion would eat it); both gaps must be whitespace-only.
   New test `format::tests::atom_parens_are_removed` (+ stability); suite
-  82/82. No fixture changed — `(self.on_click) event` in `calls.az` is
+  82/82. No fixture changed — `(self.on_click) event` in `calls.nz` is
   kept by the guard, the doc-decisions `(await listener.accept(wait))`
   is an AwaitExpr (not an atom).
   **Guard-level gotcha (rule 6 lesson):** the first attempt checked the
@@ -476,7 +476,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   closure-that-only-applies-an-operator → `(+)` (D185),
   `Status::Pending` → `.Pending` wherever that resolves,
   `Option<User>` → `User?` (D140), `where` → angle brackets, annotation
-  deletion / default move (need the `.azi` declaration), labelled-arg
+  deletion / default move (need the `.nzi` declaration), labelled-arg
   reordering, `&` on a read-only argument, `Box::new` around a recursive
   payload (D278), `.into()` → `Target::from x`. Typed/skip candidates:
   `.clone()` on `Rc` → `.share()` (D82), pipes done, `.iter()` removal,
@@ -518,7 +518,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   only-applies-an-operator → `(+)` (D185), parentheses around an atom,
   `String::from("x")` → `String::from "x"`, `Status::Pending` → `.Pending`,
   `Option<User>` → `User?` (D140), `where` → angle brackets, annotation
-  deletion / default move (need the `.azi` declaration), labelled-arg
+  deletion / default move (need the `.nzi` declaration), labelled-arg
   reordering, `&` on a read-only argument, `Box::new` around a recursive
   payload (D278), `.into()` → `Target::from x`. Typed/skip candidates:
   `.clone()` on `Rc` → `.share()` (D82), `unless` done, pipes done,
@@ -561,7 +561,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   added/removed (D202/D206), closure → `function` and closure-that-only-
   applies-an-operator → `(+)` (D185), parentheses around an atom, `Status::
   Pending` → `.Pending` wherever that resolves, annotation deletion / default
-  move (need the `.azi` declaration), labelled-arg reordering, `Option<User>`
+  move (need the `.nzi` declaration), labelled-arg reordering, `Option<User>`
   → `User?` (D140), `where` → angle brackets, `&` on a read-only argument,
   `Box::new` around a recursive payload (D278). Typed/skip candidates:
   `.clone()` on `Rc` → `.share()` (D82), `.into()` → `Target::from x`,
@@ -602,7 +602,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   recursive payload (D278), `.into()` → `Target::from x`, `Option<User>`
   → `User?`, `where` → angle brackets, `&` on a read-only argument,
   labelled-arg reordering, annotation deletion / default move (need the
-  `.azi` declaration). Standing note: pre-existing dead-code warnings for
+  `.nzi` declaration). Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`. Next: task 15, session 8 — the syntactic ones above;
   `*score = 0` → `score = 0` is the flagged favourite.
 
@@ -646,7 +646,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   Idempotent (the result holds no `map_err`/`ok_or` member). New test
   `format::tests::map_err_and_ok_or_become_labelled_question` (rewrite,
   stability, bare-ident stays, no-`?` stays); suite 77/77. Knock-on:
-  `doc-decisions.az` held the doc's non-canonical
+  `doc-decisions.nz` held the doc's non-canonical
   `.map_err(EchoError::Io)?` lines — fixtures format to themselves, so
   the three lines became the canonical `? .Io` spelling. Gotcha for the
   next session: the fixture test failed loudly on this — any rewrite whose
@@ -729,7 +729,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   consider skipping with a reason once reached: `.into()` → `Target::from
   x`, `Box::new` around a recursive payload, `.clone()` on `Rc` →
   `.share()`, `Status::Pending` → `.Pending`, labelled args reordering
-  (needs the declaration from the `.azi`), annotation deletion / default
+  (needs the declaration from the `.nzi`), annotation deletion / default
   move on `val` lines, `let … in` → plain `let`, `in`s added/removed
   (D202/D206), `where` → angle brackets, `&` on a read-only argument,
   closure → `function` / `(+)` (D185), parentheses around atoms (also
@@ -760,7 +760,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   answer yet — consider skipping with a reason once reached: `.into()`
   → `Target::from x`, `Box::new` around a recursive payload, `.clone()`
   on `Rc` → `.share()`, `Status::Pending` → `.Pending`, labelled args
-  reordering (needs the declaration from the `.azi`), annotation
+  reordering (needs the declaration from the `.nzi`), annotation
   deletion / default move on `val` lines, `let … in` → plain `let`,
   `in`s added/removed (D202/D206), `where` → angle brackets, `&` on a
   read-only argument, closure → `function` / `(+)` (D185), parentheses
@@ -768,13 +768,13 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   Next: task 15, session 2 — `unless c` → `if !c` is the easiest pure
   spelling rewrite; grep decisions.md for D256 first.
 
-- Task 14 done: `azra fmt <file.az>` — `main.rs` now dispatches `check`/`fmt`
-  (a bare `<file.az>` still means check); `fmt` reads the file, calls
-  `azra_syntax::format::format` and writes it back in place, exiting 0
+- Task 14 done: `nozomi fmt <file.nz>` — `main.rs` now dispatches `check`/`fmt`
+  (a bare `<file.nz>` still means check); `fmt` reads the file, calls
+  `nozomi_syntax::format::format` and writes it back in place, exiting 0
   whatever the parse said (the formatter formats broken code too). Tests in
-  `crates/azra/tests/fmt.rs`: `fmt_rewrites_a_badly_formatted_file`,
+  `crates/nozomi/tests/fmt.rs`: `fmt_rewrites_a_badly_formatted_file`,
   `fmt_is_stable` and `fmt_formats_broken_code_too`; fixture
-  `tests/fixtures/fmt-bad.az` holds the bad content (tests copy it to a
+  `tests/fixtures/fmt-bad.nz` holds the bad content (tests copy it to a
   unique temp-dir path so parallel runs don't race — the workspace shares
   the repo-root `target/`, so a crate-local `target/` is untracked). Suite
   72/72. Notes for later sessions: `format()` preserves the source's
@@ -800,14 +800,14 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
      an `if` with `else`, a non-whitespace gap (comments) or a trailing
      comment keeps its lines. DESIGN-Q left: whether a trailing comment
      counts toward the 80 columns (the pass counts it — the joined *line*
-     must fit — simplest reading). Fixture effect: `matching.az`'s
+     must fit — simplest reading). Fixture effect: `matching.nz`'s
      `if let .Shipped at = order.status then` / `notify order.id at` joins
      (D307 makes the split spelling non-canonical there), so that fixture
      was updated — the one fixture the new pass changes.
   2. **Blank lines.** The docs hand blank lines to the formatter but spell
      no canonical rule, so the simplest one is taken: a run of consecutive
      empty lines collapses to one (DESIGN-Q left). Fixture effect:
-     `doc-principles.az` ended with a blank line at EOF, which the pass
+     `doc-principles.nz` ended with a blank line at EOF, which the pass
      removes — updated. `apply_edits`/`dedupe_by_range` are now generic
      over the replacement type (the break edit is a `String`, not
      `&'static str`).
@@ -819,7 +819,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   chains) has no doc rule and the fixtures' over-80 lines format to
   themselves, so nothing is left for it. Standing note: pre-existing
   dead-code warnings for `CALL`/`PREFIX`.
-  Next: task 13 — speed: `crates/azra_syntax/examples/bench.rs`, repeat
+  Next: task 13 — speed: `crates/nozomi_syntax/examples/bench.rs`, repeat
   the fixtures to ~1 million lines, `timeout 120 cargo run --release
   --example bench`, record lines/sec.
 
@@ -886,7 +886,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
      the next real token crosses the newline). Two guards where another
      pass owns the gap: a `}` before a comma (comma_spacing: no space)
      and a `}` before a closer `)`/`]` (nested closers group and touch —
-     `Ok (Db { handle })` in doc-interop.az). Empty braces get one space
+     `Ok (Db { handle })` in doc-interop.nz). Empty braces get one space
      (`Foo{}` → `Foo { }`) — no doc example spells them, simplest choice.
   2. `arm_spacing` now also walks `Closure` nodes: a `fun` closure's `->`
      is a direct token child of `Closure` (`parser.rs::closure`'s
@@ -1010,8 +1010,8 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
      commit message says 58/58 because the run that counted 58 included a
      throwaway dump test; the real count is 57.
   Fixture edits (the docs show non-canonical spellings; fixtures must format
-  to themselves): `calls.az` last two lines are now canonical (`log "hi"`,
-  `serve pool.share()`) with updated comments, and `operators-and-equality.az`
+  to themselves): `calls.nz` last two lines are now canonical (`log "hi"`,
+  `serve pool.share()`) with updated comments, and `operators-and-equality.nz`
   `has_stock()` → `has_stock ()` (D210: a `(` touching a free function's
   name is non-canonical; the doc's own example is non-canonical).
   Deliberate choices: a spaced `.name (atom)` always joins — whether the
@@ -1064,45 +1064,45 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
     breaks, losing the rest of the file); `run()`'s leftover loop now also
     passes over layout noise (NL/IND/DED) so every leftover token is kept —
     that is what makes mutation soups lossless when a DEDENT orphans them.
-  - `modules-and-interfaces.az`: `impl Order` body reindented to 2 spaces
+  - `modules-and-interfaces.nz`: `impl Order` body reindented to 2 spaces
     (byproduct of the above).
   Next: another construct for the formatter — spacing around operators is
-  the obvious candidate; check D-numbers in "## `azra fmt"" first.
+  the obvious candidate; check D-numbers in "## `nozomi fmt"" first.
 
-- Task 12, session 1 done (skeleton): `crates/azra_syntax/src/format.rs`
+- Task 12, session 1 done (skeleton): `crates/nozomi_syntax/src/format.rs`
   with `pub fn format(source: &str) -> String` returning the input
   unchanged, wired into `lib.rs`; test `format::fixtures_format_to_themselves`
-  asserts `format(fixture) == fixture` for every `.az` file in
-  `crates/azra_syntax/tests/fixtures/` (it reads the same directory as the
+  asserts `format(fixture) == fixture` for every `.nz` file in
+  `crates/nozomi_syntax/tests/fixtures/` (it reads the same directory as the
   `fixtures.rs` integration test; filter with `scripts/test.sh format::`).
   Doc comments in `format.rs` summarise what the formatter owns, from
-  "## `azra fmt`" and "## Canonical Form" in `toolchain.md` plus D67, D198,
+  "## `nozomi fmt`" and "## Canonical Form" in `toolchain.md` plus D67, D198,
   D204, D210, D298 — later sessions implement against those. Suite is now
-  48/48. No CLI `azra fmt` command yet; task 12 doesn't ask for one (task
+  48/48. No CLI `nozomi fmt` command yet; task 12 doesn't ask for one (task
   11's `check` does). Next session: pick one construct to really format —
   indentation (two spaces, D198/D204) is the first candidate — plus a test
   with badly formatted input for that construct.
 
-- Task 11 done: `crates/azra/src/main.rs` — `azra check <file.az>` (a bare
-  `<file.az>` also works). Parses via `azra_syntax::parse`, sorts errors by
+- Task 11 done: `crates/nozomi/src/main.rs` — `nozomi check <file.nz>` (a bare
+  `<file.nz>` also works). Parses via `nozomi_syntax::parse`, sorts errors by
   range start, prints each as `file:line:column: error: message` (line and
   column are 1-based, column counted in characters, not bytes), exit 1 on
   errors, 0 otherwise. No symbolic codes/suggestions yet — the parser only
   has a range and a message (`tree::ParseError`), so "## Diagnostics" in
   `toolchain.md` is followed as far as a parser alone can. Tests:
-  `crates/azra/tests/check.rs` (4 tests) runs the binary via
-  `CARGO_BIN_EXE_azra` against `crates/azra/tests/fixtures/check-good.az`
-  and `check-broken.az`; those `.az` files do NOT hit the azra_syntax
+  `crates/nozomi/tests/check.rs` (4 tests) runs the binary via
+  `CARGO_BIN_EXE_nozomi` against `crates/nozomi/tests/fixtures/check-good.nz`
+  and `check-broken.nz`; those `.nz` files do NOT hit the nozomi_syntax
   fixtures test (that reads only its own `tests/fixtures/`). **Important for
   later sessions:** `scripts/test.sh` now runs `cargo test --workspace` (it
-  used `-p azra_syntax` only), so `azra` crate tests are covered; the suite
-  is 47/47. Note: azra_syntax's `dump_trees` test is where past sessions
+  used `-p nozomi_syntax` only), so `nozomi` crate tests are covered; the suite
+  is 47/47. Note: nozomi_syntax's `dump_trees` test is where past sessions
   verify tree shape; the CLI has no tree here, only diagnostics.
-  Next: task 12 — `crates/azra_syntax/src/format.rs`, skeleton returning
-  input unchanged; read "## `azra fmt`" and "## Canonical Form" in
+  Next: task 12 — `crates/nozomi_syntax/src/format.rs`, skeleton returning
+  input unchanged; read "## `nozomi fmt`" and "## Canonical Form" in
   `../docs/design/toolchain.md` plus D67, D198, D204 first.
 
-- Task 10 done: `crates/azra_syntax/tests/mutations.rs` — xorshift64 with a
+- Task 10 done: `crates/nozomi_syntax/tests/mutations.rs` — xorshift64 with a
   fixed seed (`SEED`, mixed with the fixture-name length per file) makes
   2,000 broken versions of every fixture (delete, duplicate, swap of random
   byte ranges chosen at char boundaries, or insert of a random character
@@ -1111,13 +1111,13 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   first failure prints its seed, fixture, version and input. **The test
   passed on the first run of the parse** — 58,000 mutations, zero panics,
   zero lost bytes; the only bug was in the test itself: `boundaries` used
-  `i + 1`, which split multi-byte characters (the `…` in doc-decisions.az);
+  `i + 1`, which split multi-byte characters (the `…` in doc-decisions.nz);
   it now uses `i + ch.len_utf8()`. So the task-2 progress guards plus the
   lossless tree already cover broken input. Suite is 43/43. Note for task
   11: `scripts/test.sh mutations::` matches nothing (the integration test
   is `mutations_never_panic_or_lose_text`); it takes ~9 s, so the full
   suite now runs ~10 s.
-  Next: task 11 — `azra check <file.az>` in `crates/azra`; read
+  Next: task 11 — `nozomi check <file.nz>` in `crates/nozomi`; read
   "## Diagnostics" in `toolchain.md` first.
 
 - [x] **1. The tree is its own child (`tree.rs`, `Builder::finish`).**
@@ -1148,8 +1148,8 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
 - [x] **5. Parser: the remaining failures,** one test per session. List
   them with `scripts/test.sh parser::`.
 - [x] **6. End to end: `tests::word_counter` in `lib.rs`.**
-- [x] **7. Set up doc fixtures.** Create `crates/azra_syntax/tests/fixtures.rs`:
-  a test that parses every `.az` file in `crates/azra_syntax/tests/fixtures/`
+- [x] **7. Set up doc fixtures.** Create `crates/nozomi_syntax/tests/fixtures.rs`:
+  a test that parses every `.nz` file in `crates/nozomi_syntax/tests/fixtures/`
   and checks, for each file, that there are no parse errors and that
   `tree.to_text()` equals the file. It must name the failing file. Add one
   fixture: the "## The Shortest Real Program" example from
@@ -1165,108 +1165,108 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `scripts/test.sh` passes and `grep -n DESIGN-Q crates` finds nothing in
   `layout.rs`.
 - [x] **8. Doc examples become fixtures, one section of
-  `../docs/design/syntax-sketch.md` per session.** Copy the section's Azra
+  `../docs/design/syntax-sketch.md` per session.** Copy the section's Nozomi
   code blocks (```` ```text ````) into
-  `tests/fixtures/<section-name>.az`. Skip blocks that are not Azra (shell
+  `tests/fixtures/<section-name>.nz`. Skip blocks that are not Nozomi (shell
   commands, compiler output) and lines marked `// error`, which show
   mistakes on purpose. Then fix the lexer, layout or parser until the
   fixture passes. When a section is done, add it to the list below and
   leave this task unchecked. Check it off only when every section is done.
   Sections done: The Shortest Real Program (fixture
-  `tests/fixtures/the-shortest-real-program.az`, both `text` blocks, the
+  `tests/fixtures/the-shortest-real-program.nz`, both `text` blocks, the
   console block skipped); A First Look (fixture
-  `tests/fixtures/a-first-look.az`, both `text` blocks — the `.azi`
-  interface and the `.az` bodies concatenated into one file); Data (fixture
-  `tests/fixtures/data.az`, all five `text` blocks; the `// error[use-after-move]`
+  `tests/fixtures/a-first-look.nz`, both `text` blocks — the `.nzi`
+  interface and the `.nz` bodies concatenated into one file); Data (fixture
+  `tests/fixtures/data.nz`, all five `text` blocks; the `// error[use-after-move]`
   line in the record-update block skipped, the other `//` comments kept as
   trivia); Variables and Literals (fixture
-  `tests/fixtures/variables-and-literals.az`, all five `text` blocks; the
+  `tests/fixtures/variables-and-literals.nz`, all five `text` blocks; the
   three `// error` lines skipped — `let n = 42`, `let half = …`,
   `let input = input.trim()`, `shift x -1`, `let accent: u8 = 'é'`;
-  Calls (fixture `tests/fixtures/calls.az`, all six `text` blocks; the
+  Calls (fixture `tests/fixtures/calls.nz`, all six `text` blocks; the
   `// error` lines `carrier.track (order.id)` (+ its help line) and
   `let port = Some raw?` skipped); Definitions (fixture
-  `tests/fixtures/definitions.az`, four of the five `text` blocks — the
+  `tests/fixtures/definitions.nz`, four of the five `text` blocks — the
   `let finish_all orders = …` line skipped with its `// error` comment and
   help line because its body is a bare `…` placeholder; the `...` line kept
   and now parses as one ellipsis node); Blocks, Expressions and `in`
-  (fixture `tests/fixtures/blocks-expressions-and-in.az`, both `text`
+  (fixture `tests/fixtures/blocks-expressions-and-in.nz`, both `text`
   blocks — the layout-rule snippet with the `~port:6543` continuation line
   and the multi-line `while` header; no `// error` lines in the section);
-  Ownership and Borrowing (fixture `tests/fixtures/ownership-and-borrowing.az`,
+  Ownership and Borrowing (fixture `tests/fixtures/ownership-and-borrowing.nz`,
   all eleven `text` blocks; the two `// error` lines skipped —
   `order.total()` with `// error[use-after-move]` and
   `tx.insert(order)?` with `// error[linear-not-consumed]`); Errors and
-  Control Flow (fixture `tests/fixtures/errors-and-control-flow.az`, all
+  Control Flow (fixture `tests/fixtures/errors-and-control-flow.nz`, all
   five `text` blocks; the `let eager = cached.unwrap_or(load_from_disk ())`
   line skipped with its `// error:` comment and help line); Matching
-  (fixture `tests/fixtures/matching.az`, all six `text` blocks; the
+  (fixture `tests/fixtures/matching.nz`, all six `text` blocks; the
   `let state = .Queued` line skipped with its `// error:` comment);
   Collections and Strings (fixture
-  `tests/fixtures/collections-and-strings.az`, all four `text` blocks; the
+  `tests/fixtures/collections-and-strings.nz`, all four `text` blocks; the
   `orders.map(fun o -> o.total())` and `let wrong = totals[customer]` lines
   skipped with their `// error` comments); Loops, Recursion and Closures
-  (fixture `tests/fixtures/loops-recursion-and-closures.az`, ten of the ten
+  (fixture `tests/fixtures/loops-recursion-and-closures.nz`, ten of the ten
   `text` blocks; the `drain queue` line kept with its `// error[not-a-tail-call]`
   comment dropped, and the `let sizes = slots.map(fun slot -> match slot
   with …)` line plus its three `// non-canonical` comment lines skipped —
   the body is a bare `…` placeholder); Local Functions and Tail Calls
-  (fixture `tests/fixtures/local-functions-and-tail-calls.az`, both
-  `text` blocks — the `.azi` interface and the `.az` body concatenated;
+  (fixture `tests/fixtures/local-functions-and-tail-calls.nz`, both
+  `text` blocks — the `.nzi` interface and the `.nz` body concatenated;
   no `// error` lines in the section); Pipes (fixture
-  `tests/fixtures/pipes.az`, both `text` blocks — the `// non-canonical`
+  `tests/fixtures/pipes.nz`, both `text` blocks — the `// non-canonical`
   comments kept as trivia; no `// error` lines in the section); Modules and
-  Interfaces (fixture `tests/fixtures/modules-and-interfaces.az`, all five
+  Interfaces (fixture `tests/fixtures/modules-and-interfaces.nz`, all five
   `text` blocks; the `let total &mut self =` line skipped with its
   `// error[interface-mismatch]` comment — its `...` body line kept, giving
   `impl Order` + a Block with one Ellipsis); Traits and Generics (fixture
-  `tests/fixtures/traits-and-generics.az`, all four `text` blocks; no
+  `tests/fixtures/traits-and-generics.nz`, all four `text` blocks; no
   `// error` lines in the section); Operators and Equality (fixture
-  `tests/fixtures/operators-and-equality.az`, all four `text` blocks; no
+  `tests/fixtures/operators-and-equality.nz`, all four `text` blocks; no
   `// error` lines, and the two `// non-canonical` comment lines kept as
   trivia); Labelled Arguments (fixture
-  `tests/fixtures/labelled-arguments.az`, both `text` blocks — the `.azi`
-  val line and the `.az` definition concatenated; the
+  `tests/fixtures/labelled-arguments.nz`, both `text` blocks — the `.nzi`
+  val line and the `.nz` definition concatenated; the
   `let bare = connect "db.local" 6543` line skipped with its `// error`
   comment and help line; the `// non-canonical` comment line kept as
-  trivia); Compile Time (fixture `tests/fixtures/compile-time.az`, the one
+  trivia); Compile Time (fixture `tests/fixtures/compile-time.nz`, the one
   `text` block; no `// error` lines in the section); Storage (fixture
-  `tests/fixtures/storage.az`, the one `text` block; the `// arena freed
+  `tests/fixtures/storage.nz`, the one `text` block; the `// arena freed
   at end of scope` comment-only line kept as trivia); Concurrency (fixture
-  `tests/fixtures/concurrency.az`, all four `text` blocks — the `.azi`
-  interfaces and the `.az` bodies concatenated; no `// error` lines in the
-  section); Interop (fixture `tests/fixtures/interop.az`, the one `text`
+  `tests/fixtures/concurrency.nz`, all four `text` blocks — the `.nzi`
+  interfaces and the `.nz` bodies concatenated; no `// error` lines in the
+  section); Interop (fixture `tests/fixtures/interop.nz`, the one `text`
   block; no `// error` lines in the section). Every section of
   `syntax-sketch.md` is done — 22 fixtures))
 
 - [x] **9. Examples in the other design docs become fixtures, one doc per
   session,** the same way as task 8: `interop.md`, `performance.md`,
   `ponko.md`, `principles.md`, `toolchain.md`, `decisions.md` in
-  `../docs/design/`. Fixture name: `doc-<file>.az`. Many `text` blocks in
-  these are not Azra (directory trees, compiler output, tables): skip those.
+  `../docs/design/`. Fixture name: `doc-<file>.nz`. Many `text` blocks in
+  these are not Nozomi (directory trees, compiler output, tables): skip those.
   `project-layout.md` is mostly directory trees; skip it. Leave this task
   unchecked until every doc is done. Docs done: `interop.md` (fixture
-  `tests/fixtures/doc-interop.az`, all seven `text` blocks — the
+  `tests/fixtures/doc-interop.nz`, all seven `text` blocks — the
   `// src/…` file-header comments kept as trivia; no `// error` lines in
-  the doc); `performance.md` (fixture `tests/fixtures/doc-performance.az`,
-  all eleven Azra `text` blocks — the `toml` and `shell` blocks skipped;
+  the doc); `performance.md` (fixture `tests/fixtures/doc-performance.nz`,
+  all eleven Nozomi `text` blocks — the `toml` and `shell` blocks skipped;
   no `// error` lines in the doc); `ponko.md` (fixture
-  `tests/fixtures/doc-ponko.az`, both `text` blocks — the game block and
+  `tests/fixtures/doc-ponko.nz`, both `text` blocks — the game block and
   the `Velocity`/`integrate` block concatenated; no `// error` lines in the
-  doc); `principles.md` (fixture `tests/fixtures/doc-principles.az`, all
+  doc); `principles.md` (fixture `tests/fixtures/doc-principles.nz`, all
   nine `text` blocks — the `// src/…` file-header comments kept as trivia;
   no `// error` lines in the doc); `toolchain.md` (fixture
-  `tests/fixtures/doc-toolchain.az`, the three Azra `text` blocks — the
-  `ship_all` example, the draft `.azi` printout and the `const ROUTES`
-  line; the nine diagnostic/`azra check --canonical` output blocks are
-  compiler output, not Azra, and are skipped; the `// src/…` and
+  `tests/fixtures/doc-toolchain.nz`, the three Nozomi `text` blocks — the
+  `ship_all` example, the draft `.nzi` printout and the `const ROUTES`
+  line; the nine diagnostic/`nozomi check --canonical` output blocks are
+  compiler output, not Nozomi, and are skipped; the `// src/…` and
   `// draft printed …` header comments kept as trivia); `decisions.md`
-  (fixture `tests/fixtures/doc-decisions.az`, the six current-style
+  (fixture `tests/fixtures/doc-decisions.nz`, the six current-style
   `text` blocks — the D201-era and D202 puzzle examples, `record_hit`,
-  the echo server, the word counter and `wake.az`; the three older-style
+  the echo server, the word counter and `wake.nz`; the three older-style
   examples before D157/D196–D198 use `fn`, `pub`, return-type colons and
-  `end`, which are not keywords in the lexer, and are skipped as not Azra
-  as it stands; the `// puzzle.azi`, `// src/…` and `// azra/src/…`
+  `end`, which are not keywords in the lexer, and are skipped as not Nozomi
+  as it stands; the `// puzzle.nzi`, `// src/…` and `// nozomi/src/…`
   header comments kept as trivia) — fixture added to `dump_trees`
   permanently. One parser fix, the cause of both initial parse errors:
   **`async fun` was not an atom.** `atom` handles `move fun` (outer
@@ -1285,14 +1285,14 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `CALL`/`PREFIX`.
   Next: task 10 — `mutations.rs`, no new dependencies.
 - [x] **10. Broken input never hangs, crashes or loses text.** Add a test
-  `crates/azra_syntax/tests/mutations.rs` with no new dependencies: a small
+  `crates/nozomi_syntax/tests/mutations.rs` with no new dependencies: a small
   xorshift random generator with a fixed seed takes each fixture and makes
   2,000 broken versions (delete, duplicate or swap random byte ranges,
   insert random characters from `()[]{}<>|=-:.'"#\n `). For each one, `parse`
   must not panic and `tree.to_text()` must equal the broken input. Print
   the seed and the input of the first failure. Then fix failures, one
   cause per session. Leave this task unchecked until the test passes.
-- [x] **11. `azra check <file.az>`.** In `crates/azra`: parse the file and
+- [x] **11. `nozomi check <file.nz>`.** In `crates/nozomi`: parse the file and
   print each parse error as `file:line:column: error: message`, exit 1 if
   there were errors and 0 otherwise. Read "## Diagnostics" in
   `../docs/design/toolchain.md` first and follow it as far as a parser
@@ -1300,9 +1300,9 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   and a broken file.
 - [x] **12. Formatter, one construct per session.** M0 requires that every
   doc example "formats to itself" (`../docs/design/roadmap.md`, M0 row).
-  Add `crates/azra_syntax/src/format.rs` with `pub fn format(source: &str)
+  Add `crates/nozomi_syntax/src/format.rs` with `pub fn format(source: &str)
   -> String`, and a test that `format(fixture) == fixture` for every
-  fixture. Read "## `azra fmt`" and "## Canonical Form" in
+  fixture. Read "## `nozomi fmt`" and "## Canonical Form" in
   `../docs/design/toolchain.md` and D67, D198, D204 in `decisions.md`
   first. Session 1: the skeleton, which may return the input unchanged
   for any construct it doesn't handle yet; every later session: make the
@@ -1311,7 +1311,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   badly formatted input for it. Leave unchecked until it handles every
   construct in the fixtures.
 - [x] **13. Speed.** M0's target is 5 million lines per second per core.
-  Add `crates/azra_syntax/examples/bench.rs`: it repeats all fixtures to
+  Add `crates/nozomi_syntax/examples/bench.rs`: it repeats all fixtures to
   about 1 million lines, parses them, and prints lines per second. Run it
   with `timeout 120 cargo run --release --example bench`. Record the number
   under "Notes From Past Sessions". Each later session: find the slowest
@@ -1344,12 +1344,12 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   3.50M whitespace, 1.20M `Path` (postfix wraps every atom), the rest
   structural; `children.len() == nodes.len() - 1` always.
 
-- [x] **14. `azra fmt <file.az>`.** In `crates/azra/src/main.rs`: a `fmt`
-  subcommand that reads the file, calls `azra_syntax::format` and writes the
-  result back in place ("## `azra fmt`" in `../docs/design/toolchain.md`:
-  no options, formats broken code too). Tests in `crates/azra/tests/`:
+- [x] **14. `nozomi fmt <file.nz>`.** In `crates/nozomi/src/main.rs`: a `fmt`
+  subcommand that reads the file, calls `nozomi_syntax::format` and writes the
+  result back in place ("## `nozomi fmt`" in `../docs/design/toolchain.md`:
+  no options, formats broken code too). Tests in `crates/nozomi/tests/`:
   `fmt` rewrites a badly formatted file (put it under
-  `crates/azra/tests/fixtures/`, not the azra_syntax fixture dir) to its
+  `crates/nozomi/tests/fixtures/`, not the nozomi_syntax fixture dir) to its
   canonical form, and the output is stable (`format(format(x)) ==
   format(x)`). Done when `scripts/test.sh` passes.
 - [x] **15. Machine rewrites the formatter doesn't own yet, one per
@@ -1366,7 +1366,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   with a non-canonical input (fixtures format to themselves, so they can't
   hold non-canonical spellings). D293/D307 first. Done when
   `scripts/test.sh format::` passes after each rewrite.
-- [x] **16. `azra check --canonical`.** In `crates/azra/src/main.rs`: a
+- [x] **16. `nozomi check --canonical`.** In `crates/nozomi/src/main.rs`: a
   `--canonical` flag on `check` that parses the file, formats it, and on a
   difference reports each rewritten region as
   `file:line:column: error[non-canonical]: <message>`, exit 1. Follow
@@ -1374,10 +1374,10 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   examples around line 405) as far as a formatter alone can — the parser
   has no symbolic codes, and the formatter's edits are whitespace ranges,
   so one `non-canonical` code naming the pass that rewrote the region is
-  the simplest option. Tests in `crates/azra/tests/`: exit 0 and no output
+  the simplest option. Tests in `crates/nozomi/tests/`: exit 0 and no output
   on a canonical file, exit 1 plus one error line per changed region on a
   non-canonical file. Done when `scripts/test.sh check::` passes.
-- [x] **17. Fuzz harness.** Add `crates/azra_syntax/examples/fuzz.rs`:
+- [x] **17. Fuzz harness.** Add `crates/nozomi_syntax/examples/fuzz.rs`:
   takes a seed and an iteration count as arguments; generates random
   sources — byte-range mutations of the fixtures (the xorshift pattern
   already in `tests/mutations.rs`, seeded from the arguments) plus random
@@ -1419,11 +1419,11 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `scripts/test.sh match_borrow` passes.
 
 - [ ] **21. Fixtures follow the new docs.** The design docs were rewritten
-  for D308–D326, so `crates/azra_syntax/tests/fixtures/*.az` (copies of the
+  for D308–D326, so `crates/nozomi_syntax/tests/fixtures/*.nz` (copies of the
   doc blocks, tasks 8/9) are out of date. Regenerate every fixture from the
   current `../docs/design/syntax-sketch.md` (one fixture per `##` section,
-  as before; `pipes.az` becomes `pipes-and-functional-style.az`) and from
-  the other design docs (`doc-*.az`; `doc-decisions.az` stays as it is,
+  as before; `pipes.nz` becomes `pipes-and-functional-style.nz`) and from
+  the other design docs (`doc-*.nz`; `doc-decisions.nz` stays as it is,
   since the decision log keeps old syntax). Skip blocks that show another
   language. Then add a `KNOWN_FAILING: &[&str]` list to
   `tests/fixtures.rs` holding exactly the fixtures that now fail to parse
@@ -1488,14 +1488,10 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `KNOWN_FAILING` is empty; then M0's "every doc block formats to itself"
   holds again under D326.
 
-- [ ] **28. Rename to Nozomi (D339).** **Start only once the owner has
-  updated `AGENTS.md` and `scripts/` for the new name (see Open Questions);
-  until then skip this task and leave it unchecked.** Rename the crates
-  `azra_syntax` → `nozomi_syntax` and `azra` → `nozomi` (directories,
-  `Cargo.toml` names, `use` paths), the binary to `nozomi`, the fixtures
-  from `.az` to `.nz`, and every `.az`/`.azi` the code accepts or prints to
-  `.nz`/`.nzi`. Done when `scripts/test.sh` passes with the same count as
-  before and `grep -rni azra crates` finds nothing.
+- [x] **28. Rename to Nozomi (D339).** Done 2026-12-17 at the owner's
+  request, with `AGENTS.md` and `scripts/`: crates `nozomi_syntax` and
+  `nozomi`, binary `nozomi`, fixtures and accepted extension `.nz`, env var
+  `NOZOMI_TEST_TIMEOUT`, repo folder `nozomi/`. `logs/` keeps the old name.
 
 ## Open Questions
 
@@ -1506,13 +1502,6 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
-- **For the owner (2026-12-17): the language is now Nozomi (D339).** The
-  docs were renamed; the code waits on task 28, which needs you first:
-  `AGENTS.md` and `scripts/` name `crates/azra_syntax`, `azra` and `.az`
-  paths, and agents may not edit them (rule 11). When convenient, update
-  them for `crates/nozomi_syntax`, `crates/nozomi` and `.nz`, and rename
-  the repo folder `azra/` → `nozomi/` (the docs' `../docs/design` links
-  still work after that). Task 28 then renames the code to match.
 - **Does a `.clone()` on a field or chain whose element type is an
   `Rc`/`Arc` keep its spelling?** `rc_clone_removal` (task 15, session 21)
   rewrites only a `.clone()` whose receiver is a single name the file binds
@@ -1526,7 +1515,7 @@ Open (awaiting the owner):
   `u32`); an unannotated binding (`let x = y.into()` — the target comes
   from inference), a generics annotation (`Vector<u32>` — a `Generics`
   node), an optional annotation (`String?` — two tokens) and a call
-  argument (the parameter type is in the `.azi`) keep their spelling,
+  argument (the parameter type is in the `.nzi`) keep their spelling,
   because the formatter cannot see the target elsewhere. The D256
   syntactic-guard precedent is the basis. One `// DESIGN-Q:` comment in
   `format.rs`.
@@ -1606,14 +1595,14 @@ Decided:
   nested-region `InBody`s and same-line `in` bodies, skips `let … else`.
   Left with a DESIGN-Q comment: canonicalising a nested-region `let … in`
   whose region runs to the block end needs a dedent (no doc example).
-  Fixture `doc-decisions.az` was updated (puzzle.az's `in`s removed).
-  **Suite fails 80/81**: `errors-and-control-flow.az` does not format to
+  Fixture `doc-decisions.nz` was updated (puzzle.nz's `in`s removed).
+  **Suite fails 80/81**: `errors-and-control-flow.nz` does not format to
   itself — the fixture still keeps `in` on `let load path` lines the pass
   strips. Next session: finish the fixture updates, resolve or keep the
   DESIGN-Q, delete the throwaway `examples/probe.rs`/`probe2.rs`, then
   commit.
 
-- Task 13, session 1 done: `crates/azra_syntax/examples/bench.rs` —
+- Task 13, session 1 done: `crates/nozomi_syntax/examples/bench.rs` —
   concatenates all 28 fixtures (1057 lines/pass, newline-separated, no
   trailing-newline files get one), repeats to ≥ 1 million lines (923x →
   1,000,532 lines), runs the pipeline stage by stage and prints
@@ -1629,15 +1618,15 @@ Decided:
   of 224ms); find one optimisation there (check the lexer's per-token hot
   path), then the parse stage if still under 5M total.
 
-- Task 9, `toolchain.md` done: fixture `tests/fixtures/doc-toolchain.az` —
-  the three Azra `text` blocks concatenated (the `ship_all orders carrier
+- Task 9, `toolchain.md` done: fixture `tests/fixtures/doc-toolchain.nz` —
+  the three Nozomi `text` blocks concatenated (the `ship_all orders carrier
   ~(dry_run = false)` example with its indented `for` loop and `...`
-  body, the draft `.azi` printout — `impl Order` with three indented
+  body, the draft `.nzi` printout — `impl Order` with three indented
   `val` lines and the top-level `val ship_all : _ -> _ ->
   ~dry_run:bool = false -> Result<u32, _>` line — and the
   `const ROUTES: RouteTable = parse_routes (input_bytes …)` line). The
-  other nine `text` blocks are diagnostic output (`azra check`,
-  `azra check --canonical`) and were skipped; the `// src/…` and
+  other nine `text` blocks are diagnostic output (`nozomi check`,
+  `nozomi check --canonical`) and were skipped; the `// src/…` and
   `// draft printed …` header comments kept as trivia.
   **Passed lossless/no-error and was structurally correct with zero
   fixes** — the third doc needing none. Verified via `dump_trees`
@@ -1654,15 +1643,15 @@ Decided:
   Suite stays 42/42. Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`.
   Next: task 9, `decisions.md` — check how many `text` blocks it has and
-  which are Azra; fixture `doc-decisions.az`. Note: `decisions.md` is a
+  which are Nozomi; fixture `doc-decisions.nz`. Note: `decisions.md` is a
   decisions table — most blocks may be tables or prose, so possibly zero
-  Azra fixtures; if none, say so under the task and check task 9 off.
+  Nozomi fixtures; if none, say so under the task and check task 9 off.
 
-- Task 9, `principles.md` done: fixture `tests/fixtures/doc-principles.az`
-  — all nine `text` blocks concatenated (the `game.azi/.az` pair, the
-  overflow/`*%`/unsafe block, `report.azi/.az`, `const CRC_TABLE`,
-  `shapes.azi` val line, `shapes.azi/.az` trait pair, the match/`?`-label
-  block, `order.azi/.az` ship_all, the pricing block); the `// src/…`
+- Task 9, `principles.md` done: fixture `tests/fixtures/doc-principles.nz`
+  — all nine `text` blocks concatenated (the `game.nzi/.nz` pair, the
+  overflow/`*%`/unsafe block, `report.nzi/.nz`, `const CRC_TABLE`,
+  `shapes.nzi` val line, `shapes.nzi/.nz` trait pair, the match/`?`-label
+  block, `order.nzi/.nz` ship_all, the pricing block); the `// src/…`
   header comments kept as trivia; no `// error` lines in the doc.
   **Passed lossless/no-error and was structurally correct with zero
   fixes** — the second doc needing none. Verified via `dump_trees`
@@ -1682,9 +1671,9 @@ Decided:
   Params and a Tuple body. Suite stays 42/42. Standing note:
   pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 9, `toolchain.md` — check how many `text` blocks it has and
-  which are Azra; fixture `doc-toolchain.az`.
+  which are Nozomi; fixture `doc-toolchain.nz`.
 
-- Task 9, `ponko.md` done: fixture `tests/fixtures/doc-ponko.az` — both
+- Task 9, `ponko.md` done: fixture `tests/fixtures/doc-ponko.nz` — both
   `text` blocks concatenated (the Ponko game block and the `Velocity`
   struct + `integrate` block); no `// error` lines in the doc. Two parser
   fixes, one cause each, both general:
@@ -1712,11 +1701,11 @@ Decided:
   TuplePattern and an indented body Block. Suite stays 42/42. Standing
   note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 9, `principles.md` — check how many `text` blocks it has and
-  which are Azra; fixture `doc-principles.az`.
+  which are Nozomi; fixture `doc-principles.nz`.
 
-- Task 9, `performance.md` done: fixture `tests/fixtures/doc-performance.az`
-  — all eleven Azra `text` blocks concatenated (the `toml` and the two
-  `shell` blocks are not Azra; the `// src/…` header comments kept as
+- Task 9, `performance.md` done: fixture `tests/fixtures/doc-performance.nz`
+  — all eleven Nozomi `text` blocks concatenated (the `toml` and the two
+  `shell` blocks are not Nozomi; the `// src/…` header comments kept as
   trivia; no `// error` lines in the doc). **Passed lossless/no-error and
   was structurally correct with zero fixes** — the first doc needing none.
   Verified via `dump_trees` (fixture added there permanently): Attribute for
@@ -1737,12 +1726,12 @@ Decided:
   Suite stays 42/42. Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`.
   Next: task 9, `ponko.md` — check how many `text` blocks it has and which
-  are Azra; fixture `doc-ponko.az`.
+  are Nozomi; fixture `doc-ponko.nz`.
 
-- Task 9, `interop.md` done: fixture `tests/fixtures/doc-interop.az` — all
+- Task 9, `interop.md` done: fixture `tests/fixtures/doc-interop.nz` — all
   seven `text` blocks concatenated (extern import + struct + `let open`,
-  db.azi, `impl Drop`, checksum.azi/.az, the glam block, the regex block,
-  image.azi/.az); the `// src/…` and `///`/`// SAFETY:` comments kept as
+  db.nzi, `impl Drop`, checksum.nzi/.nz, the glam block, the regex block,
+  image.nzi/.nz); the `// src/…` and `///`/`// SAFETY:` comments kept as
   trivia; no `// error` lines in the doc. Three parse errors, one cause
   each of two fixes, both general:
   1. **Pointer types were not handled.** `type_inner` had no `*` arm, so
@@ -1766,12 +1755,12 @@ Decided:
   Suite stays 42/42. Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`.
   Next: task 9, `performance.md` — check how many `text` blocks it has and
-  which are Azra; fixture `doc-performance.az`. Also note: the fixture
+  which are Nozomi; fixture `doc-performance.nz`. Also note: the fixture
   test (`fixtures.rs`) only checks lossless/no-errors/File-root; the
   structural check happened via `dump_trees` as in every past session.
 
 - Task 8, section 22 done (last section of `syntax-sketch.md`, so task 8
-  is checked off): "## Interop" fixture `tests/fixtures/interop.az` (the
+  is checked off): "## Interop" fixture `tests/fixtures/interop.nz` (the
   one `text` block; no `// error` lines). One fix: **raw strings
   `r"…"` (D53) were not lexed** — `r` came out as an ident token and the
   string as a second token, so `(Regex::new r"id-\d+").expect(…)` split
@@ -1785,11 +1774,11 @@ Decided:
   block (the D206 shape from section 13), Attribute for
   `#[export(c, cpp)]`, Unsafe call with juxtaposed args. Suite stays 42/42.
   Next: task 9 — fixtures from `../docs/design/interop.md` first
-  (`doc-interop.az`); check what `text` blocks it has and which are Azra.
+  (`doc-interop.nz`); check what `text` blocks it has and which are Nozomi.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
 
 - Task 8, section 21 done: "## Concurrency" fixture
-  `tests/fixtures/concurrency.az` (all four `text` blocks; the `// src/…`
+  `tests/fixtures/concurrency.nz` (all four `text` blocks; the `// src/…`
   file-header comments and the inline `// each child borrows its url`
   comment kept as trivia; no `// error` lines). **Two parser/layout fixes
   were needed**, and both are general:
@@ -1812,14 +1801,14 @@ Decided:
      `.`-variant and plain branches now parse a `(`…`)` payload after the
      bound name (D182). `Ok ()` patterns are Pattern > Token + TuplePattern.
   Verified via `dump_trees` (fixture added there permanently after
-  storage.az). Suite stays 42/42. Standing note: pre-existing dead-code
+  storage.nz). Suite stays 42/42. Standing note: pre-existing dead-code
   warnings for `CALL`/`PREFIX` in parser.rs.
   Next: task 8, section 22 — "## Interop" (starts at line 1900 of
   `syntax-sketch.md`; check where it ends and how many `text` blocks it
   has).
 
 - Task 8, section 20 done: "## Storage" fixture
-  `tests/fixtures/storage.az` (the one `text` block; no `// error` lines).
+  `tests/fixtures/storage.nz` (the one `text` block; no `// error` lines).
   Passed lossless/no-error and was structurally correct with **zero fixes**
   — the fifth section needing none. Verified via `dump_trees` (fixture added
   there permanently): three LetStmts (the `let names: Vector<String> = []`
@@ -1837,7 +1826,7 @@ Decided:
   parser for `Keyword::Async`).
 
 - Task 8, section 19 done: "## Compile Time" fixture
-  `tests/fixtures/compile-time.az` (the one `text` block; no `// error`
+  `tests/fixtures/compile-time.nz` (the one `text` block; no `// error`
   lines). Passed lossless/no-error and was structurally correct with
   **zero fixes** — the fourth section needing none. Verified via
   `dump_trees` (fixture added there permanently): Attribute for
@@ -1852,10 +1841,10 @@ Decided:
   42/42. Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 20 — "## Storage" (starts at line 1766 of
   `syntax-sketch.md`; check where it ends and how many `text` blocks it
-  has): fixture `storage.az`, skip `// error` lines and non-Azra blocks.
+  has): fixture `storage.nz`, skip `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 18 done: "## Labelled Arguments" fixture
-  `tests/fixtures/labelled-arguments.az` (both `text` blocks; the
+  `tests/fixtures/labelled-arguments.nz` (both `text` blocks; the
   `let bare …` line + `// error` comment skipped, the `// non-canonical`
   comment kept as trivia). Passed lossless/no-error and was structurally
   correct with **zero fixes** — the third section needing none. Verified via
@@ -1870,12 +1859,12 @@ Decided:
   `~timeout:(secs 1)` as Parens > Path + Arg. Suite stays 42/42. Standing
   note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 19 — "## Compile Time" (lines 1748–1765 of
-  `syntax-sketch.md`): fixture `compile-time.az`, one `text` block with a
+  `syntax-sketch.md`): fixture `compile-time.nz`, one `text` block with a
   `#[derive]` attribute, a struct and two `const` lines; `const` may not
   parse yet (grep the parser for `Keyword::Const`).
 
 - Task 8, section 17 done: "## Operators and Equality" fixture
-  `tests/fixtures/operators-and-equality.az` (all four `text` blocks; no
+  `tests/fixtures/operators-and-equality.nz` (all four `text` blocks; no
   `// error` lines, and the `// non-canonical` comment lines kept as
   trivia — valid lines, Pipes precedent). Passed lossless/no-error and
   was structurally correct everywhere with **zero fixes** — the second
@@ -1895,10 +1884,10 @@ Decided:
   `CALL`/`PREFIX`.
   Next: task 8, section 18 — "## Labelled Arguments" (lines 1708–?
   of `syntax-sketch.md`, check where it ends): fixture
-  `labelled-arguments.az`, skip `// error` lines and non-Azra blocks.
+  `labelled-arguments.nz`, skip `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 16 done: "## Traits and Generics" fixture
-  `tests/fixtures/traits-and-generics.az` (all four `text` blocks; no
+  `tests/fixtures/traits-and-generics.nz` (all four `text` blocks; no
   `// error` lines). Passed lossless/no-error immediately **with zero
   parser fixes** — the first section needing none. Verified via
   `dump_trees` (fixture added there permanently): TraitItem with ValLines
@@ -1916,11 +1905,11 @@ Decided:
   `Display::to_string distance` as Path + Arg. Suite stays 42/42.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 17 — "## Operators and Equality" (lines 1637–1707
-  of `syntax-sketch.md`): fixture `operators-and-equality.az`, skip
-  `// error` lines and non-Azra blocks.
+  of `syntax-sketch.md`): fixture `operators-and-equality.nz`, skip
+  `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 15 done: "## Modules and Interfaces" fixture
-  `tests/fixtures/modules-and-interfaces.az` (all five `text` blocks; the
+  `tests/fixtures/modules-and-interfaces.nz` (all five `text` blocks; the
   `let total &mut self = // error[interface-mismatch]` line skipped, its
   `...` body kept). Lossless and error-free immediately, but `package val
   reindex : &mut self -> ()` parsed as a stray `Path` (`package`) plus a
@@ -1930,10 +1919,10 @@ Decided:
   (which already skips the modifiers) when the *next event* is the `val`
   keyword; a bare name without `val` keeps its normal path. Everything else
   in the section was structurally correct with no fixes, verified via
-  `dump_trees` (fixture added there permanently): ValLine ×5 in the `.azi`
+  `dump_trees` (fixture added there permanently): ValLine ×5 in the `.nzi`
   impl (with `TypeArrow` chains, `TypeRef` for `&self`/`&mut self`,
   `TypeTuple` for `()`), StructItem with Fields for `Item` and abstract
-  `Order`, EnumItem with EnumVariants, six Defs in the `.az` impl (incl.
+  `Order`, EnumItem with EnumVariants, six Defs in the `.nz` impl (incl.
   `StructLit` for `Self { id, items: [], status: .Pending }`, Receiver, and
   `...` as one Variant/Ellipsis node), the top-level draft `val ship_all`
   ValLine with `LabeledParam ~dry_run:bool = false` and `Generics` for
@@ -1942,14 +1931,14 @@ Decided:
   the pre-existing statement shape, unchanged. Suite stays 42/42. Standing
   note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 16 — "## Traits and Generics" (lines 1566–1636 of
-  `syntax-sketch.md`): fixture `traits-and-generics.az`, skip `// error`
-  lines and non-Azra blocks. Note: the section introduces `trait`, which
+  `syntax-sketch.md`): fixture `traits-and-generics.nz`, skip `// error`
+  lines and non-Nozomi blocks. Note: the section introduces `trait`, which
   `declaration` already routes to `trait_item`; check `default val` bodies
   and associated types.
 
-- Task 8, section 14 done: "## Pipes" fixture `tests/fixtures/pipes.az`
+- Task 8, section 14 done: "## Pipes" fixture `tests/fixtures/pipes.nz`
   (both `text` blocks; the `// non-canonical` comments kept as trivia — the
-  non-canonical lines are valid Azra, unlike the bare-`…` placeholders of
+  non-canonical lines are valid Nozomi, unlike the bare-`…` placeholders of
   earlier sections). One parser fix, no lexer/layout work:
   **the precedence table contradicted D149.** `expression` recurses with
   `prec + 1` and loops while `prec >= min`, so larger numbers bind tighter.
@@ -1968,11 +1957,11 @@ Decided:
   permanently. Suite stays 42/42. Standing note: pre-existing dead-code
   warnings for `CALL`/`PREFIX`.
   Next: task 8, section 15 — "## Modules and Interfaces" (lines 1415–1565
-  of `syntax-sketch.md`): fixture `modules-and-interfaces.az`, skip
-  `// error` lines and non-Azra blocks.
+  of `syntax-sketch.md`): fixture `modules-and-interfaces.nz`, skip
+  `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 13 done: "## Local Functions and Tail Calls" fixture
-  `tests/fixtures/local-functions-and-tail-calls.az` (both `text`
+  `tests/fixtures/local-functions-and-tail-calls.nz` (both `text`
   blocks concatenated; no `// error` lines). One parser fix:
   **`definition` ignored a trailing `in`.** `binding` takes `let … = … in
   body` (D202/D206), but `let rec find p = … in` goes through
@@ -1994,11 +1983,11 @@ Decided:
   Suite stays 42/42. Standing note: pre-existing dead-code warnings for
   `CALL`/`PREFIX`.
   Next: task 8, section 14 — "## Pipes" (lines 1353–1414 of
-  `syntax-sketch.md`): fixture `pipes.az`, skip `// error` lines and
-  non-Azra blocks.
+  `syntax-sketch.md`): fixture `pipes.nz`, skip `// error` lines and
+  non-Nozomi blocks.
 
 - Task 8, section 12 done: "## Loops, Recursion and Closures" fixture
-  `tests/fixtures/loops-recursion-and-closures.az` (ten `text` blocks; the
+  `tests/fixtures/loops-recursion-and-closures.nz` (ten `text` blocks; the
   `drain queue` line kept with its `// error` comment dropped, the
   `let sizes = … match slot with …` line + its `// non-canonical` comments
   skipped — bare `…` placeholder). Three parser fixes:
@@ -2035,7 +2024,7 @@ Decided:
   (check where it ends and what `text` blocks it has; it may be short).
 
 - Task 8, section 11 done: "## Collections and Strings" fixture
-  `tests/fixtures/collections-and-strings.az` (all four `text` blocks; the
+  `tests/fixtures/collections-and-strings.nz` (all four `text` blocks; the
   `orders.map(fun o -> o.total())  // error[unused-iterator]` line and the
   `let wrong = totals[customer]  // error: …` line skipped). Lossless and
   error-free immediately; the tree was structurally correct everywhere
@@ -2059,11 +2048,11 @@ Decided:
   `CALL`/`PREFIX`.
   Next: task 8, section 12 — "## Loops, Recursion and Closures" (lines
   1145–1303 of `syntax-sketch.md`): fixture
-  `loops-recursion-and-closures.az`, skip `// error` lines and non-Azra
+  `loops-recursion-and-closures.nz`, skip `// error` lines and non-Nozomi
   blocks.
 
 - Task 8, section 10 done: "## Matching" fixture
-  `tests/fixtures/matching.az` (all six `text` blocks; the
+  `tests/fixtures/matching.nz` (all six `text` blocks; the
   `let state = .Queued // error: …` line skipped). Two parser fixes, both
   the same bug class — **`{ … }` was not handled after a `.Variant`**:
   1. **Record pattern** `| .Rect { width, height, .. } -> …`: `pattern()`'s
@@ -2088,11 +2077,11 @@ Decided:
   artifact, harmless. Suite stays 42/42.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 11 — "## Collections and Strings" (lines 1078–1144
-  of `syntax-sketch.md`): fixture `collections-and-strings.az`, skip
-  `// error` lines and non-Azra blocks.
+  of `syntax-sketch.md`): fixture `collections-and-strings.nz`, skip
+  `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 9 done: "## Errors and Control Flow" fixture
-  `tests/fixtures/errors-and-control-flow.az` (all five `text` blocks;
+  `tests/fixtures/errors-and-control-flow.nz` (all five `text` blocks;
   the `let eager = …` line with its `// error:` comment and help line
   skipped). Passed lossless/no-error immediately. One parser fix:
   **`binding`'s `=` body ignored D204.** `let fee =` followed by an
@@ -2108,11 +2097,11 @@ Decided:
   added to `dump_trees` permanently. Suite stays 42/42.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 10 — "## Matching" (lines 989–1078 of
-  `syntax-sketch.md`): fixture `matching.az`, skip `// error` lines and
-  non-Azra blocks.
+  `syntax-sketch.md`): fixture `matching.nz`, skip `// error` lines and
+  non-Nozomi blocks.
 
 - Task 8, section 8 done: "## Ownership and Borrowing" fixture
-  `tests/fixtures/ownership-and-borrowing.az` (all eleven `text` blocks,
+  `tests/fixtures/ownership-and-borrowing.nz` (all eleven `text` blocks,
   the two `// error` lines skipped). Two fixes, one per cause:
   1. **Field views (D85/D213).** `val note : &mut self { log } -> …` left
      `{ log }` as a stray block and the `->`s as "expected a statement"
@@ -2136,11 +2125,11 @@ Decided:
   (D208), and `...` as one node (section 6's fix). Suite stays 42/42.
   Standing note: pre-existing dead-code warnings for `CALL`/`PREFIX`.
   Next: task 8, section 9 — "## Errors and Control Flow" (lines 871–988 of
-  `syntax-sketch.md`): fixture `errors-and-control-flow.az`, skip
-  `// error` lines and non-Azra blocks.
+  `syntax-sketch.md`): fixture `errors-and-control-flow.nz`, skip
+  `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 7 done: "## Blocks, Expressions and `in`" fixture
-  `tests/fixtures/blocks-expressions-and-in.az` (both `text` blocks, no
+  `tests/fixtures/blocks-expressions-and-in.nz` (both `text` blocks, no
   `// error` lines). Passed lossless/no-error immediately and the tree was
   structurally correct with **no parser fixes**: the `~port:6543`
   continuation line becomes an extra nested `Arg` of the `connect` call,
@@ -2153,10 +2142,10 @@ Decided:
   or `match` appears as `Path > <kind>` — pre-existing, consistent across
   all fixtures. Next: task 8, section 8 — "## Ownership and Borrowing"
   (lines 687–871 of `syntax-sketch.md`): fixture
-  `ownership-and-borrowing.az`, skip `// error` lines and non-Azra blocks.
+  `ownership-and-borrowing.nz`, skip `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 6 done: "## Definitions" fixture
-  `tests/fixtures/definitions.az` (four of five `text` blocks; the
+  `tests/fixtures/definitions.nz` (four of five `text` blocks; the
   `let finish_all orders = …` line + help line skipped — body is a bare
   `…` placeholder). One parser fix: **`...` (three touching dots) parsed as
   an empty Variant plus two stray dot-only Member nodes.** `atom`'s Dot arm
@@ -2173,9 +2162,9 @@ Decided:
   for `CALL`/`PREFIX` in `parser.rs`.
   Next: task 8, section 7 — "## Blocks, Expressions and `in`" (starts after
   "## Definitions", around line 620 of `syntax-sketch.md`): fixture
-  `blocks-expressions-and-in.az`, skip `// error` lines and non-Azra blocks.
+  `blocks-expressions-and-in.nz`, skip `// error` lines and non-Nozomi blocks.
 
-- Task 8, section 5 done: "## Calls" fixture `tests/fixtures/calls.az`
+- Task 8, section 5 done: "## Calls" fixture `tests/fixtures/calls.nz`
   (all six `text` blocks; the two `// error` lines skipped). Lossless and
   error-free immediately, but the tree was structurally wrong in two
   places; both fixed in `parser.rs`:
@@ -2199,13 +2188,13 @@ Decided:
      shape as a method call's argument list (`Arg > [ (, Arg, ) ]`).
   Fixture source added to `parser::tests::dump_trees` permanently. Suite
   stays 42/42. Standing note: pre-existing warnings for dead `CALL`/`PREFIX`
-  constants and an unused `azra_syntax` dependency in `crates/azra`.
+  constants and an unused `nozomi_syntax` dependency in `crates/nozomi`.
   Next: task 8, section 6 — "## Definitions" (starts at line 498 of
-  `syntax-sketch.md`): fixture `definitions.az`, skip `// error` lines and
-  non-Azra blocks.
+  `syntax-sketch.md`): fixture `definitions.nz`, skip `// error` lines and
+  non-Nozomi blocks.
 
 - Task 8, section 4 done: "## Variables and Literals" fixture
-  `tests/fixtures/variables-and-literals.az` (all five `text` blocks;
+  `tests/fixtures/variables-and-literals.nz` (all five `text` blocks;
   `// error` lines skipped). Passed lossless/no-error immediately, but the
   tree was structurally wrong on `let byte = u8::try_from big ? .TooBig`:
   the `.TooBig` label landed in a stray juxtaposed `Arg`. Fix: the `?`
@@ -2218,8 +2207,8 @@ Decided:
   `log::debug "…"` / `print "…"` parse as Path + Arg. The fixture source
   was added to `parser::tests::dump_trees` permanently. Suite stays
   42/42. Next: task 8, section 5 — "## Calls" (starts at line 398 of
-  `syntax-sketch.md`): fixture `calls.az`, skip `// error` lines and
-  non-Azra blocks.
+  `syntax-sketch.md`): fixture `calls.nz`, skip `// error` lines and
+  non-Nozomi blocks.
 
 - Task 7b done: `layout.rs::reindent` now emits NEWLINE unconditionally
   before any DEDENTs; the DESIGN-Q comment is gone (the owner already
@@ -2237,7 +2226,7 @@ Decided:
   Next: task 8, section 4 — "## Variables and Literals" (lines 313–397
   of `syntax-sketch.md`).
 
-- Task 8, section 3 done: "## Data" fixture `tests/fixtures/data.az` (all
+- Task 8, section 3 done: "## Data" fixture `tests/fixtures/data.nz` (all
   five `text` blocks; the `// error[use-after-move]` line skipped). Two
   parser fixes, both the same bug class — **a keyword compared as text**:
   1. `parser.rs::record_update_ahead` looked for an `Ident` named "with",
@@ -2259,14 +2248,14 @@ Decided:
   dead code (warning); can be deleted opportunistically.
   Next: task 8, section 4 — "## Variables and Literals" (lines 313–397
   of `syntax-sketch.md`): five `text` blocks; fixture
-  `variables-and-literals.az`, skip `// error` lines and non-Azra blocks.
+  `variables-and-literals.nz`, skip `// error` lines and non-Nozomi blocks.
 
 - Task 8, section 2 done: "A First Look" fixture
-  `tests/fixtures/a-first-look.az` (both `text` blocks concatenated; the
+  `tests/fixtures/a-first-look.nz` (both `text` blocks concatenated; the
   `// src/order.*` comments stay as trivia). It passed lossless/no-error
   immediately, but the tree was structurally wrong; two parser fixes:
   1. `parser.rs::labeled_param` swallowed the definition's `=` as a
-     default (`~dry_run =` in `.az`). A default only follows a `:` type
+     default (`~dry_run =` in `.nz`). A default only follows a `:` type
      in the `val` line (D216), so `=` is now taken only after the colon.
      Without this, `let ship_all` got no `DefBody` and its body became
      a stray sibling block.
@@ -2284,13 +2273,13 @@ Decided:
   permanently (precedent: task 6). Suite stays 42/42.
   Next: task 8, section 3 — "## Data" (lines 207–313 of
   `syntax-sketch.md`): five `text` blocks (enum/struct declarations,
-  `impl` bodies, etc.); fixture `data.az`, skip `// error` lines and
-  non-Azra blocks.
+  `impl` bodies, etc.); fixture `data.nz`, skip `// error` lines and
+  non-Nozomi blocks.
 
 - Task 8, section 1 done: renamed the task-7 fixture
-  `shortest-real-program.az` → `the-shortest-real-program.az` (kebab-case
+  `shortest-real-program.nz` → `the-shortest-real-program.nz` (kebab-case
   section name) and added the section's second `text` block (the `?`-label
-  snippet); the `console` block is not Azra and was skipped. It passed the
+  snippet); the `console` block is not Nozomi and was skipped. It passed the
   lossless/no-error check immediately, but the tree was structurally wrong:
   `? "label"` put the label in a stray juxtaposed `Arg`. Fix in
   `parser.rs::call`'s `?` loop: a string literal right after `?` is taken
@@ -2301,25 +2290,25 @@ Decided:
   bare `let` binding (no `val` line) parses fine as `LetStmt` at file top
   level — the section's snippet relies on that.
   Next: task 8, section 2 — "## A First Look" (lines ~105–206 of
-  `syntax-sketch.md`): one `.azi`-style block with `struct`/`enum`/`impl`/
-  `val` lines and one `.az` block with struct fields and bodies. Fixture
-  name `a-first-look.az`; skip `// error` lines and non-Azra blocks.
+  `syntax-sketch.md`): one `.nzi`-style block with `struct`/`enum`/`impl`/
+  `val` lines and one `.nz` block with struct fields and bodies. Fixture
+  name `a-first-look.nz`; skip `// error` lines and non-Nozomi blocks.
 
-- Task 7 done: `crates/azra_syntax/tests/fixtures.rs` reads every `.az` file
+- Task 7 done: `crates/nozomi_syntax/tests/fixtures.rs` reads every `.nz` file
   in `tests/fixtures/` (via `CARGO_MANIFEST_DIR`, sorted), asserts no parse
   errors, `to_text() == source` and the root is a `File` node, and names the
   failing file in each assertion message. One fixture added:
-  `tests/fixtures/shortest-real-program.az` — the "## The Shortest Real
+  `tests/fixtures/shortest-real-program.nz` — the "## The Shortest Real
   Program" word-counter program from `syntax-sketch.md` (only the main
   `text` block, not the later `?`-label snippet; task 8 copies section blocks
   anyway). Filter caveat: `scripts/test.sh fixtures::` matches nothing — the
   integration test is named `doc_fixtures_parse_losslessly` with no module
   prefix — so run the full suite. Suite is now 42/42.
   Next: task 8 — pick the first not-yet-done section of `syntax-sketch.md`,
-  copy its `text` blocks into `tests/fixtures/<section-name>.az`, skip
-  non-Azra blocks and `// error` lines, fix whatever fails. Naming decision
+  copy its `text` blocks into `tests/fixtures/<section-name>.nz`, skip
+  non-Nozomi blocks and `// error` lines, fix whatever fails. Naming decision
   for task 8: section files are kebab-case section names; this section would
-  be `the-shortest-real-program.az` if task 8 redoes it, but the fixture
+  be `the-shortest-real-program.nz` if task 8 redoes it, but the fixture
   already exists — reuse or rename rather than duplicate.
 
 - Task 6 done: `tests::word_counter` already passed the lossless/no-error check
@@ -2334,7 +2323,7 @@ Decided:
   interpolation) and the parser wraps them in a `Path` node — there is no
   StringLit `NodeKind`, so fixtures with strings parse fine but lose the
   interpolation structure until later increments.
-  Next: task 7 — `tests/fixtures.rs` parsing every `.az` file plus the
+  Next: task 7 — `tests/fixtures.rs` parsing every `.nz` file plus the
   "## The Shortest Real Program" fixture.
 
 - Task 1 done: `Builder::finish` had two bugs, not one. The `else if`
@@ -2364,7 +2353,7 @@ Decided:
   input `"&& ] { \nlet | ) in ) in while | : \n+ { ~ val ~ \ny "` is no
   longer lossless — a real failure for task 5, not a hang.
   Debugging tip: `dbg!` output is lost when a test aborts; run the test
-  binary directly (`target/debug/build/azra_syntax/*/out/azra_syntax-*`,
+  binary directly (`target/debug/build/nozomi_syntax/*/out/nozomi_syntax-*`,
   skipping `.rcgu.o` files) with `--nocapture`, or write progress to a file
   from inside the test.
 - Task 3 done: all three lexer fixes are in `lexer.rs`.
@@ -2384,7 +2373,7 @@ Decided:
   22 pass / 18 fail, no TIMED OUT / KILLED / STACK OVERFLOW. Next: task
   4 (layout) — the failing layout tests show `NL`/`DED` order problems.
 - Task 5 done: all 8 failing parser tests pass; full suite 41/41. Six causes,
-  all in `crates/azra_syntax/src/parser.rs`:
+  all in `crates/nozomi_syntax/src/parser.rs`:
   1. **Double takes.** `take_punct` / `take_kw` already consume the token, but
      seven sites called `self.take()` again right after (the `=` of a binding,
      definition and definition tail, an `if let … =`, the `in` and `else` of a
@@ -2421,7 +2410,7 @@ Decided:
   debugging the parser, and it asserts losslessness too.
   Next: task 6 — `tests::word_counter` in `lib.rs` is the first end-to-end
   fixture; it has never run against a real tree.
-- Task 4 done: all fixes in `crates/azra_syntax/src/layout.rs`.
+- Task 4 done: all fixes in `crates/nozomi_syntax/src/layout.rs`.
   1. **EOF order (shared cause):** `run()` emitted DEDENTs and *then* a
      trailing NEWLINE. Now: when blocks were open at EOF, the DEDENTs are
      the last events and no trailing NEWLINE is added (`blocks_close_at_eof`
@@ -2454,6 +2443,6 @@ Decided:
 - Session 66 was interrupted mid-way through task 15; its unfinished
   formatter work is in stash@{0} ("interrupted session 66"). It broke 1
   test when stopped. **Consumed by session 13**: its two files
-  (`format.rs`, `doc-decisions.az`) were taken with
+  (`format.rs`, `doc-decisions.nz`) were taken with
   `git checkout 'stash@{0}' -- …`; the old AGENTS.md and script in the
   stash stay out (the committed versions are newer).

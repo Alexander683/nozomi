@@ -1,16 +1,16 @@
-# Azra
+# Nozomi
 
-Azra is a new programming language. This repo is its front end in Rust.
+Nozomi is a new programming language. This repo is its front end in Rust.
 The design is already done and written down; your job is to implement it,
 not to redesign it.
 
 ## Where Things Are
 
-- `crates/azra_syntax/src/`: the pipeline, in this order:
+- `crates/nozomi_syntax/src/`: the pipeline, in this order:
   `lexer.rs` → `layout.rs` (indentation becomes blocks) → `parser.rs`,
   which builds `tree.rs` (a lossless syntax tree: it keeps every byte of the
   source, so `tree.to_text() == source` always). `lib.rs` wires them together.
-- `crates/azra/`: the `azra` command-line tool. Empty for now.
+- `crates/nozomi/`: the `nozomi` command-line tool. Empty for now.
 - `../docs/design/`: the design. The files are long, so never read one whole:
   `grep -n` for what you need, then read that range.
   - `decisions.md`: every decision, numbered D1–D307. `grep -n "| D204 "`
@@ -84,7 +84,7 @@ is in `target/last-build.txt`.
     a change, describe it under "Open Questions" in `TODO.md`. A stash you
     didn't make: leave it alone unless `TODO.md` says what to take from it.
 12. **The owner writes the standard library.** Don't write std code
-    (`.az` or `.azi` for `Vector`, `String`, maps, iterators, formatting,
+    (`.nz` or `.nzi` for `Vector`, `String`, maps, iterators, formatting,
     I/O and so on), don't add std tasks, and don't edit a `std/` folder if
     one appears. When compiler work needs a std type, use the smallest
     stand-in inside the test itself and note under "Open Questions" in

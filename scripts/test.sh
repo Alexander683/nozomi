@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run azra's tests safely. Use this instead of `cargo test`.
+# Run nozomi's tests safely. Use this instead of `cargo test`.
 #
 #   scripts/test.sh                        all tests
 #   scripts/test.sh lexer::                tests whose name contains `lexer::`
@@ -10,7 +10,7 @@
 # more than 2 GB of memory. Either one means an infinite loop or unbounded
 # recursion in the code. Find it by reading the code.
 
-LIMIT_SECONDS=${AZRA_TEST_TIMEOUT:-60}
+LIMIT_SECONDS=${NOZOMI_TEST_TIMEOUT:-60}
 LIMIT_KB=$((2 * 1024 * 1024))
 
 cd "$(dirname "$0")/.." || exit 1
@@ -31,7 +31,7 @@ RUN=$!
 killed_for_memory=0
 
 while kill -0 "$RUN" 2>/dev/null; do
-  for pid in $(pgrep -f 'target/debug/.*azra[a-z_]*-[0-9a-f]{16}'); do
+  for pid in $(pgrep -f 'target/debug/.*nozomi[a-z_]*-[0-9a-f]{16}'); do
     rss=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
     if [ -n "$rss" ] && [ "$rss" -gt "$LIMIT_KB" ]; then
       kill -9 "$pid"

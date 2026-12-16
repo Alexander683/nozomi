@@ -1,0 +1,13 @@
+// src/db.nzi
+val connect : &str -> ~port:u16 = 5432 -> ~timeout:Duration = secs 5 -> Db
+
+// src/db.nz
+let connect host ~port ~timeout =
+  ...
+
+let db = connect "db.local"
+let test_db = connect "db.local" ~port:6543 ~timeout:(secs 1)
+let quick = connect "db.local" ~timeout:(secs 1)
+
+let swapped = connect "db.local" ~timeout:(secs 1) ~port:6543
+                    // non-canonical: the formatter puts labels in declaration order

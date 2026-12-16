@@ -1,0 +1,18 @@
+// puzzle.nzi
+val fits : &[u8] -> usize -> bool
+val cost : &[u8] -> usize
+
+let fits s p =
+  let mut seen = Vector::filled p '?'
+  let rec go i =
+    i >= s.len() || match (s[i], seen[i % p]) with
+      | ('?', _) -> go (i + 1)
+      | (c, '?') ->
+        seen[i % p] = c
+        go (i + 1)
+      | (c, known) -> c == known && go (i + 1)
+  go 0
+
+let cost s =
+  let rec find p = if fits s p then p else find (p + 1) in
+  find 1

@@ -1,0 +1,60 @@
+// Fixtures from ../docs/design/interop.md, all seven `text` blocks,
+// concatenated; the `// src/…` file-header comments kept as trivia.
+
+extern import "sqlite3.h" as sqlite
+
+struct Db
+  handle: *mut sqlite::sqlite3
+
+let open path =
+  let mut handle = ptr::null_mut ()
+  // SAFETY: `path` is NUL-terminated, and both pointers outlive the call.
+  let rc = unsafe sqlite::sqlite3_open path.as_ptr() (ptr::from_mut &mut handle)
+  return Err (.Open rc) if rc != sqlite::SQLITE_OK
+  Ok (Db { handle })
+
+// src/db.nzi
+/// An open SQLite database, closed when it is dropped.
+struct Db
+
+/// Opens the database file at `path`.
+val open : &CStr -> Result<Db, DbError>
+
+impl Drop for Db
+  let drop &mut self =
+    // SAFETY: `self.handle` came from `sqlite3_open` and is closed only here.
+    _ = unsafe sqlite::sqlite3_close self.handle
+
+// src/checksum.nzi
+val checksum : *const u8 -> usize -> u32
+
+// src/checksum.nz
+#[export(c)]
+let checksum data len =
+  ...
+
+use rust::glam::Vec4
+
+let v = Vec4::new 1.0 2.0 3.0 4.0
+let x = v.x                    // through glam's own `Deref`, as in Rust
+let doubled = v * 2.0          // glam's `Mul` impl, as in Rust
+
+use rust::regex::Regex
+
+enum ScanError
+  | Pattern rust::regex::Error
+
+let find_ids text : Result<Vector<String>, ScanError> =
+  let pattern = Regex::new r"id=(\d+)" ? .Pattern
+  let mut ids = []
+  for found in pattern.find_iter(text)
+    ids.push(String::from found.as_str())
+  Ok ids
+
+// src/image.nzi
+val resize : &Image -> u32 -> Image
+
+// src/image.nz
+#[export(python, node)]
+let resize image width =
+  ...

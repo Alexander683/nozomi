@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/azra_syntax", "crates/azra"]
+members = ["crates/nozomi_syntax", "crates/nozomi"]
 
 # Task 13: a single codegen unit lets inlining cross module boundaries.
 [profile.release]
@@ -12,4 +12,4 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-azra_syntax = { path = "crates/azra_syntax" }
+nozomi_syntax = { path = "crates/nozomi_syntax" }
