@@ -2,12 +2,21 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
-State on 2026-12-12 (planning session): M0's acceptance tests are two
-thirds met — every doc block parses and formats to itself (tasks 8/9/12)
-and 5.09–5.15M lines/sec (task 13) — but "24 hours of fuzzing without a
-crash" is not done, and M0's listed deliverable `azra check --canonical`
-(D293) does not exist yet (`crates/azra/src/main.rs` has only `check`).
-Tasks 14–18 added to close M0.
+State on 2026-12-17 (owner's decision): the owner accepted a new surface
+syntax, D308–D326 at the end of `../docs/design/decisions.md` (dot paths and
+capitalised modules, methods called by juxtaposition, no `()` on calls
+without arguments, leading-dot chains, `for mut`, `fail`, `deriving`, format
+specs, tagged strings, `main` takes the command line, shadowing, `.name`
+shorthand, `_` partial application, `|> .method`, `>>`). D326 reopens M0:
+the design docs were rewritten into the new syntax, and every doc block must
+again parse and format to itself. Azra compiles natively, not to Rust
+(D324). Task 18 was dropped; tasks 21–27 move the front end to the new
+syntax. Read D308–D326 and `../docs/research/ux-polish.md` Parts 1–2
+before any of them.
+
+Earlier state (2026-12-12): M0's acceptance tests were two thirds met —
+every doc block parsed and formatted to itself (tasks 8/9/12) and
+5.09–5.15M lines/sec (task 13). Tasks 14–18 were added to close M0.
 
 - Task 17 done: **fuzz harness** `crates/azra_syntax/examples/fuzz.rs`.
   Takes seed + iteration count; xorshift64 (the `tests/mutations.rs`
@@ -1378,8 +1387,10 @@ Tasks 14–18 added to close M0.
   idempotent (`format(format(x)) == format(x)` — the formatter formats
   broken code too). Print a progress count. Done when
   `timeout 60 cargo run --release --example fuzz -- 1 100000` finishes.
-- [ ] **18. The formatter is idempotent on broken input, one cause per
-  session.** (Replaces "24 hours of fuzzing" and the old task 21; decided
+- [!] **18. The formatter is idempotent on broken input, one cause per
+  session.** **Dropped by the owner on 2026-12-17, not failed:** the
+  formatter's passes change with D308–D326, so fixing idempotency now would
+  be wasted. Re-plan the fuzz after task 27. (Replaces "24 hours of fuzzing" and the old task 21; decided
   by the owner on 2026-12-13.) The task-17 fuzz harness fails ~6% of
   iterations on every seed, all "format is not idempotent" (no panics, no
   lossless failures). Each session: run
@@ -1406,6 +1417,76 @@ Tasks 14–18 added to close M0.
   the end is the operand's first non-trivia child's start. Add the spaced-form
   case to `match_borrow_is_removed`. Done when
   `scripts/test.sh match_borrow` passes.
+
+- [ ] **21. Fixtures follow the new docs.** The design docs were rewritten
+  for D308–D326, so `crates/azra_syntax/tests/fixtures/*.az` (copies of the
+  doc blocks, tasks 8/9) are out of date. Regenerate every fixture from the
+  current `../docs/design/syntax-sketch.md` (one fixture per `##` section,
+  as before; `pipes.az` becomes `pipes-and-functional-style.az`) and from
+  the other design docs (`doc-*.az`; `doc-decisions.az` stays as it is,
+  since the decision log keeps old syntax). Skip blocks that show another
+  language. Then add a `KNOWN_FAILING: &[&str]` list to
+  `tests/fixtures.rs` holding exactly the fixtures that now fail to parse
+  or format to themselves, with one comment line each naming the first
+  failing construct; the test checks every fixture *not* on the list, and
+  also fails if a listed fixture starts passing (so the list only
+  shrinks). This list is the owner's decision (D326), not a weakened test.
+  Also update `examples/bench.rs` if it names fixtures. Done when
+  `scripts/test.sh fixtures` passes, and the Notes list the failing
+  constructs grouped by task 22–26.
+- [ ] **22. Lexer: `fail`, `deriving`, tagged strings, format specs.** In
+  `lexer.rs`: `fail` and `deriving` become keywords (D313, D314). A name
+  directly touching a string literal (`sql"…"`, `re"…"`, no space) lexes
+  as a tag followed by the string, with `r"…"` still the raw string
+  (D316). Check that a hole with a format spec, `"#{n:>5}"`, `"#{x:.2}"`,
+  `"#{x:?}"`, stays inside one string token (D315). Add a lexer test per
+  construct. Done when `scripts/test.sh lexer::` passes.
+- [ ] **23. Parser: `fail`, `deriving`, `for mut`, tagged strings.** In
+  `parser.rs` and `tree.rs`: `fail expr` with an optional trailing `if`
+  and after `let … else` (D313); `struct Name deriving A, B.C` and the same
+  on `enum` (D314); `for mut pattern in expr` (D312); a tagged string as
+  an expression node (D316). One parser test each, then remove the
+  fixtures that now pass from `KNOWN_FAILING`. Done when
+  `scripts/test.sh parser::` and `scripts/test.sh fixtures` pass.
+- [ ] **24. Parser and layout: calls, paths and chains.** Methods are called
+  by juxtaposition, `.` binds tighter than application, calls without
+  arguments have no `()` (D309, D310); `.` is the only path separator and
+  `use Rust.ponko.Ctx` keeps foreign spelling (D308); a line starting with
+  `.` continues the expression above and ends the previous call's
+  arguments (D311, in `layout.rs`: such a line must not open or close a
+  block). Much of this may already parse as field access plus
+  juxtaposition: write the tests first and check before changing code
+  (rule 6). `::` in a path becomes a parse error whose message suggests
+  `.`. Update the parser tests that used old syntax only where D308–D311
+  make them wrong, naming the D-number in the commit. Done when
+  `scripts/test.sh parser::` passes and every fixture held back by these
+  constructs is off `KNOWN_FAILING`.
+- [ ] **25. Parser: the functional forms.** `.name` and `.a.b` where an
+  expression is expected (D320, a lower-case name after a leading `.`;
+  `.Pending` stays a variant), `_` inside parentheses as a placeholder
+  (D321; the tree marks the enclosing parentheses, the closure itself is
+  built later), `x |> .m a` (D322) and `>>` as a binary operator binding
+  like `|>` (D322: check the precedence table in the syntax sketch's
+  "Operators and Equality" section). Done when `scripts/test.sh parser::`
+  passes and these constructs hold no fixture on `KNOWN_FAILING`.
+- [ ] **26. Formatter: retire passes for removed rules, one per session.**
+  D322 removed the pipe-depth rules (`pipe_canonicalization`), and D309/D310
+  changed what `call_spacing`, `atom_paren_removal`, `dot_colon_spacing`
+  and `closure_canonicalization` must do. Each session: take one pass from
+  `PASSES` in `format.rs`, read the decisions it cites, then delete it or
+  update it to the new syntax, with its tests. Leave this unchecked until
+  every pass in `PASSES` has been checked against D308–D326 (list the
+  checked passes in the Notes).
+- [ ] **27. Formatter: old spellings become new ones, one per session.**
+  New non-canonical rewrites, each a pass in `PASSES` with tests (the
+  task 15 pattern): `a::b` → `a.b` (D308); `x.m(a, b)` → `x.m a b` and
+  `x.m()` → `x.m` (D309, D310); `for x in &mut xs` → `for mut x in xs`
+  (D312); `return Err e` → `fail e` (D313); `#[derive(…)]` → `deriving`
+  (D314); a trailing `Ok ()` after a statement (D318, only where the
+  formatter can see the result type in the file, the D256 precedent).
+  Leave this unchecked until every rewrite is done and
+  `KNOWN_FAILING` is empty; then M0's "every doc block formats to itself"
+  holds again under D326.
 
 ## Open Questions
 
