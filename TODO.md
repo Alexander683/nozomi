@@ -1488,6 +1488,15 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   `KNOWN_FAILING` is empty; then M0's "every doc block formats to itself"
   holds again under D326.
 
+- [ ] **28. Rename to Nozomi (D339).** **Start only once the owner has
+  updated `AGENTS.md` and `scripts/` for the new name (see Open Questions);
+  until then skip this task and leave it unchecked.** Rename the crates
+  `azra_syntax` → `nozomi_syntax` and `azra` → `nozomi` (directories,
+  `Cargo.toml` names, `use` paths), the binary to `nozomi`, the fixtures
+  from `.az` to `.nz`, and every `.az`/`.azi` the code accepts or prints to
+  `.nz`/`.nzi`. Done when `scripts/test.sh` passes with the same count as
+  before and `grep -rni azra crates` finds nothing.
+
 ## Open Questions
 
 Design questions the docs didn't answer. Each has a `// DESIGN-Q:` comment
@@ -1497,6 +1506,13 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **For the owner (2026-12-17): the language is now Nozomi (D339).** The
+  docs were renamed; the code waits on task 28, which needs you first:
+  `AGENTS.md` and `scripts/` name `crates/azra_syntax`, `azra` and `.az`
+  paths, and agents may not edit them (rule 11). When convenient, update
+  them for `crates/nozomi_syntax`, `crates/nozomi` and `.nz`, and rename
+  the repo folder `azra/` → `nozomi/` (the docs' `../docs/design` links
+  still work after that). Task 28 then renames the code to match.
 - **Does a `.clone()` on a field or chain whose element type is an
   `Rc`/`Arc` keep its spelling?** `rc_clone_removal` (task 15, session 21)
   rewrites only a `.clone()` whose receiver is a single name the file binds
