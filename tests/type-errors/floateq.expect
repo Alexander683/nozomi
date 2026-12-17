@@ -1,1 +1,1 @@
-error[type-mismatch]: floats have no `==`
+error[missing-impl]: floats have no `==`

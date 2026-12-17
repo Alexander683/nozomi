@@ -52,6 +52,8 @@ pub struct ImplDef {
     /// `impl Iterator for Countdown`: the trait.
     pub trait_name: Option<Type>,
     pub ty: Type,
+    /// `impl<T: Eq> Eq for Pair<T>`
+    pub bounds: Vec<Bound>,
     pub items: Vec<Stmt>,
     pub span: Span,
 }
@@ -76,6 +78,36 @@ pub struct FnDef {
     pub ret: Option<Type>,
     pub body: Expr,
     pub span: Span,
+    /// `let largest<T: Shape> …`: the bounds on its type parameters.
+    pub bounds: Vec<Bound>,
+}
+
+/// A type parameter and the traits it must implement: `T: Shape + Eq`.
+#[derive(Debug, Clone)]
+pub struct Bound {
+    pub param: String,
+    pub traits: Vec<String>,
+}
+
+/// A `val` line: a signature in an interface or a trait (D196, D217).
+#[derive(Debug, Clone)]
+pub struct ValDef {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    /// `default val`: the trait gives a body.
+    pub default: bool,
+    pub receiver: Option<Receiver>,
+    pub params: Vec<ValParam>,
+    pub ret: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValParam {
+    pub label: Option<String>,
+    pub ty: Type,
+    /// `~dry_run:bool = false`
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,8 +160,10 @@ pub enum Stmt {
     Impl(ImplDef),
     Trait(TraitDef),
     Const { name: String, ty: Option<Type>, value: Expr, span: Span },
-    /// `use`, `val`, `type`, `extern`, attributes on their own: kept for
-    /// the checker, ignored by the interpreter.
+    /// A `val` line the parser understands.
+    Val(ValDef),
+    /// `use`, `type`, `extern`, attributes on their own, and `val` lines
+    /// in forms not parsed yet (`async`, views): ignored.
     Decl { kind: &'static str, span: Span },
     Assign { target: Expr, op: Option<BinOp>, value: Expr, span: Span },
     For { pat: Pat, iter: Expr, body: Box<Expr>, span: Span },

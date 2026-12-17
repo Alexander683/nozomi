@@ -1,0 +1,3 @@
+let main () =
+  let mut xs = [2.5, 1.0]
+  xs.sort

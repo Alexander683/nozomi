@@ -1,0 +1,12 @@
+trait Shape
+  val area : &self -> f64
+  val name : &self -> String
+
+struct Sq
+  s: f64
+
+impl Shape for Sq
+  let area &self = self.s * self.s
+  let perimeter &self = 4.0 * self.s
+
+let main () = print "#{(Sq { s: 2.0 }).area:.1}"

@@ -1,0 +1,7 @@
+val double : u32 -> u32
+let double x = x * 2
+
+val greet : String -> String
+let greet name = name.len
+
+let main () = print "#{double 4} #{greet "a"}"

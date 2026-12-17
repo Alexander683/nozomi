@@ -48,6 +48,7 @@ pub fn stmt(s: &Stmt) -> String {
         Stmt::Trait(t) => format!("(trait {})", t.name),
         Stmt::Const { name, value, .. } => format!("(const {name} {})", expr(value)),
         Stmt::Decl { kind, .. } => format!("({kind})"),
+        Stmt::Val(v) => format!("(val {}{} : {})", v.name, if v.default { " default" } else { "" }, v.params.len()),
         Stmt::Assign { target, op, value, .. } => {
             format!("({}= {} {})", op.map(|o| o.text()).unwrap_or(""), expr(target), expr(value))
         }

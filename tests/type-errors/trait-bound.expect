@@ -1,0 +1,1 @@
+error[missing-impl]: `Point` doesn't implement `Shape`, which this call needs (`T: Shape`)

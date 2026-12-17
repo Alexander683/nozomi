@@ -372,7 +372,7 @@ impl<'a> Interp<'a> {
                 env.define(name, Slot::own(v));
                 Ok(())
             }
-            Stmt::Decl { .. } => Ok(()),
+            Stmt::Decl { .. } | Stmt::Val(_) => Ok(()),
             Stmt::Assign { target, op, value, span } => {
                 let rhs = self.eval(value, env)?.copied();
                 self.assign(target, *op, rhs, env, span)
@@ -1089,7 +1089,13 @@ impl<'a> Interp<'a> {
             match p {
                 StrPart::Text(t) => s.push_str(t),
                 StrPart::Hole { expr, spec } => {
-                    let v = self.eval(expr, env)?;
+                    let mut v = self.eval(expr, env)?;
+                    // A user type shows itself through `impl Display`'s
+                    // `fmt` (a stand-in until the owner's std defines
+                    // Display).
+                    if !spec.as_deref().is_some_and(|s| s.ends_with('?')) && self.has_method(&v, "fmt") {
+                        v = self.member(&v, "fmt", &expr.span)?;
+                    }
                     s.push_str(&builtins::format_spec(&v, spec.as_deref(), &expr.span)?);
                 }
             }
@@ -1162,6 +1168,15 @@ impl<'a> Interp<'a> {
 
     /// `v.name`: a field, a method (called now when it takes no arguments,
     /// D310), or an item of a type.
+    fn has_method(&self, v: &Value<'a>, name: &str) -> bool {
+        let ty = match v {
+            Value::Struct(o) => Some(o.ty.clone()),
+            Value::Variant(var) => var.ty.clone(),
+            _ => None,
+        };
+        ty.is_some_and(|t| t.methods.borrow().contains_key(name))
+    }
+
     pub fn member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         match v {
             Value::Type(t) => return self.associated(t.clone(), name, span),
@@ -1414,7 +1429,7 @@ fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
 }
 
 fn is_item(s: &Stmt) -> bool {
-    matches!(s, Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. })
+    matches!(s, Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_))
 }
 
 pub fn type_last_name(t: &Type) -> Option<String> {

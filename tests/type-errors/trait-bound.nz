@@ -1,0 +1,28 @@
+/// Traits: `val` lines, default methods, bounds, `deriving`, Display.
+trait Shape
+  val area : &self -> f64
+  val name : &self -> String
+  default val describe : &self -> String
+  let describe &self = "#{self.name} of area #{self.area:.1}"
+
+struct Circle
+  r: f64
+
+struct Rect
+  w: f64
+  h: f64
+
+impl Shape for Circle
+  let area &self = 3.0 * self.r * self.r
+  let name &self = "circle"
+
+impl Shape for Rect
+  let area &self = self.w * self.h
+  let name &self = "rect"
+struct Point
+  x: i32
+
+let total<T: Shape> (shapes: &[T]) =
+  shapes.fold 0.0 fun acc s -> acc + s.area
+
+let main () = print "#{total [Point { x: 1 }]:.1}"

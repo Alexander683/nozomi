@@ -1,0 +1,2 @@
+error[missing-method]: `impl Shape for Sq` is missing `name`
+error[unknown-name]: `perimeter` isn't a method of `Shape`

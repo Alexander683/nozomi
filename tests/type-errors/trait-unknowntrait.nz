@@ -1,0 +1,5 @@
+struct A
+  x: u32
+impl Shape for A
+  let area &self = 1.0
+let main () = print "x"

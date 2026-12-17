@@ -507,13 +507,11 @@ impl<'s> Parser<'s> {
                 self.skip_line();
                 Ok(Stmt::Decl { kind: "use", span: self.span_from(start) })
             }
-            K::Kw(Keyword::Val) => {
-                self.skip_line();
-                Ok(Stmt::Decl { kind: "val", span: self.span_from(start) })
-            }
+            K::Kw(Keyword::Val) => Ok(self.val_or_skip(start, false)),
             K::Ident if matches!(self.text(), "package" | "default") && self.peek_at(1).kind == K::Kw(Keyword::Val) => {
-                self.skip_line();
-                Ok(Stmt::Decl { kind: "val", span: self.span_from(start) })
+                let default = self.text() == "default";
+                self.bump();
+                Ok(self.val_or_skip(start, default))
             }
             K::Kw(Keyword::Type) | K::Kw(Keyword::Distinct) => {
                 self.skip_line();
@@ -711,6 +709,134 @@ impl<'s> Parser<'s> {
         Ok(out)
     }
 
+    /// `<T: Shape + Eq, U, const N: usize>`: names and bounds.
+    fn generic_params(&mut self) -> PResult<Vec<Bound>> {
+        let mut out = Vec::new();
+        if !self.at_p(Punct::Lt) {
+            return Ok(out);
+        }
+        self.bump();
+        loop {
+            match self.kind() {
+                K::P(Punct::Gt) => {
+                    self.bump();
+                    break;
+                }
+                K::Eof | K::Newline | K::Indent => break,
+                K::P(Punct::Comma) | K::Lifetime => {
+                    self.bump();
+                }
+                K::Kw(Keyword::Const) => {
+                    self.bump();
+                    let param = self.ident()?;
+                    if self.eat_p(Punct::Colon) {
+                        self.ty_atom()?;
+                    }
+                    out.push(Bound { param, traits: Vec::new() });
+                }
+                K::Ident => {
+                    let param = self.bump_text();
+                    let mut traits = Vec::new();
+                    if self.eat_p(Punct::Colon) {
+                        // Each bound is a path, maybe with arguments
+                        // (`Iterator<Item = u32>`): keep its last name.
+                        let mut depth = 0;
+                        let mut want = true;
+                        loop {
+                            match self.kind() {
+                                K::P(Punct::Lt) => depth += 1,
+                                K::P(Punct::Gt) if depth == 0 => break,
+                                K::P(Punct::Gt) => depth -= 1,
+                                K::P(Punct::Comma) if depth == 0 => break,
+                                K::P(Punct::Plus) if depth == 0 => want = true,
+                                K::Ident if depth == 0 => {
+                                    if want {
+                                        traits.push(self.text().to_string());
+                                        want = false;
+                                    } else if let Some(last) = traits.last_mut() {
+                                        // `Std.Display`: the last segment.
+                                        *last = self.text().to_string();
+                                    }
+                                }
+                                K::Eof | K::Newline => break,
+                                _ => {}
+                            }
+                            self.bump();
+                        }
+                    }
+                    out.push(Bound { param, traits });
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// A `val` line, or, in a form not parsed yet, a skipped declaration.
+    fn val_or_skip(&mut self, start: usize, default: bool) -> Stmt {
+        let (pos, errors) = (self.pos, self.errors.len());
+        match self.val_line(start, default) {
+            Ok(v) if self.at_line_end() => Stmt::Val(v),
+            _ => {
+                self.pos = pos;
+                self.errors.truncate(errors);
+                self.skip_line();
+                Stmt::Decl { kind: "val", span: self.span_from(start) }
+            }
+        }
+    }
+
+    fn val_line(&mut self, start: usize, default: bool) -> PResult<ValDef> {
+        self.bump(); // val
+        let name = self.member_name()?;
+        let bounds = self.generic_params()?;
+        self.expect_p(Punct::Colon)?;
+        let mut receiver = None;
+        if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Ident && self.text_of(self.peek_at(1)) == "self" {
+            self.bump();
+            self.bump();
+            receiver = Some(Receiver::Ref);
+        } else if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Kw(Keyword::Mut) && self.peek_at(2).kind == K::Ident && self.text_of(self.peek_at(2)) == "self" {
+            self.bump();
+            self.bump();
+            self.bump();
+            receiver = Some(Receiver::RefMut);
+        } else if self.kind() == K::Ident && self.text() == "self" {
+            self.bump();
+            receiver = Some(Receiver::Value);
+        }
+        if receiver.is_some() {
+            self.expect_p(Punct::Arrow)?;
+        }
+        let mut params = Vec::new();
+        loop {
+            let (label, ty, optional) = if self.eat_p(Punct::Tilde) {
+                let l = self.ident()?;
+                self.expect_p(Punct::Colon)?;
+                let t = self.ty_atom()?;
+                let optional = if self.eat_p(Punct::Assign) {
+                    self.expr()?;
+                    true
+                } else {
+                    false
+                };
+                (Some(l), t, optional)
+            } else {
+                (None, self.ty_atom()?, false)
+            };
+            if self.eat_p(Punct::Arrow) {
+                params.push(ValParam { label, ty, optional });
+                continue;
+            }
+            if label.is_some() {
+                return Err(());
+            }
+            return Ok(ValDef { name, bounds, default, receiver, params, ret: ty, span: self.span_from(start) });
+        }
+    }
+
     fn struct_item(&mut self, start: usize, attributes: Vec<String>) -> PResult<Stmt> {
         self.bump(); // struct
         let name = self.ident()?;
@@ -824,7 +950,7 @@ impl<'s> Parser<'s> {
 
     fn impl_item(&mut self, start: usize) -> PResult<Stmt> {
         self.bump(); // impl
-        self.generic_names()?;
+        let bounds = self.generic_params()?;
         let first = self.ty()?;
         let (trait_name, ty) = if self.eat_kw(Keyword::For) {
             (Some(first), self.ty()?)
@@ -832,7 +958,7 @@ impl<'s> Parser<'s> {
             (None, first)
         };
         let items = self.item_block();
-        Ok(Stmt::Impl(ImplDef { trait_name, ty, items, span: self.span_from(start) }))
+        Ok(Stmt::Impl(ImplDef { trait_name, ty, bounds, items, span: self.span_from(start) }))
     }
 
     fn trait_item(&mut self, start: usize) -> PResult<Stmt> {
@@ -916,7 +1042,8 @@ impl<'s> Parser<'s> {
 
     fn fn_def(&mut self, start: usize) -> PResult<FnDef> {
         let name = self.ident()?;
-        let generics = if self.at_p(Punct::Lt) && self.peek().touches { self.generic_names()? } else { Vec::new() };
+        let bounds = if self.at_p(Punct::Lt) && self.peek().touches { self.generic_params()? } else { Vec::new() };
+        let generics: Vec<String> = bounds.iter().map(|b| b.param.clone()).collect();
         let mut receiver = None;
         let mut unit_param = false;
         let mut params = Vec::new();
@@ -1014,7 +1141,7 @@ impl<'s> Parser<'s> {
         } else {
             self.expr_or_block()?
         };
-        Ok(FnDef { name, generics, receiver, unit_param, params, ret, body, span: self.span_from(start) })
+        Ok(FnDef { name, generics, receiver, unit_param, params, ret, body, span: self.span_from(start), bounds })
     }
 
     // ----- types

@@ -16,7 +16,12 @@ type (D24), `match` exhaustiveness with the missing case, typed holes, and
 the integer type of each operation passed to the interpreter so a `u8`
 traps at 256. `nozomi types file.nz` prints its errors; bad programs and
 their expected errors are in `tests/type-errors/` (`x.nz` with `x.expect`).
-Not checked yet: traits and bounds, `.nzi` files, borrows, lifetimes. The lossless tree in `nozomi_syntax` stays the formatter's;
+Traits: `val` lines (top level and in traits), default methods, bounds
+on type parameters (`<T: Shape>`, rigid inside the function, checked at
+each call), impls checked against their trait, `==` needs `Eq`, `<` an
+order (floats have one; `sort` and `max` need `Ord`, which floats lack),
+`#{x}` needs `Display`, `deriving` counts as an impl. Not checked yet:
+`.nzi` files, supertraits, associated types, `dyn`, borrows, lifetimes. The lossless tree in `nozomi_syntax` stays the formatter's;
 the compiler doesn't use it yet. Don't change `nozomi_compiler` from a task
 in this list unless the task names it; `scripts/test.sh` runs its tests, so
 rule 2 already protects them.
@@ -1535,6 +1540,14 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Display's method.** `#{x}` uses `Display` (D94), but the docs don't
+  name Display's method. The stand-in is `impl Display for T` with
+  `let fmt &self = "…"` returning a String; the interpreter calls it.
+- **Debug without deriving.** `#{x:?}` works on every type; the docs don't
+  say whether `Debug` must be derived.
+- **`<` on floats.** D92 removes only `==` from floats, so the checker
+  allows `<` on them, and `sort`/`max` (which need a total order) refuse
+  floats.
 - **Floats with no type.** D24 says integer literals have no default type;
   nothing says what `let x = 0.5` is when nothing else decides. The checker
   accepts it (the interpreter uses f64) and doesn't report it.

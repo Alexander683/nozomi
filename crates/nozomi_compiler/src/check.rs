@@ -22,6 +22,9 @@ pub enum Ty {
     Con(String, Vec<Ty>),
     Fn(Vec<FnParam>, Box<Ty>),
     Tuple(Vec<Ty>),
+    /// A type parameter inside its generic function: `T` in
+    /// `let largest<T: Shape> …`. It equals only itself (rigid).
+    Param(u32),
     /// After an error: unifies with anything, so one mistake gives one error.
     Error,
 }
@@ -66,14 +69,31 @@ struct VarInfo {
 #[derive(Clone, Debug)]
 struct Scheme {
     vars: Vec<u32>,
+    /// Type parameters, replaced by fresh variables at each use; their
+    /// bounds become obligations there.
+    params: Vec<u32>,
     ty: Ty,
 }
 
 impl Scheme {
     fn mono(ty: Ty) -> Self {
-        Scheme { vars: vec![], ty }
+        Scheme { vars: vec![], params: vec![], ty }
     }
 }
+
+struct ParamInfo {
+    name: String,
+    bounds: Vec<String>,
+}
+
+struct TraitInfo<'a> {
+    vals: Vec<&'a ValDef>,
+    bodies: Vec<&'a FnDef>,
+}
+
+/// Traits the standard library will define; their impls on built-in types
+/// are known to the checker (`builtin_impl`).
+const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator"];
 
 #[derive(Clone)]
 struct Binding {
@@ -117,6 +137,8 @@ struct EnumInfo {
 enum NodeId {
     Free(usize),
     Method(usize),
+    /// A trait's default method, checked once with `Self` abstract.
+    Default(usize),
 }
 
 enum Deferred {
@@ -126,6 +148,9 @@ enum Deferred {
     /// `?` without a label: the error converts into the function's error
     /// type, directly or through a `from` variant (D259).
     Convert { from: Ty, to: Ty, span: Span },
+    /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
+    /// on the type parameter `param` of a generic that was called.
+    Impl { ty: Ty, tr: String, span: Span, param: Option<u32> },
 }
 
 struct MatchRecord<'a> {
@@ -147,6 +172,17 @@ pub struct Facts {
 }
 
 pub struct Checker<'a> {
+    params: Vec<ParamInfo>,
+    traits: HashMap<String, TraitInfo<'a>>,
+    /// Type name -> the traits it implements (impls and `deriving`).
+    impls: HashMap<String, Vec<String>>,
+    /// Top-level `val` lines by function name.
+    vals: HashMap<String, &'a ValDef>,
+    /// Trait default methods: (trait, def).
+    default_defs: Vec<(String, &'a FnDef)>,
+    /// Each trait's abstract `Self`.
+    trait_self: HashMap<String, Ty>,
+    impl_defs: Vec<&'a ImplDef>,
     int_ops: Vec<(Span, Ty)>,
     int_lits: Vec<(Span, i128, Ty)>,
     vars: Vec<VarInfo>,
@@ -156,7 +192,8 @@ pub struct Checker<'a> {
     /// Methods by type name: (method name, its node).
     methods: HashMap<String, Vec<(String, NodeId)>>,
     free_fns: Vec<&'a FnDef>,
-    method_defs: Vec<(String, &'a FnDef)>,
+    /// Methods in impls: (type name, def, the impl's trait).
+    method_defs: Vec<(String, &'a FnDef, Option<String>)>,
     node_ty: HashMap<NodeId, Scheme>,
     checked: HashSet<NodeId>,
     deferred: Vec<Deferred>,
@@ -206,6 +243,13 @@ pub fn int_range(name: &str) -> (i128, i128) {
 impl<'a> Checker<'a> {
     fn new() -> Self {
         let mut c = Checker {
+            params: Vec::new(),
+            traits: HashMap::new(),
+            impls: HashMap::new(),
+            vals: HashMap::new(),
+            default_defs: Vec::new(),
+            trait_self: HashMap::new(),
+            impl_defs: Vec::new(),
             int_ops: Vec::new(),
             int_lits: Vec::new(),
             vars: Vec::new(),
@@ -285,7 +329,7 @@ impl<'a> Checker<'a> {
             Ty::Con(_, args) => args.iter().any(|a| self.occurs(v, a)),
             Ty::Fn(ps, r) => ps.iter().any(|p| self.occurs(v, &p.ty)) || self.occurs(v, &r),
             Ty::Tuple(items) => items.iter().any(|a| self.occurs(v, a)),
-            Ty::Error => false,
+            Ty::Param(_) | Ty::Error => false,
         }
     }
 
@@ -323,6 +367,7 @@ impl<'a> Checker<'a> {
             }
             (Ty::Error, _) | (_, Ty::Error) => Ok(()),
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
+            (Ty::Param(a2), Ty::Param(b2)) if a2 == b2 => Ok(()),
             (Ty::Var(x), Ty::Var(y)) => {
                 let (kx, ky) = (self.vars[*x as usize].kind, self.vars[*y as usize].kind);
                 let Some(k) = Self::join_kinds(kx, ky) else { return Err((self.zonk(&a), self.zonk(&b))) };
@@ -468,6 +513,7 @@ impl<'a> Checker<'a> {
                 parts.push(self.show(&r));
                 parts.join(" -> ")
             }
+            Ty::Param(p) => self.params[p as usize].name.clone(),
             Ty::Error => "{error}".into(),
         }
     }
@@ -475,7 +521,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------- schemes
 
     fn instantiate(&mut self, s: &Scheme, span: &Span) -> Ty {
-        if s.vars.is_empty() {
+        if s.vars.is_empty() && s.params.is_empty() {
             return s.ty.clone();
         }
         let mut map = HashMap::new();
@@ -483,7 +529,48 @@ impl<'a> Checker<'a> {
             let kind = self.vars[*v as usize].kind;
             map.insert(*v, self.fresh(kind, span));
         }
-        self.subst_vars(&s.ty, &map)
+        let mut pmap = HashMap::new();
+        for p in &s.params {
+            let t = self.fresh(Kind::Any, span);
+            for b in self.params[*p as usize].bounds.clone() {
+                self.deferred.push(Deferred::Impl { ty: t.clone(), tr: b, span: span.clone(), param: Some(*p) });
+            }
+            pmap.insert(*p, t);
+        }
+        let t = self.subst_vars(&s.ty, &map);
+        self.subst_params(&t, &pmap)
+    }
+
+    fn subst_params(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
+        match self.resolve(t) {
+            Ty::Param(p) => map.get(&p).cloned().unwrap_or(Ty::Param(p)),
+            Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_params(a, map)).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_params(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_params(&r, map))),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_params(a, map)).collect()),
+            other => other,
+        }
+    }
+
+    fn free_params(&self, t: &Ty, out: &mut Vec<u32>) {
+        match self.resolve(t) {
+            Ty::Param(p) => {
+                if !out.contains(&p) {
+                    out.push(p)
+                }
+            }
+            Ty::Con(_, args) => args.iter().for_each(|a| self.free_params(a, out)),
+            Ty::Fn(ps, r) => {
+                ps.iter().for_each(|p| self.free_params(&p.ty, out));
+                self.free_params(&r, out);
+            }
+            Ty::Tuple(items) => items.iter().for_each(|a| self.free_params(a, out)),
+            _ => {}
+        }
+    }
+
+    fn new_param(&mut self, name: &str, bounds: Vec<String>) -> Ty {
+        self.params.push(ParamInfo { name: name.to_string(), bounds });
+        Ty::Param(self.params.len() as u32 - 1)
     }
 
     fn subst_vars(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
@@ -492,7 +579,7 @@ impl<'a> Checker<'a> {
             Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_vars(a, map)).collect()),
             Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_vars(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_vars(&r, map))),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_vars(a, map)).collect()),
-            Ty::Error => Ty::Error,
+            other => other,
         }
     }
 
@@ -509,7 +596,7 @@ impl<'a> Checker<'a> {
                 self.free_vars(&r, out);
             }
             Ty::Tuple(items) => items.iter().for_each(|a| self.free_vars(a, out)),
-            Ty::Error => {}
+            Ty::Param(_) | Ty::Error => {}
         }
     }
 
@@ -539,10 +626,13 @@ impl<'a> Checker<'a> {
                     self.free_vars(from, &mut locked);
                     self.free_vars(to, &mut locked);
                 }
+                Deferred::Impl { ty, .. } => self.free_vars(ty, &mut locked),
             }
         }
         let vars = fv.into_iter().filter(|v| self.vars[*v as usize].kind == Kind::Any && !locked.contains(v)).collect();
-        Scheme { vars, ty: t.clone() }
+        let mut params = Vec::new();
+        self.free_params(t, &mut params);
+        Scheme { vars, params, ty: t.clone() }
     }
 
     // ------------------------------------------------------------- AST types
@@ -624,14 +714,28 @@ impl<'a> Checker<'a> {
         // Function nodes: free functions and methods, callees first (D211).
         let mut nodes: Vec<NodeId> = (0..self.free_fns.len()).map(NodeId::Free).collect();
         nodes.extend((0..self.method_defs.len()).map(NodeId::Method));
+        nodes.extend((0..self.default_defs.len()).map(NodeId::Default));
         for &n in &nodes {
             let def = self.node_def(n);
             let st = self.node_self_ty(n, &def.span);
-            self.self_ty.push(st);
+            self.self_ty.push(st.clone());
             let t = self.def_mono_type(def);
+            // A `val` line fixes the type: a top-level one for a
+            // function, the trait's for a method of a trait impl or a
+            // default method.
+            let val = match n {
+                NodeId::Free(_) => self.vals.get(&def.name).copied(),
+                NodeId::Method(i) => self.method_defs[i].2.as_ref().and_then(|tr| self.trait_val(tr, &def.name)),
+                NodeId::Default(i) => self.trait_val(&self.default_defs[i].0.clone(), &def.name),
+            };
+            if let Some(v) = val {
+                let vt = self.val_type(v, Some(st));
+                self.agree_with_val(&vt, &t, v, def);
+            }
             self.self_ty.pop();
             self.node_ty.insert(n, Scheme::mono(t));
         }
+        self.check_impls();
         for n in 0..self.free_fns.len() {
             let def = self.free_fns[n];
             self.scopes[0].insert(def.name.clone(), Binding { scheme: Scheme::mono(Ty::Error), auto_call: def.unit_param && def.params.is_empty() });
@@ -651,7 +755,7 @@ impl<'a> Checker<'a> {
         // Top-level statements, in order.
         for item in &file.items {
             match item {
-                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Const { .. } => {}
+                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) | Stmt::Const { .. } => {}
                 other => {
                     self.ret.push(RetCtx { ret: Ty::Error });
                     self.stmt(other);
@@ -688,8 +792,31 @@ impl<'a> Checker<'a> {
                         })
                         .collect();
                     self.enums.insert(e.name.clone(), EnumInfo { params: e.generics.clone(), variants });
+                    self.impls.entry(e.name.clone()).or_default().extend(e.deriving.iter().cloned());
+                }
+                Stmt::Trait(t) => {
+                    let mut info = TraitInfo { vals: Vec::new(), bodies: Vec::new() };
+                    for it in &t.items {
+                        match it {
+                            Stmt::Val(v) => info.vals.push(v),
+                            Stmt::Fns { fns, .. } => info.bodies.extend(fns.iter()),
+                            _ => {}
+                        }
+                    }
+                    for f in &info.bodies {
+                        self.default_defs.push((t.name.clone(), f));
+                    }
+                    self.traits.insert(t.name.clone(), info);
+                    let st = self.new_param("Self", vec![t.name.clone()]);
+                    self.trait_self.insert(t.name.clone(), st);
+                }
+                Stmt::Val(v) => {
+                    self.vals.insert(v.name.clone(), v);
                 }
                 _ => {}
+            }
+            if let Stmt::Struct(s) = item {
+                self.impls.entry(s.name.clone()).or_default().extend(s.deriving.iter().cloned());
             }
         }
         for item in items {
@@ -697,11 +824,16 @@ impl<'a> Checker<'a> {
                 Stmt::Fns { fns, .. } => self.free_fns.extend(fns.iter()),
                 Stmt::Impl(imp) => {
                     let Some(tname) = crate::eval::type_last_name(&imp.ty) else { continue };
+                    let tr = imp.trait_name.as_ref().and_then(crate::eval::type_last_name);
+                    if let Some(t) = &tr {
+                        self.impls.entry(builtin_alias(&tname)).or_default().push(t.clone());
+                    }
+                    self.impl_defs.push(imp);
                     for it in &imp.items {
                         if let Stmt::Fns { fns, .. } = it {
                             for f in fns {
                                 let id = NodeId::Method(self.method_defs.len());
-                                self.method_defs.push((tname.clone(), f));
+                                self.method_defs.push((tname.clone(), f, tr.clone()));
                                 self.methods.entry(tname.clone()).or_default().push((f.name.clone(), id));
                             }
                         }
@@ -712,16 +844,227 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn trait_val(&self, tr: &str, name: &str) -> Option<&'a ValDef> {
+        self.traits.get(tr)?.vals.iter().find(|v| v.name == name).copied()
+    }
+
+    /// The type a `val` line gives, with `Self` as `self_ty`. Its own type
+    /// parameters are rigid here; `val_member` instantiates them.
+    fn val_type(&mut self, v: &'a ValDef, self_ty: Option<Ty>) -> Ty {
+        let mut map = HashMap::new();
+        for b in &v.bounds {
+            let p = self.new_param(&b.param, b.traits.clone());
+            map.insert(b.param.clone(), p);
+        }
+        if let Some(st) = &self_ty {
+            self.self_ty.push(st.clone());
+        }
+        let mut params = Vec::new();
+        if v.receiver.is_some() {
+            params.push(FnParam { label: None, ty: self_ty.clone().unwrap_or(Ty::Error), optional: false });
+        }
+        for vp in &v.params {
+            let ty = self.conv_type(&vp.ty, &map, &v.span);
+            params.push(FnParam { label: vp.label.clone(), ty, optional: vp.optional });
+        }
+        // `val now : () -> Instant` takes `()`: no parameter.
+        if params.len() == 1 && v.receiver.is_none() && matches!(params[0].ty, Ty::Tuple(ref t) if t.is_empty()) {
+            params.clear();
+        }
+        let ret = self.conv_type(&v.ret, &map, &v.span);
+        if self_ty.is_some() {
+            self.self_ty.pop();
+        }
+        Ty::Fn(params, Box::new(ret))
+    }
+
+    fn agree_with_val(&mut self, vt: &Ty, t: &Ty, v: &'a ValDef, def: &'a FnDef) {
+        let (Ty::Fn(vp, _), Ty::Fn(dp, _)) = (vt, t) else { return };
+        if vp.len() != dp.len() {
+            let e = self.error("type-mismatch", &def.span, format!("`{}` takes {} parameter(s), but its `val` line lists {}", def.name, dp.len(), vp.len()));
+            e.notes.push((v.span.clone(), "the `val` line".into()));
+            return;
+        }
+        if let Err((a, b)) = self.unify(vt, t, &v.span) {
+            let (sa, sb) = (self.show(&a), self.show(&b));
+            let e = self.error("type-mismatch", &def.span, format!("`{}` doesn't match its `val` line", def.name));
+            e.label = Some(format!("this is `{sb}`"));
+            e.notes.push((v.span.clone(), format!("this says `{sa}`")));
+        }
+    }
+
+    /// A method found through a trait's `val` line, on a receiver of type
+    /// `recv`.
+    fn val_member(&mut self, v: &'a ValDef, recv: &Ty, span: &Span) -> Ty {
+        let before = self.params.len() as u32;
+        let t = self.val_type(v, Some(recv.clone()));
+        let own: Vec<u32> = (before..self.params.len() as u32).collect();
+        let t = self.instantiate(&Scheme { vars: vec![], params: own, ty: t }, span);
+        let Ty::Fn(params, ret) = t else { return Ty::Error };
+        if v.receiver.is_none() {
+            self.error("type-mismatch", span, format!("`{}` has no `self`: call it on the type", v.name));
+            return Ty::Error;
+        }
+        let rest: Vec<FnParam> = params[1..].to_vec();
+        if rest.is_empty() {
+            return *ret;
+        }
+        Ty::Fn(rest, ret)
+    }
+
+    /// Each `impl Trait for Type` provides what the trait requires, and
+    /// nothing it doesn't list.
+    fn check_impls(&mut self) {
+        for imp in self.impl_defs.clone() {
+            let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
+            let provided: Vec<&FnDef> = imp.items.iter().filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns.iter()) } else { None }).flatten().collect();
+            let Some(info) = self.traits.get(&tr) else {
+                if !STD_TRAITS.contains(&tr.as_str()) {
+                    self.error("unknown-name", &imp.span, format!("no trait named `{tr}`"));
+                }
+                continue;
+            };
+            let required: Vec<String> = info.vals.iter().filter(|v| !v.default && !info.bodies.iter().any(|b| b.name == v.name)).map(|v| v.name.clone()).collect();
+            let listed: Vec<String> = info.vals.iter().map(|v| v.name.clone()).chain(info.bodies.iter().map(|b| b.name.clone())).collect();
+            let tname = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
+            for m in required {
+                if !provided.iter().any(|f| f.name == m) {
+                    let e = self.error("missing-method", &imp.span, format!("`impl {tr} for {tname}` is missing `{m}`"));
+                    e.help = Some(format!("`{tr}` requires `{m}`; add `let {m} …` to the impl"));
+                }
+            }
+            for f in provided {
+                if !listed.contains(&f.name) {
+                    self.error("unknown-name", &f.span, format!("`{}` isn't a method of `{tr}`", f.name));
+                }
+            }
+        }
+    }
+
+    /// Whether `ty` implements trait `tr`: None while the type is unknown.
+    fn implements(&self, ty: &Ty, tr: &str) -> Option<bool> {
+        // `<` on its own: an order, maybe partial. Floats have one (only
+        // `==` is missing, D92); `sort` and `max` need `Ord`, which they don't.
+        if tr == "Compare" {
+            let is_float = matches!(self.resolve(ty), Ty::Con(ref n, _) if FLOATS.contains(&n.as_str()))
+                || matches!(self.resolve(ty), Ty::Var(v) if matches!(self.vars[v as usize].kind, Kind::Float | Kind::Num));
+            return if is_float { Some(true) } else { self.implements(ty, "Ord") };
+        }
+        let all = |c: &Self, args: &[Ty]| -> Option<bool> {
+            let mut unknown = false;
+            for a in args {
+                match c.implements(a, tr) {
+                    Some(false) => return Some(false),
+                    None => unknown = true,
+                    Some(true) => {}
+                }
+            }
+            if unknown { None } else { Some(true) }
+        };
+        let int_traits = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default"];
+        let float_traits = ["Copy", "Clone", "Debug", "Display", "Default"];
+        match self.resolve(ty) {
+            Ty::Error => Some(true),
+            Ty::Var(v) => match self.vars[v as usize].kind {
+                Kind::Int => Some(int_traits.contains(&tr)),
+                Kind::Float => Some(float_traits.contains(&tr)),
+                Kind::Num if float_traits.contains(&tr) => Some(true),
+                _ => None,
+            },
+            Ty::Param(p) => Some(tr == "Debug" || self.params[p as usize].bounds.iter().any(|b| b == tr)),
+            Ty::Fn(..) => Some(matches!(tr, "Debug" | "Clone" | "Copy")),
+            Ty::Tuple(items) => {
+                if tr == "Display" {
+                    Some(items.is_empty())
+                } else {
+                    all(self, &items)
+                }
+            }
+            Ty::Con(n, args) => {
+                let n = n.as_str();
+                if INTS.contains(&n) || n == "bool" || n == "char" {
+                    Some(int_traits.contains(&tr))
+                } else if FLOATS.contains(&n) {
+                    Some(float_traits.contains(&tr))
+                } else if n == "String" {
+                    Some(tr != "Copy")
+                } else if matches!(n, "Vector" | "Map" | "Option" | "Result" | "Range") {
+                    match tr {
+                        "Display" => Some(false),
+                        "Copy" if matches!(n, "Vector" | "Map") => Some(false),
+                        "Ord" | "Hash" if n == "Map" => Some(false),
+                        _ => all(self, &args),
+                    }
+                } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
+                    let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
+                    Some(tr == "Debug" || has(tr) || (tr == "Clone" && has("Copy")))
+                } else {
+                    // A type the checker doesn't know yet (`Io.Error`).
+                    Some(true)
+                }
+            }
+        }
+    }
+
+    fn impl_error(&mut self, ty: &Ty, tr: &str, span: &Span, param: Option<u32>) {
+        let t = self.show(ty);
+        let rt = self.resolve(ty);
+        let user = match &rt {
+            Ty::Con(n, _) if self.structs.contains_key(n) => Some(("struct", n.clone())),
+            Ty::Con(n, _) if self.enums.contains_key(n) => Some(("enum", n.clone())),
+            _ => None,
+        };
+        let is_float = matches!(&rt, Ty::Con(n, _) if FLOATS.contains(&n.as_str())) || matches!(&rt, Ty::Var(v) if self.vars[*v as usize].kind == Kind::Float);
+        let is_param = matches!(rt, Ty::Param(_));
+        if let Some(p) = param {
+            let pname = self.params[p as usize].name.clone();
+            let e = self.error("missing-impl", span, format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"));
+            if let Some((_, n)) = user {
+                e.help = Some(format!("add `impl {tr} for {n}`"));
+            }
+            return;
+        }
+        let (message, help) = match tr {
+            "Eq" if is_float => ("floats have no `==`".to_string(), Some("use `.ieee_eq` or compare with a tolerance (D92)".to_string())),
+            "Eq" => (format!("`{t}` has no `==`"), None),
+            "Compare" => (format!("`{t}` can't be compared with `<`"), None),
+            "Ord" if is_float => (format!("`{t}` has no total order"), Some("floats have no `Ord`: sort with `.sort_by` and `.total_cmp`".to_string())),
+            "Ord" => (format!("`{t}` has no order"), None),
+            "Display" => (
+                format!("`{t}` has no `Display`, so `#{{…}}` can't show it"),
+                Some(match &user {
+                    Some((_, n)) => format!("implement it, `impl Display for {n}` with `let fmt &self = …`, or ask for debug output: `#{{…:?}}`"),
+                    None => "ask for debug output: `#{…:?}`".to_string(),
+                }),
+            ),
+            _ => (format!("`{t}` doesn't implement `{tr}`"), None),
+        };
+        let tr = if tr == "Compare" { "Ord" } else { tr };
+        let help = help.or_else(|| match (&user, is_param) {
+            (Some((kind, n)), _) => Some(format!("derive it: `{kind} {n} deriving {tr}`")),
+            (None, true) => Some(format!("add the bound to the type parameter: `<{t}: {tr}>`")),
+            _ => None,
+        });
+        let e = self.error("missing-impl", span, message);
+        e.help = help;
+    }
+
+    fn need(&mut self, ty: &Ty, tr: &str, span: &Span) {
+        self.deferred.push(Deferred::Impl { ty: ty.clone(), tr: tr.to_string(), span: span.clone(), param: None });
+    }
+
     fn node_def(&self, n: NodeId) -> &'a FnDef {
         match n {
             NodeId::Free(i) => self.free_fns[i],
             NodeId::Method(i) => self.method_defs[i].1,
+            NodeId::Default(i) => self.default_defs[i].1,
         }
     }
 
     fn node_self_ty(&mut self, n: NodeId, span: &Span) -> Ty {
         match n {
             NodeId::Free(_) => Ty::Error,
+            NodeId::Default(i) => self.trait_self[&self.default_defs[i].0].clone(),
             NodeId::Method(i) => {
                 let tname = self.method_defs[i].0.clone();
                 let nparams = self.structs.get(&tname).map(|s| s.params.len()).or_else(|| self.enums.get(&tname).map(|e| e.params.len())).unwrap_or(0);
@@ -737,7 +1080,9 @@ impl<'a> Checker<'a> {
     fn def_mono_type(&mut self, def: &'a FnDef) -> Ty {
         let mut generics = HashMap::new();
         for g in &def.generics {
-            generics.insert(g.clone(), self.fresh(Kind::Any, &def.span));
+            let bounds = def.bounds.iter().find(|b| &b.param == g).map(|b| b.traits.clone()).unwrap_or_default();
+            let p = self.new_param(g, bounds);
+            generics.insert(g.clone(), p);
         }
         let mut params = Vec::new();
         if def.receiver.is_some() {
@@ -762,7 +1107,8 @@ impl<'a> Checker<'a> {
         let def = self.node_def(n);
         let Ty::Fn(params, ret) = self.node_ty[&n].ty.clone() else { return };
         let self_ty = match (&n, def.receiver.is_some()) {
-            (NodeId::Method(_), true) => params[0].ty.clone(),
+            (NodeId::Method(_) | NodeId::Default(_), true) => params[0].ty.clone(),
+            (NodeId::Default(i), false) => self.trait_self[&self.default_defs[*i].0].clone(),
             (NodeId::Method(i), false) => {
                 let s = def.span.clone();
                 self.node_self_ty(NodeId::Method(*i), &s)
@@ -827,7 +1173,7 @@ impl<'a> Checker<'a> {
         let index_of: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
         let free_by_name: HashMap<&str, NodeId> = self.free_fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), NodeId::Free(i))).collect();
         let mut methods_by_name: HashMap<&str, Vec<NodeId>> = HashMap::new();
-        for (i, (_, f)) in self.method_defs.iter().enumerate() {
+        for (i, (_, f, _)) in self.method_defs.iter().enumerate() {
             methods_by_name.entry(f.name.as_str()).or_default().push(NodeId::Method(i));
         }
         let edges: Vec<Vec<usize>> = nodes
@@ -914,6 +1260,8 @@ impl<'a> Checker<'a> {
                     let (f, t) = (self.show(&from), self.show(&to));
                     self.error("type-mismatch", &span, format!("`?` can't turn a `{f}` error into `{t}`"));
                 }
+                // Still unknown: another error already covers the type.
+                Deferred::Impl { .. } => {}
             }
         }
     }
@@ -943,6 +1291,14 @@ impl<'a> Checker<'a> {
                 c => {
                     let t = self.elem_type(&c, &span);
                     self.expect(&elem, &t, &span);
+                    None
+                }
+            },
+            Deferred::Impl { ty, tr, span, param } => match self.implements(&ty, &tr) {
+                None => Some(Deferred::Impl { ty, tr, span, param }),
+                Some(true) => None,
+                Some(false) => {
+                    self.impl_error(&ty, &tr, &span, param);
                     None
                 }
             },
@@ -1012,7 +1368,7 @@ impl<'a> Checker<'a> {
                 let vt = self.infer(value);
                 self.bind(name, vt);
             }
-            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } => {}
+            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) => {}
             Stmt::Assign { target, op, value, span } => {
                 let tt = self.place(target);
                 let vt = self.infer(value);
@@ -1282,6 +1638,9 @@ impl<'a> Checker<'a> {
                         let t = self.infer(expr);
                         if spec.as_deref().is_some_and(|s| s.contains('.')) {
                             self.require_kind(&t, Kind::Float, &expr.span, "a precision in a format spec");
+                        }
+                        if !spec.as_deref().is_some_and(|s| s.ends_with('?')) {
+                            self.need(&t, "Display", &expr.span);
                         }
                     }
                 }
@@ -1657,21 +2016,12 @@ impl<'a> Checker<'a> {
             }
             Eq | Ne => {
                 self.expect(&lt, &rt, &b.span);
-                let is_float = match self.resolve(&lt) {
-                    Ty::Con(n, _) => FLOATS.contains(&n.as_str()),
-                    Ty::Var(v) => self.vars[v as usize].kind == Kind::Float,
-                    _ => false,
-                };
-                {
-                    if is_float {
-                        let e = self.error("type-mismatch", span, "floats have no `==`");
-                        e.help = Some("use `.ieee_eq` or compare with a tolerance (D92)".into());
-                    }
-                }
+                self.need(&lt, "Eq", span);
                 con("bool")
             }
             Lt | Le | Gt | Ge => {
                 self.expect(&lt, &rt, &b.span);
+                self.need(&lt, "Compare", span);
                 con("bool")
             }
             Pipe => unreachable!(),
@@ -1860,6 +2210,25 @@ impl<'a> Checker<'a> {
             }
             _ => {}
         }
+        if let Ty::Param(p) = &rt {
+            let bounds = self.params[*p as usize].bounds.clone();
+            for b in &bounds {
+                if let Some(v) = self.trait_val(b, name) {
+                    return self.val_member(v, &rt, span);
+                }
+            }
+            if name == "clone" {
+                return rt;
+            }
+            let pn = self.params[*p as usize].name.clone();
+            let e = self.error("missing-impl", span, format!("`{pn}` has no method `{name}`"));
+            e.help = Some(if bounds.is_empty() {
+                format!("`{pn}` has no bounds, so nothing is known about it: add one, as in `<{pn}: Shape>`")
+            } else {
+                format!("its bounds ({}) don't have `{name}`", bounds.join(", "))
+            });
+            return Ty::Error;
+        }
         let Ty::Con(tn, _) = &rt else {
             let s = self.show(&rt);
             self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`"));
@@ -1884,8 +2253,21 @@ impl<'a> Checker<'a> {
             }
             return Ty::Fn(rest, ret);
         }
+        // A trait method the impl doesn't override: the trait's `val` line.
+        for tr in self.impls.get(tn).cloned().unwrap_or_default() {
+            if let Some(v) = self.trait_val(&tr, name) {
+                return self.val_member(v, &rt, span);
+            }
+        }
         let key = builtin_key(tn);
         if let Some(sig) = builtin_method(key, name) {
+            if let (Ty::Con(_, args), "Vector") = (&rt, key) {
+                match name {
+                    "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
+                    "contains" => self.need(&args[0], "Eq", span),
+                    _ => {}
+                }
+            }
             let st = self.sig(sig, span);
             let Ty::Fn(params, ret) = st else { return st };
             // The receiver: a Range works as a Vector of its items.

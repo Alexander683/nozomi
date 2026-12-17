@@ -1,0 +1,7 @@
+struct Point
+  x: i32
+
+let main () =
+  let a = Point { x: 1 }
+  print "at #{a}"
+  print "debug #{a:?}"
