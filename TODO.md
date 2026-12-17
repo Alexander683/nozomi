@@ -2,6 +2,19 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
+State on 2026-12-17, later (by Claude, at the owner's request): a second
+crate, `crates/nozomi_compiler`, is the walking skeleton of `nozomi run`:
+its own layout pass and a parser to an AST (`parse.rs`, `ast.rs`), and a
+tree-walking interpreter (`eval.rs`, `value.rs`, `builtins.rs`). Every doc
+fixture parses to an AST with no errors (`tests/fixtures_parse.rs`), and
+the programs in `tests/programs/` (each `x.nz` with `x.out`, `x.err` or
+`x.args`) must run and print what they should (`tests/programs.rs`).
+`nozomi run file.nz [args]`, `nozomi ast file.nz` and `nozomi tokens
+file.nz` use it. The lossless tree in `nozomi_syntax` stays the formatter's;
+the compiler doesn't use it yet. Don't change `nozomi_compiler` from a task
+in this list unless the task names it; `scripts/test.sh` runs its tests, so
+rule 2 already protects them.
+
 State on 2026-12-17 (owner's decision): the owner accepted a new surface
 syntax, D308–D326 at the end of `../docs/design/decisions.md` (dot paths and
 capitalised modules, methods called by juxtaposition, no `()` on calls
@@ -1515,6 +1528,22 @@ in the code. The project owner decides these.
 - (none open)
 
 Open (awaiting the owner):
+
+- **Range syntax.** The design docs don't define one. The interpreter
+  accepts Rust's `a..b` and `a..=b` (the research pages write them that
+  way) for `for` loops and slicing. `// DESIGN-Q` in `ast.rs`.
+- **The standard library stand-ins.** So programs can run before the std
+  exists, `crates/nozomi_compiler/src/builtins.rs` implements a small set in
+  Rust (`STAND_INS` lists them: `print`, `String`/`Vector`/`Map` basics,
+  `map`/`filter`/`fold`, Option/Result helpers, `Fs.read`). Each is to be
+  replaced by the owner's std; none is a design decision.
+- **Display of aggregates.** `"#{x}"` on a struct, enum, list or map prints
+  the debug form in the interpreter; the checker will require a Display
+  impl. Debug output writes variants as Nozomi does: `Err (TooBig 500)`.
+- **Implicit `Ok ()` (D318) before types exist.** The interpreter treats a
+  function whose body uses `?` or `fail` as returning a Result, so a body
+  ending in a statement returns `Ok ()`. The checker will decide this from
+  the result type instead.
 
 - **Does a `.clone()` on a field or chain whose element type is an
   `Rc`/`Arc` keep its spelling?** `rc_clone_removal` (task 15, session 21)
