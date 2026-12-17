@@ -1,0 +1,93 @@
+//! The parser builds the trees the syntax sketch describes.
+
+use nozomi_compiler::{parse::parse_file, print};
+
+fn ast(src: &str) -> String {
+    let (file, errors) = parse_file(src);
+    assert!(errors.is_empty(), "errors in {src:?}: {errors:?}");
+    print::file(&file)
+}
+
+fn check(src: &str, expected: &str) {
+    assert_eq!(ast(src), expected, "source: {src:?}");
+}
+
+#[test]
+fn dot_binds_tighter_than_application() {
+    check("f x.y\n", "(call f (. x y))");
+    check("a.m x\n", "(call (. a m) x)");
+    check("notify order.id Time.now\n", "(call notify (. order id) (. Time now))");
+    check("let words = text.lower.words.tally.top 10\n", "(let words (call (. (. (. (. text lower) words) tally) top) 10))");
+}
+
+#[test]
+fn application_binds_tighter_than_operators() {
+    check("let doubled = area w h * 2\n", "(let doubled (* (call area w h) 2))");
+    check("let bigger = area (w + 1) h\n", "(let bigger (call area (+ w 1) h))");
+    check("shift (-1)\n", "(call shift -1)");
+    check("let x = a + b * c - d\n", "(let x (- (+ a (* b c)) d))");
+}
+
+#[test]
+fn question_mark_takes_the_whole_call() {
+    check("let order = load_order 42?\n", "(let order (? (call load_order 42)))");
+    check("let text = Fs.read (path_for user?)?\n", "(let text (? (call (. Fs read) (? (call path_for user)))))");
+    check("let t = Fs.read path ? \"reading\"\n", "(let t (? (call (. Fs read) path) \"reading\"))");
+    check("let d = Fs.read_bytes source ? .ReadSource\n", "(let d (? (call (. Fs read_bytes) source) .ReadSource))");
+    check("let p = table.get \"port\" ? .Missing \"port\"\n", "(let p (? (call (. table get) \"port\") .Missing \"port\"))");
+}
+
+#[test]
+fn pipes_and_shorthand() {
+    check("let t = orders.map .total |> .sum\n", "(let t (|> (call (. orders map) (fun [_it] (. _it total))) (fun [_it] (. _it sum))))");
+    check("let r = x |> .m a\n", "(let r (|> x (fun [_it] (call (. _it m) a))))");
+    check("let ok = p |> f |> g == e\n", "(let ok (== (|> (|> p f) g) e))");
+    check("let s = base + fee |> with_tax\n", "(let s (|> (+ base fee) with_tax))");
+}
+
+#[test]
+fn placeholders_make_closures() {
+    check("let s = points.map (scale 2.0 _)\n", "(let s (call (. points map) (fun [_0] (call scale 2.0 _0))))");
+    check("let p = prices.map (_ * 1.25)\n", "(let p (call (. prices map) (fun [_0] (* _0 1.25))))");
+    check("let t = prices.fold 0 (+)\n", "(let t (call (. prices fold) 0 (+)))");
+}
+
+#[test]
+fn leading_dot_lines_continue_the_chain() {
+    check(
+        "let paid =\n  orders\n    .filter .is_paid\n    .map .total\n    .sum\n",
+        "(let paid {(. (call (. (call (. orders filter) (fun [_it] (. _it is_paid))) map) (fun [_it] (. _it total))) sum)})",
+    );
+    check(
+        "let used =\n  slots\n    .map function\n      | Some p -> p.len\n      | None -> 0\n    .sum\n",
+        "(let used {(. (call (. slots map) (function [(.Some p) -> (. p len)] [(.None) -> 0])) sum)})",
+    );
+}
+
+#[test]
+fn definitions() {
+    check("let main () = run Config.load\n", "(fn (main [()] (call run (. Config load))))");
+    check("let rec gcd a b = if b == 0 then a else gcd b (a % b)\n", "(fn-rec (gcd [a b] (if (== b 0) a (call gcd b (% a b)))))");
+    check("let serve addr ~port ~(workers = 4) = 1\n", "(fn (serve [addr ~port ~workers=4] 1))");
+    check("impl Cart\n  let len &self = self.items.len\n", "(impl (fn (len [&self] (. (. self items) len))))");
+    check("let swap (a, b) = (b, a)\n", "(fn (swap [(tuple a b)] (tuple b a)))");
+}
+
+#[test]
+fn control_flow() {
+    check("next if order.is_empty\n", "(next if (. order is_empty))");
+    check("fail .TooHeavy w if heavy\n", "(fail (call .TooHeavy w) if heavy)");
+    check("let .Shipped at = s else return None\n", "(let (.Shipped at) s else {(return None)})");
+    check("if !dry_run then order.status = .Shipped Time.now\n", "(if (! dry_run) {(= (. order status) (call .Shipped (. Time now)))})");
+    check("for mut item in cart.items\n  item.qty += 1\n", "(for mut item (. cart items) {(+= (. item qty) 1)})");
+    check(
+        "match x with\n  | (_, []) -> 0\n  | (.Hr | .Si, [only]) when only.ok -> 1\n  | _ -> 2\n",
+        "(match x [(tuple _ []) -> 0] [(tuple (| (.Hr) (.Si)) [only]) when (. only ok) -> 1] [_ -> 2])",
+    );
+}
+
+#[test]
+fn strings() {
+    check("print \"#{n:>5}  #{word}\"\n", "(call print \"#{n:>5}  #{word}\")");
+    check("let q = sql\"select #{id}\"\n", "(let q sql\"select #{id}\")");
+}

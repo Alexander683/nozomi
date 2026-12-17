@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nozomi_syntax", "crates/nozomi"]
+members = ["crates/nozomi_syntax", "crates/nozomi_compiler", "crates/nozomi"]
 
 # Task 13: a single codegen unit lets inlining cross module boundaries.
 [profile.release]
@@ -13,3 +13,4 @@ license = "MIT"
 
 [workspace.dependencies]
 nozomi_syntax = { path = "crates/nozomi_syntax" }
+nozomi_compiler = { path = "crates/nozomi_compiler" }

@@ -1,0 +1,239 @@
+//! A compact S-expression view of the AST, for tests and `nozomi ast`.
+
+use crate::ast::*;
+
+pub fn file(f: &File) -> String {
+    f.items.iter().map(stmt).collect::<Vec<_>>().join("\n")
+}
+
+pub fn stmt(s: &Stmt) -> String {
+    match s {
+        Stmt::Let { pat: p, value, else_, .. } => match else_ {
+            Some(e) => format!("(let {} {} else {})", pat(p), expr(value), expr(e)),
+            None => format!("(let {} {})", pat(p), expr(value)),
+        },
+        Stmt::Fns { rec, fns } => {
+            let parts: Vec<String> = fns
+                .iter()
+                .map(|f| {
+                    let mut ps: Vec<String> = Vec::new();
+                    if let Some(r) = f.receiver {
+                        ps.push(match r {
+                            Receiver::Ref => "&self".into(),
+                            Receiver::RefMut => "&mut self".into(),
+                            Receiver::Value => "self".into(),
+                        });
+                    }
+                    if f.unit_param {
+                        ps.push("()".into());
+                    }
+                    for p in &f.params {
+                        let mut t = pat(&p.pat);
+                        if p.label.is_some() {
+                            t = format!("~{t}");
+                        }
+                        if let Some(d) = &p.default {
+                            t = format!("{t}={}", expr(d));
+                        }
+                        ps.push(t);
+                    }
+                    format!("({} [{}] {})", f.name, ps.join(" "), expr(&f.body))
+                })
+                .collect();
+            format!("({} {})", if *rec { "fn-rec" } else { "fn" }, parts.join(" "))
+        }
+        Stmt::Struct(s) => format!("(struct {} [{}])", s.name, s.fields.iter().map(|f| f.0.clone()).collect::<Vec<_>>().join(" ")),
+        Stmt::Enum(e) => format!("(enum {} [{}])", e.name, e.variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")),
+        Stmt::Impl(i) => format!("(impl {})", i.items.iter().map(stmt).collect::<Vec<_>>().join(" ")),
+        Stmt::Trait(t) => format!("(trait {})", t.name),
+        Stmt::Const { name, value, .. } => format!("(const {name} {})", expr(value)),
+        Stmt::Decl { kind, .. } => format!("({kind})"),
+        Stmt::Assign { target, op, value, .. } => {
+            format!("({}= {} {})", op.map(|o| o.text()).unwrap_or(""), expr(target), expr(value))
+        }
+        Stmt::For { pat: p, iter, body, .. } => format!("(for {} {} {})", pat(p), expr(iter), expr(body)),
+        Stmt::While { cond, body, .. } => format!("(while {} {})", expr(cond), expr(body)),
+        Stmt::Return { value, guard, .. } => jump("return", value.as_ref(), guard.as_ref()),
+        Stmt::Next { guard, .. } => jump("next", None, guard.as_ref()),
+        Stmt::Break { guard, .. } => jump("break", None, guard.as_ref()),
+        Stmt::Fail { value, guard, .. } => jump("fail", Some(value), guard.as_ref()),
+        Stmt::Expr(e) => expr(e),
+    }
+}
+
+fn jump(word: &str, value: Option<&Expr>, guard: Option<&Expr>) -> String {
+    let mut s = format!("({word}");
+    if let Some(v) = value {
+        s.push(' ');
+        s.push_str(&expr(v));
+    }
+    if let Some(g) = guard {
+        s.push_str(" if ");
+        s.push_str(&expr(g));
+    }
+    s.push(')');
+    s
+}
+
+pub fn expr(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Unit => "()".into(),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Float(f) => format!("{f:?}"),
+        ExprKind::Char(c) => format!("{c:?}"),
+        ExprKind::Str(parts) => strparts(parts),
+        ExprKind::Tagged { tag, parts } => format!("{tag}{}", strparts(parts)),
+        ExprKind::Bytes(b) => format!("b{:?}", String::from_utf8_lossy(b)),
+        ExprKind::Name(n) => n.clone(),
+        ExprKind::Variant(n) => format!(".{n}"),
+        ExprKind::Field(a, n) => format!("(. {} {n})", expr(a)),
+        ExprKind::Call(f, args) => {
+            let mut s = format!("(call {}", expr(f));
+            for a in args {
+                s.push(' ');
+                if let Some(l) = &a.label {
+                    s.push_str(&format!("~{l}:"));
+                }
+                s.push_str(&expr(&a.value));
+            }
+            s.push(')');
+            s
+        }
+        ExprKind::Binary(op, a, b) => format!("({} {} {})", op.text(), expr(a), expr(b)),
+        ExprKind::Unary(op, a) => format!(
+            "({} {})",
+            match op {
+                UnOp::Neg => "neg",
+                UnOp::Not => "!",
+                UnOp::Deref => "*",
+            },
+            expr(a)
+        ),
+        ExprKind::Ref { mutable, expr: a } => format!("({} {})", if *mutable { "&mut" } else { "&" }, expr(a)),
+        ExprKind::Move(a) => format!("(move {})", expr(a)),
+        ExprKind::Index(a, b) => format!("(index {} {})", expr(a), expr(b)),
+        ExprKind::Tuple(items) => format!("(tuple {})", items.iter().map(expr).collect::<Vec<_>>().join(" ")),
+        ExprKind::Array(items) => format!("[{}]", items.iter().map(expr).collect::<Vec<_>>().join(" ")),
+        ExprKind::Struct { name, fields } => format!(
+            "({} {{{}}})",
+            name.join("."),
+            fields.iter().map(|(n, v)| format!("{n}: {}", expr(v))).collect::<Vec<_>>().join(", ")
+        ),
+        ExprKind::RecordUpdate { base, fields } => format!(
+            "({} with {})",
+            expr(base),
+            fields.iter().map(|(n, v)| format!("{n}: {}", expr(v))).collect::<Vec<_>>().join(", ")
+        ),
+        ExprKind::Closure { params, unit, body } => {
+            let mut ps: Vec<String> = params.iter().map(pat).collect();
+            if *unit {
+                ps.insert(0, "()".into());
+            }
+            format!("(fun [{}] {})", ps.join(" "), expr(body))
+        }
+        ExprKind::Function(arms_) => format!("(function {})", arms(arms_)),
+        ExprKind::OpRef(op) => format!("({})", op.text()),
+        ExprKind::If { cond, then, else_ } => match else_ {
+            Some(e) => format!("(if {} {} {})", expr(cond), expr(then), expr(e)),
+            None => format!("(if {} {})", expr(cond), expr(then)),
+        },
+        ExprKind::IfLet { pat: p, value, then, else_ } => match else_ {
+            Some(e) => format!("(if-let {} {} {} {})", pat(p), expr(value), expr(then), expr(e)),
+            None => format!("(if-let {} {} {})", pat(p), expr(value), expr(then)),
+        },
+        ExprKind::Match { scrutinee, arms: a } => format!("(match {} {})", expr(scrutinee), arms(a)),
+        ExprKind::Block(stmts) => format!("{{{}}}", stmts.iter().map(stmt).collect::<Vec<_>>().join("; ")),
+        ExprKind::Try { expr: a, label } => match label {
+            None => format!("(? {})", expr(a)),
+            Some(TryLabel::Context(c)) => format!("(? {} {})", expr(a), expr(c)),
+            Some(TryLabel::Variant { name, payload }) => match payload {
+                Some(p) => format!("(? {} .{name} {})", expr(a), expr(p)),
+                None => format!("(? {} .{name})", expr(a)),
+            },
+        },
+        ExprKind::Await(a) => format!("(await {})", expr(a)),
+        ExprKind::Todo => "???".into(),
+    }
+}
+
+fn strparts(parts: &[StrPart]) -> String {
+    let mut s = String::from("\"");
+    for p in parts {
+        match p {
+            StrPart::Text(t) => s.push_str(&t.escape_debug().to_string()),
+            StrPart::Hole { expr: e, spec } => {
+                s.push_str("#{");
+                s.push_str(&expr(e));
+                if let Some(sp) = spec {
+                    s.push(':');
+                    s.push_str(sp);
+                }
+                s.push('}');
+            }
+        }
+    }
+    s.push('"');
+    s
+}
+
+fn arms(arms: &[Arm]) -> String {
+    arms.iter()
+        .map(|a| match &a.guard {
+            Some(g) => format!("[{} when {} -> {}]", pat(&a.pat), expr(g), expr(&a.body)),
+            None => format!("[{} -> {}]", pat(&a.pat), expr(&a.body)),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn pat(p: &Pat) -> String {
+    match &p.kind {
+        PatKind::Wild => "_".into(),
+        PatKind::Bind { name, mutable } => {
+            if *mutable {
+                format!("mut {name}")
+            } else {
+                name.clone()
+            }
+        }
+        PatKind::Lit(e) => expr(e),
+        PatKind::Tuple(items) => format!("(tuple {})", items.iter().map(pat).collect::<Vec<_>>().join(" ")),
+        PatKind::Variant { name, args, record } => {
+            let mut s = format!("(.{name}");
+            for a in args {
+                s.push(' ');
+                s.push_str(&pat(a));
+            }
+            if let Some((fields, rest)) = record {
+                s.push_str(" {");
+                s.push_str(&fields.iter().map(|(n, p)| format!("{n}: {}", pat(p))).collect::<Vec<_>>().join(", "));
+                if *rest {
+                    s.push_str(", ..");
+                }
+                s.push('}');
+            }
+            s.push(')');
+            s
+        }
+        PatKind::Struct { name, fields, rest } => format!(
+            "({name}{{{}{}}})",
+            fields.iter().map(|(n, p)| format!("{n}: {}", pat(p))).collect::<Vec<_>>().join(", "),
+            if *rest { ", .." } else { "" }
+        ),
+        PatKind::Slice { before, rest, after } => {
+            let mut items: Vec<String> = before.iter().map(pat).collect();
+            if let Some(r) = rest {
+                items.push(match r {
+                    Some(n) => format!("{n} @ .."),
+                    None => "..".into(),
+                });
+            }
+            items.extend(after.iter().map(pat));
+            format!("[{}]", items.join(" "))
+        }
+        PatKind::Or(alts) => format!("(| {})", alts.iter().map(pat).collect::<Vec<_>>().join(" ")),
+        PatKind::As(p, n) => format!("(as {} {n})", pat(p)),
+        PatKind::Unit => "()".into(),
+    }
+}

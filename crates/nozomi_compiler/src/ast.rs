@@ -1,0 +1,309 @@
+//! The abstract syntax tree the compiler works on.
+//!
+//! The lossless tree in `nozomi_syntax` keeps every byte for the formatter;
+//! this tree keeps only meaning. Every node that can fail at run time or
+//! in the checker carries a `Span`, a byte range in its file.
+
+pub type Span = std::ops::Range<usize>;
+
+#[derive(Debug, Clone)]
+pub struct File {
+    pub items: Vec<Stmt>,
+}
+
+// ------------------------------------------------------------- items
+
+#[derive(Debug, Clone)]
+pub struct StructDef {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub fields: Vec<(String, Type)>,
+    pub deriving: Vec<String>,
+    pub attributes: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub variants: Vec<VariantDef>,
+    pub deriving: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct VariantDef {
+    pub name: String,
+    pub payload: VariantPayload,
+    /// `| Read Io.Error from`: `?` converts into this variant (D259).
+    pub from: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum VariantPayload {
+    None,
+    Tuple(Vec<Type>),
+    Record(Vec<(String, Type)>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplDef {
+    /// `impl Iterator for Countdown`: the trait.
+    pub trait_name: Option<Type>,
+    pub ty: Type,
+    pub items: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitDef {
+    pub name: String,
+    pub items: Vec<Stmt>,
+    pub span: Span,
+}
+
+/// A `let` that takes parameters: a function or a method.
+#[derive(Debug, Clone)]
+pub struct FnDef {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub receiver: Option<Receiver>,
+    /// `let now () = …`: takes no arguments and is called by naming it
+    /// (D310).
+    pub unit_param: bool,
+    pub params: Vec<Param>,
+    pub ret: Option<Type>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Receiver {
+    /// `&self`
+    Ref,
+    /// `&mut self`
+    RefMut,
+    /// `self`
+    Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub pat: Pat,
+    /// `~port` or `~(workers = 4)`: a labelled parameter.
+    pub label: Option<String>,
+    pub default: Option<Expr>,
+    pub ty: Option<Type>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Type {
+    Path { segments: Vec<String>, args: Vec<Type> },
+    Ref { mutable: bool, inner: Box<Type> },
+    Tuple(Vec<Type>),
+    Array { elem: Box<Type>, len: Option<Box<Expr>> },
+    Slice(Box<Type>),
+    Option(Box<Type>),
+    Fn { params: Vec<Type>, ret: Box<Type> },
+    Infer,
+}
+
+// ------------------------------------------------------------- statements
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Let {
+        pat: Pat,
+        ty: Option<Type>,
+        value: Expr,
+        /// `let Some x = e else fail …`
+        else_: Option<Expr>,
+        span: Span,
+    },
+    /// One `let rec … and …` group, or a single function.
+    Fns { rec: bool, fns: Vec<FnDef> },
+    Struct(StructDef),
+    Enum(EnumDef),
+    Impl(ImplDef),
+    Trait(TraitDef),
+    Const { name: String, ty: Option<Type>, value: Expr, span: Span },
+    /// `use`, `val`, `type`, `extern`, attributes on their own: kept for
+    /// the checker, ignored by the interpreter.
+    Decl { kind: &'static str, span: Span },
+    Assign { target: Expr, op: Option<BinOp>, value: Expr, span: Span },
+    For { pat: Pat, iter: Expr, body: Box<Expr>, span: Span },
+    While { cond: Expr, body: Box<Expr>, span: Span },
+    Return { value: Option<Expr>, guard: Option<Expr>, span: Span },
+    Next { guard: Option<Expr>, span: Span },
+    Break { guard: Option<Expr>, span: Span },
+    /// `fail e` returns `Err e` (D313).
+    Fail { value: Expr, guard: Option<Expr>, span: Span },
+    Expr(Expr),
+}
+
+// ------------------------------------------------------------- expressions
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    Shl,
+    Shr,
+    Xor,
+    And,
+    Or,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Pipe,
+    Compose,
+}
+
+impl BinOp {
+    pub fn text(self) -> &'static str {
+        use BinOp::*;
+        match self {
+            Add => "+",
+            Sub => "-",
+            Mul => "*",
+            Div => "/",
+            Rem => "%",
+            WrapAdd => "+%",
+            WrapSub => "-%",
+            WrapMul => "*%",
+            Shl => "<<",
+            Shr => ">>",
+            Xor => "^",
+            And => "&&",
+            Or => "||",
+            Eq => "==",
+            Ne => "!=",
+            Lt => "<",
+            Le => "<=",
+            Gt => ">",
+            Ge => ">=",
+            Pipe => "|>",
+            Compose => ">>",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+    Deref,
+}
+
+#[derive(Debug, Clone)]
+pub enum StrPart {
+    Text(String),
+    Hole { expr: Expr, spec: Option<String> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Arg {
+    pub label: Option<String>,
+    pub value: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub enum TryLabel {
+    /// `? "reading #{path}"`
+    Context(Box<Expr>),
+    /// `? .Missing "port"`
+    Variant { name: String, payload: Option<Box<Expr>> },
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Unit,
+    Bool(bool),
+    Int(i128),
+    Float(f64),
+    Char(char),
+    Str(Vec<StrPart>),
+    /// `sql"…"`, `re"…"` (D316): a tag function and a raw string.
+    Tagged { tag: String, parts: Vec<StrPart> },
+    Bytes(Vec<u8>),
+    Name(String),
+    /// `.Pending`: a variant whose enum comes from context (D257).
+    Variant(String),
+    /// `a.b`: a field, a method (called when it takes no arguments, D310),
+    /// or an item of a module or type.
+    Field(Box<Expr>, String),
+    /// `f a b`
+    Call(Box<Expr>, Vec<Arg>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Unary(UnOp, Box<Expr>),
+    /// `&x`, `&mut x`: no run-time effect in the interpreter.
+    Ref { mutable: bool, expr: Box<Expr> },
+    /// `move x`
+    Move(Box<Expr>),
+    Index(Box<Expr>, Box<Expr>),
+    Tuple(Vec<Expr>),
+    Array(Vec<Expr>),
+    Struct { name: Vec<String>, fields: Vec<(String, Expr)> },
+    RecordUpdate { base: Box<Expr>, fields: Vec<(String, Expr)> },
+    Closure { params: Vec<Pat>, unit: bool, body: Box<Expr> },
+    /// `function | pat -> … | pat -> …`
+    Function(Vec<Arm>),
+    /// `(+)`
+    OpRef(BinOp),
+    If { cond: Box<Expr>, then: Box<Expr>, else_: Option<Box<Expr>> },
+    IfLet { pat: Pat, value: Box<Expr>, then: Box<Expr>, else_: Option<Box<Expr>> },
+    Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
+    Block(Vec<Stmt>),
+    Try { expr: Box<Expr>, label: Option<TryLabel> },
+    Await(Box<Expr>),
+    /// `...` in a body, or a typed hole `???`.
+    Todo,
+}
+
+// ------------------------------------------------------------- patterns
+
+#[derive(Debug, Clone)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatKind {
+    Wild,
+    Bind { name: String, mutable: bool },
+    Lit(Box<Expr>),
+    Tuple(Vec<Pat>),
+    /// `.Shipped at`, `Some x`, `Job.Queued`; `record` for `.Rect { w, .. }`.
+    Variant { name: String, args: Vec<Pat>, record: Option<(Vec<(String, Pat)>, bool)> },
+    /// `Point { x, y, .. }` or `{ width, height, .. }` (`name` empty).
+    Struct { name: String, fields: Vec<(String, Pat)>, rest: bool },
+    /// `[a, b]`, `[_, ..]`, `[first, rest @ ..]`.
+    Slice { before: Vec<Pat>, rest: Option<Option<String>>, after: Vec<Pat> },
+    Or(Vec<Pat>),
+    As(Box<Pat>, String),
+    Unit,
+}
