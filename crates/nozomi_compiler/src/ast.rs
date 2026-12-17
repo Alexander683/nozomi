@@ -279,6 +279,9 @@ pub enum ExprKind {
     Block(Vec<Stmt>),
     Try { expr: Box<Expr>, label: Option<TryLabel> },
     Await(Box<Expr>),
+    /// `a..b`, `a..=b` (DESIGN-Q: the docs don't define range syntax yet;
+    /// this is Rust's, as the research pages write it).
+    Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
     /// `...` in a body, or a typed hole `???`.
     Todo,
 }

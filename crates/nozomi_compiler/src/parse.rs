@@ -1324,7 +1324,20 @@ impl<'s> Parser<'s> {
     // ----- expressions
 
     pub fn expr(&mut self) -> PResult<Expr> {
-        self.binary(0)
+        let start = self.peek().span.start;
+        let e = self.binary(0)?;
+        // `a..b`, `a..=b`: exactly two dots (`...` is a body placeholder).
+        if self.at_p(Punct::Dot) && self.peek_at(1).kind == K::P(Punct::Dot) && self.peek_at(1).touches && self.peek_at(2).kind != K::P(Punct::Dot) {
+            self.bump();
+            self.bump();
+            let inclusive = self.at_p(Punct::Assign) && self.peek().touches;
+            if inclusive {
+                self.bump();
+            }
+            let end = self.binary(0)?;
+            return Ok(Expr { kind: ExprKind::Range { start: Box::new(e), end: Box::new(end), inclusive }, span: self.span_from(start) });
+        }
+        Ok(e)
     }
 
     fn binop(&self) -> Option<(BinOp, u8)> {

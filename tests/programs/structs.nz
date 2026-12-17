@@ -1,0 +1,39 @@
+/// Structs, methods, `Self`, record updates and `Copy` values.
+struct Vec2 deriving Copy, Eq
+  x: i32
+  y: i32
+
+struct Cart
+  owner: String
+  items: Vector<Item>
+
+struct Item
+  name: String
+  price: u32
+  qty: u32
+
+impl Cart
+  let new owner = Self { owner, items: [] }
+  let len &self = self.items.len
+  let push &mut self item = self.items.push item
+  let total &self =
+    let mut sum = 0
+    for item in self.items
+      sum += item.price * item.qty
+    sum
+
+let main () =
+  let mut cart = Cart.new "Ada"
+  cart.push Item { name: "tea", price: 3, qty: 2 }
+  cart.push Item { name: "cake", price: 5, qty: 1 }
+  print "#{cart.owner} has #{cart.len} items for #{cart.total}"
+
+  for mut item in cart.items
+    item.qty += 1
+  print "after one more of each: #{cart.total}"
+
+  let a = Vec2 { x: 1, y: 2 }
+  let mut b = a                   // Vec2 is Copy: b is a copy
+  b.x = 10
+  print "a = #{a:?}, b = #{b:?}"
+  print "equal: #{a == b}, #{a == { b with x: 1 }}"

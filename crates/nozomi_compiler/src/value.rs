@@ -1,0 +1,310 @@
+//! Run-time values of the interpreter.
+//!
+//! Aggregates live behind `Rc<RefCell<…>>`, so a borrow or a move shares
+//! them instead of copying. That is safe because the borrow checker (M2)
+//! will reject every program where the sharing could be seen; until it
+//! exists, the interpreter trusts the program. `Copy` structs are copied at
+//! every binding site (`Value::copied`), so they behave as values.
+
+use crate::ast::{Arm, BinOp, Expr, FnDef, Pat};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub type Env<'a> = Rc<Scope<'a>>;
+
+pub struct Scope<'a> {
+    pub vars: RefCell<Vec<(String, Slot<'a>)>>,
+    pub parent: Option<Env<'a>>,
+}
+
+impl<'a> Scope<'a> {
+    pub fn new(parent: Option<Env<'a>>) -> Env<'a> {
+        Rc::new(Scope { vars: RefCell::new(Vec::new()), parent })
+    }
+
+    pub fn define(&self, name: &str, slot: Slot<'a>) {
+        self.vars.borrow_mut().push((name.to_string(), slot));
+    }
+
+    pub fn lookup(&self, name: &str) -> Option<Slot<'a>> {
+        // Latest first: a `let` shadows an earlier one (D319).
+        if let Some((_, slot)) = self.vars.borrow().iter().rev().find(|(n, _)| n == name) {
+            return Some(slot.clone());
+        }
+        self.parent.as_ref().and_then(|p| p.lookup(name))
+    }
+}
+
+/// Where a name's value lives: its own cell, or a place inside an
+/// aggregate (`for mut x in xs`, `match &mut s with | .Failed n -> …`,
+/// D276: such a name stands for the place itself).
+#[derive(Clone)]
+pub enum Slot<'a> {
+    Own(Rc<RefCell<Value<'a>>>),
+    Place(Container<'a>, usize),
+}
+
+#[derive(Clone)]
+pub enum Container<'a> {
+    List(Rc<RefCell<Vec<Value<'a>>>>),
+    Struct(Rc<Obj<'a>>),
+    Variant(Rc<VariantVal<'a>>),
+}
+
+impl<'a> Slot<'a> {
+    pub fn own(v: Value<'a>) -> Self {
+        Slot::Own(Rc::new(RefCell::new(v)))
+    }
+    pub fn get(&self) -> Value<'a> {
+        match self {
+            Slot::Own(c) => c.borrow().clone(),
+            Slot::Place(c, i) => c.get(*i),
+        }
+    }
+    pub fn set(&self, v: Value<'a>) {
+        match self {
+            Slot::Own(c) => *c.borrow_mut() = v,
+            Slot::Place(c, i) => c.set(*i, v),
+        }
+    }
+}
+
+impl<'a> Container<'a> {
+    pub fn get(&self, i: usize) -> Value<'a> {
+        match self {
+            Container::List(l) => l.borrow()[i].clone(),
+            Container::Struct(o) => o.fields.borrow()[i].clone(),
+            Container::Variant(v) => v.fields.borrow()[i].clone(),
+        }
+    }
+    pub fn set(&self, i: usize, value: Value<'a>) {
+        match self {
+            Container::List(l) => l.borrow_mut()[i] = value,
+            Container::Struct(o) => o.fields.borrow_mut()[i] = value,
+            Container::Variant(v) => v.fields.borrow_mut()[i] = value,
+        }
+    }
+}
+
+pub enum TypeKind<'a> {
+    Struct { fields: Vec<String> },
+    Enum { variants: Vec<VariantInfo> },
+    /// A built-in namespace: `Vector`, `String`, `u32`, `Fs`, …
+    Builtin,
+    #[allow(dead_code)]
+    Phantom(&'a ()),
+}
+
+pub struct VariantInfo {
+    pub name: String,
+    pub arity: usize,
+    pub record: Option<Vec<String>>,
+    pub from_type: Option<String>,
+}
+
+pub struct TypeInfo<'a> {
+    pub name: String,
+    pub kind: TypeKind<'a>,
+    pub copy: bool,
+    pub deriving: Vec<String>,
+    pub methods: RefCell<HashMap<String, &'a FnDef>>,
+}
+
+pub struct Obj<'a> {
+    pub ty: Rc<TypeInfo<'a>>,
+    pub fields: RefCell<Vec<Value<'a>>>,
+}
+
+pub struct VariantVal<'a> {
+    /// The enum, when known; `Some`, `None`, `Ok` and `Err` have none.
+    pub ty: Option<Rc<TypeInfo<'a>>>,
+    pub name: String,
+    pub fields: RefCell<Vec<Value<'a>>>,
+    pub field_names: Option<Vec<String>>,
+}
+
+pub enum Func<'a> {
+    User { def: &'a FnDef, env: Env<'a>, fallible: bool, self_ty: Option<Rc<TypeInfo<'a>>> },
+    Closure { params: &'a [Pat], unit: bool, body: &'a Expr, env: Env<'a> },
+    Function { arms: &'a [Arm], env: Env<'a> },
+    /// A method with its receiver: `carrier.label_for` before its argument.
+    Bound { recv: Value<'a>, method: Rc<Func<'a>> },
+    Builtin { name: String, recv: Option<Value<'a>> },
+    VariantCtor { ty: Option<Rc<TypeInfo<'a>>>, name: String, arity: usize },
+    Op(BinOp),
+    Compose(Value<'a>, Value<'a>),
+}
+
+#[derive(Clone)]
+pub enum Value<'a> {
+    Unit,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Char(char),
+    Str(Rc<RefCell<String>>),
+    Tuple(Rc<Vec<Value<'a>>>),
+    /// `Vector`, arrays and slices.
+    List(Rc<RefCell<Vec<Value<'a>>>>),
+    Map(Rc<RefCell<MapData<'a>>>),
+    Range(i64, i64),
+    Struct(Rc<Obj<'a>>),
+    Variant(Rc<VariantVal<'a>>),
+    Func(Rc<Func<'a>>),
+    Type(Rc<TypeInfo<'a>>),
+}
+
+/// An insertion-ordered map (D267).
+#[derive(Default)]
+pub struct MapData<'a> {
+    pub entries: Vec<(Value<'a>, Value<'a>)>,
+    pub index: HashMap<Key, usize>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Unit,
+    Bool(bool),
+    Int(i64),
+    Char(char),
+    Str(String),
+    Tuple(Vec<Key>),
+    Variant(String, Vec<Key>),
+}
+
+impl<'a> MapData<'a> {
+    pub fn get(&self, k: &Key) -> Option<&Value<'a>> {
+        self.index.get(k).map(|&i| &self.entries[i].1)
+    }
+    pub fn insert(&mut self, key: Key, kv: Value<'a>, v: Value<'a>) -> Option<Value<'a>> {
+        if let Some(&i) = self.index.get(&key) {
+            Some(std::mem::replace(&mut self.entries[i].1, v))
+        } else {
+            self.index.insert(key, self.entries.len());
+            self.entries.push((kv, v));
+            None
+        }
+    }
+    pub fn remove(&mut self, key: &Key) -> Option<Value<'a>> {
+        let i = self.index.remove(key)?;
+        let (_, v) = self.entries.remove(i);
+        for idx in self.index.values_mut() {
+            if *idx > i {
+                *idx -= 1;
+            }
+        }
+        Some(v)
+    }
+}
+
+impl<'a> Value<'a> {
+    pub fn str(s: impl Into<String>) -> Self {
+        Value::Str(Rc::new(RefCell::new(s.into())))
+    }
+    pub fn list(items: Vec<Value<'a>>) -> Self {
+        Value::List(Rc::new(RefCell::new(items)))
+    }
+    pub fn tuple(items: Vec<Value<'a>>) -> Self {
+        Value::Tuple(Rc::new(items))
+    }
+    pub fn variant(name: &str, fields: Vec<Value<'a>>) -> Self {
+        Value::Variant(Rc::new(VariantVal { ty: None, name: name.to_string(), fields: RefCell::new(fields), field_names: None }))
+    }
+    pub fn some(v: Value<'a>) -> Self {
+        Self::variant("Some", vec![v])
+    }
+    pub fn none() -> Self {
+        Self::variant("None", vec![])
+    }
+    pub fn ok(v: Value<'a>) -> Self {
+        Self::variant("Ok", vec![v])
+    }
+    pub fn err(v: Value<'a>) -> Self {
+        Self::variant("Err", vec![v])
+    }
+    pub fn option(v: Option<Value<'a>>) -> Self {
+        match v {
+            Some(v) => Self::some(v),
+            None => Self::none(),
+        }
+    }
+
+    /// The value as stored at a new binding: `Copy` structs are copied.
+    pub fn copied(&self) -> Value<'a> {
+        match self {
+            Value::Struct(o) if o.ty.copy => Value::Struct(Rc::new(Obj {
+                ty: o.ty.clone(),
+                fields: RefCell::new(o.fields.borrow().iter().map(|f| f.copied()).collect()),
+            })),
+            other => other.clone(),
+        }
+    }
+
+    /// `.clone`: a deep copy.
+    pub fn deep_clone(&self) -> Value<'a> {
+        match self {
+            Value::Str(s) => Value::str(s.borrow().clone()),
+            Value::Tuple(t) => Value::tuple(t.iter().map(|v| v.deep_clone()).collect()),
+            Value::List(l) => Value::list(l.borrow().iter().map(|v| v.deep_clone()).collect()),
+            Value::Map(m) => {
+                let m = m.borrow();
+                Value::Map(Rc::new(RefCell::new(MapData {
+                    entries: m.entries.iter().map(|(k, v)| (k.deep_clone(), v.deep_clone())).collect(),
+                    index: m.index.clone(),
+                })))
+            }
+            Value::Struct(o) => Value::Struct(Rc::new(Obj {
+                ty: o.ty.clone(),
+                fields: RefCell::new(o.fields.borrow().iter().map(|f| f.deep_clone()).collect()),
+            })),
+            Value::Variant(v) => Value::Variant(Rc::new(VariantVal {
+                ty: v.ty.clone(),
+                name: v.name.clone(),
+                fields: RefCell::new(v.fields.borrow().iter().map(|f| f.deep_clone()).collect()),
+                field_names: v.field_names.clone(),
+            })),
+            other => other.clone(),
+        }
+    }
+
+    pub fn type_name(&self) -> String {
+        match self {
+            Value::Unit => "()".into(),
+            Value::Bool(_) => "bool".into(),
+            Value::Int(_) => "integer".into(),
+            Value::Float(_) => "float".into(),
+            Value::Char(_) => "char".into(),
+            Value::Str(_) => "String".into(),
+            Value::Tuple(_) => "tuple".into(),
+            Value::List(_) => "Vector".into(),
+            Value::Map(_) => "Map".into(),
+            Value::Range(..) => "Range".into(),
+            Value::Struct(o) => o.ty.name.clone(),
+            Value::Variant(v) => match &v.ty {
+                Some(t) => t.name.clone(),
+                None => match v.name.as_str() {
+                    "Some" | "None" => "Option".into(),
+                    _ => "Result".into(),
+                },
+            },
+            Value::Func(_) => "function".into(),
+            Value::Type(t) => format!("type {}", t.name),
+        }
+    }
+
+    /// A map key, for values that can be one.
+    pub fn key(&self) -> Option<Key> {
+        Some(match self {
+            Value::Unit => Key::Unit,
+            Value::Bool(b) => Key::Bool(*b),
+            Value::Int(n) => Key::Int(*n),
+            Value::Char(c) => Key::Char(*c),
+            Value::Str(s) => Key::Str(s.borrow().clone()),
+            Value::Tuple(t) => Key::Tuple(t.iter().map(|v| v.key()).collect::<Option<_>>()?),
+            Value::Variant(v) => Key::Variant(v.name.clone(), v.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?),
+            Value::Struct(o) => Key::Variant(o.ty.name.clone(), o.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?),
+            _ => return None,
+        })
+    }
+}

@@ -1,0 +1,38 @@
+/// Results: `?` with and without a label, `fail`, `let … else`, `from`
+/// conversions and the implicit `Ok ()` (D313, D259, D318).
+enum ParseError
+  | Empty
+  | NotANumber String
+  | TooBig i64
+
+enum AppError
+  | Parse ParseError from
+  | Missing String
+
+let parse_small text =
+  fail .Empty if text.is_empty
+  let Ok n = text.parse else fail .NotANumber text
+  fail .TooBig n if n > 100
+  Ok n
+
+let lookup key =
+  if key == "port" then Some "8080" else None
+
+let port () =
+  let text = lookup "port" ? .Missing "port"
+  let n = parse_small text?
+  Ok n
+
+let check key =
+  let text = lookup key ? .Missing key
+  let n = parse_small text?
+  print "#{key} = #{n}"
+
+let main () =
+  print "#{parse_small "42":?}"
+  print "#{parse_small "":?}"
+  print "#{parse_small "abc":?}"
+  print "#{parse_small "500":?}"
+  print "#{port:?}"
+  print "#{check "port":?}"
+  print "#{check "host":?}"

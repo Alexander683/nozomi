@@ -1,0 +1,47 @@
+/// Enums, `match`, guards, or-patterns, record variants and slices.
+enum Expr
+  | Num i64
+  | Add Box<Expr> Box<Expr>
+  | Mul Box<Expr> Box<Expr>
+
+let rec eval expr =
+  match expr with
+    | .Num n -> n
+    | .Add a b -> eval a + eval b
+    | .Mul a b -> eval a * eval b
+
+let rec simplify expr =
+  match move expr with
+    | .Add (.Num 0) e | .Add e (.Num 0) -> simplify e
+    | .Mul (.Num 1) e | .Mul e (.Num 1) -> simplify e
+    | .Add a b -> .Add (simplify a) (simplify b)
+    | .Mul a b -> .Mul (simplify a) (simplify b)
+    | e -> e
+
+enum Hitbox
+  | Circle f64
+  | Rect { x: f64, y: f64, width: f64, height: f64 }
+
+let hit_area hitbox =
+  match hitbox with
+    | .Circle r -> 3.0 * r * r
+    | .Rect { width, height, .. } -> width * height
+
+let describe xs =
+  match xs with
+    | [] -> "empty"
+    | [only] when only > 100 -> "one big"
+    | [_] -> "one"
+    | [first, .., last] -> "from #{first} to #{last}"
+
+let main () =
+  let e = .Add (.Mul (.Num 1) (.Num 6)) (.Add (.Num 0) (.Num 7))
+  print "#{eval e} = #{eval (simplify e)}"
+  print "#{simplify e:?}"
+  let tile = .Rect { x: 0.0, y: 0.0, width: 16.0, height: 4.0 }
+  print "#{hit_area tile} #{hit_area (.Circle 2.0)}"
+  print (describe [])
+  print (describe [500])
+  print (describe [5])
+  print (describe [1, 2, 3])
+  if let .Num n = .Num 42 then print "got #{n}"

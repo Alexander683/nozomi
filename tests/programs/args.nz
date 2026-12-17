@@ -1,0 +1,5 @@
+/// `main`'s parameters are the command line (D317).
+let main name ~(times = 2) ~(loud = false) =
+  let greeting = if loud then "HELLO" else "hello"
+  for _ in 0..times
+    print "#{greeting}, #{name}"

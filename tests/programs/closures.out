@@ -1,0 +1,8 @@
+paid: 170
+all: 250
+big: [1, 2]
+taxed: [150, 100, 62]
+HELLO
+sizes: 7
+count: 2
+r: 42

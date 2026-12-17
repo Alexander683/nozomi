@@ -1,0 +1,6 @@
+/// Integer overflow traps, always (D75).
+let main () =
+  let mut n = 9223372036854775800
+  for _ in 0..10
+    n += 1
+  print "unreachable #{n}"

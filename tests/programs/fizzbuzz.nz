@@ -1,0 +1,10 @@
+/// FizzBuzz to 15: ranges, `if`/`else if`, string holes.
+let label n =
+  if n % 15 == 0 then "FizzBuzz"
+  else if n % 3 == 0 then "Fizz"
+  else if n % 5 == 0 then "Buzz"
+  else "#{n}"
+
+let main () =
+  for n in 1..=15
+    print (label n)

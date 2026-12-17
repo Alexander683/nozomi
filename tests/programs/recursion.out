@@ -1,0 +1,4 @@
+gcd 6
+even 10: true, odd 7: true
+sum_to 10000: 50005000
+cost: 3 6

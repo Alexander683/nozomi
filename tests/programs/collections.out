@@ -1,0 +1,12 @@
+[0, 1, 4, 9, 16] len 5, first 0, last Some 16
+[1, 2, 5, 10, 17]
+[17, 10, 5, 2, 1]
+the   3
+cat   1
+and   2
+hat   1
+bat   1
+the: Some 3, dog: None
+0: a
+1: b
+2: c

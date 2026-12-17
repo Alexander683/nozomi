@@ -6,6 +6,7 @@ version = 4
 name = "nozomi"
 version = "0.1.0"
 dependencies = [
+ "nozomi_compiler",
  "nozomi_syntax",
 ]
 

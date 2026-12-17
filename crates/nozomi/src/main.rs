@@ -11,6 +11,11 @@
 //! `nozomi fmt <file.nz>` — format a file in place ("## `nozomi fmt`" in
 //! `toolchain.md`: no options, and the formatter formats broken code too).
 //!
+//! `nozomi run <file.nz> [args…]` — run a program with the interpreter
+//! (`nozomi_compiler::eval`); the arguments after the file go to `main`
+//! (D317). `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
+//! the compiler's laid-out tokens.
+//!
 //! A diagnostic is a declared data structure with an owner ("## Diagnostics"
 //! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
 //! the parser reports.
@@ -19,6 +24,9 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens")) {
+        return compiler_command(&args);
+    }
     // `--canonical` is a flag on `check`; strip it before matching.
     let canonical = args.iter().any(|arg| arg == "--canonical");
     let args: Vec<String> = args
@@ -31,7 +39,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz>");
+            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…]");
             return ExitCode::FAILURE;
         }
     };
@@ -113,4 +121,75 @@ fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
         }
     }
     (line, column)
+}
+/// `run`, `ast` and `tokens`: the compiler's own front end.
+fn compiler_command(args: &[String]) -> ExitCode {
+    let Some(path) = args.get(1) else {
+        eprintln!("usage: nozomi {} <file.nz>", args[0]);
+        return ExitCode::FAILURE;
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("{path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if args[0] == "tokens" {
+        println!("{}", nozomi_compiler::parse::debug_tokens(&source));
+        return ExitCode::SUCCESS;
+    }
+    let (file, errors) = nozomi_compiler::parse::parse_file(&source);
+    if !errors.is_empty() {
+        let mut errors = errors;
+        errors.sort_by_key(|e| e.span.start);
+        for e in &errors {
+            print_diagnostic(path, &source, e.span.clone(), &e.message);
+        }
+        return ExitCode::FAILURE;
+    }
+    if args[0] == "ast" {
+        println!("{}", nozomi_compiler::print::file(&file));
+        return ExitCode::SUCCESS;
+    }
+    let program_args: Vec<String> = args[2..].to_vec();
+    // Deep recursion in the program is deep recursion in the interpreter:
+    // run it on a thread with a large stack.
+    let path = path.clone();
+    let handle = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let (result, _) = nozomi_compiler::eval::run(&file, program_args, nozomi_compiler::eval::Output::Stdout);
+            match result {
+                Ok(code) => code,
+                Err(e) => {
+                    print_diagnostic(&path, &source, e.span, &e.msg);
+                    1
+                }
+            }
+        })
+        .expect("cannot start the interpreter thread");
+    match handle.join() {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// `error: message`, then the line with the span underlined.
+fn print_diagnostic(path: &str, source: &str, span: std::ops::Range<usize>, message: &str) {
+    let (line, column) = line_and_column(source, span.start);
+    let text = source.lines().nth(line - 1).unwrap_or("");
+    let width = source[span.start.min(source.len())..span.end.min(source.len())]
+        .lines()
+        .next()
+        .map(|s| s.chars().count())
+        .unwrap_or(1)
+        .max(1);
+    let gutter = line.to_string().len();
+    eprintln!("error: {message}");
+    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
+    eprintln!("{:gutter$} |", "");
+    eprintln!("{line} | {text}");
+    eprintln!("{:gutter$} | {}{}", "", " ".repeat(column - 1), "^".repeat(width));
 }

@@ -1,0 +1,13 @@
+/// `x |> f a` means `f x a` (D149); `|>` binds looser than arithmetic and
+/// tighter than comparisons.
+let add_tax price rate = price + price * rate / 100
+let round_to n step = n / step * step
+
+let main () =
+  let base = 90
+  let fee = 10
+  print "#{base + fee |> add_tax 25 |> round_to 10}"
+  let ok = 100 |> add_tax 20 == 120
+  print "#{ok}"
+  let text = "  Mixed Case  "
+  print (text |> String.trim |> String.lower)

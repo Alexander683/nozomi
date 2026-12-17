@@ -1,0 +1,28 @@
+/// `let rec`, mutual recursion with `and`, local functions, deep calls.
+let rec gcd a b = if b == 0 then a else gcd b (a % b)
+
+let rec is_even n = if n == 0 then true else is_odd (n - 1)
+and is_odd n = if n == 0 then false else is_even (n - 1)
+
+let rec sum_to n acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
+
+let fits s p =
+  let mut seen = Vector.filled p '?'
+  let rec go i =
+    i >= s.len || match (s[i], seen[i % p]) with
+      | ('?', _) -> go (i + 1)
+      | (c, '?') ->
+        seen[i % p] = c
+        go (i + 1)
+      | (c, known) -> c == known && go (i + 1)
+  go 0
+
+let cost s =
+  let rec find p = if fits s p then p else find (p + 1) in
+  find 1
+
+let main () =
+  print "gcd #{gcd 48 18}"
+  print "even 10: #{is_even 10}, odd 7: #{is_odd 7}"
+  print "sum_to 10000: #{sum_to 10000 0}"
+  print "cost: #{cost "ab?ab?".chars} #{cost "abcabd".chars}"

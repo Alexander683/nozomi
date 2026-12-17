@@ -1,0 +1,19 @@
+/// Vectors and maps: push, index, `for mut`, `m[k] += v` (D267).
+let main () =
+  let mut xs = Vector.new
+  for n in 0..5
+    xs.push (n * n)
+  print "#{xs:?} len #{xs.len}, first #{xs[0]}, last #{xs.last:?}"
+  for mut x in xs
+    x += 1
+  print "#{xs:?}"
+  xs.sort_by fun x -> 0 - x
+  print "#{xs:?}"
+  let mut counts: Map<String, u32> = Map.new
+  for word in "the cat and the hat and the bat".words
+    counts[word] += 1
+  for (word, n) in counts
+    print "#{word:<4}#{n:>3}"
+  print "the: #{counts.get "the":?}, dog: #{counts.get "dog":?}"
+  for (i, c) in "abc".chars.enumerate
+    print "#{i}: #{c}"

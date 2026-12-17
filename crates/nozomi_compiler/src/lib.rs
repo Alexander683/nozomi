@@ -3,8 +3,11 @@
 //! backends are built (roadmap M1–M3).
 
 pub mod ast;
+pub mod builtins;
+pub mod eval;
 pub mod parse;
 pub mod print;
+pub mod value;
 
 /// 1-based line and column of byte `offset` in `source`.
 pub fn line_col(source: &str, offset: usize) -> (usize, usize) {

@@ -1,0 +1,16 @@
+/// A user type that implements `Iterator` drives a `for` loop.
+struct Countdown
+  n: u32
+
+impl Iterator for Countdown
+  type Item = u32
+
+  let next &mut self =
+    return None if self.n == 0
+    self.n -= 1
+    Some self.n
+
+let main () =
+  for n in Countdown { n: 3 }
+    print "#{n}..."
+  print "liftoff"

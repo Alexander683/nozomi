@@ -466,7 +466,9 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                Some(b'#') if interp_depth > 0 && self.peek_at(1) == Some(b'{') => {
+                // `#{` opens a hole at any depth, so a string inside a hole
+                // (`"#{m.get "k"}"`) doesn't end the outer string.
+                Some(b'#') if self.peek_at(1) == Some(b'{') => {
                     self.bump();
                     self.bump();
                     interp_depth += 1;
@@ -795,6 +797,13 @@ mod tests {
         let touching = lexed.tokens[1].touches(&lexed.tokens[0]);
         assert!(!touching, "a space separates `f` from `x`");
         assert!(lexed.tokens[2].touches(&lexed.tokens[1]), "`.len` touches `x`");
+    }
+
+    #[test]
+    fn string_inside_a_hole_stays_in_one_token() {
+        let lexed = lex("print \"#{m.get \"k\":?}!\"");
+        assert_eq!(lexed.tokens.len(), 2, "{:?}", lexed.tokens);
+        assert!(lexed.errors.is_empty());
     }
 
     #[test]

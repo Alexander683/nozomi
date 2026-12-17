@@ -7,3 +7,4 @@ license.workspace = true
 
 [dependencies]
 nozomi_syntax = { workspace = true }
+nozomi_compiler = { workspace = true }
