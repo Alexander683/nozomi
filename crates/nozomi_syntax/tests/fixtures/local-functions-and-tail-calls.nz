@@ -3,9 +3,9 @@ val fits : &[u8] -> usize -> bool
 val cost : &[u8] -> usize
 
 let fits s p =
-  let mut seen = Vector::filled p '?'
+  let mut seen = Vector.filled p '?'
   let rec go i =
-    i >= s.len() || match (s[i], seen[i % p]) with
+    i >= s.len || match (s[i], seen[i % p]) with
       | ('?', _) -> go (i + 1)
       | (c, '?') ->
         seen[i % p] = c

@@ -1,14 +1,14 @@
 let fallback = .Pending                 // `Status` is the one enum in scope with `Pending`
 order.status = .Pending                 // the field's type decides
 set_status &mut order .Pending
-let state = Job::Queued                 // the path picks one
+let state = Job.Queued                  // the path picks one
 
 let describe &self =
   match self.status with
     | .Pending -> "waiting"
     | .Shipped at ->
-      log::debug "describing #{self.id}"
-      "shipped #{at.ago()}"
+      Log.debug "describing #{self.id}"
+      "shipped #{at.ago}"
     | .Cancelled why -> "cancelled: #{why}"
 
 let retry &mut self =
@@ -17,22 +17,23 @@ let retry &mut self =
     | _ -> ()
 
 let shipping_cost order dest =
-  match (dest.country, order.items.as_slice()) with
-    | (_, []) -> Money::zero ()
-    | (.Hr | .Si | .At, [only]) when only.is_light() -> Money::eur 3
-    | (.Hr | .Si | .At, _) -> Money::eur 7
-    | (.Us, [_, ..] as all) when all.len() > 10 -> Money::usd 25
-    | _ -> Money::eur 15
+  match (dest.country, order.items.as_slice) with
+    | (_, []) -> Money.zero
+    | (.Hr | .Si | .At, [only]) when only.is_light -> Money.eur 3
+    | (.Hr | .Si | .At, _) -> Money.eur 7
+    | (.Us, [_, ..] as all) when all.len > 10 -> Money.usd 25
+    | _ -> Money.eur 15
 
 let hit_area hitbox =
   match hitbox with
-    | .Circle r -> std::f32::PI * r * r
+    | .Circle r -> f32.PI * r * r
     | .Rect { width, height, .. } -> width * height
 
 let tile = .Rect { x: 0.0, y: 0.0, width: 16.0, height: 16.0 }
 
-if let .Shipped at = order.status then notify order.id at
+if let .Shipped at = order.status then
+  notify order.id at
 
 let tracking_url order carrier =
   let .Shipped at = order.status else return None
-  Some carrier.track(order.id, at)
+  Some (carrier.track order.id at)

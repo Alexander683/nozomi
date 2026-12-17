@@ -18,6 +18,20 @@ Earlier state (2026-12-12): M0's acceptance tests were two thirds met —
 every doc block parsed and formatted to itself (tasks 8/9/12) and
 5.09–5.15M lines/sec (task 13). Tasks 14–18 were added to close M0.
 
+- Task 21 done (2026-12-17, by Claude at the owner's request): fixtures
+  regenerated from the current docs by script (one per `##` section of the
+  syntax sketch, `doc-*.nz` per design page; compiler-output blocks and
+  `// error` lines skipped; `doc-decisions.nz` kept). Two lists hold what
+  doesn't pass yet: `KNOWN_FAILING` in `tests/fixtures.rs` (parse, 11
+  fixtures, each commented with the construct and task) and in
+  `format.rs` (format-to-itself, 14 fixtures). `dump_trees` no longer
+  includes fixtures. `cargo run --example fixture_status` prints both
+  states per fixture. Most parse failures are `for mut` (D312),
+  `deriving` (D314) and `fail` (D313), task 23. Some doc blocks show a
+  non-canonical spelling on purpose (`// non-canonical` comments); those
+  fixtures can only format to themselves once those lines are replaced
+  with the canonical form, as the old fixtures did by hand.
+
 - Task 17 done: **fuzz harness** `crates/nozomi_syntax/examples/fuzz.rs`.
   Takes seed + iteration count; xorshift64 (the `tests/mutations.rs`
   pattern, copied — examples can't use the test module). Half the
@@ -1418,7 +1432,7 @@ every doc block parsed and formatted to itself (tasks 8/9/12) and
   case to `match_borrow_is_removed`. Done when
   `scripts/test.sh match_borrow` passes.
 
-- [ ] **21. Fixtures follow the new docs.** The design docs were rewritten
+- [x] **21. Fixtures follow the new docs.** The design docs were rewritten
   for D308–D326, so `crates/nozomi_syntax/tests/fixtures/*.nz` (copies of the
   doc blocks, tasks 8/9) are out of date. Regenerate every fixture from the
   current `../docs/design/syntax-sketch.md` (one fixture per `##` section,

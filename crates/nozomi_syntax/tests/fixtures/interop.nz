@@ -3,15 +3,15 @@ val find_ids : &str -> Vector<&str>
 val checksum : &[u8] -> u32
 
 // src/scan.nz
-use rust::regex::Regex
-extern import "zlib.h" as zlib
+use Rust.regex.Regex
+extern import "zlib.h" as Zlib
 
 let find_ids text =
-  let re = (Regex::new r"id-\d+").expect("static regex is valid") in
-  re.find_iter(text).map(fun found -> found.as_str()).collect()
+  let pattern = (Regex.new r"id-\d+").expect "static regex is valid" in
+  pattern.find_iter text |> .map .as_str |> .collect
 
 #[export(c, cpp)]
 let checksum data =
-  let len = (u32::try_from data.len()).expect("buffer under 4 GiB") in
+  let len = (u32.try_from data.len).expect "buffer under 4 GiB" in
   // SAFETY: zlib reads `data` only during this call.
-  unsafe zlib::crc32 0 data.as_ptr() len
+  unsafe Zlib.crc32 0 data.as_ptr len

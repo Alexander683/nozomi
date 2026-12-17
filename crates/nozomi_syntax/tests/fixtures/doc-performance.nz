@@ -1,8 +1,3 @@
-// Fixtures from ../docs/design/performance.md, all eleven Nozomi `text`
-// blocks, concatenated; the `// src/…` file-header comments kept as trivia.
-// The `toml` and `shell` blocks are not Nozomi and are skipped. No `// error`
-// lines in the doc.
-
 #[layout(soa)]
 struct Particle
   pos: Vec3
@@ -10,28 +5,34 @@ struct Particle
   mass: f32
 
 let mut particles: Vector<Particle> = []       // stored as three arrays
-for particle in &mut particles
+for mut particle in particles
   particle.pos += particle.vel                  // touches only pos and vel memory
 
-const CRC_TABLE: [u32; 256] = crc32_table ()
+const CRC_TABLE: [u32; 256] = crc32_table
 
 let extend_from_slice &mut self items =
-  self.reserve(items.len())
-  if T::IS_COPY then
-    unsafe self.append_bytes_of(items)    // one memcpy
+  self.reserve items.len
+  if T.IS_COPY then
+    unsafe self.append_bytes_of items     // one memcpy
   else
     for item in items
-      self.push(item.clone())
+      self.push item.clone
 
 let total = sum values                          // the general version
 let fast_total = sum_simd values                // the fast path, chosen by name
 
+let histogram words =
+  words.fold Map.new fun counts word ->
+    counts.with word (counts.get_or word 0 + 1)    // `counts` is moved: no copy
+
+let shipped = { order with status: .Shipped Time.now }    // `order` is moved
+
 let rec sum_to n acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
 
 let fits s p =
-  let mut seen = Vector::filled p '?'
+  let mut seen = Vector.filled p '?'
   let rec go i =
-    i >= s.len() || match (s[i], seen[i % p]) with
+    i >= s.len || match (s[i], seen[i % p]) with
       | ('?', _) -> go (i + 1)
       | (c, '?') ->
         seen[i % p] = c
@@ -39,42 +40,42 @@ let fits s p =
       | (c, known) -> c == known && go (i + 1)
   go 0
 
-for image in &mut images
-  image.resize(800)
+for mut image in images
+  image.resize 800
 
-par for image in &mut images
-  image.resize(800)
+par for mut image in images
+  image.resize 800
 
-let thumbnails: Vector<Image> = images.par_iter().map(fun image -> image.resized(800)).collect()
+let thumbnails: Vector<Image> = images.par_iter.map (_.resized 800) |> .collect
 
-let decoded: Vector<Image> = files.par_iter().map(fun file -> Image::decode file).try_collect()?
+let decoded: Vector<Image> = files.par_iter.map Image.decode |> .try_collect?
 
 // src/header.nzi
 enum ReadError
-  | Io io::Error from
+  | Io Io.Error from
   | Parse ParseError from
 
 val read_header : &Socket -> async Result<Header, ReadError>
 
 // src/header.nz
 let async read_header socket =
-  let mut buffer = Buffer::new 512
-  let bytes = await socket.read(&mut buffer)?     // the bytes read, borrowed from `buffer`
-  Ok (Header::parse bytes?)
+  let mut buffer = Buffer.new 512
+  let bytes = await socket.read &mut buffer?      // the bytes read, borrowed from `buffer`
+  Ok (Header.parse bytes?)
 
 // src/kernels.nzi
 val dot : &[f32] -> &[f32] -> f32
 
 // src/kernels.nz
 let dot a b =
-  let mut sum = Relaxed::from 0.0
-  for (x, y) in a.zip(b)
-    sum += Relaxed::from (x * y)           // may fuse and reorder: this sum vectorises
-  f32::from sum
+  let mut sum = Relaxed.from 0.0
+  for (x, y) in a.zip b
+    sum += Relaxed.from (x * y)            // may fuse and reorder: this sum vectorises
+  f32.from sum
 
 let mut hash: u64 = FNV_OFFSET
 for byte in bytes
-  hash = (hash ^ u64::from byte) *% FNV_PRIME   // wraps by definition, not a check removed
+  hash = (hash ^ u64.from byte) *% FNV_PRIME    // wraps by definition, not a check removed
 
-// SAFETY: `i < items.len()` is checked by the loop condition.
-let item = unsafe items.get_unchecked(i)
+// SAFETY: `i < items.len` is checked by the loop condition.
+let item = unsafe items.get_unchecked i

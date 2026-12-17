@@ -8,22 +8,22 @@ let report order carrier =
   print "#{order.id}: #{carrier.name}"
 
 let apply_discount order percent =
-  for item in &mut order.items
-    item.price = item.price.discounted(percent)
+  for mut item in order.items
+    item.price = item.price.discounted percent
 
-let archive order store = store.push(order)          // `order` moves into the store
+let archive order store = store.push order          // `order` moves into the store
 
 let mut order = load_order 42?
 report order carrier         // `report` borrows: its val line says `&Order`
 apply_discount &mut order 10 // a mutable borrow is always written
 archive order &mut store     // `archive` takes an `Order`: a move
 
-let pixels_copy = pixels.clone()     // deep copy
-let texture_ref = texture.share()    // Arc<Texture>: refcount + 1
+let pixels_copy = pixels.clone       // deep copy
+let texture_ref = texture.share      // Arc<Texture>: refcount + 1
 
-for score in &mut self.scores
+for mut score in self.scores
   score = 0                          // the score itself, not a copy
-match self.hits.first() with
+match self.hits.first with
   | Some n -> Ok n                   // `n` is a `u32`, copied out of the borrow
   | None -> Err .NoHits
 
@@ -34,11 +34,11 @@ impl Game
 
 // src/game.nz
 impl Game
-  let note &mut self line = self.log.write(line)
+  let note &mut self line = self.log.write line
 
   let end_round &mut self =
     for player in self.players
-      self.note(player.name)
+      self.note player.name
 
 // src/parser.nzi
 struct Parser<'src>
@@ -58,21 +58,20 @@ impl Parser
   let next_word &mut self =
     ...
 
-let parse source = Parser::new source
+let parse source = Parser.new source
 
 let write_report rows =
-  let mut file = File::create "report.csv"?
-  file.write_rows(rows)?
-  Ok ()                      // `file` is closed after this line
+  let mut file = File.create "report.csv"?
+  file.write_rows rows?      // `file` is closed after this line
 
 let record_hit stats now =
-  let mut guard = stats.lock() in
+  let mut guard = stats.lock in
     guard.hits += 1
     guard.last_seen = now
   log "hit recorded"         // the lock was released above
 
-let conn = pool.take()?
-let rows = conn.query(sql)?
+let conn = pool.take?
+let rows = conn.query sql"select id, total from orders"?
 drop conn                    // back to the pool; `rows` lives on
 for row in rows
   render row
@@ -81,11 +80,27 @@ for row in rows
 struct Transaction
   id: u64
 
-let tx = db.begin()?
-tx.commit()?
+let tx = db.begin?
+tx.commit?
 
-db.transaction(fun tx ->
-  tx.insert(order)?
-  tx.insert(receipt)?
+db.transaction (fun tx ->
+  tx.insert order?
+  tx.insert receipt?
   Ok ()
 )?
+
+let histogram words =
+  words.fold Map.new fun counts word ->
+    counts.with word (counts.get_or word 0 + 1)
+
+// src/expr.nzi
+val simplify : Expr -> Expr
+
+// src/expr.nz
+let rec simplify expr =
+  match move expr with
+    | .Add (.Num 0) e | .Add e (.Num 0) -> simplify e
+    | .Mul (.Num 1) e | .Mul e (.Num 1) -> simplify e
+    | .Add a b -> .Add (simplify a) (simplify b)
+    | .Mul a b -> .Mul (simplify a) (simplify b)
+    | e -> e

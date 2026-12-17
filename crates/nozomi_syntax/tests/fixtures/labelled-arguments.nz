@@ -11,3 +11,4 @@ let quick = connect "db.local" ~timeout:(secs 1)
 
 let swapped = connect "db.local" ~timeout:(secs 1) ~port:6543
                     // non-canonical: the formatter puts labels in declaration order
+let bare = connect "db.local" 6543

@@ -5096,6 +5096,27 @@ mod tests {
 
     /// Every fixture must format to itself: they were copied straight out
     /// of the design docs, which the formatter must leave alone.
+    /// Fixtures that don't format to themselves yet under the D308–D326
+    /// syntax (D326; the owner's decision, not a weakened test). Tasks 26–27
+    /// empty it. The test fails if a listed fixture starts passing.
+    /// `cargo run --example fixture_status` shows the current state.
+    const KNOWN_FAILING: &[&str] = &[
+        "calls.nz",
+        "collections-and-strings.nz",
+        "definitions.nz",
+        "doc-performance.nz",
+        "doc-ponko.nz",
+        "doc-principles.nz",
+        "errors-and-control-flow.nz",
+        "interop.nz",
+        "loops-recursion-and-closures.nz",
+        "modules-and-interfaces.nz",
+        "operators-and-equality.nz",
+        "pipes-and-functional-style.nz",
+        "traits-and-generics.nz",
+        "variables-and-literals.nz",
+    ];
+
     #[test]
     fn fixtures_format_to_themselves() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -5115,6 +5136,14 @@ mod tests {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let source = std::fs::read_to_string(path)
                 .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+            if KNOWN_FAILING.contains(&name.as_str()) {
+                assert_ne!(
+                    format(&source),
+                    source,
+                    "{name} now formats to itself: remove it from KNOWN_FAILING"
+                );
+                continue;
+            }
             assert_eq!(
                 format(&source),
                 source,

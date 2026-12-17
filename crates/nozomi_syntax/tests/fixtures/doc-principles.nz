@@ -1,6 +1,3 @@
-// Fixtures from ../docs/design/principles.md, all nine `text` blocks,
-// concatenated; the `// src/…` file-header comments kept as trivia.
-
 // src/game.nzi
 impl Game
   val write_log : &mut self { log } -> &str -> ()
@@ -8,30 +5,30 @@ impl Game
 
 // src/game.nz
 impl Game
-  let write_log &mut self line = self.log.push(String::from line)
+  let write_log &mut self line = self.log.push (String.from line)
 
   let tick &mut self =
-    for player in &mut self.players
-      player.update()
-      self.write_log(player.name())     // borrows only `log`
+    for mut player in self.players
+      player.update
+      self.write_log player.name        // borrows only `log`
 
 let total = price * quantity                    // traps on overflow, in every build
 let mixed = state *% FNV_PRIME                  // wraps, because the operator says so
-// SAFETY: `i < items.len()` is checked by the loop condition.
-let item = unsafe items.get_unchecked(i)
+// SAFETY: `i < items.len` is checked by the loop condition.
+let item = unsafe items.get_unchecked i
 
 // src/report.nzi
 val add_word_counts : &mut Report -> &str -> ()
 
 // src/report.nz
 let add_word_counts report text =
-  let arena = Arena::new ()
-  let mut words = Vector::new_in arena      // the allocator is part of the type
-  for word in text.words()
-    words.push(word)
-  report.add(most_common words 10)          // then `words` and `arena` drop
+  let arena = Arena.new
+  let mut words = Vector.new_in arena       // the allocator is part of the type
+  for word in text.words
+    words.push word
+  report.add (most_common words 10)         // then `words` and `arena` drop
 
-const CRC_TABLE: [u32; 256] = crc32_table ()    // runs in the compile-time interpreter
+const CRC_TABLE: [u32; 256] = crc32_table       // runs in the compile-time interpreter
 
 // src/shapes.nzi
 val largest<T: Shape> : &[T] -> &T?
@@ -43,10 +40,10 @@ trait Shape
 
 // src/shapes.nz
 trait Shape
-  let describe &self = "a shape of area #{self.area()}"
+  let describe &self = "a shape of area #{self.area}"
 
-let label = carrier.print_label(order)?        // a LabelError becomes .Label
-let region = order.region() ? .NoCarrier order.home()
+let label = carrier.print_label order?         // a LabelError becomes .Label
+let region = order.region ? .NoCarrier order.home
 match order.status with
   | .Pending -> queue_label label
   | .Shipped time -> report_late_label label time
@@ -60,7 +57,7 @@ let ship_all orders carrier ~dry_run =
   ...
 
 // src/pricing.nz, private functions
-let subtotal items = items.map(fun item -> item.price).sum()
+let subtotal items = items.map .price |> .sum
 let receipt_total (order: &Order) = subtotal order.items  // allowed, and fixes `subtotal`
 
 let swap (a, b) = (b, a)                     // swap<A, B> : (A, B) -> (B, A)

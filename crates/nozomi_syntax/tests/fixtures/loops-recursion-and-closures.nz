@@ -1,25 +1,25 @@
 for order in orders                  // borrows `orders`: `order` is a `&Order`
   ship order
 
-for item in &mut cart.items          // borrows mutably: `item` is the item itself
+for mut item in cart.items           // borrows mutably: `item` is the item itself
   item.qty += 1
 
 for order in move orders             // consumes `orders`
-  archive.push(order)
+  archive.push order
 
-for (i, line) in text.lines().enumerate()   // a call result is consumed
+for (i, line) in text.lines.enumerate   // a call result is consumed
   print "#{i}: #{line}"
 
-while queue.has_items()
-  process queue.pop()
+while queue.has_items
+  process queue.pop
 
 while true
-  let msg = rx.recv_blocking()?
-  break if msg.is_quit()
+  let msg = rx.recv_blocking?
+  break if msg.is_quit
   handle msg
 
-par for image in &mut images
-  image.resize(800)
+par for mut image in images
+  image.resize 800
 
 struct Countdown
   n: u32
@@ -39,32 +39,34 @@ val sum_to : u64 -> u64 -> u64
 let rec sum_to n acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
 
 let rec drain queue =
-  let mut guard = queue.lock()
-  guard.clear()
-  drain queue
+  let mut guard = queue.lock
+  guard.clear
 
 let rec is_even n = if n == 0 then true else is_odd (n - 1)
 and is_odd n = if n == 0 then false else is_even (n - 1)
 
-let paid_total = orders
-  .filter(fun order -> order.is_paid())
-  .map(fun order -> order.total())
-  .sum()
+let paid_total =
+  orders
+    .filter .is_paid
+    .map .total
+    .sum
 
-let longest = pairs.map(fun (name, _) -> name.len()).max()
-let width = points.map(fun { x, .. } -> x).max_with(f32::total_cmp)
+let longest = pairs.map (fun (name, _) -> name.len) |> .max
+let largest = rects.map (fun { width, height, .. } -> width * height) |> .max_with f32.total_cmp
 
-let clicks = Rc::new (Cell::new 0)
-let counter = clicks.share()
-button.on_click(move fun event ->
-  counter.set(counter.get() + 1)
-  log::debug "click at #{event.position}"
-)
+let clicks = Rc.new (Cell.new 0)
+let counter = clicks.share
+button.on_click move fun event ->
+  counter.set (counter.get + 1)
+  Log.debug "click at #{event.position}"
 
-let used: usize = slots.map(function
-  | Some page -> page.len()
-  | None -> 0
-).sum()
+let used: usize =
+  slots
+    .map function
+      | Some page -> page.len
+      | None -> 0
+    .sum
 
-// non-canonical: a closure that only matches
-// the formatter writes it as `function`, one arm per line
+let sizes = slots.map (fun slot -> match slot with …) |> .sum
+                     // non-canonical: a closure that only matches
+                     // the formatter writes it as `function`, one arm per line

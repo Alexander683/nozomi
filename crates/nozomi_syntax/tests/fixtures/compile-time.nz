@@ -1,6 +1,5 @@
-#[derive(Debug, Clone, Eq, Hash)]
-struct TileId
+struct TileId deriving Debug, Clone, Eq, Hash
   value: u32
 
-const CRC_TABLE: [u32; 256] = crc32_table ()
+const CRC_TABLE: [u32; 256] = crc32_table
 const ROUTES: RouteTable = parse_routes (input_bytes "data/routes.csv")

@@ -1,46 +1,69 @@
 // src/config.nzi
 enum ConfigError
-  | Read io::Error from
-  | Parse toml::Error from
+  | Read Io.Error from
+  | Parse Toml.Error from
   | Missing &'static str
 
 val load : &Path -> Result<Config, ConfigError>
 
 // src/config.nz
 let load path =
-  let text = fs::read path? in                       // an io::Error becomes .Read
-  let table = toml::parse text? in                   // a toml::Error becomes .Parse
-  let port = table.get("port") ? .Missing "port" in  // None returns Err (.Missing "port")
+  let text = Fs.read path?                        // an Io.Error becomes .Read
+  let table = Toml.parse text?                    // a Toml.Error becomes .Parse
+  let port = table.get "port" ? .Missing "port"   // None returns Err (.Missing "port")
   Ok Config { port }
 
 enum CopyError
-  | ReadSource io::Error
-  | WriteTarget io::Error
+  | ReadSource Io.Error
+  | WriteTarget Io.Error
 
 let copy source target =
-  let data = fs::read_bytes source ? .ReadSource
-  fs::write target data ? .WriteTarget
-  Ok ()
+  let data = Fs.read_bytes source ? .ReadSource
+  Fs.write target data ? .WriteTarget
+
+// non-canonical
+let id: i64 = (req.param "id").parse.map_err (fun _ -> .BadInput "id must be a number")?
+let user = (env.get name).ok_or (.Unbound name)?
+
+// what the formatter writes
+let id: i64 = req.param "id" |> .parse ? .BadInput "id must be a number"
+let user = env.get name ? .Unbound name
+
+// src/check.nzi
+enum OrderError
+  | Empty
+  | NoAddress u64
+  | TooHeavy Weight
+
+val check : &Order -> Result<(), OrderError>
+
+// src/check.nz
+let check order =
+  fail .Empty if order.items.is_empty
+  let Some address = order.address else fail .NoAddress order.id
+  fail .TooHeavy order.weight if order.weight > address.region.max_weight
+  log "order #{order.id} checked"          // ends in a statement: the result is Ok ()
 
 let label = if count == 1 then "item" else "items"
 
 let fee =
-  if order.is_express() then
-    log::debug "express order #{order.id}"
-    carrier.express_fee(order.weight())
+  if order.is_express then
+    Log.debug "express order #{order.id}"
+    carrier.express_fee order.weight
   else
-    carrier.standard_fee(order.weight())
+    carrier.standard_fee order.weight
 
 if verbose then log "tick #{n}"
 
-if order.is_late() then
+if order.is_late then
   notify_customer order
-  order.flag(.Late)
+  order.flag .Late
 
-let port = (env::get "PORT").expect("PORT must be set")
+let port = (Env.get "PORT").expect "PORT must be set"
 let sum = a + b                          // traps on overflow, always
 let mixed = hash *% 31                   // wraps, and the operator says so
-let x = unsafe items.get_unchecked(i)
+let x = unsafe items.get_unchecked i
 
-let port = configured.unwrap_or(8080)
-let config = cached.unwrap_or_else(fun () -> load_from_disk ())
+let port = configured.unwrap_or 8080
+let config = cached.unwrap_or_else fun () -> load_from_disk
+                                              // help: unwrap_or_else

@@ -5,30 +5,46 @@ trait Shape
 
 // src/shapes.nz
 trait Shape
-  let describe &self = "a shape of area #{self.area()}"
+  let describe &self = "a shape of area #{self.area}"
 
 struct Circle
   r: f64
 
 impl Shape for Circle
-  let area &self = std::f64::PI * self.r * self.r
+  let area &self = f64.PI * self.r * self.r
 
 // src/shapes.nzi
 val largest<T: Shape> : &[T] -> &T?
 
 // src/shapes.nz
 let largest shapes =
-  shapes.max_with(fun a b -> a.area().total_cmp(b.area()))
+  shapes.max_with fun a b -> a.area.total_cmp b.area
 
 // std: `T` is in scope under the name `struct Vector<T>` gave it
 impl Vector
   let extend_from_slice &mut self items =
-    self.reserve(items.len())
-    if T::IS_COPY then
-      unsafe self.append_bytes_of(items)  // one memcpy
+    self.reserve items.len
+    if T.IS_COPY then
+      unsafe self.append_bytes_of items   // one memcpy
     else
       for item in items
-        self.push(item.clone())
+        self.push item.clone
 
-let shape: &dyn Shape = dyn circle  // a read-only borrow isn't written at the call (D256)
-let text = Display::to_string distance
+let shape: &dyn Shape = dyn &circle
+let text = Display.to_string distance
+
+struct User deriving Json.Encode, Sql.Row, Eq
+  id: i64
+  name: String
+  email: String
+
+enum Level deriving Copy, Eq, Hash
+  | Error
+  | Warn
+  | Info
+
+// non-canonical: the formatter writes `struct Point deriving Copy, Eq`
+#[derive(Copy, Eq)]
+struct Point
+  x: i32
+  y: i32

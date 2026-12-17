@@ -1,9 +1,9 @@
 let db = connect "db.local"
   ~port:6543                      // continues the call
-let ok = i >= s.len() || match s[i] with
+let ok = i >= s.len || match s[i] with
   | '?' -> true                   // the arms sit under the line
   | _ -> false
 
-while queue.has_items() &&
-    budget.remaining() > 0
-  process queue.pop()
+while queue.has_items &&
+    budget.remaining > 0
+  process queue.pop

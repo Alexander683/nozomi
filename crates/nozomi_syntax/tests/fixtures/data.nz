@@ -19,9 +19,9 @@ impl Order
   let new id = Self { id, items: [], status: .Pending }
 
   let total &self =
-    self.items.map(fun item -> item.price * Money::from item.qty).sum()
+    self.items.sum_by fun item -> item.price * Money.from item.qty
 
-  let is_empty &self = self.items.is_empty()
+  let is_empty &self = self.items.is_empty
 
 enum Hitbox
   | Circle f32
@@ -42,6 +42,6 @@ let sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum
 
 let mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields
 cursor.x += 0.5
-let order = Order::new 42                  // Order is abstract: a constructor
+let order = Order.new 42                   // Order is abstract: a constructor
 
-let shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`
+let shipped = { order with status: .Shipped Time.now }   // inside `order`

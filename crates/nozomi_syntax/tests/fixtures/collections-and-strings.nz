@@ -1,21 +1,22 @@
 let mut queue: Vector<Job> = []                  // empty: no allocation
 let pair = [small, large]                        // a fixed-size array
-let sizes = Vector::from [small, large]          // allocates, and says so
-let mut history: List<Event> = List::new ()      // a linked list
+let sizes = Vector.from [small, large]           // allocates, and says so
+let mut history: List<Event> = List.new          // a linked list
 
-let total = orders.map(fun o -> o.total()).sum()
-let late = orders.filter(fun o -> o.is_late()).count()
-let best = customers.top_by(3, fun c -> c.spent)     // largest three, ties in input order
-orders.sort_by(fun o -> o.placed_at)                 // `_by` takes a key
-orders.sort_with(fun a b -> a.total().cmp(b.total()))   // `_with` takes a comparator
+let total = orders.map .total |> .sum
+let late = orders.filter .is_late |> .count
+let large = orders.filter (_.total > limit) |> .count
+let best = customers.top_by 3 .spent                 // largest three, ties in input order
+orders.sort_by .placed_at                            // `_by` takes a key
+orders.sort_with fun a b -> a.total.cmp b.total      // `_with` takes a comparator
 
-let lowered = text.lower()                       // a new String: allocates
-let counts = lowered.words().tally()             // a Map: allocates
-for (word, n) in counts.top(10)                  // a heap of ten
-  print "#{n}  #{word}"
+let lowered = text.lower                         // a new String: allocates
+let counts = lowered.words.tally                 // a Map: allocates
+for (word, n) in counts.top 10                   // a heap of ten
+  print "#{n:>5}  #{word}"
 
-let mut totals: Map<CustomerId, Money> = Map::new ()
+let mut totals: Map<CustomerId, Money> = Map.new
 for order in orders
-  totals[order.customer] += order.total()        // one lookup; the default goes in first
-let spent = totals.get(customer)                 // &Money?
-let mut sessions: Map<SessionId, Session, SipHash> = Map::new ()
+  totals[order.customer] += order.total          // one lookup; the default goes in first
+let spent = totals.get customer                  // &Money?
+let mut sessions: Map<SessionId, Session, SipHash> = Map.new

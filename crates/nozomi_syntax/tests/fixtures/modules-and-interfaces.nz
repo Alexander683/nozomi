@@ -19,7 +19,7 @@ enum Status
 impl Order
   /// Starts an empty order.
   val new : u64 -> Self
-  /// Joins two orders into one. No receiver, so it is called `Order::merge a b`.
+  /// Joins two orders into one. No receiver, so it is called `Order.merge a b`.
   val merge : Self -> Self -> Self
   /// Total price of every item in the order.
   val total : &self -> Money
@@ -38,13 +38,13 @@ impl Order
 
   let merge a b =
     let mut joined = a
-    joined.items.extend(b.items)
+    joined.items.extend b.items
     joined
 
   let total &self =
-    self.items.map(fun item -> item.price * Money::from item.qty).sum()
+    self.items.sum_by fun item -> item.price * Money.from item.qty
 
-  let is_empty &self = self.items.is_empty()
+  let is_empty &self = self.items.is_empty
 
   let reindex &mut self =
     ...
@@ -55,13 +55,17 @@ impl Order
 val ship_all : _ -> _ -> ~dry_run:bool = false -> Result<u32, _>
                      // the draft for `ship_all`: the author fills in each `_`
 
+// src/order.nz, if `total` drifted from its interface
 impl Order
-  ...
+    ...
 
-use crate::order::Order
-use crate::order::Status
+use Crate.Order.Order
+use Crate.Order.Status
+use Crate.Users                    // the module: `Users.get_user`, `Users.create_user`
+use Nozomi.Http.Request
+use Rust.ponko.Ctx                 // Rust's spelling after `Rust.`
 
-let mut by_id: Map<u64, Order> = Map::new ()
+let mut by_id: Map<u64, Order> = Map.new
 by_id[order.id] = order            // inserts or replaces
-let count = by_id.len()
-let found = by_id.get(42)          // &Order?
+let count = by_id.len
+let found = by_id.get 42           // &Order?

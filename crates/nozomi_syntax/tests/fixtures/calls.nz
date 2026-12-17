@@ -1,29 +1,42 @@
 log "starting"
-let started = Time::now ()
 report order carrier                    // borrows both: `report` takes `&Order` and `&Carrier`
 archive order &mut store                // moves `order`, borrows `store` mutably
 
-let total = order.total()
-let label = carrier.label_for(order)
+let label = carrier.label_for order
+let user = db.query_opt query (id,)     // a tuple keeps its parentheses and commas
+let row = Users.find_by_email email     // a function in the module `Users`
+
+let started = Time.now
+let total = order.total
+let words = text.lower.words            // two calls: `lower`, then `words`
+let clock = fun () -> Time.now          // the function as a value, not called
 
 shift (-1)
 let bigger = area (w + 1) h
 let doubled = area w h * 2              // (area w h) * 2
+notify order.id Time.now                // notify (order.id) (Time.now)
+notify order.id (carrier.eta order)     // a method call with an argument is parenthesised
 let result = ship_all &mut orders carrier ~dry_run:true
 
-buffer.push(buffer.len())
-archive &mut store store.len()
+buffer.push buffer.len
+archive &mut store store.len
 
-notify order.id (Time::now ())          // notify(order.id, Time::now ())
 let first = xs[0]                       // `[` touches: an index
 let all = sum xs [0]                    // `[` after a space: two arguments, xs and [0]
+carrier.track(order.id)                 // non-canonical: the formatter writes carrier.track order.id
 
 let order = load_order 42?              // (load_order 42)?
-let page = await http::get url?         // awaits the call, then `?` on its result
-let text = fs::read (path_for user?)?   // both calls can fail
-let data = fs::read_bytes source ? .ReadSource
-let host = (env::get "HOST").expect("HOST must be set")
+let page = await Http.get url?          // awaits the call, then `?` on its result
+let text = Fs.read (path_for user?)?    // both calls can fail
+let data = Fs.read_bytes source ? .ReadSource
+let host = (Env.get "HOST").expect "HOST must be set"
+let lines = Fs.read path? |> .lines     // the same as (Fs.read path?).lines
+
+let router =
+  Router.new
+    .get "/users/{id}" Users.get_user
+    .post "/users" Users.create_user
 
 (self.on_click) event                   // calls the closure in the field
-log "hi"                                // canonical: the doc writes log("hi"), non-canonical
-serve pool.share()                     // canonical: parens around an atom are removed (D210)
+log("hi")                               // non-canonical: the formatter writes log "hi"
+serve (pool.share)                      // non-canonical: the formatter writes serve pool.share
