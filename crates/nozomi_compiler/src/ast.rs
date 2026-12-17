@@ -268,7 +268,8 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     Struct { name: Vec<String>, fields: Vec<(String, Expr)> },
     RecordUpdate { base: Box<Expr>, fields: Vec<(String, Expr)> },
-    Closure { params: Vec<Pat>, unit: bool, body: Box<Expr> },
+    /// `fun x (y: u32) -> …`: `types` has one entry per parameter.
+    Closure { params: Vec<Pat>, types: Vec<Option<Type>>, unit: bool, body: Box<Expr> },
     /// `function | pat -> … | pat -> …`
     Function(Vec<Arm>),
     /// `(+)`

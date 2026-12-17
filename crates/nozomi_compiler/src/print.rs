@@ -125,7 +125,7 @@ pub fn expr(e: &Expr) -> String {
             expr(base),
             fields.iter().map(|(n, v)| format!("{n}: {}", expr(v))).collect::<Vec<_>>().join(", ")
         ),
-        ExprKind::Closure { params, unit, body } => {
+        ExprKind::Closure { params, unit, body, .. } => {
             let mut ps: Vec<String> = params.iter().map(pat).collect();
             if *unit {
                 ps.insert(0, "()".into());

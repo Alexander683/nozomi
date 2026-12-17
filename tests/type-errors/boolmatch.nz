@@ -1,0 +1,5 @@
+let f (p: (bool, bool)) : u32 =
+  match p with
+    | (true, _) -> 1
+    | (false, true) -> 2
+let main () = print "#{f (false, false)}"

@@ -1,0 +1,43 @@
+/// Generic helpers, record update, labelled arguments, Option chains.
+struct Point deriving Copy
+  x: i32
+  y: i32
+
+enum Shape
+  | Dot Point
+  | Line Point Point
+
+let id x = x
+let pair a b = (a, b)
+let twice f x = f (f x)
+
+let shift p ~dx ~(dy = 0) = { p with x: p.x + dx, y: p.y + dy }
+
+let first_x shapes =
+  shapes
+    .map function
+      | .Dot p -> p.x
+      | .Line a _ -> a.x
+    .first
+
+let main () =
+  let p = Point { x: 1, y: 2 }
+  let q = shift p ~dx:3
+  let r = shift q ~dx:1 ~dy:5
+  print "#{q.x} #{r.y}"
+  let s = id "text"
+  let n: u8 = id 7
+  print "#{s} #{n}"
+  let (a, b) = pair "k" true
+  print "#{a} #{b}"
+  let inc = fun (v: i64) -> v + 1
+  print "#{twice inc 5}"
+  let shapes = [.Dot p, .Line q r]
+  match first_x shapes with
+    | Some x -> print "first x #{x}"
+    | None -> print "none"
+  let names = ["b", "a"]
+  let joined = names.map (fun s -> s.upper) |> .join ","
+  print joined
+  let total = [1.5, 2.5].fold 0.0 (+)
+  print "#{total}"

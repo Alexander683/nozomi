@@ -1,0 +1,4 @@
+let first (xs: &[u32]) : u32 =
+  let x = xs.first?
+  x
+let main () = print "#{first [1]}"

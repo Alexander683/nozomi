@@ -1,0 +1,4 @@
+let main () =
+  let mut m: Map<String, u32> = Map.new
+  m["a"] += 1
+  print "#{m["a"]}"

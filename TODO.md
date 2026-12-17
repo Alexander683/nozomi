@@ -10,7 +10,13 @@ fixture parses to an AST with no errors (`tests/fixtures_parse.rs`), and
 the programs in `tests/programs/` (each `x.nz` with `x.out`, `x.err` or
 `x.args`) must run and print what they should (`tests/programs.rs`).
 `nozomi run file.nz [args]`, `nozomi ast file.nz` and `nozomi tokens
-file.nz` use it. The lossless tree in `nozomi_syntax` stays the formatter's;
+file.nz` use it. A type checker (`check.rs`) runs before every program:
+OCaml-style inference over the module (D87, D211, D261), no default integer
+type (D24), `match` exhaustiveness with the missing case, typed holes, and
+the integer type of each operation passed to the interpreter so a `u8`
+traps at 256. `nozomi types file.nz` prints its errors; bad programs and
+their expected errors are in `tests/type-errors/` (`x.nz` with `x.expect`).
+Not checked yet: traits and bounds, `.nzi` files, borrows, lifetimes. The lossless tree in `nozomi_syntax` stays the formatter's;
 the compiler doesn't use it yet. Don't change `nozomi_compiler` from a task
 in this list unless the task names it; `scripts/test.sh` runs its tests, so
 rule 2 already protects them.
@@ -1529,6 +1535,20 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **Floats with no type.** D24 says integer literals have no default type;
+  nothing says what `let x = 0.5` is when nothing else decides. The checker
+  accepts it (the interpreter uses f64) and doesn't report it.
+- **`nozomi check` and type errors.** `toolchain.md` puts type errors in
+  `check`, but `check` uses `nozomi_syntax`'s parser and its tests pass
+  files that aren't well-typed programs (`check-good.nz` calls methods on
+  values of unknown type). Until the owner decides, type errors come from
+  `nozomi types` and `nozomi run`.
+- **A counted loop needs a typed bound.** With no default integer type,
+  `for _ in 0..10` is `annotation-needed`, since nothing fixes the type of
+  `0` and `10`; the test programs write `let steps: u32 = 10` first.
+- **u64 above i64's maximum.** The interpreter holds integers as i64, so a
+  `u64` above 2^63 - 1 traps as an overflow. The native backends won't
+  have this limit.
 - **Range syntax.** The design docs don't define one. The interpreter
   accepts Rust's `a..b` and `a..=b` (the research pages write them that
   way) for `for` loops and slicing. `// DESIGN-Q` in `ast.rs`.

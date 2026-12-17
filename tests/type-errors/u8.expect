@@ -1,0 +1,1 @@
+error[type-mismatch]: `300` doesn't fit in a `u8`

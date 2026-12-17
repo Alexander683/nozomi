@@ -364,9 +364,28 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
                 Or => Some(x | y),
                 _ => unreachable!(),
             };
+            // The checker's type for this operation, if it found one.
+            let r = match (r, it.int_ops.get(span)) {
+                (Some(n), Some(t)) => {
+                    let (lo, hi) = crate::check::int_range(t);
+                    let n128 = n as i128;
+                    if matches!(op, WrapAdd | WrapSub | WrapMul) {
+                        let width = hi - lo + 1;
+                        Some(((n128 - lo).rem_euclid(width) + lo) as i64)
+                    } else if n128 < lo || n128 > hi {
+                        None
+                    } else {
+                        Some(n)
+                    }
+                }
+                (r, _) => r,
+            };
             match r {
                 Some(n) => Ok(Value::Int(n)),
-                None => err(span, format!("integer overflow in `{}` (it traps, always; `{}%` wraps)", op.text(), op.text())),
+                None => {
+                    let t = it.int_ops.get(span).map(|t| format!(" on `{t}`")).unwrap_or_default();
+                    err(span, format!("integer overflow in `{}`{t} (it traps, always; `{}%` wraps)", op.text(), op.text()))
+                }
             }
         }
         (Value::Float(x), Value::Float(y)) => {

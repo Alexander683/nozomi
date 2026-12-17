@@ -1,6 +1,6 @@
 /// Vectors and maps: push, index, `for mut`, `m[k] += v` (D267).
 let main () =
-  let mut xs = Vector.new
+  let mut xs: Vector<i64> = Vector.new
   for n in 0..5
     xs.push (n * n)
   print "#{xs:?} len #{xs.len}, first #{xs[0]}, last #{xs.last:?}"

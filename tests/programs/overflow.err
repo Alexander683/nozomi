@@ -1,1 +1,1 @@
-integer overflow in `+` (it traps, always; `+%` wraps)
+integer overflow in `+` on `i64` (it traps, always; `+%` wraps)

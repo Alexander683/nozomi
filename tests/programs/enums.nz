@@ -27,7 +27,7 @@ let hit_area hitbox =
     | .Circle r -> 3.0 * r * r
     | .Rect { width, height, .. } -> width * height
 
-let describe xs =
+let describe (xs: &[i32]) =
   match xs with
     | [] -> "empty"
     | [only] when only > 100 -> "one big"

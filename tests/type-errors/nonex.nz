@@ -1,0 +1,11 @@
+enum Status
+  | Pending
+  | Shipped u64
+  | Cancelled String
+
+let label s =
+  match s with
+    | .Pending -> "waiting"
+    | .Cancelled why -> "cancelled: #{why}"
+
+let main () = print (label .Pending)

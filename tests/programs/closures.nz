@@ -26,16 +26,16 @@ let main () =
   print "taxed: #{taxed:?}"
   let shout = String.trim >> String.upper
   print (shout "  hello  ")
-  let sizes =
+  let sizes: u32 =
     [Some 3, None, Some 4]
       .map function
         | Some n -> n
         | None -> 0
       .sum
   print "sizes: #{sizes}"
-  let mut count = 0
+  let mut count: u32 = 0
   let bump = fun n -> n + 1
   count = bump (bump count)
   print "count: #{count}"
-  let r = 7 |> fun x -> x * 6
+  let r: i32 = 7 |> fun x -> x * 6
   print "r: #{r}"

@@ -48,6 +48,9 @@ pub struct Interp<'a> {
     depth: usize,
     pub out: Output,
     pub stdout_buf: String,
+    /// The integer type of each arithmetic operation, from the checker:
+    /// a `u8` traps at 256. Values are held as i64.
+    pub int_ops: HashMap<Span, &'static str>,
 }
 
 const MAX_DEPTH: usize = 100_000;
@@ -55,7 +58,13 @@ const MAX_DEPTH: usize = 100_000;
 /// Run `file`: its top-level statements in order, then `main` if it has
 /// one, with `args` as the command line (D317). Returns the exit code.
 pub fn run(file: &File, args: Vec<String>, out: Output) -> (Result<i32, RtError>, Output) {
+    run_checked(file, args, out, crate::check::Facts::default())
+}
+
+/// `run`, with the integer types the checker found.
+pub fn run_checked(file: &File, args: Vec<String>, out: Output, facts: crate::check::Facts) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
+    it.int_ops = facts.int_ops;
     let result = it.run_file(file, args);
     it.flush();
     (result, it.out)
@@ -73,6 +82,7 @@ impl<'a> Interp<'a> {
             depth: 0,
             out,
             stdout_buf: String::new(),
+            int_ops: HashMap::new(),
         }
     }
 
@@ -766,7 +776,10 @@ impl<'a> Interp<'a> {
             ExprKind::Unary(op, a) => {
                 let v = self.eval(a, env)?;
                 match (op, v) {
-                    (UnOp::Neg, Value::Int(n)) => n.checked_neg().map(Value::Int).ok_or(()).or_else(|_| err(&e.span, "integer overflow in `-`")),
+                    (UnOp::Neg, Value::Int(n)) => match n.checked_neg() {
+                        Some(m) if self.int_ops.get(&e.span).is_none_or(|t| crate::check::int_range(t).0 <= m as i128) => Ok(Value::Int(m)),
+                        _ => err(&e.span, "integer overflow in `-`"),
+                    },
                     (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
                     (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                     (UnOp::Not, Value::Int(n)) => Ok(Value::Int(!n)),
@@ -824,7 +837,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Struct(Rc::new(Obj { ty: o.ty.clone(), fields: RefCell::new(vals) })))
             }
-            ExprKind::Closure { params, unit, body } => Ok(Value::Func(Rc::new(Func::Closure { params, unit: *unit, body, env: env.clone() }))),
+            ExprKind::Closure { params, unit, body, .. } => Ok(Value::Func(Rc::new(Func::Closure { params, unit: *unit, body, env: env.clone() }))),
             ExprKind::Function(arms) => Ok(Value::Func(Rc::new(Func::Function { arms, env: env.clone() }))),
             ExprKind::OpRef(op) => Ok(Value::Func(Rc::new(Func::Op(*op)))),
             ExprKind::If { cond, then, else_ } => {
@@ -1447,7 +1460,7 @@ fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
 }
 
 /// Does the body use `?` or `fail` outside nested closures and functions?
-fn fn_is_fallible(f: &FnDef) -> bool {
+pub fn fn_is_fallible(f: &FnDef) -> bool {
     expr_fallible(&f.body)
 }
 

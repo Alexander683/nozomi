@@ -2,9 +2,10 @@
 //! interpreter and its output must equal `x.out`, or, for a program that
 //! must fail, its error message must equal `x.err`. `x.args` holds the
 //! command line. Every later stage (checker, Cranelift, LLVM) must pass
-//! the same corpus (D244).
+//! the same corpus (D244). Every program must type-check first.
 
-use nozomi_compiler::eval::{run, Output};
+use nozomi_compiler::check::check_file_facts;
+use nozomi_compiler::eval::{run_checked, Output};
 use nozomi_compiler::parse::parse_file;
 
 fn run_program(path: &std::path::Path) -> Result<(), String> {
@@ -12,6 +13,11 @@ fn run_program(path: &std::path::Path) -> Result<(), String> {
     let (file, errors) = parse_file(&source);
     if !errors.is_empty() {
         return Err(format!("parse errors: {errors:?}"));
+    }
+    let (type_errors, facts) = check_file_facts(&file);
+    if !type_errors.is_empty() {
+        let lines: Vec<String> = type_errors.iter().map(|e| format!("  error[{}] at byte {}: {}", e.code, e.span.start, e.message)).collect();
+        return Err(format!("type errors:\n{}", lines.join("\n")));
     }
     let args: Vec<String> = std::fs::read_to_string(path.with_extension("args"))
         .map(|s| s.split_whitespace().map(String::from).collect())
@@ -26,7 +32,7 @@ fn run_program(path: &std::path::Path) -> Result<(), String> {
     let (result, out) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
-            .spawn_scoped(s, || run(&file, args, Output::Capture(String::new())))
+            .spawn_scoped(s, || run_checked(&file, args, Output::Capture(String::new()), facts))
             .unwrap()
             .join()
             .unwrap()

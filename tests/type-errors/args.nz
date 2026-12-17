@@ -1,0 +1,2 @@
+let add (a: u32) b = a + b
+let main () = print "#{add 1}"

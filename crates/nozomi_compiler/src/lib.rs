@@ -4,6 +4,7 @@
 
 pub mod ast;
 pub mod builtins;
+pub mod check;
 pub mod eval;
 pub mod parse;
 pub mod print;

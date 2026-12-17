@@ -4,7 +4,7 @@ let add_tax price rate = price + price * rate / 100
 let round_to n step = n / step * step
 
 let main () =
-  let base = 90
+  let base: u32 = 90
   let fee = 10
   print "#{base + fee |> add_tax 25 |> round_to 10}"
   let ok = 100 |> add_tax 20 == 120

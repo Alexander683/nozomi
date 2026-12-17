@@ -1,10 +1,10 @@
 /// `let rec`, mutual recursion with `and`, local functions, deep calls.
-let rec gcd a b = if b == 0 then a else gcd b (a % b)
+let rec gcd (a: u64) b = if b == 0 then a else gcd b (a % b)
 
-let rec is_even n = if n == 0 then true else is_odd (n - 1)
+let rec is_even (n: u32) = if n == 0 then true else is_odd (n - 1)
 and is_odd n = if n == 0 then false else is_even (n - 1)
 
-let rec sum_to n acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
+let rec sum_to (n: u64) acc = if n == 0 then acc else sum_to (n - 1) (acc + n)
 
 let fits s p =
   let mut seen = Vector.filled p '?'

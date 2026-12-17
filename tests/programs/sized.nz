@@ -1,0 +1,10 @@
+/// Sized integers trap at their own limits, and `+%` wraps (D75).
+let main () =
+  let a: u8 = 250
+  print "#{a +% 10}"
+  let b: i8 = -128
+  print "#{b}"
+  let mut c: u8 = 250
+  for _ in 0..a
+    c += 1
+  print "unreachable #{c}"

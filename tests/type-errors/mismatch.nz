@@ -1,0 +1,9 @@
+struct Order
+  id: u64
+  name: String
+
+let main () =
+  let o = Order { id: 7, name: "ada" }
+  let mut ids = Vector.new
+  ids.push o.id
+  ids.push o.name

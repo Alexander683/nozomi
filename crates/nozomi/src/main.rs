@@ -14,7 +14,12 @@
 //! `nozomi run <file.nz> [args…]` — run a program with the interpreter
 //! (`nozomi_compiler::eval`); the arguments after the file go to `main`
 //! (D317). `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
-//! the compiler's laid-out tokens.
+//! the compiler's laid-out tokens. `run` type-checks first and refuses a
+//! program with type errors.
+//!
+//! `nozomi types <file.nz>` — type-check a file and print the errors
+//! (`nozomi_compiler::check`). This becomes part of `check` once `check`
+//! uses the compiler's parser; until then `check` reports syntax only.
 //!
 //! A diagnostic is a declared data structure with an owner ("## Diagnostics"
 //! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
@@ -24,7 +29,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens")) {
+    if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens" | "types")) {
         return compiler_command(&args);
     }
     // `--canonical` is a flag on `check`; strip it before matching.
@@ -39,7 +44,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…]");
+            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi types <file.nz>");
             return ExitCode::FAILURE;
         }
     };
@@ -152,6 +157,18 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::print::file(&file));
         return ExitCode::SUCCESS;
     }
+    let (type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
+    for e in &type_errors {
+        print_check_error(path, &source, e);
+    }
+    if args[0] == "types" || !type_errors.is_empty() {
+        if !type_errors.is_empty() {
+            let n = type_errors.len();
+            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     let program_args: Vec<String> = args[2..].to_vec();
     // Deep recursion in the program is deep recursion in the interpreter:
     // run it on a thread with a large stack.
@@ -159,7 +176,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
     let handle = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
-            let (result, _) = nozomi_compiler::eval::run(&file, program_args, nozomi_compiler::eval::Output::Stdout);
+            let (result, _) = nozomi_compiler::eval::run_checked(&file, program_args, nozomi_compiler::eval::Output::Stdout, facts);
             match result {
                 Ok(code) => code,
                 Err(e) => {
@@ -192,4 +209,50 @@ fn print_diagnostic(path: &str, source: &str, span: std::ops::Range<usize>, mess
     eprintln!("{:gutter$} |", "");
     eprintln!("{line} | {text}");
     eprintln!("{:gutter$} | {}{}", "", " ".repeat(column - 1), "^".repeat(width));
+}
+
+/// A type error as `toolchain.md` shows them: `error[code]`, the line with
+/// its label, notes that point at other lines, a help line, and the
+/// `nozomi explain` pointer.
+fn print_check_error(path: &str, source: &str, e: &nozomi_compiler::check::CheckError) {
+    let (line, column) = line_and_column(source, e.span.start);
+    let mut lines: Vec<usize> = vec![line];
+    for (s, _) in &e.notes {
+        lines.push(line_and_column(source, s.start).0);
+    }
+    let gutter = lines.iter().max().unwrap().to_string().len();
+    eprintln!("error[{}]: {}", e.code, e.message);
+    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
+    eprintln!("{:gutter$} |", "");
+    let mut marks: Vec<(std::ops::Range<usize>, char, String)> = e
+        .notes
+        .iter()
+        .map(|(s, m)| (s.clone(), '-', m.clone()))
+        .collect();
+    marks.push((e.span.clone(), '^', e.label.clone().unwrap_or_default()));
+    marks.sort_by_key(|m| m.0.start);
+    let mut last_line = 0;
+    for (span, ch, label) in &marks {
+        let (l, c) = line_and_column(source, span.start);
+        if last_line != 0 && l > last_line + 1 {
+            eprintln!("...");
+        }
+        if l != last_line {
+            eprintln!("{l:>gutter$} | {}", source.lines().nth(l - 1).unwrap_or(""));
+        }
+        last_line = l;
+        let width = source[span.start.min(source.len())..span.end.min(source.len())]
+            .lines()
+            .next()
+            .map(|s| s.chars().count())
+            .unwrap_or(1)
+            .max(1);
+        let label = if label.is_empty() { String::new() } else { format!(" {label}") };
+        eprintln!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
+    }
+    eprintln!("{:gutter$} |", "");
+    if let Some(h) = &e.help {
+        eprintln!("{:gutter$} = help: {h}", "");
+    }
+    eprintln!("{:gutter$} = run `nozomi explain {}` to learn more", "", e.code);
 }

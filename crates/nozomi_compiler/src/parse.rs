@@ -1476,7 +1476,7 @@ impl<'s> Parser<'s> {
                 body = Expr { kind: ExprKind::Call(Box::new(body), args), span: self.span_from(start) };
             }
             let pat = Pat { kind: PatKind::Bind { name: SHORTHAND.into(), mutable: false }, span: s };
-            Expr { kind: ExprKind::Closure { params: vec![pat], unit: false, body: Box::new(body) }, span: self.span_from(start) }
+            Expr { kind: ExprKind::Closure { params: vec![pat], types: vec![None], unit: false, body: Box::new(body) }, span: self.span_from(start) }
         } else {
             let head = self.chain()?;
             let args = self.args()?;
@@ -1557,7 +1557,7 @@ impl<'s> Parser<'s> {
                     body = Expr { kind: ExprKind::Field(Box::new(body), self.ident()?), span: self.span_from(start) };
                 }
                 let pat = Pat { kind: PatKind::Bind { name: SHORTHAND.into(), mutable: false }, span: s };
-                Ok(Expr { kind: ExprKind::Closure { params: vec![pat], unit: false, body: Box::new(body) }, span: self.span_from(start) })
+                Ok(Expr { kind: ExprKind::Closure { params: vec![pat], types: vec![None], unit: false, body: Box::new(body) }, span: self.span_from(start) })
             }
             _ => self.chain(),
         }
@@ -1752,6 +1752,7 @@ impl<'s> Parser<'s> {
             K::Kw(Keyword::Fun) => {
                 self.bump();
                 let mut params = Vec::new();
+                let mut types = Vec::new();
                 let mut unit = false;
                 while !self.at_p(Punct::Arrow) {
                     if self.at_p(Punct::LParen) && self.peek_at(1).kind == K::P(Punct::RParen) {
@@ -1764,16 +1765,17 @@ impl<'s> Parser<'s> {
                         self.bump();
                         let pat = self.pattern()?;
                         self.expect_p(Punct::Colon)?;
-                        self.ty()?;
+                        types.push(Some(self.ty()?));
                         self.expect_p(Punct::RParen)?;
                         params.push(pat);
                         continue;
                     }
+                    types.push(None);
                     params.push(self.pattern_atom()?);
                 }
                 self.expect_p(Punct::Arrow)?;
                 let body = self.expr_or_block()?;
-                ExprKind::Closure { params, unit, body: Box::new(body) }
+                ExprKind::Closure { params, types, unit, body: Box::new(body) }
             }
             K::Kw(Keyword::Function) => {
                 self.bump();
@@ -1946,11 +1948,11 @@ impl<'s> Parser<'s> {
         number_holes(&mut e, &mut holes);
         if !holes.is_empty() {
             let span = e.span.clone();
-            let params = holes
+            let params: Vec<Pat> = holes
                 .into_iter()
                 .map(|name| Pat { kind: PatKind::Bind { name, mutable: false }, span: span.clone() })
                 .collect();
-            e = Expr { kind: ExprKind::Closure { params, unit: false, body: Box::new(e) }, span };
+            e = Expr { kind: ExprKind::Closure { types: vec![None; params.len()], params, unit: false, body: Box::new(e) }, span };
         }
         Ok(e)
     }
@@ -2249,4 +2251,20 @@ pub fn debug_tokens(source: &str) -> String {
         }
     }
     out
+}
+
+/// Parse a type written in Nozomi syntax (`Vector<T> -> (T -> U) -> Vector<U>`).
+pub fn parse_type(src: &str) -> Result<Type, Vec<ParseError>> {
+    let mut errors = Vec::new();
+    let mut toks = layout(src, 0, &mut errors);
+    toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
+    let mut p = Parser { src, toks, pos: 0, errors, base: 0 };
+    let t = p.ty();
+    if p.kind() != K::Eof {
+        let _ = p.error_here("expected the end of the type");
+    }
+    match t {
+        Ok(t) if p.errors.is_empty() => Ok(t),
+        _ => Err(p.errors),
+    }
 }

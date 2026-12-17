@@ -1,0 +1,2 @@
+let fee (w: u32) : u64 = if w > 10 then ??? else 5
+let main () = print "#{fee 3}"

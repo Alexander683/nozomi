@@ -1,6 +1,7 @@
 /// Integer overflow traps, always (D75).
 let main () =
-  let mut n = 9223372036854775800
-  for _ in 0..10
+  let mut n: i64 = 9223372036854775800
+  let steps: u32 = 10
+  for _ in 0..steps
     n += 1
   print "unreachable #{n}"
