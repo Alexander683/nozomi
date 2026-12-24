@@ -266,9 +266,9 @@ pub struct Arm {
 
 #[derive(Debug, Clone)]
 pub enum TryLabel {
-    /// `? "reading #{path}"`
+    /// `try … else "reading #{path}"`
     Context(Box<Expr>),
-    /// `? .Missing "port"`
+    /// `try … else .Missing "port"`
     Variant { name: String, payload: Option<Box<Expr>> },
 }
 

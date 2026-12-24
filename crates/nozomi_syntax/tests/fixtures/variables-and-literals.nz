@@ -8,9 +8,9 @@ ids.push order.id               // ids: Vector<u64>, from this line
                                 // help: write `let n: i64 = 42`
 let ratio = f64.from count / 2.0
 
-let rows = Csv.parse text?
+let rows = try Csv.parse text
 let rows = rows.filter .is_valid    // hides the first `rows`, which is unchanged
-let input = Io.read_line?
+let input = try Io.read_line
 let input = input.trim          // warning[shadow-type-change]: `String` becomes `&str`
 
 let left = x - 1
@@ -22,7 +22,7 @@ let magic = b"PNG"                // &[u8; 3]
 let code = u32.from initial       // 65: the conversion names its target
 
 let big = u64.from small
-let byte = u8.try_from big ? .TooBig
+let byte = try u8.try_from big else .TooBig
 let name: String = "Ada"                   // owns nothing: no allocation
 let mut title: String = "Dr. "
 title.push_str name                        // copies to the heap here
@@ -39,8 +39,8 @@ print "#{title:^20}"                       // centred in 20 columns
 print "parsed: #{expr:?}"                  // debug output
 
 let user: User? =
-  await db.query_opt sql"select id, name from users where id = #{id}"?
-let history = await sh"git log --oneline #{branch}"?
+  try await db.query_opt sql"select id, name from users where id = #{id}"
+let history = try await sh"git log --oneline #{branch}"
 let page = html"<p>Hello, #{name}</p>"     // `name` is escaped
 let date = re"^\d{4}-\d{2}-\d{2}$"        // a bad pattern fails the build
 if date.matches input then print "a date"

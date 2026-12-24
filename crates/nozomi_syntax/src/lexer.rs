@@ -39,6 +39,7 @@ pub enum Keyword {
     Unsafe,
     Async,
     Await,
+    Try,
     True,
     False,
 }
@@ -77,6 +78,7 @@ impl Keyword {
             Keyword::Unsafe => "unsafe",
             Keyword::Async => "async",
             Keyword::Await => "await",
+            Keyword::Try => "try",
             Keyword::True => "true",
             Keyword::False => "false",
         }
@@ -116,6 +118,7 @@ impl Keyword {
             "unsafe" => Unsafe,
             "async" => Async,
             "await" => Await,
+            "try" => Try,
             "true" => True,
             "false" => False,
             _ => return None,

@@ -42,7 +42,7 @@ enum ScanError
   | Pattern Rust.regex.Error
 
 let find_ids text : Result<Vector<String>, ScanError> =
-  let pattern = Regex.new r"id=(\d+)" ? .Pattern
+  let pattern = try Regex.new r"id=(\d+)" else .Pattern
   let mut ids = []
   for found in pattern.find_iter text
     ids.push (String.from found.as_str)

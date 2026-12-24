@@ -1,18 +1,18 @@
-/// Maps, Options, `?` inside text, captured variables, `while`, `next`.
+/// Maps, Options, `try` inside text, captured variables, `while`, `next`.
 let first_word (line: &String) =
-  let word = line.words.first?
+  let word = try line.words.first
   Some word.upper
 
 let parse_all text =
   let mut out: Vector<i32> = Vector.new
   for part in text.split ","
     next if part.trim.is_empty
-    let n = part.parse ? "in #{part:?}"
+    let n = try part.parse else "in #{part:?}"
     out.push n
   Ok out
 
 let report text =
-  print "sum #{(parse_all text?).sum}"
+  print "sum #{(try parse_all text).sum}"
 
 let collatz (start: u64) =
   let mut n = start

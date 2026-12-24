@@ -45,7 +45,7 @@ let ship_all orders carrier ~dry_run =
   let mut shipped = 0
   for mut order in orders
     next if order.is_empty
-    let label = carrier.label_for order?
+    let label = try carrier.label_for order
     log "shipping #{order.id} via #{label.service}"
     if !dry_run then order.status = .Shipped Time.now
     shipped += 1

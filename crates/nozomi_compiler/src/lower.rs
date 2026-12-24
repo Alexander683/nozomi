@@ -1520,7 +1520,7 @@ impl<'a> Lowerer<'a> {
             Ty::Option(t) => ("Some", "None", (**t).clone(), None),
             Ty::Result(t, e) => ("Ok", "Err", (**t).clone(), Some((**e).clone())),
             _ => {
-                self.unsupported(span, "this `?`");
+                self.unsupported(span, "this `try`");
                 return unit(span);
             }
         };
@@ -1572,7 +1572,7 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Match(bx(x), vec![good_arm, bad_arm]), ok, span)
     }
 
-    /// `?` turns an error into the function's error type (D259).
+    /// `try` turns an error into the function's error type (D259).
     fn convert_error(&mut self, e: Expr, target: &Ty, span: &Span) -> Expr {
         if &e.ty == target {
             return e;

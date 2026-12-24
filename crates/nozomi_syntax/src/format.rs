@@ -10,7 +10,7 @@
 //! on both sides or on neither (D210). Nesting is grammar, so the formatter
 //! never changes indentation depth (D204) — it changes the *width* of each
 //! level to two spaces, which is all D198 gives the formatter. The
-//! canonical-form rewrites (`.iter()` removal, `*%`, `? .V`, pipes, …) are
+//! canonical-form rewrites (`.iter()` removal, `*%`, `else .V`, pipes, …) are
 //! spacing- and spelling-level work that comes with the constructs they
 //! touch.
 //!
@@ -73,7 +73,7 @@
 //! Session 10 owns **path and dot spacing** and **`in`/`else` keyword
 //! spacing**. A path's `::` touches on both sides (`sqlite::sqlite3`,
 //! the turbofish `::<T>`), and a dot touches what follows (`items.len`,
-//! `? .ReadSource`, `...`). Before a *lower-case* name a dot is a
+//! `else .ReadSource`, `...`). Before a *lower-case* name a dot is a
 //! continued chain (D210), so its left side touches too
 //! (`items . len` → `items.len`); before an *upper-case* name it is a
 //! variant access and the space-or-touch spelling is meaning, so the
@@ -175,7 +175,7 @@
 //! and `move` are kept — `match &mut place` and `match move place` are the
 //! canonical spellings for the mutably-borrowed and consumed cases.
 //!
-//! Task 15, session 5 owns **`.map_err(E::V)?` / `.ok_or(E::V)?` → `? .V`**
+//! Task 15, session 5 owns **`try x.map_err(E::V)` / `try x.ok_or(E::V)` → `try x else .V`**
 //! (D259/D62: the labelled `?` replaces the combinator spellings, on
 //! Result and on Option). Only the `E::V` argument shape is rewritten —
 //! the docs spell `.map_err(E::V)?` and `.ok_or(E::V)?`; a bare-ident
@@ -272,7 +272,7 @@
 //! bare (D65: `Some`, `None`, `Ok`, `Err`) are not special-cased — the
 //! formatter cannot tell which enum is the built-in one, and a file that
 //! declares them gets the uniform `.V` spelling. This pass runs after
-//! `labelled_question_removal` (session 5): `.map_err(E::V)?` → `? .V`
+//! `labelled_try_removal` (session 5): `try x.map_err(E::V)` → `try x else .V`
 //! needs the `E::V` path shape intact first.
 //!
 //! Task 15, session 21 owns **`.clone()` on an `Rc` → `.share()`**
@@ -344,7 +344,7 @@ const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("unless_removal", unless_removal),
     ("match_borrow_removal", match_borrow_removal),
     ("closure_canonicalization", closure_canonicalization),
-    ("labelled_question_removal", labelled_question_removal),
+    ("labelled_try_removal", labelled_try_removal),
     ("wrapping_op_removal", wrapping_op_removal),
     ("deref_assign_removal", deref_assign_removal),
     ("literal_suffix_removal", literal_suffix_removal),
@@ -1241,7 +1241,7 @@ fn atom_paren_removal(source: &str) -> String {
 /// `round_to (sum_all prices) 2`). Variant constructors and zero-argument
 /// calls don't count as levels, so `max (abs delta) limit` and
 /// `.Shipped (Time::now ())` stay calls; a pipe of three steps or more
-/// (`path |> fs::read? |> parse_rows |> summarise`) is already canonical.
+/// (`path |> try fs::read |> parse_rows |> summarise`) is already canonical.
 ///
 /// The tree shapes of a call after `call_spacing` (which runs first):
 /// a juxtaposed call is a `Path` callee plus sibling `Arg`s; a spaced
@@ -1252,8 +1252,8 @@ fn atom_paren_removal(source: &str) -> String {
 /// source text.
 ///
 /// Guards: a pipe is a run of consecutive sibling `|>` `BinOp`s, and a
-/// step must be exactly a `Path` callee plus `Arg`s — a `?` or `.await`
-/// step (`x |> fs::read?`) is left alone, and so is a pipe whose head is
+/// step must be exactly a `Path` callee plus `Arg`s — a `try` or `await`
+/// step (`x |> try fs::read`) is left alone, and so is a pipe whose head is
 /// not a single atom (`base + fee |> with_tax` keeps its pipe: moving the
 /// head into a juxtaposed call would change what the call binds). A
 /// nested rewrite is skipped when the callee is itself a pipe step
@@ -1417,7 +1417,7 @@ fn pipe_canonicalization(source: &str) -> String {
     }
 
     /// A pipe step: a `BinOp` whose operator token is `|>`, holding
-    /// exactly a `Path` callee and zero or more `Arg`s (no `?`/`.await`).
+    /// exactly a `Path` callee and zero or more `Arg`s (no `try`/`await`).
     fn pipe_step(tree: &crate::tree::Tree, node: u32) -> Option<(u32, Vec<u32>)> {
         let kids = content_nodes(tree, node);
         let op = kids.first()?;
@@ -1428,6 +1428,10 @@ fn pipe_canonicalization(source: &str) -> String {
         }
         let rest = &kids[1..];
         if rest.is_empty() || tree.node(rest[0]).kind != NodeKind::Path {
+            return None;
+        }
+        // `x |> try f`: the `try` belongs to the step (D342).
+        if content_nodes(tree, rest[0]).iter().any(|&c| matches!(tree.node(c).kind, NodeKind::Try | NodeKind::Await)) {
             return None;
         }
         if !rest[1..]
@@ -1648,6 +1652,8 @@ fn pipe_canonicalization(source: &str) -> String {
                 }
                 _ => false,
             };
+            // `try f x |> g`: moving the head would need parentheses.
+            let head_ok = head_ok && !content_nodes(tree, head).iter().any(|&c| matches!(tree.node(c).kind, NodeKind::Try | NodeKind::Await));
             if !head_ok {
                 continue;
             }
@@ -2298,26 +2304,31 @@ fn closure_canonicalization(source: &str) -> String {
 /// The shape is the method-call one the removal passes already use: a
 /// `Member` named `map_err` or `ok_or` whose `Arg` is exactly `( path )`,
 /// where the inner path is `ident (:: ident)+` (at least one `::`, so the
-/// argument is a variant constructor, not a bare value). When the next
-/// non-whitespace token after the `)` is `?`, the whole `.map_err(…)?`
-/// span is replaced by ` ? .V`, with `V` the path's last segment:
-/// `result.map_err(ShipError::Label)?` becomes `result ? .Label`. A
-/// `.map_err` without a following `?`, one whose argument is not an
-/// `E::V` path, and a bare `res.map_err(f)` value keep their spelling —
-/// the docs only spell the `?`-suffixed combinator forms.
+/// argument is a variant constructor, not a bare value). When that call
+/// ends the operand of a `try` with no label of its own (D342), the
+/// `.map_err(…)` is replaced by ` else .V`, with `V` the path's last
+/// segment: `try result.map_err(ShipError::Label)` becomes `try result
+/// else .Label`. Without a `try`, with an argument that is not an `E::V`
+/// path, or where the next `else` belongs to an `if` or a `let`, the call
+/// keeps its spelling.
 ///
 /// The rewrite is a token-range edit, so it works on broken code too, and
 /// is idempotent: the result holds no `map_err`/`ok_or` member.
-fn labelled_question_removal(source: &str) -> String {
+fn labelled_try_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
     let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    // Where each `try` ends.
+    let mut tries: Vec<usize> = Vec::new();
     let mut stack: Vec<u32> = vec![tree.root];
     while let Some(id) = stack.pop() {
         let children = tree.child_ids(id).to_vec();
         stack.extend(children.iter().copied());
         let node = tree.node(id);
+        if node.kind == NodeKind::Try {
+            tries.push(source[..node.range.end].trim_end().len());
+        }
         if node.kind != NodeKind::Member {
             continue;
         }
@@ -2396,18 +2407,13 @@ fn labelled_question_removal(source: &str) -> String {
             continue; // not `ident (:: ident)+`, or unbalanced soup
         }
         let variant = text(&tree.node(*path_tokens.last().unwrap()).range).to_string();
-        // A `?` must follow the `)` (whitespace between is fine).
-        let close_end = tree.node(arg_children[2]).range.end;
-        let rest = &source[close_end..];
-        let skipped = rest.len()
-            - rest
-                .trim_start_matches(|c| c == ' ' || c == '\t' || c == '\n' || c == '\r')
-                .len();
-        if rest.as_bytes().get(skipped) != Some(&b'?') {
+        // A `try` must end with this call, and the next word must not be
+        // the `else` of an `if` or a `let`.
+        let end = tree.node(arg_children[2]).range.end;
+        if !tries.contains(&end) || source[end..].trim_start().starts_with("else") {
             continue;
         }
-        let end = close_end + skipped + 1;
-        edits.push((tree.node(tokens[0]).range.start, end, format!(" ? .{variant}")));
+        edits.push((tree.node(tokens[0]).range.start, end, format!(" else .{variant}")));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -4732,7 +4738,7 @@ fn brace_spacing(source: &str) -> String {
 ///
 /// A path's `::` touches on both sides — `sqlite::sqlite3` is written
 /// touching everywhere, and the turbofish `::<T>` too. A dot touches
-/// what follows: `items.len`, `? .ReadSource`, the `...` body
+/// what follows: `items.len`, `else .ReadSource`, the `...` body
 /// placeholder and `..` ranges are all written with the dot glued to
 /// what follows.
 ///
@@ -4742,7 +4748,7 @@ fn brace_spacing(source: &str) -> String {
 /// too: `items . len` → `items.len`. Before an *upper-case* name it is
 /// a variant access and the space-or-touch spelling is the
 /// variant-vs-chain marker itself, so the author's left side is kept:
-/// `status: .Pending`, `? .ReadSource` and `key_down(.Right)` stay as
+/// `status: .Pending`, `else .ReadSource` and `key_down(.Right)` stay as
 /// written, and a chain line that starts with `.map` keeps its break
 /// (the gap crosses the line anyway).
 ///
@@ -5431,27 +5437,32 @@ mod tests {
         assert_eq!(format(prefix), prefix);
     }
 
-    /// D259: `.map_err(E::V)?` and `.ok_or(E::V)?` become `? .V`.
+    /// D259, D342: `try x.map_err(E::V)` and `try x.ok_or(E::V)` become
+    /// `try x else .V`.
     #[test]
-    fn map_err_and_ok_or_become_labelled_question() {
-        let bad = "let x = carrier.label_for(order).map_err(ShipError::Label)?\n";
-        let canonical = "let x = carrier.label_for(order) ? .Label\n";
+    fn map_err_and_ok_or_become_labelled_try() {
+        let bad = "let x = try carrier.label_for(order).map_err(ShipError::Label)\n";
+        let canonical = "let x = try carrier.label_for(order) else .Label\n";
         assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical); // stable
 
-        let bad = "let y = maybe.ok_or(EchoError::Io)?\n";
-        let canonical = "let y = maybe ? .Io\n";
+        let bad = "let y = try maybe.ok_or(EchoError::Io)\n";
+        let canonical = "let y = try maybe else .Io\n";
         assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical);
 
         // A bare-ident argument is a value, not a variant constructor: it
         // keeps its spelling.
-        let bare = "let z = res.map_err(handler)?\n";
+        let bare = "let z = try res.map_err(handler)\n";
         assert_eq!(format(bare), bare);
 
-        // No following `?`: not the non-canonical spelling, so it stays.
-        let no_q = "let w = res.map_err(E::Io)\n";
-        assert_eq!(format(no_q), no_q);
+        // No `try`: not the non-canonical spelling, so it stays.
+        let no_try = "let w = res.map_err(E::Io)\n";
+        assert_eq!(format(no_try), no_try);
+
+        // The `else` here is the `if`'s.
+        let taken = "let v = if a then try res.map_err(E::Io) else 0\n";
+        assert_eq!(format(taken), taken);
     }
 
     /// D180: the `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
@@ -5536,10 +5547,12 @@ mod tests {
         let chain = "let v = Vec4::new 1.0 2.0 3.0 4.0\n";
         assert_eq!(format(chain), chain);
 
-        // A `?` step keeps its pipe (D146/D170): `path |> read_file?`
+        // A `try` step keeps its pipe (D342): `path |> try read_file`
         // has a step that is not a plain call.
-        let question = "let bytes = path |> read_file? |> parse_rows\n";
+        let question = "let bytes = path |> try read_file |> parse_rows\n";
         assert_eq!(format(question), question);
+        let first = "let rows = try read_file path |> parse_rows |> total\n";
+        assert_eq!(format(first), first);
 
         // A pipe head that carries arguments keeps them, and the head is
         // parenthesised: `wrap (…) |> report` becomes
@@ -5587,8 +5600,8 @@ mod tests {
     fn let_in_is_canonical() {
         // An expression-only body (every line but the last a plain `let`,
         // the last an expression) gets `in` on every binding (D203).
-        let bad = "let load path =\n  let text = fs::read path?\n  Ok Config { port }\n";
-        let canonical = "let load path =\n  let text = fs::read path? in\n  Ok Config { port }\n";
+        let bad = "let load path =\n  let text = try fs::read path\n  Ok Config { port }\n";
+        let canonical = "let load path =\n  let text = try fs::read path in\n  Ok Config { port }\n";
         assert_eq!(format(bad), canonical);
         assert_eq!(format(canonical), canonical); // stable
 
@@ -5934,7 +5947,7 @@ let r = (0, 1)
 shift (-1)
 let bigger = area (w + 1) h
 notify order.id (Time::now ())
-let text = fs::read (path_for user?)?
+let text = try fs::read (try path_for user)
 (self.on_click) event
 let host = (env::get \"HOST\").expect(\"HOST must be set\")
 let total = order.total()
@@ -6153,13 +6166,13 @@ let ok = Ok (Db { handle })
         let bad = "\
 use std::io :: Read
 let n = items . len ()
-let ok = table.get(\"port\") ? .Missing \"port\"
+let ok = try table.get(\"port\") else .Missing \"port\"
 let label = if count == 1 then \"item\" else \"items\"
 ";
         let canonical = "\
 use std::io::Read
 let n = items.len ()
-let ok = table.get(\"port\") ? .Missing \"port\"
+let ok = try table.get(\"port\") else .Missing \"port\"
 let label = if count == 1 then \"item\" else \"items\"
 ";
         assert_eq!(format(bad), canonical);

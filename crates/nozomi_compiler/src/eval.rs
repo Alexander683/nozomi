@@ -927,13 +927,13 @@ impl<'a> Interp<'a> {
 
     fn try_value(&mut self, v: Value<'a>, label: Option<&'a TryLabel>, env: &Env<'a>, span: &Span) -> R<'a, Value<'a>> {
         let Value::Variant(var) = &v else {
-            return err(span, format!("`?` needs a Result or an Option, found {}", v.type_name()));
+            return err(span, format!("`try` needs a Result or an Option, found {}", v.type_name()));
         };
         let failure = match var.name.as_str() {
             "Ok" | "Some" => return Ok(var.fields.borrow()[0].clone()),
             "Err" => Some(var.fields.borrow()[0].clone()),
             "None" => None,
-            _ => return err(span, format!("`?` needs a Result or an Option, found {}", v.type_name())),
+            _ => return err(span, format!("`try` needs a Result or an Option, found {}", v.type_name())),
         };
         let returned = match (label, failure) {
             (None, Some(e)) => Value::err(self.convert_error(e)),
@@ -963,7 +963,7 @@ impl<'a> Interp<'a> {
         Err(Ctrl::Return(returned))
     }
 
-    /// `?` on an `Err` whose type a `from` variant names wraps it in that
+    /// `try` on an `Err` whose type a `from` variant names wraps it in that
     /// variant (D259).
     fn convert_error(&self, e: Value<'a>) -> Value<'a> {
         let tname = e.type_name();
@@ -987,7 +987,7 @@ impl<'a> Interp<'a> {
         match op {
             BinOp::Pipe => {
                 // `x |> f a` means `f x a`: the value becomes the first
-                // argument (D149). `x |> f?` applies, then `?` (D170).
+                // argument (D149). `x |> try f` applies, then `try` (D342).
                 let lhs = self.eval(a, env)?;
                 let (step, label) = match &b.kind {
                     ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
@@ -1416,7 +1416,7 @@ impl<'a> Interp<'a> {
         }
         // D318: a fallible function whose body ends in a statement ends
         // with `Ok ()`. (The checker will decide this from the result type;
-        // here a body that uses `?` or `fail` counts as fallible.)
+        // here a body that uses `try` or `fail` counts as fallible.)
         match result {
             Ok(Value::Unit) if fallible => Ok(Value::ok(Value::Unit)),
             other => other,
@@ -1474,7 +1474,7 @@ fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
     }
 }
 
-/// Does the body use `?` or `fail` outside nested closures and functions?
+/// Does the body use `try` or `fail` outside nested closures and functions?
 pub fn fn_is_fallible(f: &FnDef) -> bool {
     expr_fallible(&f.body)
 }

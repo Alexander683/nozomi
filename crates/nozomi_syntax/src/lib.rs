@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn word_counter() {
         let source = r##"let main () =
-  let text = fs::read (args::get 1?)?
+  let text = try fs::read (try args::get 1)
   for (word, n) in text.lower().words().tally().top(10)
     print "#{n}  #{word}"
   Ok ()

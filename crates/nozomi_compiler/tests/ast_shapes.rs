@@ -29,12 +29,37 @@ fn application_binds_tighter_than_operators() {
 }
 
 #[test]
-fn question_mark_takes_the_whole_call() {
-    check("let order = load_order 42?\n", "(let order (? (call load_order 42)))");
-    check("let text = Fs.read (path_for user?)?\n", "(let text (? (call (. Fs read) (? (call path_for user)))))");
-    check("let t = Fs.read path ? \"reading\"\n", "(let t (? (call (. Fs read) path) \"reading\"))");
-    check("let d = Fs.read_bytes source ? .ReadSource\n", "(let d (? (call (. Fs read_bytes) source) .ReadSource))");
-    check("let p = table.get \"port\" ? .Missing \"port\"\n", "(let p (? (call (. table get) \"port\") .Missing \"port\"))");
+fn try_takes_the_whole_call() {
+    check("let order = try load_order 42\n", "(let order (? (call load_order 42)))");
+    check("let text = try Fs.read (try path_for user)\n", "(let text (? (call (. Fs read) (? (call path_for user)))))");
+    check("let t = try Fs.read path else \"reading\"\n", "(let t (? (call (. Fs read) path) \"reading\"))");
+    check("let d = try Fs.read_bytes source else .ReadSource\n", "(let d (? (call (. Fs read_bytes) source) .ReadSource))");
+    check("let p = try table.get \"port\" else .Missing \"port\"\n", "(let p (? (call (. table get) \"port\") .Missing \"port\"))");
+}
+
+/// D342: an `else` after `try` names the error, unless an `if` or a `let`
+/// with a pattern that can fail is waiting for it.
+#[test]
+fn try_leaves_the_else_of_an_if_or_let() {
+    check("let n = if a then try f x else 2\n", "(let n (if a (? (call f x)) 2))");
+    check("let n = if a then (try f x else .Bad) else 2\n", "(let n (if a (? (call f x) .Bad) 2))");
+    check("let n = if a then 1 else try f x else .Bad\n", "(let n (if a 1 (? (call f x) .Bad)))");
+    check("let page = try await get url\n", "(let page (? (await (call get url))))");
+    check("let n = try f x + 1\n", "(let n (+ (? (call f x)) 1))");
+    check("let r = p |> try f |> .g\n", "(let r (|> (|> p (? f)) (fun [_it] (. _it g))))");
+    // The `let` owns this one.
+    let owned = ast("let Ok n = try f x else fail .Bad\n");
+    assert!(owned.contains("(? (call f x))") && !owned.contains("(? (call f x) "), "{owned}");
+}
+
+/// Rust's `?` gets one error that says what to write.
+#[test]
+fn a_question_mark_says_to_write_try() {
+    for (source, write) in [("let a = f x?\n", "write `try` in front of it"), ("let a = f x ? .Bad 1\n", "write `try … else …`")] {
+        let (_, errors) = nozomi_compiler::parse::parse_file(source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains(write), "{}", errors[0].message);
+    }
 }
 
 #[test]

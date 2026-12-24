@@ -15,6 +15,6 @@ let top counts n =
 
 /// Prints the most common words in a file.
 let main path ~(top_n = 3) =
-  let text = Fs.read path ? "reading #{path}"
+  let text = try Fs.read path else "reading #{path}"
   for (word, n) in text.lower.words |> tally |> top top_n
     print "#{n:>5}  #{word}"

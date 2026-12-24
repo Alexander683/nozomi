@@ -145,7 +145,7 @@ enum Deferred {
     Member { recv: Ty, name: String, result: Ty, span: Span },
     Index { base: Ty, idx: Ty, result: Ty, span: Span },
     Iter { coll: Ty, elem: Ty, span: Span },
-    /// `?` without a label: the error converts into the function's error
+    /// `try` without a label: the error converts into the function's error
     /// type, directly or through a `from` variant (D259).
     Convert { from: Ty, to: Ty, span: Span },
     /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
@@ -1318,7 +1318,7 @@ impl<'a> Checker<'a> {
                 }
                 Deferred::Convert { from, to, span } => {
                     let (f, t) = (self.show(&from), self.show(&to));
-                    self.error("type-mismatch", &span, format!("`?` can't turn a `{f}` error into `{t}`"));
+                    self.error("type-mismatch", &span, format!("`try` can't turn a `{f}` error into `{t}`"));
                 }
                 // Still unknown: another error already covers the type.
                 Deferred::Impl { .. } => {}
@@ -1384,8 +1384,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let (fs, ts) = (self.show(&f), self.show(&t));
-                let e = self.error("type-mismatch", &span, format!("`?` can't turn a `{fs}` error into `{ts}`"));
-                e.help = Some(format!("add a variant `| Name {fs} from` to `{ts}`, or label the `?`: `? .Variant`"));
+                let e = self.error("type-mismatch", &span, format!("`try` can't turn a `{fs}` error into `{ts}`"));
+                e.help = Some(format!("add a variant `| Name {fs} from` to `{ts}`, or name one here: `try … else .Variant`"));
                 None
             }
         }
@@ -1953,7 +1953,7 @@ impl<'a> Checker<'a> {
         }
         let Ty::Con(n, args) = rt.clone() else {
             let s = self.show(&rt);
-            self.error("type-mismatch", span, format!("`?` needs a Result or an Option, found `{s}`"));
+            self.error("type-mismatch", span, format!("`try` needs a Result or an Option, found `{s}`"));
             return Ty::Error;
         };
         let (out, failure) = match n.as_str() {
@@ -1961,7 +1961,7 @@ impl<'a> Checker<'a> {
             "Result" => (args[0].clone(), Some(args[1].clone())),
             _ => {
                 let s = self.show(&rt);
-                self.error("type-mismatch", span, format!("`?` needs a Result or an Option, found `{s}`"));
+                self.error("type-mismatch", span, format!("`try` needs a Result or an Option, found `{s}`"));
                 return Ty::Error;
             }
         };
@@ -1971,8 +1971,8 @@ impl<'a> Checker<'a> {
                 let o = Ty::Con("Option".into(), vec![inner]);
                 if self.unify(&ret, &o, span).is_err() {
                     let s = self.show(&ret);
-                    let e = self.error("type-mismatch", span, format!("`?` on an Option needs the function to return an Option, but it returns `{s}`"));
-                    e.help = Some("label the `?` to turn `None` into an error: `? \"context\"` or `? .Variant`".into());
+                    let e = self.error("type-mismatch", span, format!("`try` on an Option needs the function to return an Option, but it returns `{s}`"));
+                    e.help = Some("say which error `None` becomes: `try … else \"context\"` or `try … else .Variant`".into());
                 }
             }
             (None, Some(err)) => {
@@ -1981,7 +1981,7 @@ impl<'a> Checker<'a> {
                 let r = Ty::Con("Result".into(), vec![ok, fe.clone()]);
                 if self.unify(&ret, &r, span).is_err() {
                     let s = self.show(&ret);
-                    self.error("type-mismatch", span, format!("`?` on a Result needs the function to return a Result, but it returns `{s}`"));
+                    self.error("type-mismatch", span, format!("`try` on a Result needs the function to return a Result, but it returns `{s}`"));
                 } else {
                     self.deferred.push(Deferred::Convert { from: err, to: fe, span: span.clone() });
                 }
@@ -2004,7 +2004,7 @@ impl<'a> Checker<'a> {
                         (None, None) => vec![],
                     };
                     if ps.len() != given.len() {
-                        self.error("type-mismatch", span, format!("`.{name}` holds {} value(s), but `?` gives it {}", ps.len(), given.len()));
+                        self.error("type-mismatch", span, format!("`.{name}` holds {} value(s), but `try` gives it {}", ps.len(), given.len()));
                     } else {
                         for (p, g) in ps.iter().zip(given) {
                             self.expect(p, &g, span);
@@ -2019,7 +2019,7 @@ impl<'a> Checker<'a> {
     fn binary(&mut self, op: BinOp, a: &'a Expr, b: &'a Expr, span: &Span) -> Ty {
         use BinOp::*;
         if op == Pipe {
-            // `x |> f a` means `f x a` (D149); `x |> f?` applies, then `?`.
+            // `x |> f a` means `f x a` (D149); `x |> try f` applies, then `try`.
             let lt = self.infer(a);
             let (step, label) = match &b.kind {
                 ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
@@ -2035,7 +2035,7 @@ impl<'a> Checker<'a> {
             argv.insert(0, (None, lt, a.span.clone()));
             let r = self.call(&ft, argv, span);
             if label.is_some() {
-                // `x |> f?`: the type before the `?`.
+                // `x |> try f`: the type before the `try`.
                 self.expr_types.push((b, r.clone()));
             }
             return match label {

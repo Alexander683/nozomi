@@ -35,17 +35,20 @@ pub struct Parser<'a, 'b> {
     /// Set while an `enum` body is parsed: a `|` line is a variant there.
     enum_body: bool,
     /// Nesting inside a juxtaposed argument, `await` or `unsafe`. A trailing
-    /// `?` (or `.await`) belongs to the whole call, so the nested call that
+    /// `.await` belongs to the whole call, so the nested call that
     /// parses an argument or the awaited expression leaves it for the outer
     /// call (D170).
-    question_guard: u32,
+    await_guard: u32,
+    /// The next `else` belongs to the `if` or `let` being parsed, not to a
+    /// `try` inside it (D342).
+    else_taken: bool,
 }
 
 /// Operator precedence. `expression` recurses with `prec + 1`, so a larger
 /// number binds tighter (D147). D149: `|>` binds looser than arithmetic and
 /// tighter than comparisons and `&&`/`||`.
 mod prec {
-    /// Juxtaposed call, `?` and `.await` suffixes.
+    /// Juxtaposed call and `.await` suffix.
     pub const CALL: u8 = 1;
     /// Prefix `-`, `!` and `*`.
     pub const PREFIX: u8 = 2;
@@ -78,7 +81,8 @@ impl<'a, 'b> Parser<'a, 'b> {
             prev_token: None,
             arm_depth: 0,
             enum_body: false,
-            question_guard: 0,
+            await_guard: 0,
+            else_taken: false,
         };
         // Lexing and layout errors are part of the parse; the tree keeps the
         // tokens they point at.
@@ -312,7 +316,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         self.bump();
         self.open(NodeKind::Block);
-        self.statements();
+        self.with_else_taken(false, |p| p.statements());
         self.close();
         true
     }
@@ -803,6 +807,12 @@ impl<'a, 'b> Parser<'a, 'b> {
                             definition = true;
                             scan += 1;
                         }
+                        // `let Ok n = …` matches; it doesn't define `Ok`.
+                        TokenKind::Ident
+                            if matches!(token.text(self.lexed.source.as_str()), "Some" | "None" | "Ok" | "Err") =>
+                        {
+                            break;
+                        }
                         TokenKind::Ident | TokenKind::Lifetime
                         | TokenKind::Keyword(Keyword::Next) => {
                             // The name, then either parameters or `=` / `:`.
@@ -1007,14 +1017,36 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.close();
     }
 
+    /// Does the pattern from event `start` to here hold a variant or a
+    /// literal, so that it can fail to match?
+    fn can_fail(&self, start: usize) -> bool {
+        let kind = |i: usize| {
+            let e = self.layouted.events.get(i).filter(|e| e.kind == EventKind::Token)?;
+            Some(&self.lexed.tokens[e.token as usize])
+        };
+        (start..self.pos).any(|i| {
+            let Some(token) = kind(i) else { return false };
+            match token.kind {
+                TokenKind::Literal | TokenKind::Punct(Punct::LBracket | Punct::Pipe) => true,
+                // `.Variant`, and not the `..` of a record pattern.
+                TokenKind::Punct(Punct::Dot) => kind(i + 1).is_some_and(|t| t.kind == TokenKind::Ident),
+                TokenKind::Ident => matches!(token.text(self.lexed.source.as_str()), "Some" | "None" | "Ok" | "Err"),
+                _ => false,
+            }
+        })
+    }
+
     /// `let [mut] pattern [: type] = body [in body] [else jump]`.
     fn binding(&mut self) {
         self.open(NodeKind::LetStmt);
         self.take(); // `let`
         self.take_kw(Keyword::Mut);
+        let start = self.pos;
         self.open(NodeKind::Pattern);
         self.pattern();
         self.close();
+        // A pattern that can fail claims the `else` (D342).
+        let taken = self.else_taken || self.can_fail(start);
         if self.take_punct(Punct::Colon) {
             self.open(NodeKind::TypeAnnot);
             self.type_chain();
@@ -1023,7 +1055,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         if self.take_punct(Punct::Assign) {
             // D204: a line ending in `=` opens a block when the next line
             // is deeper, so the body may be an indented block here too.
-            self.block_or_body();
+            self.with_else_taken(taken, |p| p.block_or_body());
         }
         if self.take_kw(Keyword::In) {
             self.open(NodeKind::InBody);
@@ -1178,7 +1210,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.take_kw(Keyword::Then);
         // Either branch is an indented block or one expression on the line
         // (D200: `if c then a else b` needs no closing word).
-        self.block_or_body();
+        self.with_else_taken(true, |p| p.block_or_body());
         if self.take_kw(Keyword::Else) {
             self.block_or_body();
         }
@@ -1285,11 +1317,11 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// An expression at `min` precedence or tighter.
     fn expression(&mut self, min: u8) {
         // A fresh expression context (the contents of a group, a block, a
-        // closure body): a trailing `?` here belongs to this expression's
+        // closure body): a trailing `.await` here belongs to this expression's
         // call, not to an enclosing juxtaposed argument (D170). Restored on
-        // the way out, so the enclosing call still claims its own `?`.
-        let guard = self.question_guard;
-        self.question_guard = 0;
+        // the way out, so the enclosing call still claims its own.
+        let guard = self.await_guard;
+        self.await_guard = 0;
         self.unary();
         loop {
             let Some(prec) = self.binop_prec() else { break };
@@ -1311,7 +1343,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             self.close();
         }
-        self.question_guard = guard;
+        self.await_guard = guard;
     }
 
     fn binop_prec(&self) -> Option<u8> {
@@ -1420,50 +1452,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.take_punct(Punct::Colon);
             }
             let before = self.pos;
-            self.question_guard += 1;
+            self.await_guard += 1;
             self.unary();
-            self.question_guard -= 1;
+            self.await_guard -= 1;
             self.close();
             if self.pos == before {
                 // The argument consumed nothing; stop instead of looping.
                 break;
             }
         }
-        // `?` and `.await` bind to the whole call (D170), even when they
-        // touch the last argument; the argument's own call leaves them for
-        // this loop via `question_guard`.
-        while self.question_guard == 0 && self.at_punct(Punct::Question) {
-            self.open(NodeKind::Question);
-            self.take();
-            // D259: `? "context"` and `? .Variant payload` labels belong
-            // to the `?`, not to a following juxtaposed argument.
-            if self.at_literal() && self.next_text().starts_with('"') {
-                self.take();
-            } else if self.at_punct(Punct::Dot)
-                && matches!(
-                    self.layouted.events.get(self.pos + 1),
-                    Some(event) if event.kind == EventKind::Token
-                        && matches!(
-                            self.lexed.tokens[event.token as usize].kind,
-                            TokenKind::Ident
-                        )
-                )
-            {
-                self.open(NodeKind::Variant);
-                self.take(); // `.`
-                self.take(); // the variant name
-                self.close();
-                // D259: the payload belongs to the labelled `?` too —
-                // `x ? .Variant payload` wraps the failure in that variant.
-                // Without this the payload escapes the Question (and the
-                // binding above it) as a sibling.
-                if self.starts_argument() {
-                    self.unary();
-                }
-            }
-            self.close();
-        }
-        if self.question_guard == 0 && self.at_punct(Punct::Dot) {
+        // `.await` binds to the whole call (D170), even when it touches the
+        // last argument.
+        if self.await_guard == 0 && self.at_punct(Punct::Dot) {
             let next = &self.lexed.tokens[self.peek().unwrap().token as usize];
             if matches!(next.kind, TokenKind::Ident)
                 && next.text(self.lexed.source.as_str()) == "await"
@@ -1473,6 +1473,31 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.close();
             }
         }
+    }
+
+    /// The error after `try … else`: a text, or a variant and its payload.
+    fn try_label(&mut self) {
+        if self.at_literal() && self.next_text().starts_with('"') {
+            self.take();
+        } else if self.at_punct(Punct::Dot) {
+            self.open(NodeKind::Variant);
+            self.take(); // `.`
+            if self.at_ident() {
+                self.take(); // the variant name
+            }
+            self.close();
+            if self.starts_argument() {
+                self.postfix();
+            }
+        } else {
+            self.error_here("after `try … else` comes the error: `.Variant` or a text");
+        }
+    }
+
+    fn with_else_taken(&mut self, taken: bool, parse: impl FnOnce(&mut Self)) {
+        let before = std::mem::replace(&mut self.else_taken, taken);
+        parse(self);
+        self.else_taken = before;
     }
 
     /// Does the next token start a juxtaposed argument? An argument is an
@@ -1575,6 +1600,12 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// One atom: a literal, a name, a parenthesised group, an array, a
     /// struct literal, a closure, `unsafe`, `await`, `dyn`.
     fn atom(&mut self) {
+        let bracket = matches!(self.next_punct(), Some(Punct::LParen | Punct::LBracket | Punct::LBrace));
+        let taken = self.else_taken && !bracket;
+        self.with_else_taken(taken, |p| p.atom_inner());
+    }
+
+    fn atom_inner(&mut self) {
         match self.next_kind() {
             Some(TokenKind::Literal) | Some(TokenKind::Lifetime) => {
                 self.take();
@@ -1695,18 +1726,29 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.open(NodeKind::Unsafe);
                 self.take();
                 // The awaited/unsafe expression is one argument's worth of
-                // call: its trailing `?` belongs to the whole call (D170).
-                self.question_guard += 1;
+                // call: its trailing `.await` belongs to the whole call (D170).
+                self.await_guard += 1;
                 self.call();
-                self.question_guard -= 1;
+                self.await_guard -= 1;
                 self.close();
             }
             Some(TokenKind::Keyword(Keyword::Await)) => {
                 self.open(NodeKind::Await);
                 self.take();
-                self.question_guard += 1;
+                self.await_guard += 1;
                 self.call();
-                self.question_guard -= 1;
+                self.await_guard -= 1;
+                self.close();
+            }
+            Some(TokenKind::Keyword(Keyword::Try)) => {
+                // `try call`, `try call else "context"` and
+                // `try call else .Variant payload` (D342).
+                self.open(NodeKind::Try);
+                self.take();
+                self.unary();
+                if !self.else_taken && self.take_kw(Keyword::Else) {
+                    self.try_label();
+                }
                 self.close();
             }
             Some(TokenKind::Keyword(Keyword::Fun)) | Some(TokenKind::Keyword(Keyword::Function)) => {
@@ -1930,6 +1972,10 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     /// Arguments of a parenthesised call: `a, b`.
     fn paren_args(&mut self) {
+        self.with_else_taken(false, |p| p.paren_args_inner());
+    }
+
+    fn paren_args_inner(&mut self) {
         self.take(); // `(`
         while self.at_token() && !self.at_punct(Punct::RParen) {
             if self.at_punct(Punct::Comma) {
@@ -1975,14 +2021,14 @@ mod tests {
     fn dump_trees() {
         for source in [
             "let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n",
-            "let text = fs::read (args::get 1?)?\n",
+            "let text = try fs::read (try args::get 1)\n",
             "let packed = (mode << 4) || low\n",
             "let f a = if a then 1 else 2\nval cost : &[u8] -> usize\nlet v: u32 -> u32 = f\n",
             "let label = if count == 1 then \"item\" else \"items\"\n",
             "let nested: Vector<Vector<u32>> = []\n",
-            "let main () =\n  let text = fs::read (args::get 1?)?\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
-            "let path = args::get 1 ? \"usage: wc FILE\"\n",
-            "// src/order.nzi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.nz\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    next if order.is_empty()\n    let label = carrier.label_for(order)?\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
+            "let main () =\n  let text = try fs::read (try args::get 1)\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
+            "let path = try args::get 1 else \"usage: wc FILE\"\n",
+            "// src/order.nzi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.nz\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    next if order.is_empty()\n    let label = try carrier.label_for(order)\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
             "enum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nstruct Item\n  name: String\n  price: Money\n  qty: u32\n\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\ntype OrderId = distinct u64\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let is_empty &self = self.items.is_empty()\n\nenum Hitbox\n  | Circle f32\n  | Rect { x: f32, y: f32, width: f32, height: f32 }\n\nenum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n  | Mul Box<Expr> Box<Expr>\n\nlet rec eval expr =\n  match expr with\n    | .Num n -> n\n    | .Add a b -> eval a + eval b\n    | .Mul a b -> eval a * eval b\n\nlet sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum\n\nlet mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields\ncursor.x += 0.5\nlet order = Order::new 42                  // Order is abstract: a constructor\n\nlet shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`
 ",
             "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n\nlet x = Box::new (.Num 1)\nlet y = Box::new (.Num 1)\n", 
@@ -2012,8 +2058,13 @@ mod tests {
 
     #[test]
     fn juxtaposed_calls_and_suffixes() {
-        check("let text = fs::read (args::get 1?)?\n");
-        check("let page = await http::get url?\n");
+        check("let text = try fs::read (try args::get 1)\n");
+        check("let page = try await http::get url\n");
+        check("let port = try table.get \"port\" else .Missing \"port\"\n");
+        check("let n = if a then try f x else 2\n");
+        check("let Ok n = try f x else return\n");
+        check("let n = if a then (try f x else .Bad) else 2\n");
+        check("let Point { x, .. } = try f x else .Bad\n");
         check("let port = configured.unwrap_or(8080)\n");
         check("let first = xs[0]\n");
         check("let all = sum xs [0]\n");
@@ -2025,7 +2076,7 @@ mod tests {
         check("let rec is_even n = if n == 0 then true else is_odd (n - 1)\n");
         check("let mut count: u32 = 0\ncount += 1\n");
         check("let .Shipped at = order.status else return None\n");
-        check("let (user, orders) = await try_join (load_user id) (load_orders id)?\n");
+        check("let (user, orders) = try await try_join (load_user id) (load_orders id)\n");
     }
 
     #[test]
@@ -2052,7 +2103,7 @@ mod tests {
         check("if order.is_late() then\n  notify_customer order\n");
         check("let label = if count == 1 then \"item\" else \"items\"\n");
         check("match hitbox with\n  | .Circle r -> std::f32::PI * r * r\n");
-        check("while true\n  select\n    | job <- jobs.recv() -> run job?\n");
+        check("while true\n  select\n    | job <- jobs.recv() -> try run job\n");
     }
 
     #[test]
@@ -2060,7 +2111,7 @@ mod tests {
         check("let doubled = area w h * 2\n");
         check("let mixed = hash *% 31\n");
         check("let packed = (mode << 4) || low\n");
-        check("let report = path |> fs::read? |> parse_rows |> summarise\n");
+        check("let report = path |> try fs::read |> parse_rows |> summarise\n");
         check("let total: u32 = prices.fold(0, (+))\n");
     }
 
@@ -2068,7 +2119,7 @@ mod tests {
     fn closures_and_blocks() {
         check("let subtotal items = items.map(fun item -> item.price).sum()\n");
         check("let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n");
-        check("db.transaction(fun tx ->\n  tx.insert(order)?\n  Ok ()\n)?\n");
+        check("try db.transaction(fun tx ->\n  try tx.insert(order)\n  Ok ()\n)\n");
         check("let mut guard = stats.lock() in\n  guard.hits += 1\n");
     }
 
@@ -2091,7 +2142,7 @@ mod tests {
             "x", "y", "f", "g",
         ];
         let puncts = ["(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|",
-            "|>", "&&", "||", "<", ">", ":", "~", "?", "#", "@"];
+            "|>", "&&", "||", "<", ">", ":", "~", "?", "#", "@", "try", "else"];
         let mut state: u64 = 0x2545_F491_4E6D_6944;
         let mut next = || {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

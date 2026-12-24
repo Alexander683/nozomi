@@ -15,7 +15,6 @@ const KNOWN_FAILING: &[&str] = &[
     "doc-ponko.nz",                       // `query<(…)>` generic args after `.`, task 24
     "doc-principles.nz",                  // `for mut` (D312), task 23
     "doc-toolchain.nz",                   // `for mut` (D312), task 23
-    "errors-and-control-flow.nz",         // `fail` (D313), task 23
     "loops-recursion-and-closures.nz",    // `for mut`; leading-dot line after `)` (D335), tasks 23–24
     "operators-and-equality.nz",          // `deriving` (D314), task 23
     "ownership-and-borrowing.nz",         // `for mut` (D312), task 23

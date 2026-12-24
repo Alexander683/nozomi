@@ -48,7 +48,7 @@ par for mut image in images
 
 let thumbnails: Vector<Image> = images.par_iter.map (_.resized 800) |> .collect
 
-let decoded: Vector<Image> = files.par_iter.map Image.decode |> .try_collect?
+let decoded: Vector<Image> = files.par_iter.map Image.decode |> try .try_collect
 
 // src/header.nzi
 enum ReadError
@@ -60,8 +60,8 @@ val read_header : &Socket -> async Result<Header, ReadError>
 // src/header.nz
 let async read_header socket =
   let mut buffer = Buffer.new 512
-  let bytes = await socket.read &mut buffer?      // the bytes read, borrowed from `buffer`
-  Ok (Header.parse bytes?)
+  let bytes = try await socket.read &mut buffer   // the bytes read, borrowed from `buffer`
+  Ok (try Header.parse bytes)
 
 // src/kernels.nzi
 val dot : &[f32] -> &[f32] -> f32

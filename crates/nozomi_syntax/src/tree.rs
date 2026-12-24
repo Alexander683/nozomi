@@ -102,7 +102,7 @@ pub enum NodeKind {
     Block,
 
     // ---- expressions ----
-    /// A juxtaposed call: callee, arguments, trailing `?` / `.await`.
+    /// A juxtaposed call: callee, arguments, trailing `.await`.
     Call,
     /// One argument, labelled with `~name:` or not.
     Arg,
@@ -140,8 +140,8 @@ pub enum NodeKind {
     Unsafe,
     /// `await expr` or a `.await` suffix.
     Await,
-    /// A trailing `?` on a call.
-    Question,
+    /// `try call` and its `else` label (D342).
+    Try,
 
     // ---- types ----
     /// A type expression: name, generics, `&`, `->`, `?`, `[…]`.

@@ -1,1 +1,1 @@
-error[type-mismatch]: `?` on an Option needs the function to return an Option, but it returns `u32`
+error[type-mismatch]: `try` on an Option needs the function to return an Option, but it returns `u32`

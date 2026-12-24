@@ -11,11 +11,11 @@ let async download_all urls =
 
 let async upload_all items =
   for item in items
-    await within (secs 2) (upload item)?
+    try await within (secs 2) (upload item)
 
-let bytes = await socket.read (&mut buffer)?
+let bytes = try await socket.read (&mut buffer)
 
-await tx.send message?
+try await tx.send message
 let reply = rx.try_recv
 
 let mut stats = counters.lock
@@ -25,12 +25,12 @@ ready.store true .Release
 
 while true
   select
-    | job <- jobs.recv -> run job?
+    | job <- jobs.recv -> try run job
     | () <- ticker.tick -> flush (&mut stats)
     | () <- Runtime.draining -> break
 
-let (user, orders) = await try_join (load_user id) (load_orders id)?
-let answer = await race (ask primary question) (ask replica question)?
+let (user, orders) = try await try_join (load_user id) (load_orders id)
+let answer = try await race (ask primary question) (ask replica question)
 
 // src/echo.nzi
 val echo : &TcpStream -> async Result<(), Io.Error>
@@ -40,14 +40,14 @@ val serve : &TcpListener -> async Result<(), Io.Error>
 let async echo socket =
   let mut buffer = Buffer.new 4096
   while true
-    let bytes = await socket.read (&mut buffer)?
+    let bytes = try await socket.read (&mut buffer)
     break if bytes.is_empty
-    await socket.write_all bytes?
+    try await socket.write_all bytes
 
 let async serve listener =
   await Task.scope fun conns ->
     while true
-      let (socket, peer) = await listener.accept?
+      let (socket, peer) = try await listener.accept
       conns.spawn (talk socket peer)
     Ok ()
 

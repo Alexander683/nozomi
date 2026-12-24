@@ -8,9 +8,9 @@ val load : &Path -> Result<Config, ConfigError>
 
 // src/config.nz
 let load path =
-  let text = Fs.read path?                        // an Io.Error becomes .Read
-  let table = Toml.parse text?                    // a Toml.Error becomes .Parse
-  let port = table.get "port" ? .Missing "port"   // None returns Err (.Missing "port")
+  let text = try Fs.read path                     // an Io.Error becomes .Read
+  let table = try Toml.parse text                 // a Toml.Error becomes .Parse
+  let port = try table.get "port" else .Missing "port"  // None returns Err (.Missing "port")
   Ok Config { port }
 
 enum CopyError
@@ -18,16 +18,16 @@ enum CopyError
   | WriteTarget Io.Error
 
 let copy source target =
-  let data = Fs.read_bytes source ? .ReadSource
-  Fs.write target data ? .WriteTarget
+  let data = try Fs.read_bytes source else .ReadSource
+  try Fs.write target data else .WriteTarget
 
 // non-canonical
-let id: i64 = (req.param "id").parse.map_err (fun _ -> .BadInput "id must be a number")?
-let user = (env.get name).ok_or (.Unbound name)?
+let id: i64 = try (req.param "id").parse.map_err (fun _ -> .BadInput "id must be a number")
+let user = try (env.get name).ok_or (.Unbound name)
 
 // what the formatter writes
-let id: i64 = req.param "id" |> .parse ? .BadInput "id must be a number"
-let user = env.get name ? .Unbound name
+let id: i64 = req.param "id" |> try .parse else .BadInput "id must be a number"
+let user = try env.get name else .Unbound name
 
 // src/check.nzi
 enum OrderError

@@ -2,6 +2,14 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
+State on 2026-12-24, later (by Claude, at the owner's request): `try`
+replaces `?` (D342) in both parsers, the formatter, the checker's messages,
+the test programs and the fixtures. `NodeKind::Question` is now
+`NodeKind::Try`. `let Ok n = …` parses as a pattern in `nozomi_syntax` (it
+was read as a function named `Ok`). Gap: `par for` parses and runs, but one
+item at a time, in `run` and `build`; `async`, tasks and atomics don't exist
+yet.
+
 State on 2026-12-24 (by Claude, at the owner's request): `nozomi build
 file.nz [-o program] [--debug] [--rust]` makes a native program through
 generated Rust (D341); it needs `rustc`. In `crates/nozomi_compiler`:

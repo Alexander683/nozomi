@@ -246,7 +246,7 @@ fn virt(kind: K, at: usize) -> Tok {
 pub fn parse_file(source: &str) -> (File, Vec<ParseError>) {
     let mut errors = Vec::new();
     let toks = layout(source, 0, &mut errors);
-    let mut p = Parser { src: source, toks, pos: 0, errors, base: 0 };
+    let mut p = Parser { src: source, toks, pos: 0, errors, base: 0, else_taken: false };
     let items = p.statements_until_end();
     (File { items }, p.errors)
 }
@@ -259,6 +259,9 @@ struct Parser<'s> {
     errors: Vec<ParseError>,
     #[allow(dead_code)]
     base: usize,
+    /// The next `else` belongs to the `if` or `let` being parsed, not to a
+    /// `try` inside it (D342).
+    else_taken: bool,
 }
 
 type PResult<T> = Result<T, ()>;
@@ -631,12 +634,19 @@ impl<'s> Parser<'s> {
         let start = self.peek().span.start;
         if self.kind() == K::Indent {
             self.bump();
-            let stmts = self.block_body();
+            let stmts = self.with_else_taken(false, |p| p.block_body());
             Ok(Expr { kind: ExprKind::Block(stmts), span: self.span_from(start) })
         } else {
             self.error_here("expected an indented block")?;
             unreachable!()
         }
+    }
+
+    fn with_else_taken<T>(&mut self, taken: bool, parse: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.else_taken, taken);
+        let r = parse(self);
+        self.else_taken = before;
+        r
     }
 
     /// An indented block, or an expression on the same line.
@@ -1003,8 +1013,11 @@ impl<'s> Parser<'s> {
             let pat = self.pattern()?;
             let ty = if self.eat_p(Punct::Colon) { Some(self.ty()?) } else { None };
             self.expect_p(Punct::Assign)?;
-            let value = self.expr_or_block()?;
-            let else_ = if self.eat_kw(Keyword::Else) { Some(self.expr_or_block()?) } else { None };
+            // `let Ok x = try f y else fail …`: a pattern that can fail
+            // claims the `else`.
+            let taken = self.else_taken || can_fail(&pat);
+            let value = self.with_else_taken(taken, |p| p.expr_or_block())?;
+            let else_ = if !self.else_taken && self.eat_kw(Keyword::Else) { Some(self.expr_or_block()?) } else { None };
             Stmt::Let { pat, ty, value, else_, span: self.span_from(start) }
         };
         // `let … in` and its body: the binding's scope ends with the body.
@@ -1547,6 +1560,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 ExprKind::Await(Box::new(self.call()?))
             }
+            K::Kw(Keyword::Try) => return self.try_expr(),
             K::Kw(Keyword::Unsafe) => {
                 self.bump();
                 return self.unary();
@@ -1581,7 +1595,7 @@ impl<'s> Parser<'s> {
             && !is_upper(self.text_of(self.peek_at(1)))
     }
 
-    /// A callee, its juxtaposed arguments, `?`, and leading-dot lines.
+    /// A callee, its juxtaposed arguments and leading-dot lines.
     fn call(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         // `.name a b` where an expression is expected: a function of one
@@ -1690,26 +1704,47 @@ impl<'s> Parser<'s> {
         }
     }
 
-    /// `?`, `? "context"`, `? .Variant payload` after a call (D170, D259).
+    /// `try call`, `try call else "context"`, `try call else .Variant payload`
+    /// (D342). It takes the whole call to its right, as `await` does.
+    fn try_expr(&mut self) -> PResult<Expr> {
+        let start = self.peek().span.start;
+        self.bump(); // try
+        let e = self.unary()?;
+        let mut label = None;
+        if !self.else_taken && self.eat_kw(Keyword::Else) {
+            label = self.try_label()?;
+            if label.is_none() {
+                self.error_here("after `try … else` comes the error, `.Variant` or a text; for a default value use `.unwrap_or`")?;
+            }
+        }
+        Ok(Expr { kind: ExprKind::Try { expr: Box::new(e), label }, span: self.span_from(start) })
+    }
+
+    fn try_label(&mut self) -> PResult<Option<TryLabel>> {
+        if self.kind() == K::Lit && self.text().starts_with('"') {
+            return Ok(Some(TryLabel::Context(Box::new(self.atom()?))));
+        }
+        if self.at_p(Punct::Dot) && self.peek_at(1).kind == K::Ident && is_upper(self.text_of(self.peek_at(1))) && !self.peek().first_on_line {
+            self.bump();
+            let name = self.ident()?;
+            let payload = if self.starts_arg() { Some(Box::new(self.arg_atom()?)) } else { None };
+            return Ok(Some(TryLabel::Variant { name, payload }));
+        }
+        Ok(None)
+    }
+
+    /// Rust's `?` after a call: say what to write, and go on as if it was.
     fn question_marks(&mut self, mut e: Expr, start: usize) -> PResult<Expr> {
         while self.at_p(Punct::Question) {
             // `???` is a typed hole, not three `?`.
             if self.peek_at(1).kind == K::P(Punct::Question) && self.peek_at(1).touches {
                 break;
             }
-            let spaced = !self.peek().touches;
+            let span = self.peek().span.clone();
             self.bump();
-            let mut label = None;
-            if spaced || true {
-                if self.kind() == K::Lit && self.text().starts_with('"') {
-                    label = Some(TryLabel::Context(Box::new(self.atom()?)));
-                } else if self.at_p(Punct::Dot) && self.peek_at(1).kind == K::Ident && is_upper(self.text_of(self.peek_at(1))) && !self.peek().first_on_line {
-                    self.bump();
-                    let name = self.ident()?;
-                    let payload = if self.starts_arg() { Some(Box::new(self.arg_atom()?)) } else { None };
-                    label = Some(TryLabel::Variant { name, payload });
-                }
-            }
+            let label = self.try_label()?;
+            let write = if label.is_some() { "`try … else …`" } else { "`try` in front of it" };
+            self.error(span, format!("Nozomi has no `?` after a call: write {write}"));
             e = Expr { kind: ExprKind::Try { expr: Box::new(e), label }, span: self.span_from(start) };
         }
         Ok(e)
@@ -1784,6 +1819,12 @@ impl<'s> Parser<'s> {
     }
 
     fn atom(&mut self) -> PResult<Expr> {
+        let bracket = matches!(self.kind(), K::P(Punct::LParen | Punct::LBracket | Punct::LBrace));
+        let taken = self.else_taken && !bracket;
+        self.with_else_taken(taken, |p| p.atom_inner())
+    }
+
+    fn atom_inner(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         let kind = match self.kind() {
             K::Lit => {
@@ -1942,6 +1983,10 @@ impl<'s> Parser<'s> {
     }
 
     fn struct_fields(&mut self) -> PResult<Vec<(String, Expr)>> {
+        self.with_else_taken(false, |p| p.struct_fields_inner())
+    }
+
+    fn struct_fields_inner(&mut self) -> PResult<Vec<(String, Expr)>> {
         self.expect_p(Punct::LBrace)?;
         let mut fields = Vec::new();
         while !self.at_p(Punct::RBrace) {
@@ -1969,7 +2014,7 @@ impl<'s> Parser<'s> {
             self.expect_p(Punct::Assign)?;
             let value = self.expr()?;
             self.expect_kw(Keyword::Then)?;
-            let then = self.body()?;
+            let then = self.with_else_taken(true, |p| p.body())?;
             let else_ = self.else_branch()?;
             return Ok(Expr {
                 kind: ExprKind::IfLet { pat, value: Box::new(value), then: Box::new(then), else_ },
@@ -1978,7 +2023,7 @@ impl<'s> Parser<'s> {
         }
         let cond = self.expr()?;
         self.expect_kw(Keyword::Then)?;
-        let then = self.body()?;
+        let then = self.with_else_taken(true, |p| p.body())?;
         let else_ = self.else_branch()?;
         Ok(Expr { kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), else_ }, span: self.span_from(start) })
     }
@@ -2270,7 +2315,7 @@ impl<'s> Parser<'s> {
         let mut toks = layout(&self.src[start..end], start, &mut errors);
         // A hole is one line: drop the layout's line events before EOF.
         toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
-        let mut p = Parser { src: self.src, toks, pos: 0, errors, base: start };
+        let mut p = Parser { src: self.src, toks, pos: 0, errors, base: start, else_taken: false };
         let e = p.expr();
         if e.is_ok() && p.kind() != K::Eof {
             let _ = p.error_here("expected the end of the hole");
@@ -2282,6 +2327,17 @@ impl<'s> Parser<'s> {
 
 /// The name a `.name` shorthand binds its argument to.
 pub const SHORTHAND: &str = "_it";
+
+/// Can this pattern fail to match, going by its spelling?
+fn can_fail(p: &Pat) -> bool {
+    match &p.kind {
+        PatKind::Wild | PatKind::Bind { .. } | PatKind::Unit => false,
+        PatKind::Tuple(ps) => ps.iter().any(can_fail),
+        PatKind::Struct { fields, .. } => fields.iter().any(|f| can_fail(&f.1)),
+        PatKind::As(p, _) => can_fail(p),
+        _ => true,
+    }
+}
 
 /// Replace each `_` in a group (not inside a nested closure or group) by a
 /// numbered parameter name.
@@ -2385,7 +2441,7 @@ pub fn parse_type(src: &str) -> Result<Type, Vec<ParseError>> {
     let mut errors = Vec::new();
     let mut toks = layout(src, 0, &mut errors);
     toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
-    let mut p = Parser { src, toks, pos: 0, errors, base: 0 };
+    let mut p = Parser { src, toks, pos: 0, errors, base: 0, else_taken: false };
     let t = p.ty();
     if p.kind() != K::Eof {
         let _ = p.error_here("expected the end of the type");

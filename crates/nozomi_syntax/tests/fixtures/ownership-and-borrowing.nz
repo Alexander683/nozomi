@@ -13,7 +13,7 @@ let apply_discount order percent =
 
 let archive order store = store.push order          // `order` moves into the store
 
-let mut order = load_order 42?
+let mut order = try load_order 42
 report order carrier         // `report` borrows: its val line says `&Order`
 apply_discount &mut order 10 // a mutable borrow is always written
 archive order &mut store     // `archive` takes an `Order`: a move
@@ -61,8 +61,8 @@ impl Parser
 let parse source = Parser.new source
 
 let write_report rows =
-  let mut file = File.create "report.csv"?
-  file.write_rows rows?      // `file` is closed after this line
+  let mut file = try File.create "report.csv"
+  try file.write_rows rows   // `file` is closed after this line
 
 let record_hit stats now =
   let mut guard = stats.lock in
@@ -70,8 +70,8 @@ let record_hit stats now =
     guard.last_seen = now
   log "hit recorded"         // the lock was released above
 
-let conn = pool.take?
-let rows = conn.query sql"select id, total from orders"?
+let conn = try pool.take
+let rows = try conn.query sql"select id, total from orders"
 drop conn                    // back to the pool; `rows` lives on
 for row in rows
   render row
@@ -80,14 +80,13 @@ for row in rows
 struct Transaction
   id: u64
 
-let tx = db.begin?
-tx.commit?
+let tx = try db.begin
+try tx.commit
 
-db.transaction (fun tx ->
-  tx.insert order?
-  tx.insert receipt?
+try db.transaction fun tx ->
+  try tx.insert order
+  try tx.insert receipt
   Ok ()
-)?
 
 let histogram words =
   words.fold Map.new fun counts word ->

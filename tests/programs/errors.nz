@@ -1,5 +1,5 @@
-/// Results: `?` with and without a label, `fail`, `let … else`, `from`
-/// conversions and the implicit `Ok ()` (D313, D259, D318).
+/// Results: `try` with and without a label, `fail`, `let … else`, `from`
+/// conversions and the implicit `Ok ()` (D342, D313, D279, D318).
 enum ParseError
   | Empty
   | NotANumber String
@@ -19,14 +19,19 @@ let lookup key =
   if key == "port" then Some "8080" else None
 
 let port () =
-  let text = lookup "port" ? .Missing "port"
-  let n = parse_small text?
+  let text = try lookup "port" else .Missing "port"
+  let n = try parse_small text
   Ok n
 
 let check key =
-  let text = lookup key ? .Missing key
-  let n = parse_small text?
+  let text = try lookup key else .Missing key
+  let n = try parse_small text
   print "#{key} = #{n}"
+
+let clamp text strict =
+  let n = if strict then try parse_small text.clone else 0
+  let m = if strict then n else (try parse_small text else .NotANumber "?")
+  Ok (n + m)
 
 let main () =
   print "#{parse_small "42":?}"
@@ -36,3 +41,4 @@ let main () =
   print "#{port:?}"
   print "#{check "port":?}"
   print "#{check "host":?}"
+  print "#{clamp "7" true:?} #{clamp "7" false:?} #{clamp "x" false:?}"

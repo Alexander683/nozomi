@@ -42,8 +42,8 @@ trait Shape
 trait Shape
   let describe &self = "a shape of area #{self.area}"
 
-let label = carrier.print_label order?         // a LabelError becomes .Label
-let region = order.region ? .NoCarrier order.home
+let label = try carrier.print_label order      // a LabelError becomes .Label
+let region = try order.region else .NoCarrier order.home
 match order.status with
   | .Pending -> queue_label label
   | .Shipped time -> report_late_label label time

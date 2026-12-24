@@ -14,7 +14,7 @@ while queue.has_items
   process queue.pop
 
 while true
-  let msg = rx.recv_blocking?
+  let msg = try rx.recv_blocking
   break if msg.is_quit
   handle msg
 
