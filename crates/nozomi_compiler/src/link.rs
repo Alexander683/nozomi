@@ -95,6 +95,9 @@ pub const CORE_MAP: &str = "Nozomi.Core.Map";
 pub const CORE_VECTOR: &str = "Nozomi.Core.Vector";
 /// The same for `String`.
 pub const CORE_STRING: &str = "Nozomi.Core.String";
+/// The type that holds memory for the others. The second name is for programs
+/// that have a `Block` of their own.
+pub const BLOCK: [&str; 2] = ["Block", "Nozomi.Block"];
 const CORE: &[(&str, &str, &str)] = &[
     ("Nozomi.Core.Eight", "std/core/eight.nz", include_str!("../../../std/core/eight.nz")),
     ("Nozomi.Core.Entries", "std/core/entries.nz", include_str!("../../../std/core/entries.nz")),

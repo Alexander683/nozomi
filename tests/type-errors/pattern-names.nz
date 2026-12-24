@@ -1,0 +1,10 @@
+enum Shape
+  | Square u32
+  | Circle u32
+  | Box { width: u32, height: u32 }
+
+let main () =
+  let shape: Shape = .Box { width: 1, height: 2 }
+  match shape with
+    | .Square side | .Circle radius -> print "#{side}"
+    | .Box { width, height } -> print "#{width * height}"

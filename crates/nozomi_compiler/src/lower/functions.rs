@@ -205,11 +205,16 @@ impl<'a> Lowerer<'a> {
             (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
             (_, t) => t,
         };
-        if holds_borrow(&ret)
-            && def.receiver.is_none()
-            && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1
-        {
-            self.unsupported(&def.span, "a function that returns a borrow of one of several parameters");
+        if holds_borrow(&ret) && def.receiver.is_none() {
+            match def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() {
+                0 => {
+                    let message = format!("`{}` returns a borrow, but none of its parameters is one", def.name);
+                    let e = self.error("borrow-outlives-value", &def.span, message);
+                    e.help = Some("return the value itself: what a function makes is gone when it ends".into());
+                }
+                1 => {}
+                _ => self.unsupported(&def.span, "a function that returns a borrow of one of several parameters"),
+            }
         }
         // How each parameter is passed: as written, or as inferred.
         let mut written: Vec<Option<Mode>> = Vec::new();

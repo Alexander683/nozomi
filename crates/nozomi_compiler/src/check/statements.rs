@@ -16,14 +16,13 @@ impl<'a> Checker<'a> {
                 if let Some(e) = else_ {
                     self.infer(e);
                 }
-                for (n, t) in binds {
-                    self.bind(&n, t);
-                }
+                self.bind_all(binds, &pat.span);
             }
             Stmt::Fns { fns, .. } => {
                 // Local functions are monomorphic: one type per scope.
                 let mut types = Vec::new();
                 for f in fns {
+                    self.no_self(f);
                     let t = self.def_mono_type(f, HashMap::new());
                     self.scopes.last_mut().unwrap().insert(
                         f.name.clone(),
@@ -83,15 +82,13 @@ impl<'a> Checker<'a> {
                 let outside = (self.par_depth, self.jumps);
                 if *par {
                     (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
-                } else if self.jumps == Jumps::InPar {
-                    self.jumps = Jumps::InInnerLoop;
+                } else {
+                    self.jumps = self.jumps.in_loop();
                 }
                 self.scopes.push(HashMap::new());
                 let mut binds = Vec::new();
                 self.pat(pat, &elem, &mut binds);
-                for (n, t) in binds {
-                    self.bind(&n, t);
-                }
+                self.bind_all(binds, &pat.span);
                 self.infer(body);
                 self.scopes.pop();
                 (self.par_depth, self.jumps) = outside;
@@ -100,9 +97,7 @@ impl<'a> Checker<'a> {
                 let c = self.infer(cond);
                 self.expect(&con("bool"), &c, &cond.span);
                 let jumps = self.jumps;
-                if jumps == Jumps::InPar {
-                    self.jumps = Jumps::InInnerLoop;
-                }
+                self.jumps = jumps.in_loop();
                 self.infer(body);
                 self.jumps = jumps;
             }

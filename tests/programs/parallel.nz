@@ -78,3 +78,13 @@ let main () =
   let none: Range<u8> = 5..5
   par for x in none
     print "never #{x}"
+  // Threads can share a Map and a Set.
+  let mut ages: Map<String, u32> = Map.new
+  ages["ann"] = 30
+  ages["bob"] = 40
+  let seen = Set.from [30]
+  let total: Atomic<u32> = Atomic.new 0
+  par for name in ["ann", "bob", "cy"]
+    if let Some age = ages.get name then
+      if seen.contains age then total.fetch_add age .Relaxed
+  print "#{total.load .Relaxed}"

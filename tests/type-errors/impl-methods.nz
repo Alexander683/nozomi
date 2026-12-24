@@ -1,0 +1,21 @@
+struct Money
+  cents: u32
+
+trait Area
+  val area : &self -> u32
+
+impl Area for Money
+  let area self = self.cents
+
+impl Drop for Money
+  let drop self = print "bye"
+
+impl Display for Money
+  let show &self = "#{self.cents}"
+
+impl Clone for Money
+  let clone &self = self.cents
+
+let area &self = 1.0
+
+let main () = print "#{(Money { cents: 1 }).cents}"

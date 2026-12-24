@@ -9,6 +9,7 @@
 //!
 //! Ownership isn't checked here: `rustc` does that for `nozomi build`.
 
+mod declarations;
 mod deferred;
 mod exhaustive;
 mod expressions;
@@ -216,14 +217,24 @@ struct MatchRecord<'a> {
     what: String,
 }
 
-/// Which jumps a `par for` around this code forbids (D100).
+/// What is around this code, for the jumps it can make.
 #[derive(Clone, Copy, PartialEq)]
 enum Jumps {
-    Free,
-    /// Right in the body: no jump has a meaning.
+    OutsideLoops,
+    InLoop,
+    /// Right in the body of a `par for`: no jump has a meaning (D100).
     InPar,
-    /// In a loop inside the body: `break` and `next` leave that loop.
+    /// In a loop inside that body: `break` and `next` leave that loop.
     InInnerLoop,
+}
+
+impl Jumps {
+    fn in_loop(self) -> Jumps {
+        match self {
+            Jumps::OutsideLoops | Jumps::InLoop => Jumps::InLoop,
+            Jumps::InPar | Jumps::InInnerLoop => Jumps::InInnerLoop,
+        }
+    }
 }
 
 struct RetCtx {
@@ -426,7 +437,7 @@ impl<'a> Checker<'a> {
             generics: Vec::new(),
             map_entries: Vec::new(),
             variant_args: 0,
-            jumps: Jumps::Free,
+            jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
             closure_params: Vec::new(),
             conversions: Vec::new(),

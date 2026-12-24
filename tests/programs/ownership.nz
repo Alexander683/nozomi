@@ -1,43 +1,65 @@
-/// How private functions take their arguments is inferred (D196): `total`
-/// reads, `add` changes, `keep` takes.
-struct Item
+/// What the ownership checker has to accept.
+struct Order
   name: String
-  price: u32
+  items: Vector<String>
 
-struct Store
-  items: Vector<Item>
-  notes: Vector<String>
+struct Shelf
+  books: Vector<String>
+  count: usize
 
-let total items =
-  let mut sum = 0
-  for item in items
-    sum += item.price
-  sum
+impl Shelf
+  let first &self : &String = &self.books[0]
+  let add &mut self (book: String) =
+    self.count += 1
+    self.books.push book
 
-let add items name price = items.push Item { name, price }
+let eat (names: Vector<String>) = print "#{names.len}"
 
-let keep items notes = Store { items, notes }
+let a_new_value_after_a_move () =
+  let mut names = ["a", "b"]
+  for word in ["x", "y"]
+    eat names
+    names = [word.clone]
+  print "#{names:?}"
 
-let longest (store: &Store) =
-  let mut best = 0
-  for (i, item) in store.items.enumerate
-    if item.name.len > store.items[best].name.len then best = i
-  store.items[best].name.clone
+let one_field_moves () =
+  let order = Order { name: "x", items: ["a"] }
+  eat order.items
+  print order.name
+
+let a_move_on_one_way is_big =
+  let names = ["a", "b"]
+  if is_big then
+    eat names
+    return
+  print "#{names:?}"
+
+let a_borrow_that_is_done () =
+  let mut shelf = Shelf { books: ["a"], count: 1 }
+  let first = shelf.first.clone
+  print shelf.first
+  shelf.add first
+  shelf.add "c"
+  let book = &shelf.books[1]
+  print "#{book} #{shelf.count}"
+
+let a_closure_that_is_done () =
+  let mut sum: u32 = 0
+  let add (n: u32) =
+    sum += n
+  add 1
+  add 2
+  print "#{sum}"
+
+let a_function_as_text () =
+  let double = fun (n: u32) -> n * 2
+  print "#{double:?} #{double 2}"
 
 let main () =
-  let mut items = [Item { name: "tea", price: 3 }]
-  add &mut items "cake" 5
-  add &mut items "sandwich" 7
-  print "#{total items} for #{items.len}"
-  let last = items.len - 1
-  items[last].price = items[last].price + items[0].price
-  print "#{total items}"
-  let mut store = keep items ["fresh"]
-  store.notes.push "sold: #{store.items.len}"
-  store.items[0].name.push_str "!"
-  print "#{longest store}, #{store.items[0].name}, #{store.notes.join "; "}"
-  let Store { items, notes } = move store
-  print "#{items.len} #{notes.len}"
-  for item in move items
-    let Item { name, price } = move item
-    print "#{name:<10}#{price:>3}"
+  a_new_value_after_a_move
+  one_field_moves
+  a_move_on_one_way true
+  a_move_on_one_way false
+  a_borrow_that_is_done
+  a_closure_that_is_done
+  a_function_as_text

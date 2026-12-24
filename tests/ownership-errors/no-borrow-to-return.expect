@@ -1,0 +1,1 @@
+1: error[borrow-outlives-value]: `longest` returns a borrow, but none of its parameters is one

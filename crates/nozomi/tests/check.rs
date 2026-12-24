@@ -122,3 +122,21 @@ fn run_builds_what_it_has_to() {
         }
     }
 }
+
+/// `run` finds them too, before the program does anything.
+#[test]
+fn run_refuses_ownership_mistakes() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ownership-errors");
+    for entry in std::fs::read_dir(folder).expect("the folder of programs") {
+        let path = entry.expect("a file").path();
+        if path.extension().is_some_and(|e| e == "nz") {
+            let (code, stdout, stderr) = check(&["run", &path.to_string_lossy()]);
+            let expected = std::fs::read_to_string(path.with_extension("expect")).expect("the errors it should have");
+            assert_eq!((code, stdout.as_str()), (Some(1), ""), "{}", path.display());
+            for line in expected.lines() {
+                let error = line.split_once(": ").expect("a line number").1;
+                assert!(stderr.contains(error), "no {error}:\n{stderr}");
+            }
+        }
+    }
+}

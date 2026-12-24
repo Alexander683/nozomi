@@ -1,13 +1,12 @@
 //! `nozomi build` on the same programs the interpreter runs: a native
 //! program must print exactly what the interpreter does (D244). And the
-//! programs in `tests/ownership-errors/`, which the interpreter accepts,
-//! must fail to build with the errors in `x.expect`, one
-//! `line: error[code]: message` per line. `tests/rust-crates/` has the same
-//! for programs that use Rust crates.
+//! programs in `tests/ownership-errors/` must fail to build with the errors
+//! in `x.expect`, one `line: error[code]: message` per line.
+//! `tests/rust-crates/` has the same for programs that use Rust crates.
 //!
 //! These need `rustc`. Builds aren't optimized here, to keep them fast.
 
-use nozomi_compiler::build::{build, BuildError};
+use nozomi_compiler::build::{build, check, BuildError};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -164,15 +163,19 @@ fn ownership_mistakes_get_the_right_errors() {
     each_program("tests/ownership-errors", fails_as_it_should);
 }
 
-/// Build a program and compare its errors with its `.expect`.
+/// Build a program and compare its errors with its `.expect`. `nozomi check`
+/// finds the same ones.
 fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
+    let checked = check(&path.to_string_lossy(), &source).err().map(show).unwrap_or_default();
     let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
         Ok(()) => "no error".to_string(),
         Err(e) => show(e),
     };
     let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
-    if got == expected.trim() {
+    if checked != got {
+        Err(format!("--- check\n{checked}\n--- build\n{got}"))
+    } else if got == expected.trim() {
         Ok(())
     } else {
         Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim()))

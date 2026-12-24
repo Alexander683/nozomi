@@ -108,6 +108,7 @@ impl<'a> Checker<'a> {
         self.unnamed = Some(&file.unnamed);
         self.shapes = Some(&file.shapes);
         self.collect(&file.items);
+        self.check_declared_once(&file.items);
         self.check_fields(&file.items);
         for (i, f) in self.free_fns.iter().enumerate() {
             if let Some(key) = operator_key(&f.name) {
@@ -147,8 +148,12 @@ impl<'a> Checker<'a> {
                 NodeId::Default(i) => self.trait_val(&self.default_defs[i].0.clone(), &def.name),
             };
             if let Some(v) = val {
-                let vt = self.val_type(v, Some(st));
+                let vt = self.val_type(v, Some(st.clone()));
                 self.agree_with_val(&vt, &t, v, def);
+            } else if let NodeId::Method(i) = n {
+                if let Some(tr) = self.method_defs[i].2.clone() {
+                    self.agree_with_language(&tr, &t, &st, def);
+                }
             }
             self.self_ty.pop();
             self.node_ty.insert(n, Scheme::mono(t));
@@ -355,45 +360,6 @@ impl<'a> Checker<'a> {
 
     /// Each `impl Trait for Type` provides what the trait requires, and
     /// nothing it doesn't list.
-    pub(super) fn check_impls(&mut self) {
-        for imp in self.impl_defs.clone() {
-            let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
-            let provided: Vec<&FnDef> = imp
-                .items
-                .iter()
-                .filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns.iter()) } else { None })
-                .flatten()
-                .collect();
-            let Some(info) = self.traits.get(&tr) else {
-                if !STD_TRAITS.contains(&tr.as_str()) {
-                    self.error("unknown-name", &imp.span, format!("no trait named `{tr}`"));
-                }
-                continue;
-            };
-            let required: Vec<String> = info
-                .vals
-                .iter()
-                .filter(|v| !v.default && !info.bodies.iter().any(|b| b.name == v.name))
-                .map(|v| v.name.clone())
-                .collect();
-            let listed: Vec<String> =
-                info.vals.iter().map(|v| v.name.clone()).chain(info.bodies.iter().map(|b| b.name.clone())).collect();
-            let tname = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
-            for m in required {
-                if !provided.iter().any(|f| f.name == m) {
-                    let e =
-                        self.error("missing-method", &imp.span, format!("`impl {tr} for {tname}` is missing `{m}`"));
-                    e.help = Some(format!("`{tr}` requires `{m}`; add `let {m} …` to the impl"));
-                }
-            }
-            for f in provided {
-                if !listed.contains(&f.name) {
-                    self.error("unknown-name", &f.span, format!("`{}` isn't a method of `{tr}`", f.name));
-                }
-            }
-        }
-    }
-
     /// Whether `ty` implements trait `tr`: None while the type is unknown.
     pub(super) fn implements(&self, ty: &Ty, tr: &str) -> Option<bool> {
         // `<` on its own: an order, maybe partial. Floats have one (only
@@ -659,7 +625,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
         self.scopes.push(HashMap::new());
-        let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
+        let jumps = std::mem::replace(&mut self.jumps, Jumps::OutsideLoops);
         self.generics.push(self.fn_generics.get(&(def as *const _)).cloned().unwrap_or_default());
         let mut i = 0;
         if def.receiver.is_some() {
@@ -667,6 +633,7 @@ impl<'a> Checker<'a> {
             self.bind("self", t);
             i = 1;
         }
+        let mut names: Vec<String> = Vec::new();
         for (p, fp) in def.params.iter().zip(params[i..].iter()) {
             if let Some(d) = &p.default {
                 let dt = self.infer(d);
@@ -674,9 +641,13 @@ impl<'a> Checker<'a> {
             }
             let mut binds = Vec::new();
             self.pat(&p.pat, &fp.ty, &mut binds);
-            for (n, t) in binds {
-                self.bind(&n, t);
+            for (n, _) in &binds {
+                if names.contains(n) {
+                    self.error("duplicate-name", &p.pat.span, format!("two parameters are named `{n}`"));
+                }
             }
+            names.extend(binds.iter().map(|b| b.0.clone()));
+            self.bind_all(binds, &p.pat.span);
         }
         let fallible = crate::eval::fn_is_fallible(def);
         self.ret.push(RetCtx { ret: ret.clone() });

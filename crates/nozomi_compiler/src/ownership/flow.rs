@@ -1,0 +1,461 @@
+//! What was moved before each step, and which borrows are used after it.
+
+use super::graph::{Act, From, Graph, Local, Node, Place, Step};
+use crate::ast::Span;
+use crate::check::CheckError;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// Borrows, by the step that makes them.
+type Borrows = BTreeSet<usize>;
+
+#[derive(Clone, Default, PartialEq)]
+struct State {
+    /// The steps that moved something that hasn't got a new value since.
+    moved: BTreeSet<usize>,
+    /// The borrows that each variable can hold.
+    holds: BTreeMap<usize, Borrows>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    Look,
+    Change,
+    /// A new value, whatever the old one was.
+    Replace,
+}
+
+pub fn errors(graph: &Graph) -> Vec<CheckError> {
+    graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).errors()).collect()
+}
+
+struct Flow<'a> {
+    locals: &'a [Local],
+    nodes: &'a [Node],
+    before: Vec<Vec<usize>>,
+    /// The variables whose borrows are used after each step.
+    used_after: Vec<BTreeSet<usize>>,
+    errors: Vec<CheckError>,
+    reported: HashSet<(usize, usize)>,
+}
+
+impl<'a> Flow<'a> {
+    fn new(locals: &'a [Local], nodes: &'a [Node]) -> Flow<'a> {
+        let mut before = vec![Vec::new(); nodes.len()];
+        for (i, node) in nodes.iter().enumerate() {
+            node.next.iter().for_each(|&n| before[n].push(i));
+        }
+        let used_after = vec![BTreeSet::new(); nodes.len()];
+        Flow { locals, nodes, before, used_after, errors: Vec::new(), reported: HashSet::new() }
+    }
+
+    fn errors(mut self) -> Vec<CheckError> {
+        self.find_uses();
+        let states = self.states();
+        let returned = self.returned(&states);
+        for (i, state) in states.iter().enumerate() {
+            if let Some(state) = state {
+                self.check(i, state, &returned);
+            }
+        }
+        self.errors
+    }
+
+    // ------------------------------------------------------------- facts
+
+    fn find_uses(&mut self) {
+        let mut work: Vec<usize> = (0..self.nodes.len()).collect();
+        while let Some(i) = work.pop() {
+            let mut used = self.used_after[i].clone();
+            if let Some(new) = starts_over(&self.nodes[i].act) {
+                used.remove(&new);
+            }
+            let uses = uses(&self.nodes[i].act);
+            used.extend(uses.into_iter().filter(|&l| self.locals[l].holds));
+            for b in 0..self.before[i].len() {
+                let b = self.before[i][b];
+                let known = self.used_after[b].len();
+                self.used_after[b].extend(&used);
+                if self.used_after[b].len() > known {
+                    work.push(b);
+                }
+            }
+        }
+    }
+
+    /// The state before each step that can be reached.
+    fn states(&self) -> Vec<Option<State>> {
+        let mut states: Vec<Option<State>> = vec![None; self.nodes.len()];
+        states[0] = Some(State::default());
+        let mut work = vec![0];
+        while let Some(i) = work.pop() {
+            let mut state = states[i].clone().expect("only reached steps are in `work`");
+            self.step(i, &mut state);
+            let next = &self.nodes[i].next;
+            for (n, &to) in next.iter().enumerate() {
+                let is_new = match &mut states[to] {
+                    Some(old) => old.join(&state),
+                    empty => {
+                        *empty = Some(if n + 1 == next.len() { std::mem::take(&mut state) } else { state.clone() });
+                        true
+                    }
+                };
+                if is_new {
+                    work.push(to);
+                }
+            }
+        }
+        states
+    }
+
+    fn step(&self, i: usize, state: &mut State) {
+        match &self.nodes[i].act {
+            Act::Move(_) => {
+                state.moved.insert(i);
+            }
+            Act::Write(place) => {
+                state.moved.retain(|&m| !self.moved_place(m).is_in(place));
+                self.forget(state, |at| at.is_in(place) && has_reference(&at.path[place.path.len()..]));
+                if place.path.is_empty() {
+                    state.holds.remove(&place.local);
+                }
+            }
+            Act::Borrow { to, place, .. } => {
+                let mut held = self.kept_by(state, place);
+                held.insert(i);
+                state.holds.entry(*to).or_default().extend(held);
+            }
+            Act::Load { to, place } => {
+                let held = self.borrows_in(state, place, 0);
+                state.holds.entry(*to).or_default().extend(held);
+            }
+            Act::Hold { to, from } => {
+                let held = self.all_from(state, from);
+                state.holds.insert(*to, held);
+            }
+            Act::Store { into, from } => {
+                let held = self.all_from(state, from);
+                self.add_behind(state, *into, held);
+            }
+            Act::StoreAt { into, from } => {
+                let held = state.held(*from);
+                if into.is_behind_reference() {
+                    self.add_behind(state, into.local, held.clone());
+                }
+                state.holds.entry(into.local).or_default().extend(held);
+            }
+            Act::Start(local) | Act::End(local) => {
+                state.holds.remove(local);
+                state.moved.retain(|&m| self.moved_place(m).local != *local);
+                self.forget(state, |at| at.local == *local);
+            }
+            Act::Read(_) | Act::Change(_) | Act::Use(_) | Act::Return(_) | Act::Nothing => {}
+        }
+    }
+
+    /// Drop the borrows of places that are no longer what they were.
+    fn forget(&self, state: &mut State, is_gone: impl Fn(&Place) -> bool) {
+        for held in state.holds.values_mut() {
+            held.retain(|&b| !is_gone(self.borrowed(b).0));
+        }
+    }
+    fn add_behind(&self, state: &mut State, reference: usize, held: Borrows) {
+        for b in state.held(reference) {
+            let to = self.borrowed(b).0.local;
+            state.holds.entry(to).or_default().extend(&held);
+        }
+    }
+
+    fn moved_place(&self, step: usize) -> &'a Place {
+        let Act::Move(place) = &self.nodes[step].act else { unreachable!() };
+        place
+    }
+    /// What a borrow is of, and whether it is a `&mut`.
+    fn borrowed(&self, step: usize) -> (&'a Place, bool) {
+        let Act::Borrow { place, mutable, .. } = &self.nodes[step].act else { unreachable!() };
+        (place, *mutable)
+    }
+
+    fn all_from(&self, state: &State, from: &[From]) -> Borrows {
+        let each = from.iter().flat_map(|f| match f {
+            From::Same(l) => state.held(*l),
+            From::Inside(l) => self.inside(state, &state.held(*l), 0),
+        });
+        each.collect()
+    }
+    /// The borrows in what these borrows are of.
+    fn inside(&self, state: &State, borrows: &Borrows, depth: usize) -> Borrows {
+        let of = |&b: &usize| match &self.nodes[b].act {
+            Act::Borrow { place, carries: true, .. } if depth < 8 => self.borrows_in(state, place, depth + 1),
+            _ => Borrows::new(),
+        };
+        borrows.iter().flat_map(of).collect()
+    }
+    /// The borrows that the value in a place holds.
+    fn borrows_in(&self, state: &State, place: &Place, depth: usize) -> Borrows {
+        let mut held = state.held(place.local);
+        for step in &place.path {
+            if let Step::Deref(_) = step {
+                held = self.inside(state, &held, depth);
+            }
+        }
+        held
+    }
+    /// The borrows that a borrow of this place needs: `&(*r).name` can't last
+    /// longer than `r` does.
+    fn kept_by(&self, state: &State, place: &Place) -> Borrows {
+        let mut kept = Borrows::new();
+        for (i, step) in place.path.iter().enumerate().rev() {
+            if let Step::Deref(mutable) = step {
+                let reference = Place { local: place.local, path: place.path[..i].to_vec() };
+                kept.extend(self.borrows_in(state, &reference, 0));
+                if !mutable {
+                    break;
+                }
+            }
+        }
+        kept
+    }
+
+    /// Borrows that the function returns, on any of its ways out. To `rustc`
+    /// they last from where they are made until every way out.
+    fn returned(&self, states: &[Option<State>]) -> Vec<Borrows> {
+        let mut returned = Borrows::new();
+        for (node, state) in self.nodes.iter().zip(states) {
+            if let (Act::Return(value), Some(state)) = (&node.act, state) {
+                returned.extend(state.held(*value).iter().filter(|&&b| self.borrowed(b).0.is_behind_reference()));
+            }
+        }
+        let mut at = vec![Borrows::new(); self.nodes.len()];
+        for b in returned {
+            let place = self.borrowed(b).0;
+            let mut work = self.nodes[b].next.clone();
+            while let Some(i) = work.pop() {
+                let is_gone = match &self.nodes[i].act {
+                    Act::Write(p) => place.is_in(p) && has_reference(&place.path[p.path.len()..]),
+                    Act::Start(l) | Act::End(l) => *l == place.local,
+                    _ => false,
+                };
+                if at[i].insert(b) && !is_gone {
+                    work.extend(&self.nodes[i].next);
+                }
+            }
+        }
+        at
+    }
+
+    // ------------------------------------------------------------- checks
+
+    fn check(&mut self, i: usize, state: &State, returned: &[Borrows]) {
+        let act = &self.nodes[i].act;
+        match act {
+            Act::Read(p) | Act::Move(p) | Act::Borrow { place: p, .. } | Act::Change(p) => {
+                self.check_moved(i, p, state, |m, p| m.is_in(p) || p.is_in(m))
+            }
+            Act::Write(p) => self.check_moved(i, p, state, |m, p| p.is_in(m) && p != m),
+            Act::Return(value) => self.check_returned(i, *value, state),
+            _ => {}
+        }
+        let (place, how) = match act {
+            Act::Read(p) | Act::Borrow { place: p, mutable: false, .. } => (p.clone(), Use::Look),
+            Act::Move(p) | Act::Borrow { place: p, .. } | Act::Change(p) => (p.clone(), Use::Change),
+            Act::Write(p) => (p.clone(), Use::Replace),
+            Act::End(l) => (Place { local: *l, path: vec![] }, Use::Replace),
+            _ => return,
+        };
+        let mut borrows = self.used_later(i, state);
+        borrows.extend(&returned[i]);
+        for b in borrows {
+            let (of, mutable) = self.borrowed(b);
+            if b == i || how == Use::Look && !mutable || !conflicts(of, &place, how) {
+                continue;
+            }
+            if !self.reported.insert((b, place.local)) {
+                continue;
+            }
+            match act {
+                Act::End(_) => self.outlives(b, &place),
+                _ => self.conflict(i, b, &place, how),
+            }
+        }
+    }
+
+    /// The borrows that something can still use after this step.
+    fn used_later(&self, i: usize, state: &State) -> Borrows {
+        let new = match &self.nodes[i].act {
+            Act::Borrow { to, .. } => Some(*to),
+            act => starts_over(act),
+        };
+        let mut all = Borrows::new();
+        for &local in self.used_after[i].iter().filter(|&&l| Some(l) != new) {
+            let mut more = state.held(local);
+            while !more.is_empty() {
+                let inside = self.inside(state, &more, 0);
+                all.extend(&more);
+                more = inside.difference(&all).copied().collect();
+            }
+        }
+        all
+    }
+
+    fn check_moved(&mut self, i: usize, place: &Place, state: &State, overlaps: impl Fn(&Place, &Place) -> bool) {
+        for &m in &state.moved {
+            if overlaps(self.moved_place(m), place) && self.reported.insert((m, usize::MAX)) {
+                let e = CheckError {
+                    code: "use-after-move",
+                    message: format!("{} was moved, so it can't be used here", self.name(place)),
+                    span: self.nodes[i].span.clone(),
+                    label: None,
+                    notes: self.note(m, i, "it was moved here"),
+                    help: Some("copy it with `.clone` where it is moved, or borrow it instead".into()),
+                };
+                self.errors.push(e);
+                return;
+            }
+        }
+    }
+
+    fn check_returned(&mut self, i: usize, value: usize, state: &State) {
+        let is_own = |l: usize| self.nodes.iter().any(|n| matches!(n.act, Act::Start(s) if s == l));
+        for b in state.held(value) {
+            let (place, _) = self.borrowed(b);
+            if !place.is_behind_reference() && is_own(place.local) && self.reported.insert((b, place.local)) {
+                let mut e = self.too_short(place, &self.nodes[i].span);
+                e.notes = self.note(b, i, "it is borrowed here");
+                self.errors.push(e);
+            }
+        }
+    }
+
+    fn outlives(&mut self, borrow: usize, place: &Place) {
+        let e = self.too_short(place, &self.nodes[borrow].span);
+        self.errors.push(e);
+    }
+    fn too_short(&self, place: &Place, span: &Span) -> CheckError {
+        CheckError {
+            code: "borrow-outlives-value",
+            message: format!("{} doesn't live long enough for this borrow", self.name(place)),
+            span: span.clone(),
+            label: None,
+            notes: vec![],
+            help: None,
+        }
+    }
+
+    fn conflict(&mut self, i: usize, borrow: usize, place: &Place, how: Use) {
+        let name = self.name(place);
+        let message = match how {
+            Use::Look => format!("{name} is still borrowed with `&mut`, so it can't be used here"),
+            _ => format!("{name} is still borrowed, so it can't be changed or moved here"),
+        };
+        let e = CheckError {
+            code: "borrow-conflict",
+            message,
+            span: self.nodes[i].span.clone(),
+            label: None,
+            notes: self.note(borrow, i, "it is borrowed here"),
+            help: Some("finish using the borrow first, or copy what you need with `.clone`".into()),
+        };
+        self.errors.push(e);
+    }
+
+    fn note(&self, step: usize, at: usize, text: &str) -> Vec<(Span, String)> {
+        let span = &self.nodes[step].span;
+        let is_same = *span == self.nodes[at].span;
+        if is_same {
+            vec![]
+        } else {
+            vec![(span.clone(), text.to_string())]
+        }
+    }
+
+    /// `order.items`, as far as it has names.
+    fn name(&self, place: &Place) -> String {
+        let Some(name) = &self.locals[place.local].name else { return "this value".into() };
+        let mut name = name.clone();
+        for step in &place.path {
+            match step {
+                Step::Field(f) if !f.contains('.') => name = format!("{name}.{f}"),
+                Step::Deref(_) => {}
+                _ => break,
+            }
+        }
+        format!("`{name}`")
+    }
+}
+
+impl State {
+    fn held(&self, local: usize) -> Borrows {
+        self.holds.get(&local).cloned().unwrap_or_default()
+    }
+    /// Add what is known on another way here. Was anything new?
+    fn join(&mut self, other: &State) -> bool {
+        let known = self.moved.len();
+        self.moved.extend(&other.moved);
+        let mut is_new = self.moved.len() > known;
+        for (local, held) in &other.holds {
+            let own = self.holds.entry(*local).or_default();
+            let known = own.len();
+            own.extend(held);
+            is_new |= own.len() > known;
+        }
+        is_new
+    }
+}
+
+impl Place {
+    /// `order.items` is in `order`, and in itself.
+    fn is_in(&self, other: &Place) -> bool {
+        self.local == other.local && self.path.starts_with(&other.path)
+    }
+}
+
+fn has_reference(path: &[Step]) -> bool {
+    path.iter().any(|s| matches!(s, Step::Deref(_)))
+}
+
+/// Does using `place` this way disturb a borrow of `of`?
+fn conflicts(of: &Place, place: &Place, how: Use) -> bool {
+    if of.local != place.local {
+        return false;
+    }
+    for (a, b) in of.path.iter().zip(&place.path) {
+        if *a == Step::Item || *b == Step::Item {
+            return true;
+        }
+        if a != b {
+            return false;
+        }
+    }
+    // What a reference leads to stays when the reference itself goes.
+    let rest = of.path.get(place.path.len()..).unwrap_or_default();
+    match how {
+        Use::Replace => !has_reference(rest),
+        _ => !rest.contains(&Step::Deref(false)),
+    }
+}
+
+/// The variable whose borrows this step replaces.
+fn starts_over(act: &Act) -> Option<usize> {
+    match act {
+        Act::Hold { to: local, .. } | Act::Start(local) | Act::End(local) => Some(*local),
+        Act::Write(place) if place.path.is_empty() => Some(place.local),
+        _ => None,
+    }
+}
+
+fn uses(act: &Act) -> Vec<usize> {
+    let of = |f: &From| match f {
+        From::Same(l) | From::Inside(l) => *l,
+    };
+    match act {
+        Act::Read(p) | Act::Move(p) | Act::Change(p) | Act::Borrow { place: p, .. } | Act::Load { place: p, .. } => {
+            vec![p.local]
+        }
+        Act::Write(p) if p.is_behind_reference() => vec![p.local],
+        Act::Hold { from, .. } => from.iter().map(of).collect(),
+        Act::Store { into, from } => from.iter().map(of).chain([*into]).collect(),
+        Act::StoreAt { into, from } if into.is_behind_reference() => vec![*from, into.local],
+        Act::StoreAt { from, .. } | Act::Use(from) | Act::Return(from) => vec![*from],
+        Act::Write(_) | Act::Start(_) | Act::End(_) | Act::Nothing => vec![],
+    }
+}

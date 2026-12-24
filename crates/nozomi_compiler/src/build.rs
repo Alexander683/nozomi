@@ -22,7 +22,7 @@ pub enum BuildError {
 
 /// The Rust source for a program, without compiling it.
 pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildError> {
-    translate(path, source).map(|r| print(&r.0, &r.1, &HashSet::new()))
+    translate(path, source).map(|t| print(&t.program, &t.sources, &HashSet::new()))
 }
 
 /// Every error in a program or a module, without building it.
@@ -30,7 +30,33 @@ pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
     translate_with(path, source, crate::lower::lower_all).map(|_| ())
 }
 
-fn translate(path: &str, source: &str) -> Result<(Program, Sources, Libraries), BuildError> {
+/// The same before the interpreter runs a program, which is allowed to use
+/// what `nozomi build` can't compile yet. Can the interpreter run it?
+pub fn check_to_run(path: &str, source: &str) -> Result<bool, BuildError> {
+    match translate_with(path, source, crate::lower::lower_all) {
+        // It would change a copy.
+        Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.library)),
+        Err(BuildError::Program(mut errors, sources)) => {
+            errors.retain(|e| e.code != "unsupported");
+            if errors.is_empty() {
+                Ok(true)
+            } else {
+                Err(BuildError::Program(errors, sources))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+struct Translated {
+    program: Program,
+    sources: Sources,
+    crates: Libraries,
+    /// Where the text of the standard library is.
+    library: Vec<Span>,
+}
+
+fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
     translate_with(path, source, crate::lower::lower)
 }
 
@@ -38,7 +64,7 @@ fn translate_with(
     path: &str,
     source: &str,
     lower: for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>,
-) -> Result<(Program, Sources, Libraries), BuildError> {
+) -> Result<Translated, BuildError> {
     let crate::link::Linked { file, sources, errors, crates } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
@@ -47,10 +73,16 @@ fn translate_with(
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
-    match lower(&file, typed, &crates) {
-        Ok(program) => Ok((program, sources, crates.libraries)),
-        Err(errors) => Err(BuildError::Program(errors, sources)),
+    let program = match lower(&file, typed, &crates) {
+        Ok(program) => program,
+        Err(errors) => return Err(BuildError::Program(errors, sources)),
+    };
+    let errors = crate::ownership::check(&program, &file.library);
+    if !errors.is_empty() {
+        return Err(BuildError::Program(errors, sources));
     }
+    let library = file.library.clone();
+    Ok(Translated { program, sources, crates: crates.libraries, library })
 }
 
 /// What `rustc` says when something is still borrowed.
@@ -59,11 +91,11 @@ const BORROWED: [&str; 7] = ["E0499", "E0502", "E0505", "E0506", "E0515", "E0597
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (program, sources, libraries) = translate(path, source)?;
+    let Translated { program, sources, crates, .. } = translate(path, source)?;
     let mut copied = HashSet::new();
     loop {
         let rust = print(&program, &sources, &copied);
-        let (mut errors, borrowed) = compile(&rust, &libraries, work, out, optimize)?;
+        let (mut errors, borrowed) = compile(&rust, &crates, work, out, optimize)?;
         if errors.is_empty() {
             return Ok(());
         }
