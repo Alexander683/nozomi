@@ -498,6 +498,24 @@ impl Show for Error {
 }
 pub fn error_new(text: String) -> Error { Error(text) }
 
+// ---- Map: loops over `std/core/entries.nz`
+
+/// The places of the entries, without the gaps.
+pub fn places(end: usize, gaps: usize, gone: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    (0..end).filter(move |i| gaps == 0 || gone.get(i / 64).is_none_or(|bits| bits >> (i % 64) & 1 == 0))
+}
+/// Moves the entries out. The memory from `start` on is no longer the caller's.
+pub unsafe fn together<T>(start: *mut T, size: usize, end: usize, gaps: usize, gone: Vector<u64>) -> Items<T> {
+    let mut items: Vector<T> = Vector::default();
+    (items.f_block.f_start, items.f_block.f_size) = (start, size);
+    for i in places(end, gaps, &gone) {
+        // SAFETY: the entry is there, and it stays or moves into a gap.
+        unsafe { start.add(items.f_count).copy_from(start.add(i), 1) }
+        items.f_count += 1;
+    }
+    items.into_iter()
+}
+
 // ---- Vector: what Rust needs to know about `std/core/vector.nz`
 
 impl<T> std::ops::Deref for Vector<T> {
@@ -567,6 +585,8 @@ impl std::ops::Deref for String {
     fn deref(&self) -> &str { unsafe { std::str::from_utf8_unchecked(&self.f_bytes) } }
 }
 impl Default for String { fn default() -> Self { String::new() } }
+/// `Folded` counts the length in, so nothing has to mark the end.
+impl Hash for String { fn hash<H: std::hash::Hasher>(&self, h: &mut H) { h.write(self.as_bytes()) } }
 
 /// A String that points at text it doesn't own (D268). It has no room, so it
 /// never writes to the text or frees it.
@@ -589,6 +609,43 @@ const fn with_room(start: *mut u8, len: usize, room: usize) -> String {
     use std::marker::PhantomData as P;
     let block = super::Block { f_start: start, f_size: room, items: P };
     String { f_bytes: Vector { f_block: block, f_count: len, items: P } }
+}
+
+/// The parts of a String for a loop, which come one at a time and stay where
+/// they are.
+pub fn string_each_char(text: &String) -> impl Iterator<Item = char> + '_ { text.as_str().chars() }
+pub fn string_each_byte(text: &String) -> impl Iterator<Item = u8> + '_ { text.f_bytes.iter().copied() }
+pub fn string_each_word(text: &String) -> impl Iterator<Item = Lent<'_, String>> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let (start, end) = super::string_next_word(text, at)?;
+        at = end;
+        Some(part(text, start, end))
+    })
+}
+pub fn string_each_line(text: &String) -> impl Iterator<Item = Lent<'_, String>> {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let (end, after) = super::string_next_line(text, start, &self::text("\n"))?;
+        Some(part(text, std::mem::replace(&mut start, after), end))
+    })
+}
+pub fn string_each_part<'a>(text: &'a String, separator: &String) -> impl Iterator<Item = Lent<'a, String>> {
+    // Empty text is around every character, so the next one is after it.
+    let (mut start, mut from) = (0, Some(0));
+    std::iter::from_fn(move || {
+        let found = super::string_find_from(text, from?, separator);
+        let end = found.unwrap_or(text.len());
+        let part = part(text, start, end);
+        start = end + separator.len();
+        let skipped = if !separator.is_empty() { 0 } else { text.as_str()[end..].chars().next().map_or(1, char::len_utf8) };
+        from = found.map(|_| start + skipped);
+        Some(part)
+    })
+}
+fn part(text: &String, start: usize, end: usize) -> Lent<'_, String> {
+    // SAFETY: both are where a character starts, or the end.
+    lend_text(unsafe { text.as_str().get_unchecked(start..end) })
 }
 
 /// So that the text of a value can be written as Rust's own is.
@@ -978,21 +1035,36 @@ pub fn hash<K: Hash>(key: &K, seed: u64) -> u64 {
     key.hash(&mut h);
     h.0
 }
+/// The 8 bytes from `at` on, the first one in the lowest place.
+pub fn eight_bytes(bytes: &[u8], at: usize) -> u64 { u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) }
+pub fn trailing_zeros(x: u64) -> u32 { x.trailing_zeros() }
 struct Folded(u64);
 impl Folded {
-    fn word(&mut self, x: u64) {
-        let product = (self.0 ^ x) as u128 * 0x9E37_79B9_7F4A_7C15;
+    #[inline(always)]
+    fn word(&mut self, x: u64) { self.words(x, 0x9E37_79B9_7F4A_7C15) }
+    #[inline(always)]
+    fn words(&mut self, x: u64, y: u64) {
+        let product = (self.0 ^ x) as u128 * y as u128;
         self.0 = product as u64 ^ (product >> 64) as u64;
     }
 }
 impl std::hash::Hasher for Folded {
+    /// Sixteen bytes at a time, where the last ones may overlap those before
+    /// them. Texts below 8 bytes all go the same way: words of different
+    /// lengths would make the processor guess wrong.
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.word(u64::from_le_bytes(word));
+        let n = bytes.len();
+        let eight = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        let mixed = self.0.rotate_left(32) ^ 0x9E37_79B9_7F4A_7C15 ^ n as u64;
+        if n < 8 {
+            let mut all = [0; 8];
+            all[..n].copy_from_slice(bytes);
+            return self.words(u64::from_le_bytes(all), mixed);
         }
-        self.word(bytes.len() as u64);
+        let last = n.saturating_sub(16);
+        for i in (0..last).step_by(16) { self.words(eight(i), eight(i + 8) ^ mixed) }
+        self.words(eight(last), eight(n - 8) ^ mixed);
     }
     fn write_u8(&mut self, x: u8) { self.word(x as u64) }
     fn write_u32(&mut self, x: u32) { self.word(x as u64) }

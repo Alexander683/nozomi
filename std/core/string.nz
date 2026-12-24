@@ -1,6 +1,8 @@
+use Nozomi.Core.Eight
+
 /// Text as UTF-8. The bytes of a literal are part of the program, so its
 /// Vector has no room of its own until the String grows.
-struct String deriving Eq, Ord, Hash
+struct String deriving Eq, Ord
   bytes: Vector<u8>
 
 impl String
@@ -115,30 +117,50 @@ impl String
       end = last
     self.part start end
 
+  /// Where the next word starts and ends, from `at` on.
+  let next_word &self (at: usize) : (usize, usize)? =
+    let mut start = at
+    while start < self.len && self.space_at start
+      start += self.width_at start
+    return None if start == self.len
+    let mut end = self.skip_letters start
+    while end < self.len && !(self.space_at end)
+      end = self.skip_letters (end + self.width_at end)
+    Some (start, end)
+
+  /// Skips ASCII letters, eight at a time, up to what may be a space.
+  let skip_letters &self (from: usize) : usize =
+    let mut at = from
+    while at + 8 <= self.len
+      let spaces = Eight.maybe_space (Intrinsics.eight_bytes self.bytes at)
+      return at + Eight.first spaces if spaces != 0
+      at += 8
+    at
+
   let words &self =
     let mut words: Vector<Self> = []
-    let mut start: usize = 0
     let mut at: usize = 0
-    while at < self.len
-      let after = at + self.width_at at
-      if self.space_at at then
-        if start < at then words.push (self.part start at)
-        start = after
-      at = after
-    if start < self.len then words.push (self.part start self.len)
+    while true
+      let Some (start, end) = self.next_word at else break
+      words.push (self.part start end)
+      at = end
     words
 
-  /// A line ends with "\n" or "\r\n".
+  /// Where the line that starts at `at` ends, and where the next one starts. A
+  /// line ends with "\n" or "\r\n".
+  let next_line &self (at: usize) (newline: &Self) : (usize, usize)? =
+    return None if at == self.len
+    let Some end = self.find_from at newline else return Some (self.len, self.len)
+    if at < end && self.bytes[end - 1] == 13 then Some (end - 1, end + 1) else Some (end, end + 1)
+
   let lines &self =
     let mut lines: Vector<Self> = []
-    let mut start: usize = 0
     let newline = Self.of_char '\n'
-    while start < self.len
-      let Some at = self.find_from start newline else break
-      let end = if start < at && self.bytes[at - 1] == 13 then at - 1 else at
+    let mut start: usize = 0
+    while true
+      let Some (end, after) = self.next_line start newline else break
       lines.push (self.part start end)
-      start = at + 1
-    if start < self.len then lines.push (self.part start self.len)
+      start = after
     lines
 
   /// How many bytes from `at` on are the same as in the text.

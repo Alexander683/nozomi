@@ -83,6 +83,9 @@ struct Ctx<'a> {
     shared: HashSet<String>,
     /// The variables a `move fun` around this has a copy of.
     copied: HashSet<String>,
+    /// The words of a loop, which are a part of the text it goes through. One is
+    /// copied where the program keeps it.
+    parts: HashSet<String>,
 }
 
 #[derive(Default, Clone)]

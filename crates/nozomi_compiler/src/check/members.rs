@@ -452,6 +452,8 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "entropy") => "u32",
         ("Intrinsics", "hash") => "T -> u64 -> u64",
         ("Intrinsics", "replace") => "T -> T -> T",
+        ("Intrinsics", "eight_bytes") => "Vector<u8> -> usize -> u64",
+        ("Intrinsics", "trailing_zeros") => "u64 -> u32",
         (t, "from") if INTS.contains(&t) || FLOATS.contains(&t) || t == "char" => "A -> Self",
         (t, "try_from") if INTS.contains(&t) || t == "char" => "A -> Result<Self, String>",
         (t, "MAX" | "MIN") if INTS.contains(&t) => "Self",

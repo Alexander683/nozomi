@@ -49,6 +49,12 @@ struct Printer<'a> {
     lent: Vec<(Span, Span)>,
 }
 
+/// The type of a struct's field.
+fn field(t: &TypeDef, name: &str) -> Ty {
+    let TypeKind::Struct(fields) = &t.kind else { unreachable!() };
+    fields.iter().find(|f| f.name == name).expect("a field of `std/core`").ty.clone()
+}
+
 /// Text and lists that Rust lends stay where they are, except in the places
 /// `copied`: `text.push_str m.as_str` needs a copy if `m` is a match in `text`.
 pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a HashSet<Span>) -> Output {
@@ -261,17 +267,38 @@ impl<'a> Printer<'a> {
     /// `std/core/map.nz`.
     fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
         let of = Ty::Named(crate::link::CORE_MAP.into(), vec![k.clone(), v.clone()]);
-        let (k, v) = (self.ty(k), self.ty(v));
+        let (map, k, v) = (self.types[&of], self.ty(k), self.ty(v));
+        // Its entries, and their memory.
+        let entries = field(map, "entries");
+        let block = field(self.types[&entries], "block");
+        let (entries, block) = (self.ty(&entries), self.ty(&block));
         put!(
             self,
             "}}
 impl {name} {{
-    fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{ self.f_entries.iter().map(|e| (&e.f_key, &e.f_value)) }}
-    fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{ self.f_entries.iter_mut().map(|e| (&e.f_key, &mut e.f_value)) }}
-    fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{ self.f_entries.into_iter().map(|e| (e.f_key, e.f_value)) }}
+    fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{
+        let e = &self.f_entries;
+        // SAFETY: these are the entries that are there, and `self` is borrowed as long.
+        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &*e.f_block.f_start.add(i) }}).map(|e| (&e.f_key, &e.f_value))
+    }}
+    fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{
+        let e = &self.f_entries;
+        // SAFETY: as in `iter`, and each one is lent once.
+        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &mut *e.f_block.f_start.add(i) }}).map(|e| (&e.f_key, &mut e.f_value))
+    }}
+    fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{
+        let e = std::mem::ManuallyDrop::new(self.f_entries);
+        let gone = unsafe {{ std::ptr::read(&e.f_gone) }};
+        // SAFETY: nothing else uses or drops what `e` has.
+        unsafe {{ nz::together(e.f_block.f_start, e.f_block.f_size, e.f_end, e.f_gaps, gone) }}.map(|e| (e.f_key, e.f_value))
+    }}
 }}
 impl Default for {name} {{
-    fn default() -> Self {{ {name} {{ f_seed: nz::entropy() as u64, f_entries: nz::vector([]), f_slots: nz::vector([]) }} }}
+    fn default() -> Self {{
+        let f_block = {block} {{ f_start: std::ptr::dangling_mut(), f_size: 0 }};
+        let f_entries = {entries} {{ f_block, f_end: 0, f_gaps: 0, f_gone: nz::vector([]) }};
+        {name} {{ f_seed: nz::entropy() as u64, f_entries, f_tags: nz::vector([]), f_places: nz::vector([]) }}
+    }}
 }}
 impl nz::Show for {name} {{
     fn debug(&self, out: &mut String) {{ nz::show_map(self.iter(), out) }}
@@ -480,6 +507,12 @@ impl nz::Show for {name} {{
                         put!(self, " {{\nlet {v} = {converted};\n");
                         Ty::Unit
                     }
+                    Iter::Parts(x) => {
+                        put!(self, "for {v}_part in ");
+                        self.expr(x);
+                        put!(self, " {{\nlet {v}: &String = &{v}_part;\n");
+                        Ty::Str.by_ref()
+                    }
                     Iter::User(x, next) => {
                         let it = self.fresh("iter_");
                         put!(self, "let mut {it} = ");
@@ -542,7 +575,7 @@ impl nz::Show for {name} {{
                 self.map.push((start..self.out.len(), x.span.clone()));
                 ty
             }
-            Iter::User(..) | Iter::Rust(..) => unreachable!("reported while lowering"),
+            Iter::User(..) | Iter::Rust(..) | Iter::Parts(..) => unreachable!("reported while lowering"),
         };
         put!(self, ", |{v}| {{\n");
         let (held, _) = held(&ty, &v);
@@ -1203,6 +1236,20 @@ impl nz::Show for {name} {{
             "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vector<_>>()"),
             "map.values" => self.method(&xs[0], ".iter().map(|e| e.1).collect::<Vector<_>>()"),
             "map.values_copied" => self.method(&xs[0], ".iter().map(|e| *e.1).collect::<Vector<_>>()"),
+            // They are borrowed from the text, unless that is in the way.
+            _ if n.starts_with("string.each_") => {
+                let start = self.out.len();
+                if self.copied.contains(&e.span) {
+                    let all = match n {
+                        "string.each_part" => "string_split".to_string(),
+                        _ => format!("{}s", n.replace(".each", "")),
+                    };
+                    self.call(&all, xs, None);
+                    return put!(self, ".into_iter()");
+                }
+                self.call(&format!("nz::{}", n.replace('.', "_")), xs, None);
+                self.lent.push((start..self.out.len(), e.span.clone()));
+            }
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),

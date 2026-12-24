@@ -1,0 +1,38 @@
+/// Removing keys keeps the others in the order they were added, also in a copy
+/// and after the Map grows.
+let show (name: String) (map: &Map<String, usize>) =
+  print "#{name}: #{map.len} #{map.keys.join " "}"
+
+let main () =
+  let count: usize = 20
+  let mut map: Map<String, usize> = Map.new
+  for i in 0..count
+    map["k#{i}"] = i
+  for i in 0..count
+    if i % 3 != 1 then map.remove "k#{i}"
+  show "every third" map
+  let mut copy = map.clone
+  for i in 0..6
+    copy.insert "n#{i}" i
+  show "a copy" copy
+  show "the first" map
+  for key in copy.keys
+    if map.contains_key key then map[key] *= 2
+  print "#{map:?}"
+  map["k1"] = 100
+  map["k0"] = 50
+  show "back again" map
+  for (key, n) in move map
+    if n > 20 then print "#{key} #{n}"
+  // The oldest of 100 keys goes, again and again.
+  let mut last: Map<usize, usize> = Map.new
+  let mut sum: usize = 0
+  for i in 0..count * 250
+    last[i] = i * 2
+    if i >= 100 then sum += (last.remove (i - 100)).unwrap_or 0
+  print "#{last.len} #{sum} #{last.keys.first:?} #{last.keys.last:?}"
+  for i in 0..count * 250
+    last.remove i
+  print "#{last.is_empty} #{last:?}"
+  last[7] += 7
+  print "#{last:?}"

@@ -96,6 +96,8 @@ pub const CORE_VECTOR: &str = "Nozomi.Core.Vector";
 /// The same for `String`.
 pub const CORE_STRING: &str = "Nozomi.Core.String";
 const CORE: &[(&str, &str, &str)] = &[
+    ("Nozomi.Core.Eight", "std/core/eight.nz", include_str!("../../../std/core/eight.nz")),
+    ("Nozomi.Core.Entries", "std/core/entries.nz", include_str!("../../../std/core/entries.nz")),
     (CORE_MAP, "std/core/map.nz", include_str!("../../../std/core/map.nz")),
     (CORE_VECTOR, "std/core/vector.nz", include_str!("../../../std/core/vector.nz")),
     (CORE_STRING, "std/core/string.nz", include_str!("../../../std/core/string.nz")),
@@ -755,6 +757,12 @@ impl Linker {
                     }
                 }
                 t
+            }
+            // Only the library itself can name these.
+            "Nozomi" if self.modules[self.at].std && path[1] == "Core" => {
+                let name = path.join(".");
+                let m = self.modules.iter().position(|m| m.name == name).expect("a module of `std/core`");
+                self.std_target(m, last)
             }
             "Nozomi" => {
                 let Some(m) = self.std(&path[1]) else {

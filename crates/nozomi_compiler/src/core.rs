@@ -326,4 +326,6 @@ pub enum Iter {
     User(Expr, String),
     /// A Rust iterator, and the type of its items.
     Rust(Expr, RustTy),
+    /// The parts of a String, which are borrowed from it.
+    Parts(Expr),
 }
