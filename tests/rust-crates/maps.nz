@@ -1,0 +1,23 @@
+use Rust.shapes.Settings
+use Rust.shapes.counts
+use Rust.shapes.invert
+use Rust.shapes.total
+
+let main () =
+  let letters = counts "hello"
+  print "#{letters.len} #{letters.get 'l':?} #{letters.get 'z':?}"
+  let mut ids: Map<String, u32> = Map.new
+  ids["ada"] += 1
+  ids["bob"] += 2
+  ids["cy"] += 2
+  print "#{total ids None} #{total ids (Some ids.clone)}"
+  let mut names = invert ids
+  match names.remove 2 with
+    | .Some both ->
+      let mut both = both.clone
+      both.sort
+      print "#{both:?}"
+    | .None -> print "none"
+  print "#{names:?}"
+  let settings = Settings.new
+  print "#{settings.values:?} #{settings.all.get "depth":?}"

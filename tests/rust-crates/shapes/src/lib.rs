@@ -81,7 +81,31 @@ pub fn dynamic(ok: bool) -> std::result::Result<(), Box<dyn std::error::Error>> 
 }
 
 pub fn counts(text: &str) -> HashMap<char, usize> {
-    text.chars().map(|c| (c, 1)).collect()
+    let mut counts = HashMap::new();
+    text.chars().for_each(|c| *counts.entry(c).or_default() += 1);
+    counts
+}
+pub fn invert(ids: HashMap<String, u32>) -> HashMap<u32, Vec<String>> {
+    let mut names: HashMap<u32, Vec<String>> = HashMap::new();
+    ids.into_iter().for_each(|(name, id)| names.entry(id).or_default().push(name));
+    names
+}
+pub fn total(ids: &HashMap<String, u32>, extra: Option<HashMap<String, u32>>) -> u32 {
+    ids.values().chain(extra.iter().flat_map(|e| e.values())).sum()
+}
+pub struct Settings {
+    pub values: HashMap<String, f64>,
+}
+impl Settings {
+    pub fn new() -> Settings {
+        Settings { values: HashMap::from([("depth".to_string(), 1.5)]) }
+    }
+    pub fn all(&self) -> &HashMap<String, f64> {
+        &self.values
+    }
+}
+pub fn nanos(d: std::time::Duration) -> u128 {
+    d.as_nanos()
 }
 pub async fn later() {}
 

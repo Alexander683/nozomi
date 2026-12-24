@@ -63,6 +63,7 @@ impl<'a> Lowerer<'a> {
             let cloneable = self.cloneable(&ty, &mut HashSet::new());
             p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone });
         }
+        p.filled_maps = std::mem::take(&mut self.filled);
         p
     }
 

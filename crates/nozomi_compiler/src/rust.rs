@@ -41,6 +41,7 @@ struct Printer<'a> {
     names: HashMap<Ty, String>,
     types: HashMap<Ty, &'a TypeDef>,
     crates: &'a crate::rust_crates::Crates,
+    filled_maps: &'a HashMap<Ty, String>,
     counter: usize,
 }
 
@@ -52,6 +53,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
         names: HashMap::new(),
         types: HashMap::new(),
         crates: &p.crates,
+        filled_maps: &p.filled_maps,
         counter: 0,
     };
     for (i, t) in p.types.iter().enumerate() {
@@ -78,7 +80,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     w.out.push_str("mod nz {\n");
     w.out.push_str(RUNTIME);
     w.out.push_str("}\n");
-    Output { source: w.out, map: w.map, uses_crates: !p.crates.fns.is_empty() || !p.crates.types.is_empty() }
+    Output { source: w.out, map: w.map, uses_crates: p.crates.is_used() }
 }
 
 impl<'a> Printer<'a> {
@@ -250,6 +252,7 @@ impl<'a> Printer<'a> {
     /// What loops, `{:?}` and `Default` need of the Map in
     /// `std/core/map.nz`.
     fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
+        let of = Ty::Named(crate::link::CORE_MAP.into(), vec![k.clone(), v.clone()]);
         let (k, v) = (self.ty(k), self.ty(v));
         put!(
             self,
@@ -268,6 +271,20 @@ impl nz::Show for {name} {{
 
 "
         );
+        if let Some(insert) = self.filled_maps.get(&of) {
+            put!(
+                self,
+                "impl FromIterator<({k}, {v})> for {name} {{
+    fn from_iter<I: IntoIterator<Item = ({k}, {v})>>(items: I) -> Self {{
+        let mut map = Self::default();
+        for (k, v) in items {{ {insert}(&mut map, k, v); }}
+        map
+    }}
+}}
+
+"
+            );
+        }
     }
     fn has_float(&self, t: &TypeDef) -> bool {
         fn float(t: &Ty) -> bool {
@@ -726,7 +743,7 @@ impl nz::Show for {name} {{
     /// others are worked out before it: `xs.push xs.len`.
     fn call(&mut self, f: &str, xs: &[Expr], at: Option<&Span>) {
         let simple = |x: &Expr| match &x.kind {
-            Kind::Int(_) | Kind::Bool(_) | Kind::Char(_) | Kind::Float(_) | Kind::Closure(..) => true,
+            Kind::Int(_) | Kind::Bool(_) | Kind::Char(_) | Kind::Float(_) | Kind::Closure { .. } => true,
             Kind::Copy(p) | Kind::Move(p) => matches!(p.kind, Kind::Local(_)),
             _ => false,
         };
@@ -910,9 +927,9 @@ impl nz::Show for {name} {{
                 }
             },
             Kind::Ordering(o) => put!(self, "std::sync::atomic::Ordering::{o}"),
-            Kind::Closure(ps, body) => {
-                put!(self, "(|");
-                for (n, t) in ps {
+            Kind::Closure { params, body, moves } => {
+                put!(self, "({}|", if *moves { "move " } else { "" });
+                for (n, t) in params {
                     let ty = self.ty(t);
                     put!(self, "mut {n}: {ty}, ");
                 }

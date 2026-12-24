@@ -3,7 +3,7 @@
 //! Only what a program can reach is read: the items it names, the types in
 //! their signatures, and the methods whose names appear in the program.
 
-use super::cargo::{find_manifest, Package};
+use super::cargo::{find_manifest, std_docs, Package};
 use super::docs::{id, ids, inner, name, Docs, Id};
 use super::*;
 use crate::ast::*;
@@ -26,7 +26,9 @@ pub enum Found {
 }
 
 pub struct Importer {
-    package: Package,
+    /// The file the program starts at.
+    program: String,
+    package: Option<Package>,
     docs: HashMap<String, Rc<Docs>>,
     crates: Crates,
     /// The Nozomi name of each type, by where it was declared.
@@ -77,12 +79,41 @@ struct Bounded<'j> {
 /// Traits whose methods Nozomi has its own way to call.
 const OWN_WAY: &[&str] =
     &["Clone", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Debug", "Display", "Drop", "Error"];
+/// Types of Rust's library that Nozomi has its own for.
+const OWN_TYPES: &[(&str, &str)] = &[
+    ("String", "String"),
+    ("Vec", "Vector"),
+    ("Option", "Option"),
+    ("Result", "Result"),
+    ("HashMap", "Map"),
+    ("Range", "Range"),
+    ("Path", "String"),
+    ("PathBuf", "String"),
+    ("OsStr", "String"),
+    ("OsString", "String"),
+];
 const STD: &[&str] = &["core", "alloc", "std"];
 
 impl Importer {
-    /// Build the crates of the package that `program` is in.
-    pub fn new(program: &str) -> Result<Importer, Problem> {
-        let Some(manifest) = find_manifest(File::new(program)) else {
+    pub fn new(program: &str) -> Importer {
+        Importer {
+            program: program.into(),
+            package: None,
+            docs: HashMap::new(),
+            crates: Crates::default(),
+            names: HashMap::new(),
+            queue: Vec::new(),
+            operators: HashSet::new(),
+            versions: HashMap::new(),
+            items: Vec::new(),
+            refused: HashMap::new(),
+            span: 0..0,
+        }
+    }
+
+    /// Build the crates of the package that the program is in.
+    fn build(&mut self) -> Result<(), Problem> {
+        let Some(manifest) = find_manifest(File::new(&self.program)) else {
             return Err((
                 "there is no `package.toml` that says which Rust crates to use".into(),
                 Some("add one next to the program, with a line for each crate: `[rust]` and `regex = \"1\"`".into()),
@@ -91,19 +122,13 @@ impl Importer {
         let package = Package::build(manifest).map_err(|e| {
             (format!("Cargo can't build the Rust crates:\n{e}"), Some("see `[rust]` in `package.toml`".into()))
         })?;
-        let crates = Crates { libraries: package.libraries.clone(), ..Crates::default() };
-        Ok(Importer {
-            package,
-            docs: HashMap::new(),
-            crates,
-            names: HashMap::new(),
-            queue: Vec::new(),
-            operators: HashSet::new(),
-            versions: HashMap::new(),
-            items: Vec::new(),
-            refused: HashMap::new(),
-            span: 0..0,
-        })
+        self.crates.libraries = package.libraries.clone();
+        self.package = Some(package);
+        Ok(())
+    }
+    /// Does `[rust]` list this crate?
+    fn lists(&self, krate: &str) -> bool {
+        self.package.as_ref().is_some_and(|p| p.names().any(|n| n == krate))
     }
 
     /// The item that `regex.Regex.new` starts with, and how many of the names
@@ -111,36 +136,54 @@ impl Importer {
     pub fn resolve(&mut self, path: &[&str], span: &Span) -> Result<(Found, usize), Problem> {
         self.span = span.clone();
         let krate = path[0];
-        if STD.contains(&krate) {
-            return Err(("Rust's own library can't be used yet, only crates".into(), None));
+        if matches!(krate, "core" | "alloc") {
+            return Err((format!("`Rust.{krate}` is a part of `Rust.std`"), Some("write `Rust.std`".into())));
         }
-        if !self.package.names().any(|n| n == krate) {
+        if krate != "std" && self.package.is_none() {
+            self.build()?;
+        }
+        if krate != "std" && !self.lists(krate) {
             return Err((
                 format!("`package.toml` doesn't list a Rust crate `{krate}`"),
                 Some(format!("add it under `[rust]`, as in `{krate} = \"1\"`")),
             ));
         }
-        let docs = self.docs(krate).map_err(|e| (format!("`rustdoc` can't read the crate `{krate}`:\n{e}"), None))?;
+        let mut docs =
+            self.docs(krate).map_err(|e| (format!("`rustdoc` can't read the crate `{krate}`:\n{e}"), None))?;
+        // Where the item is in `docs`, and how the program names it.
         let mut at = krate.to_string();
+        let mut seen = at.clone();
         for (i, part) in path.iter().enumerate().skip(1) {
             let inside = at.clone();
             at = format!("{at}::{part}");
+            seen = format!("{seen}.{part}");
             let kind = |id: Id| docs.declared(id).map(|d| d.kind.as_str()).unwrap_or("");
             let mut ids = docs.at(&at).iter().copied();
             let Some(id) = ids.clone().find(|id| kind(*id) != "macro").or(ids.next()) else {
                 let near = docs.names_in(&inside).find(|n| n.eq_ignore_ascii_case(part));
-                return Err((
-                    format!("the Rust crate has no `{}`", at.replace("::", ".")),
-                    near.map(|n| format!("did you mean `{n}`?")),
-                ));
+                return Err((format!("the Rust crate has no `{seen}`"), near.map(|n| format!("did you mean `{n}`?"))));
             };
-            let full = format!("Rust.{}", at.replace("::", "."));
+            let full = format!("Rust.{seen}");
+            if let Some((_, own)) = OWN_TYPES.iter().find(|(t, _)| krate == "std" && t == part && kind(id) != "module")
+            {
+                return Err((
+                    format!("`{full}` is `{own}` in Nozomi"),
+                    Some(format!("use `{own}`: calls of Rust convert it")),
+                ));
+            }
             let refused = |what: &str| Err((format!("`{full}` is {what}, which can't be used yet"), None));
             let found = match kind(id) {
-                "module" => continue,
+                "module" => {
+                    // `std::rc` is a module of `alloc`.
+                    if let Some(d) = docs.declared(id).filter(|d| !d.own) {
+                        at = d.path.join("::");
+                        docs = self.docs(&d.path[0]).map_err(|e| (e, None))?;
+                    }
+                    continue;
+                }
                 "function" => {
                     if !self.crates.fns.contains_key(&full) {
-                        self.function(&docs, id, &full, &at)
+                        self.function(&docs, id, &full, &seen.replace('.', "::"))
                             .map_err(|why| (format!("`{full}` can't be used yet: {why}"), None))?;
                     }
                     Found::Function(full)
@@ -155,17 +198,19 @@ impl Importer {
             };
             return Ok((found, i + 1));
         }
-        Err((
-            format!("`{}` is a whole module", at.replace("::", ".")),
-            Some(format!("name something in it, as in `use Rust.{}.…`", at.replace("::", "."))),
-        ))
+        Err((format!("`{seen}` is a whole module"), Some(format!("name something in it, as in `use Rust.{seen}.…`"))))
     }
 
     fn docs(&mut self, name: &str) -> Result<Rc<Docs>, String> {
         if let Some(d) = self.docs.get(name) {
             return Ok(d.clone());
         }
-        let docs = Docs::read(name, &self.package.docs(name)?).ok_or("this version of its JSON is unknown")?;
+        let text = match &self.package {
+            _ if STD.contains(&name) => std_docs(name)?,
+            Some(package) => package.docs(name)?,
+            None => return Err(format!("there is no crate `{name}`")),
+        };
+        let docs = Docs::read(name, &text).ok_or("this version of its JSON is unknown")?;
         let docs = Rc::new(docs);
         self.docs.insert(name.to_string(), docs.clone());
         Ok(docs)
@@ -201,9 +246,15 @@ impl Importer {
         let origin = if declared.own { docs.clone() } else { self.docs(&declared.path[0])? };
         let own_id = if declared.own { Some(id) } else { origin.find(&declared.path) };
         let own_id = own_id.ok_or_else(|| format!("`{short}` is private"))?;
-        let listed = self.package.names().any(|n| n == origin.name);
-        let public = docs.public(id).or_else(|| origin.public(own_id).filter(|_| listed));
-        let Some(public) = public.map(String::from) else {
+        let is_std = STD.contains(&origin.name.as_str());
+        let public = if is_std {
+            // `alloc::rc::Rc` is `std::rc::Rc`.
+            origin.public(own_id).and_then(|p| p.split_once("::")).map(|p| format!("std::{}", p.1))
+        } else {
+            let listed = self.lists(&origin.name);
+            docs.public(id).or_else(|| origin.public(own_id).filter(|_| listed)).map(String::from)
+        };
+        let Some(public) = public else {
             return Err(format!(
                 "the type `{short}` can't be named: it is private, or in a crate that `[rust]` doesn't list"
             ));
@@ -214,7 +265,6 @@ impl Importer {
             path: format!("::{public}"),
             lifetimes: 0,
             clone: false,
-            debug: false,
             display: false,
             fields: HashMap::new(),
         };
@@ -230,7 +280,8 @@ impl Importer {
             "primitive" => match data.str().unwrap_or("") {
                 "str" => RustTy::Text(Text::Str),
                 "never" => return Err("it never returns".into()),
-                p @ ("i128" | "u128" | "f16" | "f128") => return Err(format!("Nozomi has no `{p}`")),
+                p @ ("i128" | "u128") => RustTy::Wide(p.into()),
+                p @ ("f16" | "f128") => return Err(format!("Nozomi has no `{p}`")),
                 p => RustTy::Prim(p.into()),
             },
             "generic" => match data.str().unwrap_or("") {
@@ -263,7 +314,9 @@ impl Importer {
                 let named = |n: &str| {
                     traits.iter().any(|t| t.get("trait").and_then(|t| t.get("path")).and_then(Json::str) == Some(n))
                 };
-                if !["Error", "std::error::Error", "core::error::Error", "error::Error"].iter().any(|n| named(n)) {
+                // `Any` is what a thread that stopped leaves behind.
+                let errors = ["Error", "std::error::Error", "core::error::Error", "error::Error", "Any"];
+                if !errors.iter().any(|n| named(n)) {
                     return Err("it uses a `dyn Trait`".into());
                 }
                 RustTy::Error
@@ -304,7 +357,7 @@ impl Importer {
         if STD.contains(&declared.path[0].as_str()) {
             let mut args = self.args(path, scope)?.into_iter();
             let mut next = || args.next().ok_or("a type is unknown").map(RustTy::boxed);
-            return Ok(match short {
+            let known = match short {
                 "String" => RustTy::Text(Text::String),
                 "Path" => RustTy::Text(Text::Path),
                 "PathBuf" => RustTy::Text(Text::PathBuf),
@@ -323,9 +376,13 @@ impl Importer {
                     RustTy::Text(Text::Str) => RustTy::Text(Text::Cow),
                     _ => return Err("it uses a `Cow` of something other than text".into()),
                 },
+                "HashMap" => RustTy::Map(next()?, next()?),
                 n if n.ends_with("Error") => RustTy::Error,
-                n => return Err(format!("it uses Rust's `{n}`")),
-            });
+                _ => RustTy::Unit,
+            };
+            if known != RustTy::Unit {
+                return Ok(known);
+            }
         }
         if declared.kind == "type_alias" {
             let args = self.args(path, scope)?;
@@ -529,7 +586,7 @@ impl Importer {
         let mut crates: Vec<Rc<Docs>> = self.docs.values().cloned().collect();
         crates.sort_by(|a, b| a.name.cmp(&b.name));
         for docs in crates {
-            for (id, key) in docs.operators() {
+            for (id, key) in docs.operators.clone() {
                 let Some(imp) = docs.item(id).map(|i| inner(i).1).filter(|_| members.contains(key)) else { continue };
                 let right = imp.has("trait").and_then(|t| t.has("args")?.get("angle_bracketed")?.get("args"));
                 let right = right.and_then(|a| a.items().first()?.get("type"));
@@ -573,7 +630,7 @@ impl Importer {
         }
         // `IndexMut` returns the `Output` of `Index`.
         if key == INDEX_MUT {
-            let index = docs.operators().into_iter().filter(|o| o.1 == INDEX).filter_map(|o| docs.item(o.0));
+            let index = docs.operators.iter().filter(|o| o.1 == INDEX).filter_map(|o| docs.item(o.0));
             for other in index.map(|i| inner(i).1).filter(|i| i.get("for") == imp.get("for")) {
                 let same = |i: &Json| i.get("trait").and_then(|t| t.get("args")).cloned();
                 let own = ids(other.get("items")).into_iter().filter_map(|id| docs.item(id));
@@ -588,7 +645,7 @@ impl Importer {
         let item = items.iter().find(|i| inner(i).0 == "function").ok_or("it has no function")?;
         let version = *self.versions.entry(key).or_default();
         let full = format!("Rust.{key}.{version}");
-        let path = Path::Method(left, Some((format!("::std::ops::{of}"), args)), name(item).into());
+        let path = Path::Method(left.clone(), Some((format!("::std::ops::{of}"), args)), name(item).into());
         let (mut def, mut f) = self.signature(item, &full, path, &scope)?;
         // An ordinary function: the value on the left is its first parameter.
         def.receiver = None;
@@ -596,6 +653,10 @@ impl Importer {
         for (p, bounds) in bounds {
             if f.params.iter().any(|t| t.mentions(&p)) {
                 def.generics.push(p.clone());
+                // One in the type itself is what the value has: `String`.
+                if left.any(&|t| matches!(t, RustTy::Named(..)) && t.mentions(&p)) {
+                    continue;
+                }
                 f.generics.push(Generic { text: text_as(&bounds, f.ret.mentions(&p)), name: p });
             }
         }
@@ -731,7 +792,6 @@ impl Importer {
             let ty = self.crates.types.get_mut(&p.name).expect("defined types are listed");
             match short {
                 "Clone" => ty.clone = true,
-                "Debug" => ty.debug = true,
                 "Display" => ty.display = true,
                 _ => {}
             }
@@ -912,7 +972,7 @@ impl Importer {
 
     /// The public path of another crate's item, if the program lists it.
     fn public_elsewhere(&mut self, declared: &[String]) -> Option<String> {
-        if !self.package.names().any(|n| n == declared[0]) {
+        if !self.lists(&declared[0]) {
             return None;
         }
         let docs = self.docs(&declared[0]).ok()?;
@@ -1006,6 +1066,7 @@ fn written_type(t: &RustTy) -> Type {
     match t {
         RustTy::Unit => Type::Tuple(vec![]),
         RustTy::Prim(p) | RustTy::Param(p) => path(p, vec![]),
+        RustTy::Wide(p) => path(narrow(p), vec![]),
         RustTy::Text(_) => path("String", vec![]),
         RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => {
             path("Vector", vec![written_type(t)])
@@ -1015,7 +1076,11 @@ fn written_type(t: &RustTy) -> Type {
         RustTy::Tuple(ts) => Type::Tuple(ts.iter().map(written_type).collect()),
         RustTy::Box(t) => written_type(t),
         RustTy::Ref(mutable, t) => Type::Ref { mutable: *mutable, inner: Box::new(written_type(t)) },
+        RustTy::Map(k, v) => path("Map", vec![written_type(k), written_type(v)]),
         RustTy::Range(t) | RustTy::AnyRange(t) => path("Range", vec![written_type(t)]),
+        RustTy::Fn(ps, r) if ps.is_empty() => {
+            Type::Fn { params: vec![Type::Tuple(vec![])], ret: Box::new(written_type(r)) }
+        }
         RustTy::Fn(ps, r) => Type::Fn { params: ps.iter().map(written_type).collect(), ret: Box::new(written_type(r)) },
         RustTy::Error => path("Error", vec![]),
         RustTy::Named(n, args) => path(n, args.iter().map(written_type).collect()),

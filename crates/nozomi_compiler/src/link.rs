@@ -18,7 +18,7 @@
 
 use crate::ast::*;
 use crate::check::CheckError;
-use crate::rust_crates::{Crates, Found, Importer, Problem, INDEX, INDEX_MUT, NEG, NOT};
+use crate::rust_crates::{Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -676,7 +676,8 @@ impl Linker {
 
     /// The item of a Rust crate that `regex.Regex.new` starts with.
     fn rust_path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
-        let found = self.importer().and_then(|rust| rust.resolve(names, span));
+        let program = &self.program;
+        let found = self.rust.get_or_insert_with(|| Importer::new(program)).resolve(names, span);
         match found {
             Ok((Found::Function(full), used)) => Some((Target::Item(full, Item::Value), used)),
             Ok((Found::Struct(full), used)) => Some((Target::Item(full, Item::Struct), used)),
@@ -686,12 +687,6 @@ impl Linker {
                 None
             }
         }
-    }
-    fn importer(&mut self) -> Result<&mut Importer, Problem> {
-        if self.rust.is_none() {
-            self.rust = Some(Importer::new(&self.program)?);
-        }
-        Ok(self.rust.as_mut().unwrap())
     }
 
     /// An unknown name that is a module somewhere: say how to reach it.

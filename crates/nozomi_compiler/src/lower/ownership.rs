@@ -15,6 +15,21 @@ impl<'a> Lowerer<'a> {
         true
     }
 
+    /// A `move fun` takes the variables it uses, or copies them (D79).
+    pub(super) fn take_captures(&mut self, closure: &'a crate::ast::Expr) {
+        let mut names = Vec::new();
+        check::names_in(closure, &mut names);
+        for n in names {
+            let Some(Entry::Var(core)) = self.lookup(&n) else { continue };
+            let var = self.cx.vars[&core].clone();
+            if !self.is_copy(var.ty.strip()) {
+                self.upgrade(&core, Mode::Own);
+            } else if var.mutable {
+                self.cx.copied.insert(core);
+            }
+        }
+    }
+
     /// Check that a place can be moved out of.
     pub(super) fn need_own(&mut self, place: &Expr) {
         if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
@@ -69,6 +84,16 @@ impl<'a> Lowerer<'a> {
                 format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"),
             );
             e.help = Some(check::RACE_HELP.into());
+            return;
+        }
+        if let Some(n) = root(place).filter(|n| self.cx.copied.contains(*n)) {
+            let name = source_name(n).to_string();
+            let e = self.error(
+                "changed-copy",
+                &place.span,
+                format!("this `move fun` has its own copy of `{name}`, so a change wouldn't be seen outside"),
+            );
+            e.help = Some("return the new value, or share it in an `Atomic`".into());
             return;
         }
         match &place.kind {

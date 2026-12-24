@@ -41,7 +41,7 @@ impl<'a> Lowerer<'a> {
         }
         let b = self.call_value(f, args, &span);
         let b = self.own_as(b, ret);
-        ex(Kind::Closure(names, bx(b)), want.clone(), &span)
+        ex(Kind::Closure { params: names, body: bx(b), moves: false }, want.clone(), &span)
     }
     pub(super) fn arg_as(&mut self, a: &Arg<'a>, want: &Ty) -> Expr {
         match a {
@@ -569,7 +569,9 @@ impl<'a> Lowerer<'a> {
                 let t = hint.unwrap_or_else(|| self.type_of(site));
                 return self.call_fn(def, Some(n.clone()), None, Some(recv), args, Some(t), span);
             }
-            if let Some(target) = self.rust_deref(&recv, name, span) {
+            // `.clone` of an `Arc` is another `Arc`, not a copy of what it holds.
+            let target = if matches!(name, "clone" | "share") { None } else { self.rust_deref(&recv, name, span) };
+            if let Some(target) = target {
                 return self.member(target, name, f, args, hint, site, want);
             }
             if let Some(item) = self.rust_item(&base) {

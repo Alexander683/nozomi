@@ -48,6 +48,43 @@ impl Json {
             None
         }
     }
+    pub fn write(&self, out: &mut String) {
+        use std::fmt::Write;
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => _ = write!(out, "{b}"),
+            Json::Number(n) => _ = write!(out, "{n}"),
+            Json::Str(s) => {
+                out.push('"');
+                for c in s.chars() {
+                    match c {
+                        '"' | '\\' => out.extend(['\\', c]),
+                        c if c < ' ' => _ = write!(out, "\\u{:04x}", c as u32),
+                        c => out.push(c),
+                    }
+                }
+                out.push('"');
+            }
+            Json::Array(xs) => {
+                out.push('[');
+                for (i, x) in xs.iter().enumerate() {
+                    out.push_str(if i == 0 { "" } else { "," });
+                    x.write(out);
+                }
+                out.push(']');
+            }
+            Json::Object(fs) => {
+                out.push('{');
+                for (i, (key, x)) in fs.iter().enumerate() {
+                    out.push_str(if i == 0 { "" } else { "," });
+                    Json::Str(key.clone()).write(out);
+                    out.push(':');
+                    x.write(out);
+                }
+                out.push('}');
+            }
+        }
+    }
     pub fn is_true(&self) -> bool {
         matches!(self, Json::Bool(true))
     }

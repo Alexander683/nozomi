@@ -5,7 +5,7 @@
 //! prints the conversions.
 
 use super::*;
-use crate::rust_crates::{Path, RustFn, Text, TextAs, INDEX, INDEX_MUT};
+use crate::rust_crates::{narrow, Path, RustFn, Text, TextAs, INDEX, INDEX_MUT};
 
 pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
@@ -17,10 +17,15 @@ impl<'a> Lowerer<'a> {
         match t {
             RustTy::Unit => Ty::Unit,
             RustTy::Prim(n) => self.named(n, vec![]),
+            RustTy::Wide(p) => Ty::Int(narrow(p)),
             RustTy::Text(_) => Ty::Str,
             RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => vector(self.plain(t, span)),
             RustTy::Option(t) => option(self.plain(t, span)),
             RustTy::Result(a, b) => Ty::Result(bx(self.plain(a, span)), bx(self.plain(b, span))),
+            RustTy::Map(k, v) => {
+                let (k, v) = (self.plain(k, span), self.plain(v, span));
+                self.filled_map(k, v)
+            }
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.plain(t, span)).collect()),
             RustTy::Box(t) | RustTy::Ref(_, t) => self.plain(t, span),
             RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(bx(self.plain(t, span))),
@@ -42,6 +47,20 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A Map that a `HashMap` turns into: the backend fills it with `insert`.
+    fn filled_map(&mut self, k: Ty, v: Ty) -> Ty {
+        let core = crate::link::CORE_MAP;
+        let ty = self.named("Map", vec![k.clone(), v.clone()]);
+        let of = Ty::Named(core.into(), vec![k.clone(), v.clone()]);
+        if !self.filled.contains_key(&of) {
+            let def =
+                self.t.methods[core].iter().find(|(d, _)| d.name == "insert").expect("a method of the core Map").0;
+            let (insert, ..) = self.instance(def, Some(core.into()), None, vec![of.clone(), k, v], None);
+            self.filled.insert(of, insert);
+        }
+        ty
+    }
+
     /// The type of a value that comes from Rust. Text and lists are copied out
     /// of a borrow; other values stay borrowed.
     pub(super) fn taken(&mut self, t: &RustTy, span: &Span) -> Ty {
@@ -59,6 +78,14 @@ impl<'a> Lowerer<'a> {
                         } else {
                             t.by_ref()
                         }
+                    }
+                    RustTy::Map(k, v) => {
+                        let one = |s: &mut Self, t: &RustTy| s.taken(&RustTy::Ref(false, t.clone().boxed()), span);
+                        let (k, v) = (one(self, k), one(self, v));
+                        if matches!(k, Ty::Ref(_)) || matches!(v, Ty::Ref(_)) {
+                            self.unsupported(span, "a borrowed `HashMap` with Rust values in it");
+                        }
+                        self.filled_map(k, v)
                     }
                     t @ RustTy::Prim(_) if m => Ty::RefMut(bx(self.plain(t, span))),
                     t => self.plain(t, span),
@@ -81,7 +108,10 @@ impl<'a> Lowerer<'a> {
     /// An argument for a parameter of this type.
     fn given(&mut self, a: &Arg<'a>, t: &RustTy, span: &Span) -> Expr {
         match t {
-            RustTy::Ref(true, _) => {
+            RustTy::Ref(true, t) => {
+                if let RustTy::Map(..) = &**t {
+                    self.unsupported(span, "a Rust function that changes a `HashMap`");
+                }
                 let x = self.arg(a, None);
                 if !matches!(x.kind, Kind::RefMut(_)) && !matches!(x.ty, Ty::RefMut(_)) {
                     let e = self.error("missing-mut-borrow", &x.span, "this Rust function changes this argument");
@@ -279,6 +309,10 @@ impl<'a> Lowerer<'a> {
             ExprKind::Index(base, i) if is_rust(self.type_of(base).strip()) => {
                 let (x, i) = (self.changing(base), self.expr(i, None));
                 self.rust_index(x, i, true, &e.span)
+            }
+            ExprKind::Unary(UnOp::Deref, x) if is_rust(self.type_of(x).strip()) => {
+                let x = self.changing(x);
+                self.rust_target(&x, true, &e.span).map_or(x, deref_all)
             }
             ExprKind::Field(base, name) if matches!(self.type_of(base).strip(), Ty::Named(..)) => {
                 let mut x = self.changing(base);

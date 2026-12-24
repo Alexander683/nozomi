@@ -7,8 +7,12 @@ impl<'a> Checker<'a> {
         matches!(self.resolve(t), Ty::Con(n, _) if n.starts_with("Rust."))
     }
 
+    pub(super) fn is_open(&self, t: &Ty) -> bool {
+        matches!(self.resolve(t), Ty::Var(_))
+    }
+
     /// Could these be the same type, once everything is known?
-    fn could_be(&self, a: &Ty, b: &Ty) -> bool {
+    pub(super) fn could_be(&self, a: &Ty, b: &Ty) -> bool {
         match (self.resolve(a), self.resolve(b)) {
             (Ty::Error, _) | (_, Ty::Error) => true,
             (Ty::Var(x), Ty::Var(y)) => {
@@ -43,14 +47,13 @@ impl<'a> Checker<'a> {
 
     /// The type of an operator on Rust values: the impl for them says.
     pub(super) fn rust_operator(&mut self, key: &str, given: &[Ty], span: &Span) -> Ty {
-        if given.iter().any(|t| matches!(self.resolve(t), Ty::Var(_))) {
+        if given.iter().any(|t| self.is_open(t)) {
             self.solve(false);
         }
         let fits = self.rust_impls(key, given, span);
-        let is_open = |t: &Ty| matches!(self.resolve(t), Ty::Var(_));
         // A generic impl comes after one for exactly this type.
-        let exact = fits.iter().position(|f| !f.0.iter().any(is_open)).unwrap_or(0);
-        let open = given.iter().any(is_open);
+        let exact = fits.iter().position(|f| !f.0.iter().any(|t| self.is_open(t))).unwrap_or(0);
+        let open = given.iter().any(|t| self.is_open(t));
         let Some((takes, ret)) = fits.get(exact).cloned().filter(|_| !open || fits.len() == 1) else {
             let shown = |ts: &[Ty], i: usize| ts.get(i).map(|t| format!("`{}`", self.show(t))).unwrap_or_default();
             let op = if key == INDEX { "[…]" } else { key.trim_end_matches('x') };
@@ -62,7 +65,7 @@ impl<'a> Checker<'a> {
                 };
                 ("type-mismatch", format!("Rust has no `{op}` for {values}"), None)
             } else {
-                let i = given.iter().position(is_open).unwrap_or(0);
+                let i = given.iter().position(|t| self.is_open(t)).unwrap_or(0);
                 let mut types: Vec<String> = fits.iter().map(|f| shown(&f.0, i)).collect();
                 types.sort();
                 (

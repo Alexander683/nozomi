@@ -13,6 +13,8 @@ pub struct Docs {
     declared: HashMap<Id, Declared>,
     /// The shortest public path of each item: `regex::Regex`.
     public: HashMap<Id, String>,
+    /// The impls of operators, with the operator's key.
+    pub operators: Vec<(Id, &'static str)>,
     /// The items at each public path.
     at: HashMap<String, Vec<Id>>,
 }
@@ -39,6 +41,40 @@ pub fn ids(list: Option<&Json>) -> Vec<Id> {
     list.map(|l| l.items().iter().filter_map(id).collect()).unwrap_or_default()
 }
 
+/// `rustdoc`'s JSON without what the compiler never reads, such as the
+/// comments: a tenth of it or less.
+pub fn slim(text: &str) -> Option<String> {
+    let mut out = Vec::new();
+    for (key, value) in parse(text)?.fields() {
+        match key.as_str() {
+            "index" => {
+                let items = value.fields().into_iter().filter(|(_, item)| is_useful(item));
+                let keep = |item: Json| {
+                    let kept = |f: &(String, Json)| matches!(f.0.as_str(), "name" | "inner" | "attrs");
+                    Json::Object(item.fields().into_iter().filter(kept).collect())
+                };
+                out.push((key, Json::Object(items.map(|(id, item)| (id, keep(item))).collect())));
+            }
+            "root" | "paths" => out.push((key, value)),
+            _ => {}
+        }
+    }
+    let mut slim = String::new();
+    Json::Object(out).write(&mut slim);
+    Some(slim)
+}
+fn is_useful(item: &Json) -> bool {
+    // Only a nightly compiler has the unstable parts of `std`.
+    let level = item.has("stability").and_then(|s| s.get("level"));
+    // One function for each instruction of every processor.
+    let file = item.has("span").and_then(|s| s.get("filename")).and_then(Json::str).unwrap_or("");
+    let (kind, data) = inner(item);
+    let flag = |key: &str| data.get(key).is_some_and(Json::is_true);
+    level.and_then(Json::str) != Some("unstable")
+        && !file.contains("/stdarch/")
+        && !(kind == "impl" && (flag("is_synthetic") || flag("is_negative")))
+}
+
 impl Docs {
     /// `name` is what the program calls the crate.
     pub fn read(name: &str, text: &str) -> Option<Docs> {
@@ -59,8 +95,10 @@ impl Docs {
                 _ => {}
             }
         }
-        let mut docs = Docs { name: name.into(), index, declared, public: HashMap::new(), at: HashMap::new() };
+        let (public, at, operators) = (HashMap::new(), HashMap::new(), Vec::new());
+        let mut docs = Docs { name: name.into(), index, declared, public, operators, at };
         docs.find_paths(root?);
+        docs.operators = docs.find_operators();
         Some(docs)
     }
 
@@ -113,8 +151,7 @@ impl Docs {
         let prefix = format!("{path}::");
         self.at.keys().filter_map(move |p| p.strip_prefix(&prefix)).filter(|n| !n.contains("::"))
     }
-    /// The impls that make an operator work, with the operator's key.
-    pub fn operators(&self) -> Vec<(Id, &'static str)> {
+    fn find_operators(&self) -> Vec<(Id, &'static str)> {
         let key = |item: &Json| {
             let tr = inner(item).1.has("trait")?;
             let declared = self.declared(tr.get("id").and_then(id)?)?;

@@ -28,6 +28,13 @@ pub struct Crates {
     pub libraries: Libraries,
 }
 
+impl Crates {
+    /// Does the program use any Rust? Then only `rustc` can run it.
+    pub fn is_used(&self) -> bool {
+        !self.fns.is_empty() || !self.types.is_empty()
+    }
+}
+
 /// What `rustc` needs to find the built crates.
 #[derive(Debug, Clone, Default)]
 pub struct Libraries {
@@ -83,7 +90,6 @@ pub struct RustType {
     /// How many lifetimes it takes: it borrows from something if it has any.
     pub lifetimes: usize,
     pub clone: bool,
-    pub debug: bool,
     pub display: bool,
     /// Its fields, or those of each variant, by `field` or `Variant.0`.
     pub fields: HashMap<String, RustTy>,
@@ -95,10 +101,15 @@ pub enum RustTy {
     Unit,
     /// A number, a `bool` or a `char`.
     Prim(String),
+    /// `u128` or `i128`: a `u64` or `i64` in Nozomi, and a larger number stops
+    /// the program.
+    Wide(String),
     Text(Text),
     Vec(Box<RustTy>),
     Slice(Box<RustTy>),
     Array(Box<RustTy>, String),
+    /// `HashMap`, which is a `Map` in Nozomi.
+    Map(Box<RustTy>, Box<RustTy>),
     /// `impl IntoIterator<Item = T>` and `impl Iterator<Item = T>`
     Iter(Box<RustTy>),
     Option(Box<RustTy>),
@@ -165,6 +176,15 @@ pub fn operator_key(name: &str) -> Option<&'static str> {
     OPERATORS.iter().map(|o| o.1).find(|k| *k == key)
 }
 
+/// The Nozomi number for a `u128` or an `i128`.
+pub fn narrow(wide: &str) -> &'static str {
+    if wide == "i128" {
+        "i64"
+    } else {
+        "u64"
+    }
+}
+
 /// The body of every imported function starts here, past the end of any file.
 const FOREIGN: usize = usize::MAX;
 
@@ -185,7 +205,7 @@ impl RustTy {
         use RustTy::*;
         let mut one = |t: &RustTy| f(t).boxed();
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
+            Unit | Prim(_) | Wide(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
             Vec(t) => Vec(one(t)),
             Slice(t) => Slice(one(t)),
             Array(t, n) => Array(one(t), n.clone()),
@@ -196,6 +216,7 @@ impl RustTy {
             AnyRange(t) => AnyRange(one(t)),
             Ref(m, t) => Ref(*m, one(t)),
             Result(a, b) => Result(one(a), one(b)),
+            Map(a, b) => Map(one(a), one(b)),
             Tuple(ts) => Tuple(ts.iter().map(f).collect()),
             Named(n, ts) => Named(n.clone(), ts.iter().map(f).collect()),
             Fn(ps, r) => {
@@ -208,11 +229,11 @@ impl RustTy {
     pub fn parts(&self) -> Vec<&RustTy> {
         use RustTy::*;
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
+            Unit | Prim(_) | Wide(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
             Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | AnyRange(t) | Ref(_, t) => {
                 vec![t]
             }
-            Result(a, b) => vec![a, b],
+            Result(a, b) | Map(a, b) => vec![a, b],
             Tuple(ts) | Named(_, ts) => ts.iter().collect(),
             Fn(ps, r) => ps.iter().chain([&**r]).collect(),
         }
@@ -263,6 +284,7 @@ impl RustTy {
             Ty::Vector(t) => RustTy::Vec(one(t)),
             Ty::Option(t) => RustTy::Option(one(t)),
             Ty::Result(a, b) => RustTy::Result(one(a), one(b)),
+            Ty::Map(a, b) => RustTy::Map(one(a), one(b)),
             Ty::Tuple(ts) => RustTy::Tuple(ts.iter().map(RustTy::inside).collect()),
             Ty::Ref(t) => RustTy::Ref(false, one(t)),
             Ty::RefMut(t) => RustTy::Ref(true, one(t)),
