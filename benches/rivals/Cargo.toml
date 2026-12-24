@@ -1,0 +1,21 @@
+# The libraries that `nozomi bench` races Nozomi against. Not a part of Nozomi.
+[package]
+name = "rivals"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+compact_str = "0.10"
+hashbrown = "0.17"
+memchr = "2.8"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"

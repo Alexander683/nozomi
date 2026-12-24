@@ -3,8 +3,10 @@
 //!
 //! Each `benches/x.nz` is an ordinary program that prints something. It is
 //! compared with the program the previous run built, or with the one from
-//! another git revision, and with `benches/x.rs` if that exists: the same
-//! program in Rust. All of them must print the same.
+//! another git revision, and with its rivals: `benches/x.rs`, the same program
+//! in Rust, and the Cargo package `benches/rivals`, which has it with the best
+//! libraries. That package's program prints a line `x library` for each rival
+//! it has, and runs one when it gets those two words. All must print the same.
 //!
 //! The old program runs again, in turns with the new one, because a time from
 //! an earlier day says little about today's computer.
@@ -17,11 +19,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "usage: nozomi bench [name…] [--against <git revision>]";
-/// How long to measure each program, and in how many runs.
-const TIME: Duration = Duration::from_millis(700);
+/// How long to measure each program together with what it is compared with, and
+/// in how many runs.
+const TIME: Duration = Duration::from_millis(2500);
 const RUNS: std::ops::RangeInclusive<usize> = 5..=40;
 /// A smaller difference than this is never reported.
 const SMALL: f64 = 0.03;
+/// How much slower than the best rival a program may be.
+const GOAL: f64 = 1.10;
 
 pub fn command(args: &[String]) -> ExitCode {
     match bench(args) {
@@ -54,6 +59,10 @@ fn bench(args: &[String]) -> Result<bool, String> {
     let old = against.map(|revision| Old::at(revision, &work, &this)).transpose()?;
 
     eprintln!("building {} programs…", names.len());
+    let libraries = Libraries::build(&work.join("rivals")).unwrap_or_else(|e| {
+        eprintln!("cannot compare with the libraries in `benches/rivals`:\n{e}");
+        Libraries::default()
+    });
     let built = in_parallel(&names, |name| {
         let source = PathBuf::from(format!("benches/{name}.nz"));
         let program = build(&this, &source, &new.join(name))?;
@@ -62,19 +71,30 @@ fn bench(args: &[String]) -> Result<bool, String> {
             Some(old) => build(&old.compiler, &old.benches.join(format!("{name}.nz")), &old.programs.join(name)).ok(),
             None => Some(last.join(name)).filter(|p| p.exists()),
         };
+        let mut rivals = libraries.rivals(name);
         let rust = PathBuf::from(format!("benches/{name}.rs"));
-        let rust = rust.exists().then(|| build_rust(&rust, &work.join(format!("{name}-rust")))).transpose()?;
-        Ok(Programs { new: program, before, rust })
+        if rust.exists() {
+            let path = build_rust(&rust, &work.join(format!("{name}-rust")))?;
+            rivals.insert(0, Rival { library: "Rust".into(), program: Program { path, args: Vec::new() } });
+        }
+        Ok(Programs { new: program, before, rivals })
     });
 
     let before = against.map_or("last run".to_string(), |r| r.to_string());
-    println!("{:<16} {:>9}  {:>6}  {:<18} {:>8}  {:>8}", "", "time", "noise", before, "Rust", "memory");
-    let mut fine = true;
+    println!("{:<16} {:>9}  {:>6}  {:<18} {:<24} {:>8}", "", "time", "noise", before, "the best rival", "memory");
+    let (mut fine, mut compared, mut reached) = (true, 0, 0);
     for (name, programs) in names.iter().zip(built) {
         let row = programs.and_then(|p| measure(&p));
         match row {
             Ok(times) => {
                 println!("{name:<16} {}", times.row());
+                if !wanted.is_empty() {
+                    times.rivals.iter().for_each(|(library, runs)| println!("  {library:<14} {}", times.against(runs)));
+                }
+                if let Some((_, best)) = times.best_rival() {
+                    compared += 1;
+                    reached += (times.new.best() / best.best() <= GOAL) as usize;
+                }
                 if old.is_none() || !last.join(name).exists() {
                     keep(&new, &last, name)?;
                 }
@@ -85,6 +105,9 @@ fn bench(args: &[String]) -> Result<bool, String> {
             }
         }
         let _ = std::io::stdout().flush();
+    }
+    if compared > 1 {
+        println!("\n{reached} of {compared} are at most {:.0}% slower than the best", (GOAL - 1.0) * 100.0);
     }
     Ok(fine)
 }
@@ -122,7 +145,57 @@ fn keep(new: &Path, last: &Path, name: &str) -> Result<(), String> {
 struct Programs {
     new: PathBuf,
     before: Option<PathBuf>,
-    rust: Option<PathBuf>,
+    rivals: Vec<Rival>,
+}
+
+struct Program {
+    path: PathBuf,
+    args: Vec<String>,
+}
+
+impl std::fmt::Display for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}", self.path.display())?;
+        self.args.iter().try_for_each(|a| write!(f, " {a}"))
+    }
+}
+
+/// The same program with a library that is known to be fast.
+struct Rival {
+    library: String,
+    program: Program,
+}
+
+/// What the package `benches/rivals` has.
+#[derive(Default)]
+struct Libraries {
+    program: PathBuf,
+    /// The name of a benchmark and a library.
+    all: Vec<(String, String)>,
+}
+
+impl Libraries {
+    fn build(target: &Path) -> Result<Libraries, String> {
+        let manifest = Path::new("benches/rivals/Cargo.toml");
+        if !manifest.exists() {
+            return Ok(Libraries::default());
+        }
+        let mut cargo = Command::new("cargo");
+        cargo.args(["build", "--release", "--quiet", "--manifest-path"]).arg(manifest);
+        run(cargo.arg("--target-dir").arg(target))?;
+        let program = target.join("release/rivals");
+        let out = Command::new(&program).output().map_err(text)?;
+        let line = |l: &str| l.split_once(' ').map(|(name, library)| (name.to_string(), library.to_string()));
+        Ok(Libraries { program, all: String::from_utf8_lossy(&out.stdout).lines().filter_map(line).collect() })
+    }
+
+    fn rivals(&self, name: &str) -> Vec<Rival> {
+        let rival = |(name, library): &(String, String)| Rival {
+            library: library.clone(),
+            program: Program { path: self.program.clone(), args: vec![name.clone(), library.clone()] },
+        };
+        self.all.iter().filter(|l| l.0 == name).map(rival).collect()
+    }
 }
 
 /// Where the programs of another git revision come from.
@@ -246,7 +319,8 @@ struct Times {
     before: Option<Runs>,
     /// The program before was the same.
     unchanged: bool,
-    rust: Option<Runs>,
+    /// Each library and its runs.
+    rivals: Vec<(String, Runs)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -269,16 +343,28 @@ fn change(new: &Runs, before: &Runs) -> Change {
     }
 }
 
+/// Text in a color of the terminal.
+fn painted(code: u8, text: String) -> String {
+    if std::io::stdout().is_terminal() {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text
+    }
+}
+
 impl Times {
+    fn best_rival(&self) -> Option<&(String, Runs)> {
+        self.rivals.iter().min_by(|a, b| a.1.best().total_cmp(&b.1.best()))
+    }
+
+    /// A rival's time, and how many times longer Nozomi takes.
+    fn against(&self, rival: &Runs) -> String {
+        let ratio = self.new.best() / rival.best();
+        format!("{:>7.1} ms  {:>5.1}%  {ratio:.2}x", rival.best() * 1000.0, rival.noise() * 100.0)
+    }
+
     fn row(&self) -> String {
-        let painted = |code: u8, text: String| {
-            let text = format!("{text:<18}");
-            if std::io::stdout().is_terminal() {
-                format!("\x1b[{code}m{text}\x1b[0m")
-            } else {
-                text
-            }
-        };
+        let painted = |code: u8, text: String| painted(code, format!("{text:<18}"));
         let before = match &self.before {
             _ if self.unchanged => painted(2, "same program".into()),
             None => painted(2, "-".into()),
@@ -288,9 +374,13 @@ impl Times {
                 Change::Slower(x) => painted(31, format!("{x:.2}x slower")),
             },
         };
-        let rust = self.rust.as_ref().map_or("-".into(), |r| format!("{:.2}x", self.new.best() / r.best()));
+        let rival = self.best_rival().map_or(format!("{:<24}", "-"), |(library, runs)| {
+            let ratio = self.new.best() / runs.best();
+            let color = if ratio > GOAL { 31 } else { 0 };
+            self::painted(color, format!("{:<24}", format!("{ratio:.2}x {library}")))
+        });
         format!(
-            "{:>6.1} ms  {:>5.1}%  {before} {rust:>8}  {:>5.1} MB",
+            "{:>6.1} ms  {:>5.1}%  {before} {rival} {:>5.1} MB",
             self.new.best() * 1000.0,
             self.new.noise() * 100.0,
             self.new.memory as f64 / 1e6
@@ -301,50 +391,54 @@ impl Times {
 fn measure(programs: &Programs) -> Result<Times, String> {
     let rust_of = |p: &Path| std::fs::read(p.with_extension("rs")).ok();
     let unchanged = programs.before.as_ref().is_some_and(|b| rust_of(b) == rust_of(&programs.new));
-    let before = programs.before.as_deref().filter(|_| !unchanged);
-    let all = [Some(programs.new.as_path()), before, programs.rust.as_deref()];
+    let before = programs.before.as_ref().filter(|_| !unchanged);
+    let plain = |path: &PathBuf| Program { path: path.clone(), args: Vec::new() };
+    let mine: Vec<Program> = std::iter::once(&programs.new).chain(before).map(plain).collect();
+    let all: Vec<&Program> = mine.iter().chain(programs.rivals.iter().map(|r| &r.program)).collect();
 
     // Once to warm up, and to see that they agree.
     let mut expected: Option<Vec<u8>> = None;
-    let mut longest = Duration::ZERO;
-    for program in all.iter().flatten() {
+    let mut round = Duration::ZERO;
+    for program in &all {
         let (time, _, output) = once(program)?;
-        longest = longest.max(time);
+        round += time;
         match &expected {
             None => expected = Some(output),
-            Some(e) if *e != output => return Err(format!("prints something else than {}", program.display())),
+            Some(e) if *e != output => return Err(format!("prints something else than {program}")),
             _ => {}
         }
     }
-    let count = (TIME.as_secs_f64() / longest.as_secs_f64().max(1e-6)) as usize;
-    let mut runs = all.map(|p| p.map(|_| Runs::default()));
+    let count = (TIME.as_secs_f64() / round.as_secs_f64().max(1e-6)) as usize;
+    let mut runs: Vec<Runs> = all.iter().map(|_| Runs::default()).collect();
     for _ in 0..count.clamp(*RUNS.start(), *RUNS.end()) {
         for (program, runs) in all.iter().zip(&mut runs) {
-            if let (Some(program), Some(runs)) = (program, runs) {
-                let (time, memory, _) = once(program)?;
-                runs.seconds.push(time.as_secs_f64());
-                runs.memory = runs.memory.max(memory);
-            }
+            let (time, memory, _) = once(program)?;
+            runs.seconds.push(time.as_secs_f64());
+            runs.memory = runs.memory.max(memory);
         }
     }
-    let [new, before, rust] = runs;
-    Ok(Times { new: new.unwrap(), before, unchanged, rust })
+    let mut runs = runs.into_iter();
+    let new = runs.next().unwrap();
+    let before = before.and_then(|_| runs.next());
+    let rivals = programs.rivals.iter().map(|r| r.library.clone()).zip(runs).collect();
+    Ok(Times { new, before, unchanged, rivals })
 }
 
 /// One run: how long it took, the most memory it had, and what it printed.
-fn once(program: &Path) -> Result<(Duration, u64, Vec<u8>), String> {
+fn once(program: &Program) -> Result<(Duration, u64, Vec<u8>), String> {
     let start = Instant::now();
-    let mut child = Command::new(program)
+    let mut child = Command::new(&program.path)
+        .args(&program.args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+        .map_err(|e| format!("cannot run {program}: {e}"))?;
     let mut output = Vec::new();
     child.stdout.take().unwrap().read_to_end(&mut output).map_err(text)?;
     let (ok, memory) = wait(child)?;
     let time = start.elapsed();
     if !ok {
-        return Err(format!("{} failed", program.display()));
+        return Err(format!("{program} failed"));
     }
     Ok((time, memory, output))
 }
