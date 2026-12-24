@@ -146,6 +146,9 @@ What goes under `[rust]` is what Cargo has under `[dependencies]`. A
 `package.lock` keeps the versions. Types, borrows and errors are checked as in
 the rest of the program. [Some things are missing](#what-doesnt-work-yet).
 
+A Rust trait brings its methods to Nozomi's own types: after
+`use Rust.rand.seq.SliceRandom`, a Vector can `cards.shuffle &mut rng`.
+
 Rust's own library is there too, without a `package.toml`:
 
 ```nozomi

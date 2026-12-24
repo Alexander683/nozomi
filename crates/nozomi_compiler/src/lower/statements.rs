@@ -221,11 +221,25 @@ impl<'a> Lowerer<'a> {
         if in_place && matches!(x.kind, Kind::FromRust(..)) {
             return self.unsupported(&iter.span, "a loop that changes a list inside a Rust value");
         }
-        let x = match &iter.kind {
+        let mut x = match &iter.kind {
             ExprKind::Move(_) => self.take(x),
             _ if in_place && is_place(&x) => self.borrow_mut(x),
             _ => self.borrow_place(x),
         };
+        while is_rust(x.ty.strip()) {
+            let t = x.ty.strip().clone();
+            if in_place || par {
+                return self.unsupported(&iter.span, "this kind of loop over a Rust collection");
+            }
+            if let Some((x, item)) = self.rust_loop(x.clone(), &t) {
+                let elem = self.taken(&item, &iter.span);
+                let stmt = self.for_body(par, pat, &elem, Iter::Rust(x, item), body);
+                return out.push(stmt);
+            }
+            // What a `Deref` leads to: the list of a guard.
+            let Some(target) = self.rust_target(&x, false, &iter.span) else { break };
+            x = target;
+        }
         let wrap: fn(Ty) -> Ty = match &x.ty {
             Ty::Ref(_) => |t| t.by_ref(),
             Ty::RefMut(_) => |t| Ty::RefMut(Box::new(t)),
@@ -237,12 +251,6 @@ impl<'a> Lowerer<'a> {
             Ty::Map(k, v) => {
                 let k = if matches!(x.ty, Ty::Map(..)) { *k } else { k.by_ref() };
                 (Iter::Items(x), Ty::Tuple(vec![k, wrap(*v)]))
-            }
-            ref t if self.rust_item(t).is_some() && !par => {
-                let item = self.rust_item(t).expect("checked just now");
-                let x = self.own_as(x, t);
-                let elem = self.taken(&item, &iter.span);
-                (Iter::Rust(x, item), elem)
             }
             ref t @ Ty::Named(ref n, _) => {
                 if par {

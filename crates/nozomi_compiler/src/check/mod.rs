@@ -22,7 +22,7 @@ mod statements;
 mod unify;
 
 use crate::ast::*;
-use crate::rust_crates::{operator_key, INDEX, NEG, NOT};
+use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
 use exhaustive::*;
 use expressions::*;
 use members::*;
@@ -257,6 +257,8 @@ pub struct Typed<'a> {
     pub impls: HashMap<String, Vec<String>>,
     /// The name and the bounds of each type parameter.
     pub params: Vec<(String, Vec<String>)>,
+    /// Where the program calls a method of a Rust trait on a Nozomi value.
+    pub trait_calls: HashSet<Span>,
 }
 
 pub struct Checker<'a> {
@@ -305,6 +307,12 @@ pub struct Checker<'a> {
     refused: Option<&'a HashMap<String, String>>,
     /// The types of Rust crates that the program never names.
     unnamed: Option<&'a HashSet<String>>,
+    /// See `File::shapes`.
+    shapes: Option<&'a HashMap<String, Type>>,
+    /// Methods of Rust traits for Nozomi's own types, by name.
+    trait_methods: HashMap<String, Vec<NodeId>>,
+    /// Where they are used.
+    trait_calls: HashSet<Span>,
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
@@ -393,6 +401,9 @@ impl<'a> Checker<'a> {
             interfaces: &[],
             refused: None,
             unnamed: None,
+            shapes: None,
+            trait_methods: HashMap::new(),
+            trait_calls: HashSet::new(),
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
@@ -452,6 +463,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        t.trait_calls = std::mem::take(&mut self.trait_calls);
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         for (e, ty) in std::mem::take(&mut self.expr_types) {
             t.exprs.insert(e, self.zonk(&ty));

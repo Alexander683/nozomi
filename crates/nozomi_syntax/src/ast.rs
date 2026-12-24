@@ -18,6 +18,9 @@ pub struct File {
     pub refused: HashMap<String, String>,
     /// The types of Rust crates that the program never names.
     pub unnamed: HashSet<String>,
+    /// The function that some type parameters of Rust functions can be, by the
+    /// name of a bound on them.
+    pub shapes: HashMap<String, Type>,
 }
 
 /// What a module's `.nzi` file leaves private about its types (D157). Names

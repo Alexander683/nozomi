@@ -249,7 +249,7 @@ fn deref_all(mut e: Expr) -> Expr {
 fn root(e: &Expr) -> Option<&str> {
     match &e.kind {
         Kind::Local(n) => Some(n),
-        Kind::Field(b, ..) | Kind::Index(b, _) | Kind::Deref(b) => root(b),
+        Kind::Field(b, ..) | Kind::Index(b, _) | Kind::Deref(b) | Kind::Ref(b) | Kind::RefMut(b) => root(b),
         _ => None,
     }
 }

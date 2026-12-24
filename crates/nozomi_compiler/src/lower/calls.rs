@@ -595,6 +595,14 @@ impl<'a> Lowerer<'a> {
             }
         }
         let t = hint.unwrap_or_else(|| self.type_of(site));
+        if self.t.trait_calls.contains(&f.span) {
+            if let Some(def) = self.trait_impl(name, &recv, span) {
+                let changes = matches!(self.crates.fns[&def.name][0].params[0], RustTy::Ref(true, _));
+                let recv = if changes { self.borrow_mut(recv) } else { recv };
+                let args = [(None, Arg::Core(recv))].into_iter().chain(args).collect();
+                return self.call_rust(def, None, None, args, Some(t), span);
+            }
+        }
         // Methods the standard library adds to a built-in type.
         let builtin = match &base {
             Ty::Vector(_) => Some("Vector"),

@@ -72,10 +72,14 @@ impl<'a> Checker<'a> {
         self.interfaces = &file.interfaces;
         self.refused = Some(&file.refused);
         self.unnamed = Some(&file.unnamed);
+        self.shapes = Some(&file.shapes);
         self.collect(&file.items);
         for (i, f) in self.free_fns.iter().enumerate() {
             if let Some(key) = operator_key(&f.name) {
                 self.operators.entry(key).or_default().push(NodeId::Free(i));
+            }
+            if let Some(method) = trait_method(&f.name) {
+                self.trait_methods.entry(method.into()).or_default().push(NodeId::Free(i));
             }
         }
         // Constants first: functions may read them.
