@@ -463,6 +463,12 @@ impl<'a> Lowerer<'a> {
         let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core Vector").0;
         ex(Kind::Call(self.generic(core.into(), def), args), ty, span)
     }
+    /// The same for `std/core/string.nz`.
+    pub(super) fn core_string(&mut self, name: &str, args: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
+        let core = crate::link::CORE_STRING;
+        let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core String").0;
+        ex(Kind::Call(self.generic(core.into(), def), args), ty, span)
+    }
     /// The place of `m[k]`, which starts out empty or 0 (D267).
     pub(super) fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {
         let start = ex(Kind::Std("default", vec![]), v.clone(), span);

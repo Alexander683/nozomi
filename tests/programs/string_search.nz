@@ -1,0 +1,44 @@
+/// `find` against the simplest search there is, on text that often nearly
+/// matches.
+let simple_find (text: &Vector<u8>) (part: &Vector<u8>) : usize? =
+  return None if part.len > text.len
+  for at in 0..text.len - part.len + 1
+    let mut same = true
+    for i in 0..part.len
+      if text[at + i] != part[i] then
+        same = false
+        break
+    return Some at if same
+  None
+
+let random_text (rng: &mut Random.Rng) (size: usize) (letters: &Vector<char>) =
+  let mut text = ""
+  for _ in 0..size
+    text.push letters[rng.below letters.len]
+  text
+
+let main () =
+  let mut rng = Random.Rng.seeded 3
+  let few = ['a', 'b']
+  let more = ['a', 'b', 'c', 'é']
+  let rounds: u32 = 300
+  let mut found: usize = 0
+  let mut sum: usize = 0
+  for round in 0..rounds
+    let letters = if round % 2 == 0 then few.clone else more.clone
+    let size = rng.below 120
+    let text = random_text (&mut rng) size letters
+    let part_size = rng.below 9
+    let part = random_text (&mut rng) part_size letters
+    let expected = simple_find text.bytes part.bytes
+    if text.find part != expected then print "#{text:?} #{part:?}: #{text.find part:?}, not #{expected:?}"
+    if let Some at = expected then
+      found += 1
+      sum += at
+  print "#{found} found, #{sum}"
+
+  let start = "a".repeat 60
+  let part = "#{start}b#{start}"
+  let near = "a".repeat 3000
+  print "#{near.find part:?} #{"#{near}b#{near}".find part:?} #{"#{near}#{part}".find part:?}"
+  print "#{("#{near}b".repeat 3 |> .split part).len} #{(near.split start).len} #{(near.replace start "x").len}"

@@ -90,10 +90,18 @@ pub struct Linked {
 pub const CORE_MAP: &str = "Nozomi.Core.Map";
 /// The same for `Vector`.
 pub const CORE_VECTOR: &str = "Nozomi.Core.Vector";
+/// The same for `String`.
+pub const CORE_STRING: &str = "Nozomi.Core.String";
 const CORE: &[(&str, &str, &str)] = &[
     (CORE_MAP, "std/core/map.nz", include_str!("../../../std/core/map.nz")),
     (CORE_VECTOR, "std/core/vector.nz", include_str!("../../../std/core/vector.nz")),
+    (CORE_STRING, "std/core/string.nz", include_str!("../../../std/core/string.nz")),
 ];
+/// Is this type in a file of `std/core` whose methods are compiled once, under
+/// names the runtime knows? A Map has its own copy for each type.
+pub fn is_single(name: &str) -> bool {
+    [CORE_VECTOR, CORE_STRING].iter().any(|c| name.starts_with(c))
+}
 /// The modules of `std/core`, which only the library itself can name.
 pub fn core_files() -> impl Iterator<Item = &'static str> {
     CORE.iter().map(|c| c.0)

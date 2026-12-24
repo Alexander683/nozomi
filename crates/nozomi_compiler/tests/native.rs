@@ -123,30 +123,39 @@ fn programs_only_the_backend_runs() {
     each_program("tests/native", prints_what_it_should);
 }
 
+/// The Rust for every program, without the runtime.
+fn all_generated() -> Vec<(PathBuf, String)> {
+    let folders = ["tests/programs", "tests/native", "examples"].map(|f| std::fs::read_dir(root().join(f)).unwrap());
+    let paths = folders.into_iter().flatten().map(|e| e.unwrap().path());
+    let programs = paths.filter(|p| p.extension().is_some_and(|e| e == "nz"));
+    let to_rust = |path: PathBuf| {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let rust = nozomi_compiler::build::to_rust(&path.to_string_lossy(), &source)
+            .unwrap_or_else(|e| panic!("{}: {}", path.display(), show(e)))
+            .source;
+        (path, rust.split("mod nz {").next().unwrap().to_string())
+    };
+    programs.map(to_rust).collect()
+}
+
 /// `Vector` is `std/core/vector.nz`, never Rust's `Vec`.
 #[test]
 fn programs_have_their_own_vector() {
-    let mut found = Vec::new();
-    for folder in ["tests/programs", "tests/native", "examples"] {
-        for entry in std::fs::read_dir(root().join(folder)).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "nz") {
-                continue;
-            }
-            let source = std::fs::read_to_string(&path).unwrap();
-            let rust = nozomi_compiler::build::to_rust(&path.to_string_lossy(), &source)
-                .unwrap_or_else(|e| panic!("{}: {}", path.display(), show(e)))
-                .source;
-            let program = rust.split("mod nz {").next().unwrap();
-            found.extend(
-                program
-                    .lines()
-                    .filter(|l| l.contains("Vec<") || l.contains("Vec::") || l.contains("vec!["))
-                    .map(|l| format!("{}: {l}", path.display())),
-            );
-        }
+    for (path, rust) in all_generated() {
+        let found = rust.lines().find(|l| l.contains("Vec<") || l.contains("Vec::") || l.contains("vec!["));
+        assert!(found.is_none(), "{} uses Rust's Vec: {}", path.display(), found.unwrap());
     }
-    assert!(found.is_empty(), "{} lines use Rust's Vec, such as\n{}", found.len(), found[0]);
+}
+
+/// `String` is `std/core/string.nz`, never Rust's, and a literal doesn't
+/// allocate (D268).
+#[test]
+fn programs_have_their_own_string() {
+    for (path, rust) in all_generated() {
+        assert!(rust.contains("\nstruct String {"), "{} has no String of its own", path.display());
+        let found = rust.lines().find(|l| l.contains("std::string") || l.contains("String::from("));
+        assert!(found.is_none(), "{} uses Rust's String: {}", path.display(), found.unwrap());
+    }
 }
 
 #[test]

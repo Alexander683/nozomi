@@ -3,7 +3,7 @@
 // `builtins.rs` has them for the interpreter. The owner's standard library
 // replaces the stand-ins.
 
-use super::{Items, Vector};
+use super::{Items, String, Vector};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
@@ -14,11 +14,11 @@ use std::sync::{Mutex, MutexGuard};
 // ---- output and traps
 
 struct Out {
-    text: String,
+    text: std::string::String,
     terminal: Option<bool>,
 }
 /// Shared by all threads, so that lines stay whole.
-static OUT: Mutex<Out> = Mutex::new(Out { text: String::new(), terminal: None });
+static OUT: Mutex<Out> = Mutex::new(Out { text: std::string::String::new(), terminal: None });
 fn flush_out(o: &mut Out) {
     let ok = std::io::stdout().write_all(o.text.as_bytes()).and_then(|_| std::io::stdout().flush());
     o.text.clear();
@@ -30,7 +30,7 @@ pub fn flush() {
     flush_out(&mut OUT.lock().unwrap());
 }
 pub fn line() -> String {
-    String::with_capacity(64)
+    super::string_with_capacity(64)
 }
 pub fn print(mut text: String) {
     text.push('\n');
@@ -42,11 +42,11 @@ pub fn print(mut text: String) {
 }
 pub fn eprint(text: String) {
     flush();
-    eprintln!("{text}");
+    eprintln!("{}", &*text);
 }
 pub fn log(text: String) {
     flush();
-    eprintln!("[log] {text}");
+    eprintln!("[log] {}", &*text);
 }
 #[cold]
 #[inline(never)]
@@ -62,7 +62,7 @@ pub fn fail(e: &impl Show) -> ! {
     flush();
     let mut s = String::new();
     e.display(&mut s);
-    eprintln!("error: {s}");
+    eprintln!("error: {}", &*s);
     std::process::exit(1)
 }
 /// Run the program on a thread with a large stack, for deep recursion.
@@ -80,11 +80,11 @@ pub fn start(main: impl FnOnce() + Send + 'static) {
 
 pub struct Args {
     spec: &'static [(&'static str, bool, bool, bool)],
-    positional: std::vec::IntoIter<String>,
-    flags: Vec<(String, Option<String>)>,
+    positional: std::vec::IntoIter<std::string::String>,
+    flags: Vec<(std::string::String, Option<std::string::String>)>,
 }
-fn usage(spec: &[(&str, bool, bool, bool)]) -> String {
-    let mut u = String::from("usage: main");
+fn usage(spec: &[(&str, bool, bool, bool)]) -> std::string::String {
+    let mut u = std::string::String::from("usage: main");
     for (name, flag, default, _) in spec {
         let dashed = name.replace('_', "-");
         u.push_str(&match (flag, default) {
@@ -97,7 +97,7 @@ fn usage(spec: &[(&str, bool, bool, bool)]) -> String {
 }
 impl Args {
     pub fn read(spec: &'static [(&'static str, bool, bool, bool)]) -> Args {
-        let all: Vec<String> = std::env::args().skip(1).collect();
+        let all: Vec<std::string::String> = std::env::args().skip(1).collect();
         let mut a = Args { spec, positional: vec![].into_iter(), flags: vec![] };
         if spec.is_empty() {
             return a;
@@ -139,7 +139,7 @@ impl Args {
     }
     /// Every argument that is left, for a `Vector` parameter.
     pub fn rest<T: FromArg>(&mut self) -> Vector<T> {
-        let texts: Vec<String> = self.positional.by_ref().collect();
+        let texts: Vec<_> = self.positional.by_ref().collect();
         texts.iter().map(|x| self.parse(x)).collect()
     }
     pub fn flag<T: FromArg>(&mut self, name: &str) -> Option<T> {
@@ -161,7 +161,10 @@ macro_rules! from_arg { ($what:literal: $($t:ty)*) => { $(impl FromArg for $t {
 from_arg!("a whole number": i8 i16 i32 i64 u8 u16 u32 u64 usize isize);
 from_arg!("a number": f32 f64);
 from_arg!("`true` or `false`": bool);
-from_arg!("text": String);
+impl FromArg for String {
+    const WHAT: &'static str = "text";
+    fn from_arg(s: &str) -> Option<Self> { Some(std::string::String::from(s).into()) }
+}
 
 // ---- numbers
 
@@ -293,7 +296,7 @@ pub fn int_from<T: Int>(x: impl Number, at: &str) -> T {
 }
 pub fn int_try_from<T: Int>(x: impl Number) -> Result<T, String> {
     let n = x.to_i128();
-    T::narrow(n).ok_or_else(|| format!("{n} doesn't fit in {}", T::NAME))
+    T::narrow(n).ok_or_else(|| format!("{n} doesn't fit in {}", T::NAME).into())
 }
 fn to_char(n: i128) -> Option<char> { u32::try_from(n).ok().and_then(char::from_u32) }
 pub fn char_from(x: impl Number, at: &str) -> char {
@@ -302,7 +305,7 @@ pub fn char_from(x: impl Number, at: &str) -> char {
 }
 pub fn char_try_from(x: impl Number) -> Result<char, String> {
     let n = x.to_i128();
-    to_char(n).ok_or_else(|| format!("{n} is not a character"))
+    to_char(n).ok_or_else(|| format!("{n} is not a character").into())
 }
 pub fn int_abs<T: Int>(x: T, at: &str) -> T { x.abs(at) }
 pub fn int_pow<T: Int>(x: T, e: u32, at: &str) -> T { x.pow(e, at) }
@@ -375,8 +378,8 @@ impl Show for char {
     fn display(&self, out: &mut String) { out.push(*self) }
 }
 impl Show for String {
-    fn debug(&self, out: &mut String) { out.push_str(&format!("{self:?}")) }
-    fn display(&self, out: &mut String) { out.push_str(self) }
+    fn debug(&self, out: &mut String) { out.push_str(&format!("{:?}", &**self)) }
+    fn display(&self, out: &mut String) { super::string_push_str(out, self) }
 }
 fn list<T: Show>(items: impl Iterator<Item = T>, out: &mut String) {
     for (i, x) in items.enumerate() {
@@ -431,9 +434,9 @@ pub fn pad(out: &mut String, fill: char, align: char, width: usize, body: impl F
     body(&mut s);
     let gap = width.saturating_sub(s.chars().count());
     let left = match align { '<' => 0, '>' => gap, _ => gap / 2 };
-    out.extend(std::iter::repeat_n(fill, left));
+    (0..left).for_each(|_| out.push(fill));
     out.push_str(&s);
-    out.extend(std::iter::repeat_n(fill, gap - left));
+    (left..gap).for_each(|_| out.push(fill));
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -505,32 +508,55 @@ impl<T> DoubleEndedIterator for Items<T> {
     fn next_back(&mut self) -> Option<T> { super::items_next_back(self) }
 }
 
+// ---- String: what Rust needs to know about `std/core/string.nz`
+
+impl std::ops::Deref for String {
+    type Target = str;
+    #[inline(always)]
+    fn deref(&self) -> &str { unsafe { std::str::from_utf8_unchecked(&self.f_bytes) } }
+}
+impl Default for String { fn default() -> Self { String::new() } }
+
+/// A String that points at text it doesn't own (D268). It has no room, so it
+/// never writes to the text or frees it.
+#[inline(always)]
+pub fn text(text: &str) -> String { with_room(text.as_ptr().cast_mut(), text.len(), 0) }
+/// Takes over the memory of Rust's String.
+impl From<std::string::String> for String {
+    fn from(text: std::string::String) -> Self {
+        let mut text = std::mem::ManuallyDrop::new(text);
+        with_room(text.as_mut_ptr(), text.len(), text.capacity())
+    }
+}
+#[inline(always)]
+fn with_room(start: *mut u8, len: usize, room: usize) -> String {
+    use std::marker::PhantomData as P;
+    let block = super::Block { f_start: start, f_size: room, items: P };
+    String { f_bytes: Vector { f_block: block, f_count: len, items: P } }
+}
+
+/// So that the text of a value can be written as Rust's own is.
+impl String {
+    pub fn new() -> Self { text("") }
+    pub fn as_str(&self) -> &str { self }
+    #[inline]
+    pub fn push_str(&mut self, more: &str) { super::string_push_str(self, &text(more)) }
+    pub fn push(&mut self, c: char) { super::string_push(self, c) }
+}
+impl std::fmt::Write for String {
+    fn write_str(&mut self, more: &str) -> std::fmt::Result { Ok(self.push_str(more)) }
+}
+
 // ---- standard library stand-ins
 
 pub fn clone<T: Clone>(x: &T) -> T { x.clone() }
 pub fn drop<T>(_: T) {}
 
-pub fn string_len(s: &String) -> usize { s.len() }
-pub fn string_is_empty(s: &String) -> bool { s.is_empty() }
-pub fn string_lower(s: &String) -> String { s.to_lowercase() }
-pub fn string_upper(s: &String) -> String { s.to_uppercase() }
-pub fn string_trim(s: &String) -> String { s.trim().into() }
-pub fn string_lines(s: &String) -> Vector<String> { s.lines().map(String::from).collect() }
-pub fn string_words(s: &String) -> Vector<String> { s.split_whitespace().map(String::from).collect() }
-pub fn string_chars(s: &String) -> Vector<char> { s.chars().collect() }
-pub fn string_bytes(s: &String) -> Vector<u8> { s.bytes().collect() }
+pub fn string_lower(s: &String) -> String { s.to_lowercase().into() }
+pub fn string_upper(s: &String) -> String { s.to_uppercase().into() }
 pub fn string_parse<T: std::str::FromStr>(s: &String) -> Result<T, String> {
-    s.trim().parse().map_err(|_| format!("`{s}` is not a number"))
+    s.trim().parse().map_err(|_| format!("`{}` is not a number", &**s).into())
 }
-pub fn string_push_str(s: &mut String, x: &String) { s.push_str(x) }
-pub fn string_push(s: &mut String, c: char) { s.push(c) }
-pub fn string_contains(s: &String, x: &String) -> bool { s.contains(x.as_str()) }
-pub fn string_starts_with(s: &String, x: &String) -> bool { s.starts_with(x.as_str()) }
-pub fn string_ends_with(s: &String, x: &String) -> bool { s.ends_with(x.as_str()) }
-pub fn string_split(s: &String, x: &String) -> Vector<String> { s.split(x.as_str()).map(String::from).collect() }
-pub fn string_replace(s: &String, a: &String, b: &String) -> String { s.replace(a.as_str(), b) }
-pub fn string_repeat(s: &String, n: usize) -> String { s.repeat(n) }
-pub fn string_find(s: &String, x: &String) -> Option<usize> { s.find(x.as_str()) }
 
 pub fn char_is_digit(c: char) -> bool { c.is_ascii_digit() }
 pub fn char_is_alphabetic(c: char) -> bool { c.is_alphabetic() }
@@ -565,6 +591,10 @@ pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector
         trap(&format!("the range {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at)
     }
     super::vector_slice(v, r.start, r.end)
+}
+pub fn vector_append<T: Copy>(v: &mut Vector<T>, from: &Vector<T>, start: usize, end: usize, at: &str) {
+    let items = from.get(start..end).unwrap_or_else(|| trap("these items aren't in the Vector", at));
+    super::vector_append(v, items.as_ptr().cast_mut(), items.len())
 }
 pub fn vector_sort<T: Ord>(v: &mut Vector<T>) { v.sort() }
 pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vector<T>, mut key: impl FnMut(&T) -> K) {
@@ -621,7 +651,7 @@ pub fn result_is_ok<T, E>(x: &Result<T, E>) -> bool { x.is_ok() }
 pub fn result_is_err<T, E>(x: &Result<T, E>) -> bool { x.is_err() }
 pub fn result_unwrap<T, E: Show>(x: Result<T, E>, at: &str) -> T {
     x.unwrap_or_else(|e| {
-        let mut s = String::from("called `unwrap` on Err");
+        let mut s = text("called `unwrap` on Err");
         payload(&e, &mut s);
         trap(&s, at)
     })
@@ -669,14 +699,17 @@ impl<T> Show for *const T { fn debug(&self, out: &mut String) { out.push_str("*m
 pub fn default<T: Default>() -> T { T::default() }
 pub fn replace<T>(place: &mut T, new: T) -> T { std::mem::replace(place, new) }
 
-pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(path).map_err(|e| Error(e.to_string())) }
-pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(path, text).map_err(|e| Error(e.to_string())) }
+pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(&**path).map(String::from).map_err(|e| Error(e.to_string().into())) }
+pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(&**path, &*text).map_err(|e| Error(e.to_string().into())) }
 pub fn io_read_line() -> Option<String> {
     flush();
-    let mut line = String::new();
+    let mut line = std::string::String::new();
     match std::io::stdin().read_line(&mut line) {
         Ok(0) => None,
-        Ok(_) => Some(line.trim_end_matches(['\n', '\r']).into()),
+        Ok(_) => {
+            line.truncate(line.trim_end_matches(['\n', '\r']).len());
+            Some(line.into())
+        }
         Err(e) => trap(&e.to_string(), "standard input"),
     }
 }
