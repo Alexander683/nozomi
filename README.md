@@ -182,8 +182,8 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: operators on their types (`v * 2.0`), macros, constants,
-  async functions, and Rust's own library, such as its `HashMap`.
+- **Rust crates**: macros, constants, async functions, and Rust's own library,
+  such as its `HashMap`.
 - **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
 - **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.

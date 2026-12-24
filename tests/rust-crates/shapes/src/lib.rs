@@ -271,3 +271,176 @@ impl<K: PartialEq, V> Table<K, V> {
         self.rows.iter().map(|r| (&r.0, &r.1))
     }
 }
+
+/// A number too big for a register: not `Copy`, with the four impls such types
+/// have for each operator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Big(Vec<u32>);
+impl Big {
+    pub fn of(n: u32) -> Big {
+        Big(vec![n])
+    }
+    pub fn first(&self) -> u32 {
+        self.0[0]
+    }
+}
+macro_rules! big_operator {
+    ($tr:ident, $name:ident, $op:tt) => {
+        impl std::ops::$tr<&Big> for &Big {
+            type Output = Big;
+            fn $name(self, o: &Big) -> Big { Big(vec![self.0[0] $op o.0[0]]) }
+        }
+        impl std::ops::$tr<Big> for Big {
+            type Output = Big;
+            fn $name(self, o: Big) -> Big { &self $op &o }
+        }
+        impl std::ops::$tr<&Big> for Big {
+            type Output = Big;
+            fn $name(self, o: &Big) -> Big { &self $op o }
+        }
+        impl std::ops::$tr<Big> for &Big {
+            type Output = Big;
+            fn $name(self, o: Big) -> Big { self $op &o }
+        }
+        impl std::ops::$tr<u32> for Big {
+            type Output = Big;
+            fn $name(self, o: u32) -> Big { &self $op &Big::of(o) }
+        }
+        impl std::ops::$tr<Big> for u32 {
+            type Output = Big;
+            fn $name(self, o: Big) -> Big { &Big::of(self) $op &o }
+        }
+    };
+}
+big_operator!(Add, add, +);
+big_operator!(Mul, mul, *);
+impl std::ops::Neg for Big {
+    type Output = bool;
+    fn neg(self) -> bool {
+        self.0[0] == 0
+    }
+}
+impl std::ops::AddAssign<u32> for Big {
+    fn add_assign(&mut self, o: u32) {
+        self.0[0] += o;
+    }
+}
+
+/// Rows of numbers, indexed by row and column or by the name of a row.
+#[derive(Debug, Clone)]
+pub struct Grid {
+    names: Vec<String>,
+    rows: Vec<Row>,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub items: Vec<i32>,
+}
+impl Grid {
+    pub fn new(names: Vec<String>, width: usize) -> Grid {
+        let rows = names.iter().map(|_| Row { items: vec![0; width] }).collect();
+        Grid { names, rows }
+    }
+}
+impl std::ops::Index<(usize, usize)> for Grid {
+    type Output = i32;
+    fn index(&self, at: (usize, usize)) -> &i32 {
+        &self.rows[at.0].items[at.1]
+    }
+}
+impl std::ops::IndexMut<(usize, usize)> for Grid {
+    fn index_mut(&mut self, at: (usize, usize)) -> &mut i32 {
+        &mut self.rows[at.0].items[at.1]
+    }
+}
+impl std::ops::Index<&str> for Grid {
+    type Output = Row;
+    fn index(&self, name: &str) -> &Row {
+        &self.rows[self.names.iter().position(|n| n == name).unwrap()]
+    }
+}
+impl std::ops::IndexMut<&str> for Grid {
+    fn index_mut(&mut self, name: &str) -> &mut Row {
+        let at = self.names.iter().position(|n| n == name).unwrap();
+        &mut self.rows[at]
+    }
+}
+impl std::ops::Index<usize> for Row {
+    type Output = i32;
+    fn index(&self, at: usize) -> &i32 {
+        &self.items[at]
+    }
+}
+impl std::ops::IndexMut<usize> for Row {
+    fn index_mut(&mut self, at: usize) -> &mut i32 {
+        &mut self.items[at]
+    }
+}
+
+/// Things that lead to another type.
+pub struct Guard(Countdown);
+impl Guard {
+    pub fn over(left: u32) -> Guard {
+        Guard(Countdown::new(left))
+    }
+}
+impl std::ops::Deref for Guard {
+    type Target = Countdown;
+    fn deref(&self) -> &Countdown {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Guard {
+    fn deref_mut(&mut self) -> &mut Countdown {
+        &mut self.0
+    }
+}
+pub struct Title(String);
+impl Title {
+    pub fn of(text: &str) -> Title {
+        Title(text.to_string())
+    }
+}
+impl std::ops::Deref for Title {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+/// Its fields are those of a type that can't be named.
+#[derive(Debug, Clone, Copy)]
+pub struct Point(hidden::Xy);
+impl Point {
+    pub fn new(x: f32, y: f32) -> Point {
+        Point(hidden::Xy { x, y })
+    }
+}
+impl std::ops::Deref for Point {
+    type Target = hidden::Xy;
+    fn deref(&self) -> &hidden::Xy {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Point {
+    fn deref_mut(&mut self) -> &mut hidden::Xy {
+        &mut self.0
+    }
+}
+impl std::ops::Mul<f32> for Point {
+    type Output = Point;
+    fn mul(self, by: f32) -> Point {
+        Point::new(self.x * by, self.y * by)
+    }
+}
+impl std::ops::Mul<Point> for Point {
+    type Output = f32;
+    fn mul(self, o: Point) -> f32 {
+        self.x * o.x + self.y * o.y
+    }
+}
+impl std::ops::Mul<Point> for f32 {
+    type Output = Point;
+    fn mul(self, p: Point) -> Point {
+        p * self
+    }
+}

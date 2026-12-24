@@ -27,7 +27,7 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
-use crate::rust_crates::{Crates, RustTy};
+use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use patterns::alternatives;
 use rust_calls::is_rust;
 use std::collections::{HashMap, HashSet};

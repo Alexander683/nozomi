@@ -18,7 +18,7 @@
 
 use crate::ast::*;
 use crate::check::CheckError;
-use crate::rust_crates::{Crates, Found, Importer, Problem};
+use crate::rust_crates::{Crates, Found, Importer, Problem, INDEX, INDEX_MUT, NEG, NOT};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -207,7 +207,7 @@ struct Linker {
     errors: Vec<CheckError>,
     loaded_std: HashMap<&'static str, usize>,
     loaded_methods: HashSet<&'static str>,
-    /// Every `x.name` in the program.
+    /// Every `x.name` in the program, and every operator.
     members: HashSet<String>,
     /// The file the program starts at.
     program: String,
@@ -1049,7 +1049,13 @@ impl Linker {
                 self.expr(value);
                 self.bind(name);
             }
-            Stmt::Assign { target, value, .. } => {
+            Stmt::Assign { target, op, value, .. } => {
+                if let Some(op) = op {
+                    self.members.extend([op.text().to_string(), format!("{}=", op.text())]);
+                }
+                if let ExprKind::Index(..) = &target.kind {
+                    self.members.insert(INDEX_MUT.to_string());
+                }
                 self.expr(target);
                 self.expr(value);
             }
@@ -1162,8 +1168,16 @@ impl Linker {
     }
 
     fn expr(&mut self, e: &mut Expr) {
-        if let ExprKind::Field(_, name) = &e.kind {
-            self.members.insert(name.clone());
+        let member = match &e.kind {
+            ExprKind::Field(_, name) => name,
+            ExprKind::Binary(op, ..) | ExprKind::OpRef(op) => op.text(),
+            ExprKind::Index(..) => INDEX,
+            ExprKind::Unary(UnOp::Neg, _) => NEG,
+            ExprKind::Unary(UnOp::Not, _) => NOT,
+            _ => "",
+        };
+        if !member.is_empty() {
+            self.members.insert(member.to_string());
         }
         if let Some(names) = self.dotted(e) {
             let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();

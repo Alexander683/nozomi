@@ -81,8 +81,7 @@ let main () =
   let (a, b) = (Id.from seven, Id.from "four")
   print "#{a.number} #{b.number} #{a == b} #{a > b} #{Id.default:?}"
 
-  let text = "a longer word"
-  match longest text with
+  match longest "a longer word" with
     | .Some w -> print w.text
     | .None -> print "no words"
 

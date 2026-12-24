@@ -54,6 +54,17 @@ impl<'a> Checker<'a> {
                 self.check_race(target, &target.span);
                 let tt = self.place(target);
                 let vt = self.infer(value);
+                if let Some(op) = op.filter(|_| self.is_rust(&tt)) {
+                    let given = [tt.clone(), vt.clone()];
+                    let changes = operator_key(&format!("Rust.{}=.0", op.text())).unwrap_or("");
+                    if self.rust_impls(changes, &given, span).is_empty() {
+                        let t = self.rust_operator(op.text(), &given, span);
+                        self.expect(&tt, &t, span);
+                    } else {
+                        self.rust_operator(changes, &given, span);
+                    }
+                    return;
+                }
                 if let Some(op) = op {
                     self.require_kind(&tt, Kind::Num, span, &format!("`{}=`", op.text()));
                     self.int_ops.push((span.clone(), tt.clone()));

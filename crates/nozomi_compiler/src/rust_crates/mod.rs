@@ -107,6 +107,8 @@ pub enum RustTy {
     Box(Box<RustTy>),
     Ref(bool, Box<RustTy>),
     Range(Box<RustTy>),
+    /// A parameter that takes a range with or without its end.
+    AnyRange(Box<RustTy>),
     Fn(Vec<RustTy>, Box<RustTy>),
     /// An error that is only a message in Nozomi: `Box<dyn Error>`.
     Error,
@@ -127,6 +129,40 @@ pub enum Text {
     PathBuf,
     OsStr,
     OsString,
+}
+
+/// Rust's operator traits and the operators as `Rust.*.0` names them: the
+/// first impl of `*` is the function `Rust.*.0`, the next one `Rust.*.1`.
+const OPERATORS: &[(&str, &str)] = &[
+    ("Add", "+"),
+    ("Sub", "-"),
+    ("Mul", "*"),
+    ("Div", "/"),
+    ("Rem", "%"),
+    ("Shl", "<<"),
+    ("Shr", ">>"),
+    ("BitXor", "^"),
+    ("BitAnd", "&&"),
+    ("BitOr", "||"),
+    ("AddAssign", "+="),
+    ("SubAssign", "-="),
+    ("MulAssign", "*="),
+    ("DivAssign", "/="),
+    ("RemAssign", "%="),
+    ("Neg", NEG),
+    ("Not", NOT),
+    ("Index", INDEX),
+    ("IndexMut", INDEX_MUT),
+];
+pub const NEG: &str = "-x";
+pub const NOT: &str = "!x";
+pub const INDEX: &str = "[]";
+pub const INDEX_MUT: &str = "[]=";
+
+/// The `*` of `Rust.*.0`.
+pub fn operator_key(name: &str) -> Option<&'static str> {
+    let key = name.strip_prefix("Rust.")?.rsplit_once('.')?.0;
+    OPERATORS.iter().map(|o| o.1).find(|k| *k == key)
 }
 
 /// The body of every imported function starts here, past the end of any file.
@@ -157,6 +193,7 @@ impl RustTy {
             Option(t) => Option(one(t)),
             Box(t) => Box(one(t)),
             Range(t) => Range(one(t)),
+            AnyRange(t) => AnyRange(one(t)),
             Ref(m, t) => Ref(*m, one(t)),
             Result(a, b) => Result(one(a), one(b)),
             Tuple(ts) => Tuple(ts.iter().map(f).collect()),
@@ -172,7 +209,9 @@ impl RustTy {
         use RustTy::*;
         match self {
             Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
-            Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | Ref(_, t) => vec![t],
+            Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | AnyRange(t) | Ref(_, t) => {
+                vec![t]
+            }
             Result(a, b) => vec![a, b],
             Tuple(ts) | Named(_, ts) => ts.iter().collect(),
             Fn(ps, r) => ps.iter().chain([&**r]).collect(),

@@ -9,3 +9,8 @@ impl Hidden {
 pub fn twice(n: i32) -> i32 {
     n * 2
 }
+#[derive(Debug, Clone, Copy)]
+pub struct Xy {
+    pub x: f32,
+    pub y: f32,
+}

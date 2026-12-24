@@ -94,6 +94,8 @@ impl<'a> Checker<'a> {
             ExprKind::Unary(op, a) => {
                 let t = self.infer(a);
                 match op {
+                    UnOp::Neg if self.is_rust(&t) => return self.rust_operator(NEG, &[t], span),
+                    UnOp::Not if self.is_rust(&t) => return self.rust_operator(NOT, &[t], span),
                     UnOp::Neg => {
                         self.require_kind(&t, Kind::Num, span, "`-`");
                         // `-128` as an `i8`: the literal fits once negated.
@@ -445,16 +447,8 @@ impl<'a> Checker<'a> {
         if matches!(self.resolve(&lt), Ty::Var(..)) {
             self.solve(false);
         }
-        if !matches!(op, And | Or | Eq | Ne | Lt | Le | Gt | Ge) {
-            let is_rust = |t: &Ty| matches!(self.resolve(t), Ty::Con(ref n, _) if n.starts_with("Rust."));
-            let is_foreign = is_rust(&lt);
-            if is_foreign || is_rust(&rt) {
-                self.error("rust-crate", span, format!("`{}` can't be used on a Rust type yet", op.text()));
-                // Nothing will say which number the other side is.
-                let other = if is_foreign { &rt } else { &lt };
-                self.expect(&Ty::Error, other, span);
-                return Ty::Error;
-            }
+        if !matches!(op, Eq | Ne | Lt | Le | Gt | Ge) && (self.is_rust(&lt) || self.is_rust(&rt)) {
+            return self.rust_operator(op.text(), &[lt, rt], span);
         }
         match op {
             Add | Sub | Mul | Div | Rem => {

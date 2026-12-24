@@ -1,5 +1,6 @@
 //! Just enough JSON to read what `rustc`, `rustdoc` and Cargo say.
 
+#[derive(Clone, PartialEq)]
 pub enum Json {
     Null,
     Bool(bool),

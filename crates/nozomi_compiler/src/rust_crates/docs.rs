@@ -113,6 +113,19 @@ impl Docs {
         let prefix = format!("{path}::");
         self.at.keys().filter_map(move |p| p.strip_prefix(&prefix)).filter(|n| !n.contains("::"))
     }
+    /// The impls that make an operator work, with the operator's key.
+    pub fn operators(&self) -> Vec<(Id, &'static str)> {
+        let key = |item: &Json| {
+            let tr = inner(item).1.has("trait")?;
+            let declared = self.declared(tr.get("id").and_then(id)?)?;
+            let is_std = matches!(&declared.path[..], [krate, ops, ..] if krate == "core" && ops == "ops");
+            super::OPERATORS.iter().find(|o| is_std && declared.path.last().is_some_and(|n| n == o.0)).map(|o| o.1)
+        };
+        let impls = self.index.iter().filter(|(_, item)| inner(item).0 == "impl");
+        let mut out: Vec<_> = impls.filter_map(|(id, item)| Some((*id, key(item)?))).collect();
+        out.sort();
+        out
+    }
     /// The item of this crate that was declared at `path`.
     pub fn find(&self, path: &[String]) -> Option<Id> {
         self.declared.iter().find(|(_, d)| d.own && d.path == path).map(|(id, _)| *id)

@@ -517,6 +517,10 @@ impl<'a> Lowerer<'a> {
                 return self.map_entry(m, key, &v, &e.span);
             }
         }
+        let of = self.type_of(e);
+        if self.rust_method_changes(&of, name) {
+            return self.changing(e);
+        }
         self.expr(e, None)
     }
 
@@ -564,6 +568,9 @@ impl<'a> Lowerer<'a> {
                 }
                 let t = hint.unwrap_or_else(|| self.type_of(site));
                 return self.call_fn(def, Some(n.clone()), None, Some(recv), args, Some(t), span);
+            }
+            if let Some(target) = self.rust_deref(&recv, name, span) {
+                return self.member(target, name, f, args, hint, site, want);
             }
             if let Some(item) = self.rust_item(&base) {
                 let recv = self.own_as(recv, &base);

@@ -32,6 +32,10 @@ pub struct Importer {
     /// The Nozomi name of each type, by where it was declared.
     names: HashMap<Vec<String>, String>,
     queue: Vec<Pending>,
+    /// The impls of operators that are done, by crate.
+    operators: HashSet<(String, Id)>,
+    /// How many each operator has.
+    versions: HashMap<&'static str, usize>,
     items: Vec<Stmt>,
     /// Methods that can't be used, by full name, and why.
     refused: HashMap<String, Refused>,
@@ -71,20 +75,8 @@ struct Bounded<'j> {
 }
 
 /// Traits whose methods Nozomi has its own way to call.
-const OWN_WAY: &[&str] = &[
-    "Clone",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Debug",
-    "Display",
-    "Drop",
-    "Deref",
-    "DerefMut",
-    "Error",
-];
+const OWN_WAY: &[&str] =
+    &["Clone", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Debug", "Display", "Drop", "Error"];
 const STD: &[&str] = &["core", "alloc", "std"];
 
 impl Importer {
@@ -106,6 +98,8 @@ impl Importer {
             crates,
             names: HashMap::new(),
             queue: Vec::new(),
+            operators: HashSet::new(),
+            versions: HashMap::new(),
             items: Vec::new(),
             refused: HashMap::new(),
             span: 0..0,
@@ -180,9 +174,13 @@ impl Importer {
     /// The declarations, once the whole program is known. `members` holds
     /// every `.name` in it.
     pub fn finish(mut self, members: &HashSet<String>) -> Imported {
-        while let Some(p) = self.queue.pop() {
-            self.span = p.span.clone();
-            self.define(&p, members);
+        while !self.queue.is_empty() {
+            while let Some(p) = self.queue.pop() {
+                self.span = p.span.clone();
+                self.define(&p, members);
+            }
+            // What an operator returns may be one more type.
+            self.operators(members);
         }
         Imported { items: self.items, refused: self.refused, crates: self.crates }
     }
@@ -396,7 +394,7 @@ impl Importer {
                 _ => {
                     if b.id.is_some_and(|id| only_ranges(&scope.docs, id)) {
                         if let Some(t) = first(self) {
-                            return Ok(Some(RustTy::Range(t.boxed())));
+                            return Ok(Some(RustTy::AnyRange(t.boxed())));
                         }
                     }
                 }
@@ -432,27 +430,14 @@ impl Importer {
         let mut generics = Vec::new();
         let all = data.get("generics");
         let listed = all.and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
-        let wheres = all.and_then(|g| g.get("where_predicates")).map(|p| p.items()).unwrap_or_default();
+        if listed.iter().any(|p| p.get("kind").is_some_and(|k| k.get("const").is_some())) {
+            return Err("it takes a number as a type parameter".into());
+        }
         // Later parameters may name earlier ones, and the other way around:
         // the plain ones are known first.
-        let mut open = Vec::new();
-        for p in listed {
-            let Some((kind, about)) = p.get("kind").and_then(Json::only) else { continue };
-            if kind == "const" {
-                return Err("it takes a number as a type parameter".into());
-            }
-            if kind != "type" || about.get("is_synthetic").is_some_and(Json::is_true) {
-                continue;
-            }
-            let own = super::docs::name(p);
-            scope.types.insert(own.into(), RustTy::Param(own.into()));
-            let mut bounds: Vec<&Json> = about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().collect();
-            for w in wheres.iter().filter_map(|w| w.get("bound_predicate")) {
-                if w.get("type").and_then(|t| t.get("generic")).and_then(Json::str) == Some(own) {
-                    bounds.extend(w.get("bounds").map(|b| b.items()).unwrap_or_default());
-                }
-            }
-            open.push((own.to_string(), bounds));
+        let mut open = bounds_of(data);
+        for (own, _) in &open {
+            scope.types.insert(own.clone(), RustTy::Param(own.clone()));
         }
         for (own, bounds) in &open {
             if let Some(t) = self.from_bounds(bounds, &scope)? {
@@ -504,17 +489,7 @@ impl Importer {
         };
         let text = |own: &String| {
             let bounds = open.iter().find(|o| o.0 == *own).map(|o| o.1.as_slice()).unwrap_or_default();
-            let forever = bounds.iter().any(|b| b.get("outlives").and_then(Json::str) == Some("'static"));
-            let unsized_ = bounds
-                .iter()
-                .any(|b| b.get("trait_bound").and_then(|b| b.get("modifier")).and_then(Json::str) == Some("maybe"));
-            if unsized_ {
-                TextAs::Unsized
-            } else if forever || ret.mentions(own) {
-                TextAs::Owned
-            } else {
-                TextAs::Borrowed
-            }
+            text_as(bounds, ret.mentions(own))
         };
         let generics: Vec<Generic> = generics.iter().map(|n| Generic { name: n.clone(), text: text(n) }).collect();
         let written = params[receiver.is_some() as usize..]
@@ -546,6 +521,90 @@ impl Importer {
         Param { pat, label: None, default: None, ty: Some(written_type(t)) }
     }
 
+    // ------------------------------------------------------------- operators
+
+    /// The operators of the types so far, those of a number with one of them
+    /// included: `2.0 * v`.
+    fn operators(&mut self, members: &HashSet<String>) {
+        let mut crates: Vec<Rc<Docs>> = self.docs.values().cloned().collect();
+        crates.sort_by(|a, b| a.name.cmp(&b.name));
+        for docs in crates {
+            for (id, key) in docs.operators() {
+                let Some(imp) = docs.item(id).map(|i| inner(i).1).filter(|_| members.contains(key)) else { continue };
+                let right = imp.has("trait").and_then(|t| t.has("args")?.get("angle_bracketed")?.get("args"));
+                let right = right.and_then(|a| a.items().first()?.get("type"));
+                let known = |t: &Json| {
+                    let t = t.get("borrowed_ref").and_then(|t| t.get("type")).unwrap_or(t);
+                    let id = t.get("resolved_path").and_then(|p| p.get("id")).and_then(super::docs::id);
+                    id.and_then(|id| docs.declared(id)).is_some_and(|d| self.names.contains_key(&d.path))
+                };
+                let Some(left) = imp.get("for") else { continue };
+                let wanted = known(left) || left.get("primitive").is_some() && right.is_some_and(known);
+                if wanted && self.operators.insert((docs.name.clone(), id)) {
+                    // One that can't be used is as good as none.
+                    let _ = self.operator(&docs, imp, key);
+                }
+            }
+        }
+    }
+
+    fn operator(&mut self, docs: &Rc<Docs>, imp: &Json, key: &'static str) -> Result<(), Refused> {
+        let mut scope = Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let bounds = bounds_of(imp);
+        for (p, _) in &bounds {
+            scope.types.insert(p.clone(), RustTy::Param(p.clone()));
+        }
+        for (p, bounds) in &bounds {
+            if let Some(t) = self.from_bounds(bounds, &scope)? {
+                scope.types.insert(p.clone(), t);
+            }
+        }
+        let left = self.ty(imp.get("for").ok_or("a type is unknown")?, &scope)?;
+        scope.self_ty = Some(left.clone());
+        let tr = imp.get("trait").ok_or("a trait is unknown")?;
+        let args = self.args(tr, &scope)?;
+        let of = OPERATORS.iter().find(|o| o.1 == key).map_or("", |o| o.0);
+        let items = ids(imp.get("items"));
+        let items: Vec<&Json> = items.iter().filter_map(|id| docs.item(*id)).collect();
+        for item in &items {
+            if let ("assoc_type", t) = inner(item) {
+                scope.associated.insert(name(item).into(), self.ty(t.get("type").ok_or("a type is unknown")?, &scope)?);
+            }
+        }
+        // `IndexMut` returns the `Output` of `Index`.
+        if key == INDEX_MUT {
+            let index = docs.operators().into_iter().filter(|o| o.1 == INDEX).filter_map(|o| docs.item(o.0));
+            for other in index.map(|i| inner(i).1).filter(|i| i.get("for") == imp.get("for")) {
+                let same = |i: &Json| i.get("trait").and_then(|t| t.get("args")).cloned();
+                let own = ids(other.get("items")).into_iter().filter_map(|id| docs.item(id));
+                for item in own.filter(|_| same(other) == same(imp)) {
+                    if let ("assoc_type", t) = inner(item) {
+                        let t = self.ty(t.get("type").ok_or("a type is unknown")?, &scope)?;
+                        scope.associated.insert(name(item).into(), t);
+                    }
+                }
+            }
+        }
+        let item = items.iter().find(|i| inner(i).0 == "function").ok_or("it has no function")?;
+        let version = *self.versions.entry(key).or_default();
+        let full = format!("Rust.{key}.{version}");
+        let path = Path::Method(left, Some((format!("::std::ops::{of}"), args)), name(item).into());
+        let (mut def, mut f) = self.signature(item, &full, path, &scope)?;
+        // An ordinary function: the value on the left is its first parameter.
+        def.receiver = None;
+        def.params.insert(0, self.param("left".into(), &f.params[0]));
+        for (p, bounds) in bounds {
+            if f.params.iter().any(|t| t.mentions(&p)) {
+                def.generics.push(p.clone());
+                f.generics.push(Generic { text: text_as(&bounds, f.ret.mentions(&p)), name: p });
+            }
+        }
+        *self.versions.entry(key).or_default() += 1;
+        self.crates.fns.insert(full, vec![f]);
+        self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
+        Ok(())
+    }
+
     // ------------------------------------------------------------- structs and enums
 
     fn define(&mut self, p: &Pending, members: &HashSet<String>) {
@@ -560,20 +619,28 @@ impl Importer {
             associated: HashMap::new(),
         };
         let mut fields = HashMap::new();
-        let mut field = |s: &mut Self, id: Id, key: String| -> Option<(String, Type)> {
+        let mut field = |s: &mut Self, scope: &Scope, id: Id, key: String| -> Option<(String, Type)> {
             let item = p.docs.item(id)?;
-            let t = s.ty(inner(item).1, &scope).ok()?;
+            let t = s.ty(inner(item).1, scope).ok()?;
             let written = written_type(&t);
             fields.insert(key, t);
             Some((name(item).to_string(), written))
         };
         let deriving = self.traits(p, data);
         if kind == "struct" {
-            let listed = ids(data.get("kind").and_then(|k| k.get("plain")).and_then(|k| k.get("fields")));
-            let mut shown = Vec::new();
-            for id in listed {
-                let Some(n) = p.docs.item(id).map(|i| name(i).to_string()) else { continue };
-                shown.extend(field(self, id, n));
+            let mut shown: Vec<(String, Type)> = Vec::new();
+            let mut show = |s: &mut Self, scope: &Scope, data: &Json| {
+                for id in ids(data.get("kind").and_then(|k| k.get("plain")).and_then(|k| k.get("fields"))) {
+                    let Some(n) = p.docs.item(id).map(|i| name(i).to_string()) else { continue };
+                    if !shown.iter().any(|f| f.0 == n) {
+                        shown.extend(field(s, scope, id, n));
+                    }
+                }
+            };
+            show(self, &scope, data);
+            // The `x` of a `Vec4` is a field of a private type behind it.
+            if let Some(target) = self.private_target(p, data, &scope) {
+                show(self, &target.0, target.1);
             }
             self.items.push(Stmt::Struct(StructDef {
                 name: p.name.clone(),
@@ -596,7 +663,7 @@ impl Importer {
                     Some(("tuple", parts)) => {
                         let parts = parts.items().iter().enumerate();
                         let types: Option<Vec<Type>> = parts
-                            .map(|(i, part)| Some(field(self, super::docs::id(part)?, format!("{n}.{i}"))?.1))
+                            .map(|(i, part)| Some(field(self, &scope, super::docs::id(part)?, format!("{n}.{i}"))?.1))
                             .collect();
                         types.map(VariantPayload::Tuple)
                     }
@@ -625,6 +692,30 @@ impl Importer {
             t.fields = fields;
         }
         self.methods(p, data, &scope, members);
+    }
+
+    /// The type a `Deref` leads to, if the program can't name it.
+    fn private_target<'d>(&mut self, p: &'d Pending, data: &Json, scope: &Scope) -> Option<(Scope, &'d Json)> {
+        for id in ids(data.get("impls")) {
+            let Some(imp) = p.docs.item(id).map(|i| inner(i).1) else { continue };
+            let Some(tr) = imp.has("trait").and_then(|t| t.get("path")).and_then(Json::str) else { continue };
+            if tr.rsplit("::").next() != Some("Deref") || !is_for_the_type(imp, p.id) {
+                continue;
+            }
+            let target = ids(imp.get("items")).into_iter().find_map(|id| match inner(p.docs.item(id)?) {
+                ("assoc_type", t) => t.get("type"),
+                _ => None,
+            })?;
+            let path = target.get("resolved_path")?;
+            if self.ty(target, scope).is_ok() {
+                return None;
+            }
+            let (_, about) = inner(p.docs.item(path.get("id").and_then(super::docs::id)?)?);
+            let args = self.args(path, scope).ok()?;
+            let types = type_params(about).into_iter().map(|p| p.0).zip(args).collect();
+            return Some((Scope { types, ..scope.clone() }, about));
+        }
+        None
     }
 
     /// The Nozomi traits a type has.
@@ -657,7 +748,7 @@ impl Importer {
     }
 
     fn methods(&mut self, p: &Pending, data: &Json, scope: &Scope, members: &HashSet<String>) {
-        let wanted = |n: &str| members.contains(n) || n == "next";
+        let wanted = |n: &str| members.contains(n) || matches!(n, "next" | "deref" | "deref_mut");
         // The methods of the type itself come before those of traits.
         let mut taken: HashMap<String, Option<Id>> = HashMap::new();
         for inherent in [true, false] {
@@ -723,7 +814,9 @@ impl Importer {
             let declared = p.docs.declared(id).ok_or("a trait is unknown")?;
             let short = declared.path.last().map(|s| s.as_str()).unwrap_or("");
             let std = STD.contains(&declared.path[0].as_str());
-            if std && (blanket || OWN_WAY.contains(&short)) {
+            // Operators are written as such.
+            let is_operator = OPERATORS.iter().any(|o| o.0 == short);
+            if std && (blanket || is_operator || OWN_WAY.contains(&short)) {
                 return Ok(());
             }
             let public = if std {
@@ -827,6 +920,42 @@ impl Importer {
     }
 }
 
+/// The type parameters of an item that a call works out, with their bounds.
+fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
+    let all = data.get("generics");
+    let list = |key: &str| all.and_then(|g| g.get(key)).map(|p| p.items()).unwrap_or_default();
+    let mut out = Vec::new();
+    for p in list("params") {
+        let Some(("type", about)) = p.get("kind").and_then(Json::only) else { continue };
+        if about.get("is_synthetic").is_some_and(Json::is_true) {
+            continue;
+        }
+        let own = name(p);
+        let mut bounds: Vec<&Json> = about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().collect();
+        for w in list("where_predicates").iter().filter_map(|w| w.get("bound_predicate")) {
+            if w.get("type").and_then(|t| t.get("generic")).and_then(Json::str) == Some(own) {
+                bounds.extend(w.get("bounds").map(|b| b.items()).unwrap_or_default());
+            }
+        }
+        out.push((own.to_string(), bounds));
+    }
+    out
+}
+
+/// How text is passed for a type parameter with these bounds.
+fn text_as(bounds: &[&Json], in_result: bool) -> TextAs {
+    let forever = bounds.iter().any(|b| b.get("outlives").and_then(Json::str) == Some("'static"));
+    let modifier =
+        |b: &&Json| b.get("trait_bound").and_then(|b| b.get("modifier")).and_then(Json::str) == Some("maybe");
+    if bounds.iter().any(modifier) {
+        TextAs::Unsized
+    } else if forever || in_result {
+        TextAs::Owned
+    } else {
+        TextAs::Borrowed
+    }
+}
+
 /// The type parameters of an item, and whether each has a default.
 fn type_params(data: &Json) -> Vec<(String, bool)> {
     let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
@@ -886,7 +1015,7 @@ fn written_type(t: &RustTy) -> Type {
         RustTy::Tuple(ts) => Type::Tuple(ts.iter().map(written_type).collect()),
         RustTy::Box(t) => written_type(t),
         RustTy::Ref(mutable, t) => Type::Ref { mutable: *mutable, inner: Box::new(written_type(t)) },
-        RustTy::Range(t) => path("Range", vec![written_type(t)]),
+        RustTy::Range(t) | RustTy::AnyRange(t) => path("Range", vec![written_type(t)]),
         RustTy::Fn(ps, r) => Type::Fn { params: ps.iter().map(written_type).collect(), ret: Box::new(written_type(r)) },
         RustTy::Error => path("Error", vec![]),
         RustTy::Named(n, args) => path(n, args.iter().map(written_type).collect()),
