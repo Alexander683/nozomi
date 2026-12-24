@@ -133,13 +133,34 @@ impl<'a> Lowerer<'a> {
             }
             Ty::Lanes(..) => {
                 let n = match name {
+                    "store" => "lanes.store",
                     "equal" => "lanes.equal",
+                    "less" => "lanes.less",
+                    "greater" => "lanes.greater",
+                    "min" => "lanes.min",
+                    "max" => "lanes.max",
+                    "abs" => "lanes.abs",
+                    "sqrt" => "lanes.sqrt",
+                    "sum" => "lanes.sum",
+                    "largest" => "lanes.largest",
+                    "smallest" => "lanes.smallest",
                     "any" => "lanes.any",
+                    "all" => "lanes.every",
+                    "count" => "lanes.count",
                     "places" => "lanes.places",
+                    "choose" => "lanes.choose",
                     _ => return self.no_std(name, span),
                 };
                 let mut xs = vec![self.own_as(recv, &base)];
-                xs.extend(args.iter().map(|x| self.arg_as(&x.1, &base)));
+                match name {
+                    "store" => {
+                        let items = self.arg(&a(0), None);
+                        self.said_mut(&items, name);
+                        xs.extend([items, self.arg_as(&a(1), &usize_)]);
+                    }
+                    "choose" => xs.extend(args.iter().map(|x| self.arg_as(&x.1, &ty))),
+                    _ => xs.extend(args.iter().map(|x| self.arg_as(&x.1, &base))),
+                }
                 std(n, xs, ty)
             }
             Ty::Int(_) | Ty::Float(_) | Ty::Char => {

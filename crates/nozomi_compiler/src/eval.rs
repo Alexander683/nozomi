@@ -857,25 +857,10 @@ impl<'a> Interp<'a> {
             ExprKind::Binary(op, a, b) => self.eval_binary(*op, a, b, env, &e.span),
             ExprKind::Unary(op, a) => {
                 let v = self.eval(a, env)?;
-                match (op, &v) {
-                    (UnOp::Neg | UnOp::Not, Value::Int(_) | Value::Large(_)) => {
-                        let n = v.as_whole().expect("a whole number");
-                        let ty = self.int_ops.get(&e.span).map_or_else(|| builtins::some_int_type(&[n]), |t| t.name);
-                        let r = if *op == UnOp::Neg { builtins::int_neg(n, ty) } else { builtins::int_not(n, ty) };
-                        match r {
-                            Some(n) => Ok(Value::whole(n)),
-                            None => err(&e.span, "integer overflow in `-`"),
-                        }
-                    }
-                    (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
-                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-                    (UnOp::Deref, Value::Ptr(..)) => builtins::read_slot(&v, &e.span),
-                    (UnOp::Deref, _) => Ok(v),
-                    (op, v) => err(
-                        &e.span,
-                        format!("`{}` doesn't apply to a {}", if *op == UnOp::Neg { "-" } else { "!" }, v.type_name()),
-                    ),
+                if let (UnOp::Neg | UnOp::Not, Value::Lanes(l)) = (op, &v) {
+                    return builtins::lanes::each(l, |x| self.eval_prefix(*op, x, &e.span));
                 }
+                self.eval_prefix(*op, &v, &e.span)
             }
             ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Unsafe(expr) | ExprKind::Await(expr) => {
                 self.eval(expr, env)
@@ -895,6 +880,7 @@ impl<'a> Interp<'a> {
                         }
                         Ok(Value::list(list[lo..hi].to_vec()))
                     }
+                    (Value::Lanes(l), _) => Ok(l.items[builtins::index_of(&i, l.items.len(), &idx.span)?].clone()),
                     (Value::List(list), _) => {
                         let n = builtins::index_of(&i, list.borrow().len(), &idx.span)?;
                         Ok(list.borrow()[n].clone())
@@ -1098,6 +1084,27 @@ impl<'a> Interp<'a> {
             }
         }
         e
+    }
+
+    fn eval_prefix(&mut self, op: UnOp, v: &Value<'a>, span: &Span) -> R<'a, Value<'a>> {
+        match (op, v) {
+            (UnOp::Neg | UnOp::Not, Value::Int(_) | Value::Large(_)) => {
+                let n = v.as_whole().expect("a whole number");
+                let ty = self.int_ops.get(span).map_or_else(|| builtins::some_int_type(&[n]), |t| t.name);
+                let r = if op == UnOp::Neg { builtins::int_neg(n, ty) } else { builtins::int_not(n, ty) };
+                match r {
+                    Some(n) => Ok(Value::whole(n)),
+                    None => err(span, "integer overflow in `-`"),
+                }
+            }
+            (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
+            (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+            (UnOp::Deref, Value::Ptr(..)) => builtins::read_slot(v, span),
+            (UnOp::Deref, _) => Ok(v.clone()),
+            (op, v) => {
+                err(span, format!("`{}` doesn't apply to a {}", if op == UnOp::Neg { "-" } else { "!" }, v.type_name()))
+            }
+        }
     }
 
     fn eval_binary(&mut self, op: BinOp, a: &'a Expr, b: &'a Expr, env: &Env<'a>, span: &Span) -> R<'a, Value<'a>> {

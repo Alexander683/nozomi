@@ -2,6 +2,7 @@
 //! where each function's type is known before it is used.
 
 use super::*;
+use crate::lanes;
 
 impl<'a> Checker<'a> {
     pub(super) fn conv_type(&mut self, t: &Type, params: &HashMap<String, Ty>, span: &Span) -> Ty {
@@ -397,6 +398,14 @@ impl<'a> Checker<'a> {
                 _ => Some(false),
             };
         }
+        if let Ty::Con(n, _) = self.resolve(ty) {
+            if let Some(fits) = lanes::fits(&n, tr) {
+                return Some(fits);
+            }
+            if lanes(&n).is_some() {
+                return Some(matches!(tr, "Copy" | "Clone" | "Debug"));
+            }
+        }
         match self.resolve(ty) {
             Ty::Error => Some(true),
             Ty::Var(v) => match self.vars[v as usize].kind {
@@ -447,6 +456,10 @@ impl<'a> Checker<'a> {
         if tr == ATOMIC {
             let e = self.error("atomic-type", span, format!("an `Atomic` can't hold a `{t}`"));
             e.help = Some("it holds an integer or a `bool`, which the processor can change in one step (D343)".into());
+            return;
+        }
+        if lanes::fits("", tr).is_some() {
+            self.error("type-mismatch", span, format!("this needs lanes with {tr}, found `{t}`"));
             return;
         }
         let rt = self.resolve(ty);

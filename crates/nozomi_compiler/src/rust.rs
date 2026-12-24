@@ -16,7 +16,8 @@ macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 
 mod convert;
 
-const RUNTIME: &str = concat!(include_str!("runtime.rs"), include_str!("runtime/lanes.rs"));
+const RUNTIME: &str = include_str!("runtime.rs");
+const LANES: &str = include_str!("runtime/lanes.rs");
 
 pub struct Output {
     pub source: String,
@@ -97,9 +98,34 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     w.main(p);
     w.out.push_str("mod nz {\n");
+    let lanes = lanes_used(&w.out);
     w.out.push_str(RUNTIME);
+    w.out.push_str(&lanes);
     w.out.push_str("}\n");
     Output { source: w.out, map: w.map, uses_crates: p.crates.is_used(), lent: w.lent }
+}
+
+/// The part of the runtime for SIMD types, with only the numbers that the
+/// program has lanes of: all of them take `rustc` 0.1 s.
+fn lanes_used(source: &str) -> String {
+    if !["nz::lanes_", "nz::Lanes", "nz::Flags"].iter().any(|n| source.contains(n)) {
+        return String::new();
+    }
+    let used = |all: &[&'static str]| {
+        let of = all.iter().filter(|of| source.contains(&format!("<{of}, ")));
+        of.copied().collect::<Vec<_>>().join(" ")
+    };
+    let signed = used(&["i8", "i16", "i32", "i64"]);
+    let unsigned = used(&["u8", "u16", "u32", "u64"]);
+    let floats = used(&["f32", "f64"]);
+    format!(
+        "{LANES}signed_lanes!({signed});
+unsigned_lanes!({unsigned});
+float_lanes!({floats});
+ints_from!({signed} {unsigned}, ({signed} {unsigned}));
+floats_from!({floats}, ({signed} {unsigned} {floats}));
+"
+    )
 }
 
 impl<'a> Printer<'a> {
@@ -478,7 +504,7 @@ impl nz::Show for {name} {{
                 let p = self.fresh("place_");
                 put!(self, "let {p} = &mut ");
                 self.place_mut(place);
-                let (before, between, after) = self.arith(*op, span);
+                let (before, between, after) = self.arith(*op, &place.ty, span);
                 put!(self, ";\n*{p} = {before}*{p}{between}{v}{after};\n");
             }
             Stmt::For { par: true, pat, iter, body } => self.par_for(pat, iter, body),
@@ -779,7 +805,7 @@ impl nz::Show for {name} {{
     // ------------------------------------------------------------- expressions
 
     /// The code before, between and after the two operands.
-    fn arith(&self, op: BinOp, span: &Span) -> (String, &'static str, String) {
+    fn arith(&self, op: BinOp, ty: &Ty, span: &Span) -> (String, &'static str, String) {
         use BinOp::*;
         let f = match op {
             Add => "add",
@@ -797,7 +823,11 @@ impl nz::Show for {name} {{
             Or => return ("(".into(), " | ", ")".into()),
             _ => unreachable!("not arithmetic: {}", op.text()),
         };
-        let of = if matches!(op, Add | Sub | Mul | Div | Rem) { "Num" } else { "Int" };
+        let of = match ty.strip() {
+            _ if matches!(op, Add | Sub | Mul | Div | Rem) => "Num",
+            Ty::Lanes(..) => "WholeLanes",
+            _ => "Int",
+        };
         (format!("nz::{of}::{f}("), ", ", format!(", {})", self.at(span)))
     }
 
@@ -937,7 +967,7 @@ impl nz::Show for {name} {{
                 put!(self, ")");
             }
             Kind::Arith(op, a, b) => {
-                let (before, between, after) = self.arith(*op, &e.span);
+                let (before, between, after) = self.arith(*op, &e.ty, &e.span);
                 put!(self, "{before}");
                 self.expr(a);
                 put!(self, "{between}");
@@ -1293,6 +1323,7 @@ impl nz::Show for {name} {{
                     ("string.parse", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     ("alloc" | "ptr.null" | "ptr.null_mut", Ty::Ptr(t, _)) => format!("::<{}>", self.ty(t)),
                     ("lanes.all" | "lanes.load", Ty::Lanes(of, n)) => format!("::<{of}, {n}>"),
+                    ("lanes.from", Ty::Lanes(of, _)) => format!("::<{of}, _, _>"),
                     ("int.from", t) => format!("::<{}>", self.ty(t)),
                     ("int.try_from", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     _ => String::new(),
@@ -1305,6 +1336,11 @@ impl nz::Show for {name} {{
                         | "vector.slice"
                         | "vector.append"
                         | "lanes.load"
+                        | "lanes.store"
+                        | "lanes.from"
+                        | "lanes.at"
+                        | "lanes.abs"
+                        | "lanes.sum"
                         | "items.sum"
                         | "items.max"
                         | "items.min"

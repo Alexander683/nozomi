@@ -66,6 +66,9 @@ impl<'a> Checker<'a> {
                     }
                     return;
                 }
+                if op.is_some_and(|op| self.lanes_operator(op, &tt, &vt, span).is_some()) {
+                    return;
+                }
                 if let Some(op) = op {
                     self.require_kind(&tt, Kind::Num, span, &format!("`{}=`", op.text()));
                     self.int_ops.push((span.clone(), tt.clone()));
@@ -160,6 +163,9 @@ impl<'a> Checker<'a> {
                 }
             }
             if let Ty::Con(n, args) = held {
+                if lanes(&n).is_some() {
+                    self.error("type-mismatch", &target.span, "one lane can't be changed on its own");
+                }
                 if n == "Map" {
                     let it = self.infer(idx);
                     self.expect(&args[0], &it, &idx.span);

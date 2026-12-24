@@ -1,0 +1,9 @@
+error[type-mismatch]: `*` needs two `f32x8`, found one `{float}`
+error[type-mismatch]: `==` gives one answer, but a `i32x4` needs one for each lane
+error[type-mismatch]: a `i32x4` has no `/`
+error[type-mismatch]: expected `f32x8`, found `f32x4`
+error[type-mismatch]: one lane can't be changed on its own
+error[type-mismatch]: this needs lanes with 8 integers, found `f32x8`
+error[type-mismatch]: this needs lanes with 4 numbers, found `f32x8`
+error[type-mismatch]: a `u8x8` has no `-`
+error[missing-impl]: `i32x4` has no `Display`, so `#{…}` can't show it

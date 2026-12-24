@@ -79,9 +79,8 @@ impl<'a> Checker<'a> {
                 return self.val_member(v, &rt, span);
             }
         }
-        if let Some(sig) = lanes::method(tn, name) {
-            let Ty::Fn(params, ret) = self.sig(&sig, span) else { return Ty::Error };
-            return if params.len() == 1 { *ret } else { Ty::Fn(params[1..].to_vec(), ret) };
+        if let Some(t) = self.lanes_method(tn, name, span) {
+            return t;
         }
         let key = builtin_key(tn);
         if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name)) {
@@ -211,8 +210,8 @@ impl<'a> Checker<'a> {
                 None => Ty::Error,
             };
         }
-        if let Some(sig) = lanes::function(&tn, name) {
-            return self.sig(&sig, span);
+        if let Some(t) = self.lanes_function(&tn, name, span) {
+            return t;
         }
         if let Some(sig) = builtin_static(&tn, name) {
             if (tn.as_str(), name) == ("Intrinsics", "free") {
@@ -248,6 +247,10 @@ impl<'a> Checker<'a> {
                 }
                 self.expect(&con("usize"), idx, span);
                 args[0].clone()
+            }
+            Ty::Con(n, _) if lanes(n).is_some_and(|(of, _)| of != "bool") => {
+                self.expect(&con("usize"), idx, span);
+                con(lanes(n).expect("a SIMD type").0)
             }
             Ty::Con(n, _) if n == "Map" => {
                 let e = self.error("type-mismatch", span, "reading `m[k]` isn't allowed");
