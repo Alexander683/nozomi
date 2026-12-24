@@ -3,6 +3,7 @@
 use super::graph::{Act, From, Graph, Local, Node, Place, Step};
 use crate::ast::Span;
 use crate::check::CheckError;
+use crate::fix::{Applies, Fix};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Borrows, by the step that makes them.
@@ -300,18 +301,25 @@ impl<'a> Flow<'a> {
     fn check_moved(&mut self, i: usize, place: &Place, state: &State, overlaps: impl Fn(&Place, &Place) -> bool) {
         for &m in &state.moved {
             if overlaps(self.moved_place(m), place) && self.reported.insert((m, usize::MAX)) {
+                let message = format!("{} was moved, so it can't be used here", self.name(place));
                 let e = CheckError {
-                    code: "use-after-move",
-                    message: format!("{} was moved, so it can't be used here", self.name(place)),
-                    span: self.nodes[i].span.clone(),
-                    label: None,
                     notes: self.note(m, i, "it was moved here"),
                     help: Some("copy it with `.clone` where it is moved, or borrow it instead".into()),
+                    fix: self.copied(m),
+                    ..CheckError::new("use-after-move", &self.nodes[i].span, message)
                 };
                 self.errors.push(e);
                 return;
             }
         }
+    }
+
+    /// `eat names` with `names.clone`. A closure takes a variable without
+    /// naming it alone: `Fix::fits` finds that out from the text.
+    fn copied(&self, step: usize) -> Option<Fix> {
+        let place = self.moved_place(step);
+        let name = self.name(place);
+        Fix::replace(Applies::Maybe, self.nodes[step].span.clone(), format!("{}.clone", name.trim_matches('`')))
     }
 
     fn check_returned(&mut self, i: usize, value: usize, state: &State) {
@@ -331,14 +339,8 @@ impl<'a> Flow<'a> {
         self.errors.push(e);
     }
     fn too_short(&self, place: &Place, span: &Span) -> CheckError {
-        CheckError {
-            code: "borrow-outlives-value",
-            message: format!("{} doesn't live long enough for this borrow", self.name(place)),
-            span: span.clone(),
-            label: None,
-            notes: vec![],
-            help: None,
-        }
+        let message = format!("{} doesn't live long enough for this borrow", self.name(place));
+        CheckError::new("borrow-outlives-value", span, message)
     }
 
     fn conflict(&mut self, i: usize, borrow: usize, place: &Place, how: Use) {
@@ -348,12 +350,9 @@ impl<'a> Flow<'a> {
             _ => format!("{name} is still borrowed, so it can't be changed or moved here"),
         };
         let e = CheckError {
-            code: "borrow-conflict",
-            message,
-            span: self.nodes[i].span.clone(),
-            label: None,
             notes: self.note(borrow, i, "it is borrowed here"),
             help: Some("finish using the borrow first, or copy what you need with `.clone`".into()),
+            ..CheckError::new("borrow-conflict", &self.nodes[i].span, message)
         };
         self.errors.push(e);
     }

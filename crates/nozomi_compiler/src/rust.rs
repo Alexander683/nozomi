@@ -1555,7 +1555,7 @@ pub fn translate_error(
             Some("this is a bug in the compiler, not in your program; `nozomi run` can still run it".to_string()),
         ),
     };
-    crate::check::CheckError { code, message, span, label: None, notes, help }
+    crate::check::CheckError { notes, help, ..crate::check::CheckError::new(code, &span, message) }
 }
 
 impl Output {

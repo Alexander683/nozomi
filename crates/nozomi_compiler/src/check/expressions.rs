@@ -368,11 +368,18 @@ impl<'a> Checker<'a> {
     pub(super) fn no_last_return(&mut self, body: &'a Expr) {
         let mut found = Vec::new();
         last_returns(body, &mut found);
-        for (span, has_value) in found {
-            self.error("last-return", span, "`return` is only for leaving early").help = Some(match has_value {
-                true => "write the value alone: the last expression is the result".into(),
-                false => "nothing comes after this: leave it out, or write `()`".into(),
-            });
+        for (span, value) in found {
+            let e = self.error("last-return", span, "`return` is only for leaving early");
+            (e.help, e.fix) = match value {
+                Some(value) => (
+                    Some("write the value alone: the last expression is the result".into()),
+                    Fix::replace(Applies::Machine, span.start..value.start, ""),
+                ),
+                None => (
+                    Some("nothing comes after this: leave it out, or write `()`".into()),
+                    Fix::replace(Applies::Machine, span.clone(), "()"),
+                ),
+            };
         }
     }
 
@@ -758,6 +765,7 @@ impl<'a> Checker<'a> {
         let e = self.error("unknown-name", span, format!("`{n}` is not defined"));
         if let Some(m) = near {
             e.help = Some(format!("did you mean `{m}`?"));
+            e.fix = Fix::replace(Applies::Maybe, span.clone(), m);
         }
         Ty::Error
     }
@@ -794,10 +802,10 @@ fn always_jumps(s: &Stmt) -> bool {
 
 /// The `return`s that a function ends with: the last expression is the result
 /// anyway (D40).
-pub(super) fn last_returns<'a>(e: &'a Expr, out: &mut Vec<(&'a Span, bool)>) {
+pub(super) fn last_returns<'a>(e: &'a Expr, out: &mut Vec<(&'a Span, Option<&'a Span>)>) {
     match &e.kind {
         ExprKind::Block(stmts) => match stmts.last() {
-            Some(Stmt::Return { value, guard: None, span }) => out.push((span, value.is_some())),
+            Some(Stmt::Return { value, guard: None, span }) => out.push((span, value.as_ref().map(|v| &v.span))),
             Some(Stmt::Expr(e)) => last_returns(e, out),
             _ => {}
         },

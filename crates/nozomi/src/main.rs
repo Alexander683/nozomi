@@ -29,12 +29,17 @@
 //! `nozomi bench [name…] [--against <git revision>]` — time the programs in
 //! `benches/` (`bench.rs`).
 //!
-//! A diagnostic is a declared data structure with an owner ("## Diagnostics"
-//! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
-//! the parser reports.
+//! `nozomi check --json <file.nz>` — one line of JSON for each error, with its
+//! fix as edits. `nozomi fix <file.nz>` makes the fixes that need no decision
+//! (`fix.rs`), and `nozomi explain <code>` explains an error (`explain.rs`).
 
 mod bench;
+mod explain;
+mod fix;
+mod report;
 
+use nozomi_compiler::build::BuildError;
+use report::{build_failed, print_diagnostic, print_error};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -42,8 +47,11 @@ usage:
 nozomi run <file.nz> [args…]    run a program
 nozomi build <file.nz>          make a program: -o <path> names it, --debug
                                 checks memory, --rust prints the Rust code
-nozomi check <file.nz>          look for errors, and with --canonical also for
-                                what `nozomi fmt` would change
+nozomi check <file.nz>          look for errors: --canonical also shows what
+                                `nozomi fmt` would change, and --json gives
+                                one line of JSON for each error
+nozomi fix <file.nz>            make the fixes that need no decision
+nozomi explain <code>           explain an error, such as `use-after-move`
 nozomi types <file.nz>          look for type errors
 nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
@@ -66,9 +74,16 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "bench") {
         return bench::command(&args[1..]);
     }
-    // `--canonical` is a flag on `check`; strip it before matching.
-    let canonical = args.iter().any(|arg| arg == "--canonical");
-    let args: Vec<String> = args.into_iter().filter(|arg| arg != "--canonical").collect();
+    if args.first().is_some_and(|a| a == "explain") {
+        return explain::command(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "fix") {
+        return fix::command(&args[1..]);
+    }
+    // These are flags on `check`; strip them before matching.
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    let (canonical, json) = (has("--canonical"), has("--json"));
+    let args: Vec<String> = args.into_iter().filter(|arg| arg != "--canonical" && arg != "--json").collect();
     // `nozomi check <file.nz>` or `nozomi fmt <file.nz>`; a bare `<file.nz>`
     // also works for check for now.
     let (subcommand, path): (&str, &str) = match args.as_slice() {
@@ -87,23 +102,33 @@ fn main() -> ExitCode {
         }
     };
     match subcommand {
-        "check" => check(path, &source, canonical),
+        "check" => check(path, &source, canonical, json),
         _ => fmt(path, &source),
     }
 }
 
 /// Print every error in a file. With `canonical`, also one line for each
 /// region that the formatter would rewrite, with the pass that would do it.
-fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
+fn check(path: &str, source: &str, canonical: bool, json: bool) -> ExitCode {
     let mut changes = Vec::new();
     if canonical {
         changes = nozomi_syntax::format::format_report(source).1;
     }
     for change in &changes {
         let (line, column) = line_and_column(source, change.start);
-        println!("{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region", change.pass);
+        let message = format!("`{}` rewrote this region", change.pass);
+        if json {
+            let (file, message) = (report::quoted(path), report::quoted(&message));
+            println!("{{\"code\":\"non-canonical\",\"message\":{message},\"file\":{file},\"line\":{line},\"column\":{column}}}");
+        } else {
+            println!("{path}:{line}:{column}: error[non-canonical]: {message}");
+        }
     }
     match nozomi_compiler::build::check(path, source) {
+        Err(BuildError::Program(errors, sources)) if json => {
+            errors.iter().for_each(|e| println!("{}", report::json(&sources, e)));
+            ExitCode::FAILURE
+        }
         Err(e) => build_failed(e),
         Ok(()) if changes.is_empty() => ExitCode::SUCCESS,
         Ok(()) => ExitCode::FAILURE,
@@ -175,18 +200,17 @@ fn compiler_command(args: &[String]) -> ExitCode {
     let nozomi_compiler::link::Linked { file, sources, errors, crates } = nozomi_compiler::link::link(path, &source);
     if !errors.is_empty() {
         for e in &errors {
-            print_check_error(&sources, e);
+            print_error(&sources, e);
         }
         return ExitCode::FAILURE;
     }
     let (type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
     for e in &type_errors {
-        print_check_error(&sources, e);
+        print_error(&sources, e);
     }
     if args[0] == "types" || !type_errors.is_empty() {
         if !type_errors.is_empty() {
-            let n = type_errors.len();
-            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+            report::count(type_errors.len());
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
@@ -282,96 +306,4 @@ fn build_command(args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => build_failed(e),
     }
-}
-
-fn build_failed(e: nozomi_compiler::build::BuildError) -> ExitCode {
-    use nozomi_compiler::build::BuildError;
-    match e {
-        BuildError::Tool(m) => eprintln!("error: {m}"),
-        BuildError::Program(errors, sources) => {
-            for e in &errors {
-                print_check_error(&sources, e);
-            }
-            let n = errors.len();
-            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
-        }
-    }
-    ExitCode::FAILURE
-}
-
-/// `error: message`, then the line with the span underlined.
-fn print_diagnostic(path: &str, source: &str, span: std::ops::Range<usize>, message: &str) {
-    let (line, column) = line_and_column(source, span.start);
-    let text = source.lines().nth(line - 1).unwrap_or("");
-    let width = source[span.start.min(source.len())..span.end.min(source.len())]
-        .lines()
-        .next()
-        .map(|s| s.chars().count())
-        .unwrap_or(1)
-        .max(1);
-    let gutter = line.to_string().len();
-    eprintln!("error: {message}");
-    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
-    eprintln!("{:gutter$} |", "");
-    eprintln!("{line} | {text}");
-    eprintln!("{:gutter$} | {}{}", "", " ".repeat(column - 1), "^".repeat(width));
-}
-
-/// A type error as `toolchain.md` shows them: `error[code]`, the line with
-/// its label, notes that point at other lines, a help line, and the
-/// `nozomi explain` pointer.
-fn print_check_error(sources: &nozomi_compiler::link::Sources, e: &nozomi_compiler::check::CheckError) {
-    let (path, source, span) = sources.locate(&e.span);
-    let mut e = nozomi_compiler::check::CheckError { span, ..e.clone() };
-    // A note about another file can't be drawn under this one's lines.
-    let mut elsewhere = Vec::new();
-    e.notes.retain_mut(|(s, note)| {
-        let (other, _, at) = sources.locate(s);
-        if other != path {
-            elsewhere.push(format!("{}: {note}", sources.place(s)));
-            return false;
-        }
-        *s = at;
-        true
-    });
-    let (line, column) = line_and_column(source, e.span.start);
-    let mut lines: Vec<usize> = vec![line];
-    for (s, _) in &e.notes {
-        lines.push(line_and_column(source, s.start).0);
-    }
-    let gutter = lines.iter().max().unwrap().to_string().len();
-    eprintln!("error[{}]: {}", e.code, e.message);
-    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
-    eprintln!("{:gutter$} |", "");
-    let mut marks: Vec<(std::ops::Range<usize>, char, String)> =
-        e.notes.iter().map(|(s, m)| (s.clone(), '-', m.clone())).collect();
-    marks.push((e.span.clone(), '^', e.label.clone().unwrap_or_default()));
-    marks.sort_by_key(|m| m.0.start);
-    let mut last_line = 0;
-    for (span, ch, label) in &marks {
-        let (l, c) = line_and_column(source, span.start);
-        if last_line != 0 && l > last_line + 1 {
-            eprintln!("...");
-        }
-        if l != last_line {
-            eprintln!("{l:>gutter$} | {}", source.lines().nth(l - 1).unwrap_or(""));
-        }
-        last_line = l;
-        let width = source[span.start.min(source.len())..span.end.min(source.len())]
-            .lines()
-            .next()
-            .map(|s| s.chars().count())
-            .unwrap_or(1)
-            .max(1);
-        let label = if label.is_empty() { String::new() } else { format!(" {label}") };
-        eprintln!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
-    }
-    eprintln!("{:gutter$} |", "");
-    for n in &elsewhere {
-        eprintln!("{:gutter$} = note: {n}", "");
-    }
-    if let Some(h) = &e.help {
-        eprintln!("{:gutter$} = help: {h}", "");
-    }
-    eprintln!("{:gutter$} = run `nozomi explain {}` to learn more", "", e.code);
 }

@@ -190,6 +190,7 @@ impl<'a> Lowerer<'a> {
                 if !matches!(x.kind, Kind::RefMut(_)) && !matches!(x.ty, Ty::RefMut(_)) {
                     let e = self.error("missing-mut-borrow", &x.span, "this Rust function changes this argument");
                     e.help = Some("say so at the call: write `&mut` before it (D256)".into());
+                    e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
                 }
                 x
             }

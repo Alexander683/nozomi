@@ -24,7 +24,9 @@ impl<'a> Checker<'a> {
                         } else if let Some(s) = self.structs.get(&name) {
                             s.params.len()
                         } else {
-                            self.known_type(&name, span);
+                            if !self.known_type(&name, span) {
+                                return Ty::Error;
+                            }
                             args.len()
                         };
                         let mut args = args;
@@ -54,14 +56,15 @@ impl<'a> Checker<'a> {
     }
 
     /// Is there a type called this, that the program doesn't declare?
-    fn known_type(&mut self, name: &str, span: &Span) {
-        let known = crate::builtins::is_builtin_type(name) || name.contains('.');
-        if !known && !matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering") {
-            let message = format!("there is no type `{name}`");
-            if !self.errors.iter().any(|e| e.message == message) {
-                self.error("unknown-type", span, message);
-            }
+    fn known_type(&mut self, name: &str, span: &Span) -> bool {
+        let known = crate::builtins::is_builtin_type(name)
+            || name.contains('.')
+            || matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering");
+        let message = format!("there is no type `{name}`");
+        if !known && !self.errors.iter().any(|e| e.message == message) {
+            self.error("unknown-type", span, message).help = elsewhere(name).map(|t| format!("here it is `{t}`"));
         }
+        known
     }
 
     /// Do the types that structs and enums hold exist?
@@ -737,4 +740,19 @@ pub(super) fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
         }
     }
     s.out
+}
+
+/// What a type of another language is called here.
+fn elsewhere(name: &str) -> Option<&'static str> {
+    Some(match name.to_lowercase().as_str() {
+        "int" | "integer" | "long" => "i64",
+        "float" | "double" => "f64",
+        "string" | "text" => "String",
+        "boolean" => "bool",
+        "vec" | "list" | "array" | "slice" => "Vector",
+        "hashmap" | "dict" | "dictionary" | "hash" => "Map",
+        "hashset" => "Set",
+        "void" | "unit" => "()",
+        _ => return None,
+    })
 }

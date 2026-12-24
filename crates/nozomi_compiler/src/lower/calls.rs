@@ -490,10 +490,18 @@ impl<'a> Lowerer<'a> {
 
     /// An argument that the function changes needs a `&mut` at the call.
     pub(super) fn said_mut(&mut self, x: &Expr, function: &str) {
-        if !matches!(x.kind, Kind::RefMut(_)) {
-            let e = self.error("missing-mut-borrow", &x.span, format!("`{function}` changes this argument"));
-            e.help = Some("say so at the call: write `&mut` before it (D256)".into());
+        if matches!(x.kind, Kind::RefMut(_)) {
+            return;
         }
+        let is_value = self.value_of.is_some_and(|f| f.span == x.span);
+        let e = self.error("missing-mut-borrow", &x.span, format!("`{function}` changes this argument"));
+        if is_value {
+            e.help =
+                Some(format!("a function that changes its argument can't be a value: call it, `{function} &mut x`"));
+            return;
+        }
+        e.help = Some("say so at the call: write `&mut` before it (D256)".into());
+        e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
     }
 
     /// A call of a method in `std/core/map.nz`.
