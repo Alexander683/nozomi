@@ -122,6 +122,18 @@ impl<'a> Checker<'a> {
                     None
                 }
             },
+            Deferred::Impl { ty, tr, span, param } if self.shapes.is_some_and(|s| s.contains_key(&tr)) => {
+                match self.resolve(&ty) {
+                    Ty::Var(_) => return Some(Deferred::Impl { ty, tr, span, param }),
+                    t @ Ty::Fn(..) => {
+                        let shape = self.shapes.and_then(|s| s.get(&tr)).expect("checked just now");
+                        let shape = self.conv_type(shape, &HashMap::new(), &span);
+                        self.expect(&shape, &t, &span);
+                    }
+                    _ => {}
+                }
+                None
+            }
             Deferred::Impl { ty, tr, span, param } => match self.implements(&ty, &tr) {
                 None => Some(Deferred::Impl { ty, tr, span, param }),
                 Some(true) => None,

@@ -298,7 +298,8 @@ impl Printer<'_> {
         if let RustTy::Fn(ps, ret) = t {
             let names: Vec<String> = ps.iter().map(|_| self.fresh("a")).collect();
             let moves = matches!(x.kind, Kind::Closure { moves: true, .. });
-            put!(self, "{}|{}| {{ let r = (", if moves { "move " } else { "" }, names.join(", "));
+            let typed: Vec<String> = names.iter().zip(ps).map(|(n, t)| format!("{n}: {}", self.rust_ty(t))).collect();
+            put!(self, "{}|{}| {{ let r = (", if moves { "move " } else { "" }, typed.join(", "));
             self.expr(x);
             let args: Vec<String> = names.iter().zip(ps).map(|(n, t)| self.take(n, t)).collect();
             let ret = self.give("r", ret);

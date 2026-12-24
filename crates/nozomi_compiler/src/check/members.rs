@@ -134,13 +134,34 @@ impl<'a> Checker<'a> {
             let items = Ty::Con("Vector".into(), vec![self.elem_type(&rt, span)]);
             return self.member(&items, name, span);
         }
+        if let Some(t) = Some(&rt).filter(|_| !foreign).and_then(|t| self.trait_member(t, name, span)) {
+            return t;
+        }
         let s = self.show(&rt);
-        let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")));
+        let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")).or_else(|| r.get(&format!("({name})"))));
         match why {
             Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
             None => self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")),
         };
         Ty::Error
+    }
+
+    /// A method that a Rust trait gives one of Nozomi's types.
+    fn trait_member(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
+        let mut found: Option<(Vec<FnParam>, Ty)> = None;
+        for id in self.trait_methods.get(name).cloned().unwrap_or_default() {
+            let Ty::Fn(params, ret) = self.node_scheme_ty(id, span) else { continue };
+            // `impl<T> Trait for T` comes after one for exactly this type.
+            let any = self.is_open(&params[0].ty);
+            if self.could_be(&params[0].ty, t) && (found.is_none() || !any) {
+                found = Some((params, *ret));
+            }
+        }
+        let (params, ret) = found?;
+        self.expect(&params[0].ty, t, span);
+        self.trait_calls.insert(span.clone());
+        let rest = params[1..].to_vec();
+        Some(if rest.is_empty() { ret } else { Ty::Fn(rest, ret.into()) })
     }
 
     /// `Type.name`: a function without `self`, a variant, or a built-in.
@@ -268,6 +289,12 @@ impl<'a> Checker<'a> {
                 e.help = Some("loop over `.chars`, `.bytes`, `.lines` or `.words`".into());
                 Ty::Error
             }
+            Ty::Con(n, _)
+                if !self.has_method(n, "next") && (self.has_method(n, ITEM) || self.has_method(n, LENT_ITEM)) =>
+            {
+                let key = if self.has_method(n, ITEM) { ITEM } else { LENT_ITEM };
+                self.member(c, key, span)
+            }
             Ty::Con(n, _) if self.has_method(n, "next") => {
                 let nt = self.member(c, "next", span);
                 let item = self.fresh(Kind::Any, span);
@@ -276,6 +303,10 @@ impl<'a> Checker<'a> {
             }
             Ty::Error => Ty::Error,
             other => {
+                if let Some(target) = self.rust_target(other, span) {
+                    let target = self.resolve(&target);
+                    return self.elem_type(&target, span);
+                }
                 let s = self.show(other);
                 self.error("type-mismatch", span, format!("a `{s}` can't be looped over"));
                 Ty::Error

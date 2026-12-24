@@ -559,3 +559,138 @@ pub fn fill(full: bool) -> Fill {
         Fill::None
     }
 }
+
+/// Methods for types that Nozomi has itself.
+pub trait Ends {
+    type Item;
+    fn swap_ends(&mut self);
+    fn ends(&self) -> Option<(&Self::Item, &Self::Item)>;
+    fn is_long(&self) -> bool {
+        false
+    }
+}
+impl<T> Ends for [T] {
+    type Item = T;
+    fn swap_ends(&mut self) {
+        let n = self.len();
+        self.swap(0, n - 1);
+    }
+    fn ends(&self) -> Option<(&T, &T)> {
+        Some((self.first()?, self.last()?))
+    }
+    fn is_long(&self) -> bool {
+        self.len() > 3
+    }
+}
+
+pub trait Speak {
+    fn speak(&self) -> String;
+    fn twice(&self) -> String {
+        format!("{0} {0}", self.speak())
+    }
+    fn into_words(self) -> Vec<String>
+    where
+        Self: Sized,
+    {
+        self.speak().split(' ').map(String::from).collect()
+    }
+}
+impl Speak for str {
+    fn speak(&self) -> String {
+        format!("'{self}'")
+    }
+}
+impl Speak for i32 {
+    fn speak(&self) -> String {
+        format!("number {self}")
+    }
+}
+impl<T: Speak> Speak for Option<T> {
+    fn speak(&self) -> String {
+        self.as_ref().map_or("nobody".into(), |x| x.speak())
+    }
+}
+
+/// Methods for every iterator, as the crate `itertools` has them.
+pub trait Pairs: Iterator {
+    fn pairs(self) -> InPairs<Self>
+    where
+        Self: Sized,
+    {
+        InPairs { of: self }
+    }
+    fn largest(self) -> Option<Self::Item>
+    where
+        Self: Sized,
+        Self::Item: Ord,
+    {
+        self.max()
+    }
+    fn zipped<J: IntoIterator>(self, other: J) -> std::iter::Zip<Self, J::IntoIter>
+    where
+        Self: Sized,
+    {
+        self.zip(other)
+    }
+}
+impl<T: Iterator> Pairs for T {}
+pub struct InPairs<I> {
+    of: I,
+}
+impl<I: Iterator> Iterator for InPairs<I> {
+    type Item = (I::Item, I::Item);
+    fn next(&mut self) -> Option<Self::Item> {
+        Some((self.of.next()?, self.of.next()?))
+    }
+}
+
+/// Only `IntoIterator` says what is in it.
+#[derive(Debug, Default)]
+pub struct Bag<T> {
+    all: Vec<T>,
+}
+impl<T> Bag<T> {
+    pub fn new() -> Bag<T> {
+        Bag { all: Vec::new() }
+    }
+    pub fn add(&mut self, x: T) {
+        self.all.push(x);
+    }
+}
+impl<U> IntoIterator for Bag<U> {
+    type Item = U;
+    type IntoIter = std::vec::IntoIter<U>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.all.into_iter()
+    }
+}
+impl<'a, U> IntoIterator for &'a Bag<U> {
+    type Item = &'a U;
+    type IntoIter = std::slice::Iter<'a, U>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.all.iter()
+    }
+}
+
+/// Text, or a function that makes it.
+pub trait Label {
+    fn label(&mut self, shape: &Shape) -> String;
+}
+impl Label for &str {
+    fn label(&mut self, _: &Shape) -> String {
+        self.to_string()
+    }
+}
+impl<F, T> Label for F
+where
+    F: FnMut(&Shape) -> T,
+    T: AsRef<str>,
+{
+    fn label(&mut self, shape: &Shape) -> String {
+        self(shape).as_ref().to_string()
+    }
+}
+pub fn labels<L: Label>(shapes: &[Shape], mut label: L) -> String {
+    let all: Vec<String> = shapes.iter().map(|s| label.label(s)).collect();
+    all.join(", ")
+}

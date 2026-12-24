@@ -146,7 +146,8 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let interfaces = l.interfaces();
     let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
     l.errors.sort_by_key(|e| e.span.start);
-    let file = File { items, interfaces, library, refused: imported.refused, unnamed: imported.unnamed };
+    let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
+    let file = File { items, interfaces, library, refused, unnamed, shapes };
     Linked { file, sources: l.sources, errors: l.errors, crates: imported.crates }
 }
 

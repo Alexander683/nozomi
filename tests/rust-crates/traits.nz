@@ -1,0 +1,73 @@
+use Rust.shapes.Bag
+use Rust.shapes.Ends
+use Rust.shapes.Pairs
+use Rust.shapes.Shape
+use Rust.shapes.Speak
+use Rust.shapes.labels
+use Rust.std.cell.RefCell
+use Rust.std.collections.BTreeMap
+use Rust.std.collections.HashSet
+
+struct Card
+  name: String
+  worth: u32
+
+let swap_all (cards: &mut Vector<Card>) =
+  cards.swap_ends
+
+let describe shape =
+  match shape with
+    | Shape.Circle r -> "circle #{r}"
+    | _ -> "other"
+
+let main () =
+  let mut cards = [Card { name: "two", worth: 2 }, Card { name: "ace", worth: 11 }]
+  swap_all &mut cards
+  match cards.ends with
+    | Some (a, b) -> print "#{a.name} #{a.worth} #{b.name}"
+    | None -> print "no cards"
+  let mut names = ["ada", "bob", "cy", "dee"]
+  names.swap_ends
+  print "#{names:?} #{names.is_long} #{cards.is_long}"
+
+  let nobody: i32? = None
+  let seven: i32 = 7
+  print "#{"hi".speak}, #{seven.twice}, #{nobody.speak}, #{(Some seven).into_words:?}"
+
+  let xs: Vector<i32> = [3, 1, 4, 1, 5]
+  for (a, b) in xs.clone.pairs
+    print "#{a} #{b}"
+  print "#{xs.largest:?} #{names.pairs:?}"
+
+  let mut bag = Bag.new
+  bag.add "pen"
+  bag.add "key"
+  for thing in bag
+    print thing
+  let mut kept = Vector.new
+  for thing in move bag
+    kept.push thing
+  print "#{kept:?}"
+
+  let mut ages = BTreeMap.new
+  ages.insert "zoe" 30
+  ages.insert "ann" 41
+  let mut sum: u32 = 0
+  for (name, age) in ages
+    print "#{name} is #{age}"
+    sum += age
+  let mut seen = HashSet.new
+  seen.insert sum
+  for x in seen
+    print x
+  let list = RefCell.new ["x", "y"]
+  for s in list.borrow
+    print s
+
+  let shapes = [Shape.Circle 1.5, Shape.Dot]
+  print (labels shapes describe)
+  let mut n: i32 = 0
+  let counted = labels shapes fun s ->
+    n += 1
+    "#{n}"
+  print "#{counted} #{n} #{labels &shapes "same"}"

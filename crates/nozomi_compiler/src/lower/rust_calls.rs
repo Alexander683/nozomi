@@ -5,7 +5,7 @@
 //! prints the conversions.
 
 use super::*;
-use crate::rust_crates::{narrow, Path, RustFn, Text, TextAs, INDEX, INDEX_MUT};
+use crate::rust_crates::{narrow, Path, RustFn, Text, TextAs, INDEX, INDEX_MUT, ITEM, LENT_ITEM};
 
 pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
@@ -240,6 +240,16 @@ impl<'a> Lowerer<'a> {
             .iter()
             .map(|(name, t)| {
                 let own = f.generics.iter().find(|g| g.name == *name);
+                if let (Ty::Fn(..), Some(shape)) = (t, own.and_then(|g| g.function.as_ref())) {
+                    return (name.clone(), shape.clone());
+                }
+                // Rust does nothing with such a value itself, so it can have
+                // Nozomi's own, without a copy.
+                let is_inside = |t: &RustTy| t.any(&|t| matches!(t, RustTy::Named(..)) && t.mentions(name));
+                let is_free = own.is_some_and(|g| g.is_free) && !f.params.iter().chain([&f.ret]).any(is_inside);
+                if is_free && !RustTy::inside(t).holds_borrow() {
+                    return (name.clone(), RustTy::Core(t.clone()));
+                }
                 let t = match (own.map(|g| g.text), RustTy::inside(t)) {
                     (Some(TextAs::Borrowed), RustTy::Text(_)) => RustTy::Ref(false, RustTy::Text(Text::Str).boxed()),
                     (Some(TextAs::Unsized), RustTy::Text(_)) => RustTy::Text(Text::Str),
@@ -282,6 +292,29 @@ impl<'a> Lowerer<'a> {
         let call =
             RustFn { path, params, ret, generics: f.generics.clone(), is_unsafe: f.is_unsafe, is_value: f.is_value };
         ex(Kind::Rust(bx(call), xs), ty, span)
+    }
+
+    /// The method that a Rust trait has for this type of the program.
+    pub(super) fn trait_impl(&mut self, name: &str, x: &Expr, span: &Span) -> Option<&'a FnDef> {
+        let mut best = None;
+        for i in 0.. {
+            let Some(def) = self.t.free_fns.get(&format!("Rust.({name}).{i}")).copied() else { break };
+            let first = self.crates.fns[&def.name][0].params[0].clone();
+            let check::Ty::Fn(ps, _) = self.t.fns[&(def as *const _)].clone() else { continue };
+            let mut subst = Subst::default();
+            self.learn(&ps[0].ty, x.ty.strip(), &mut subst);
+            let types = subst.params.iter();
+            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), RustTy::inside(t))).collect();
+            let of = first.with(&types);
+            let known = !of.any(&|t| matches!(t, RustTy::Param(_)));
+            // `impl<T> Trait for T` comes after one for exactly this type.
+            let any = matches!(&first, RustTy::Param(_))
+                || matches!(&first, RustTy::Ref(_, t) if matches!(**t, RustTy::Param(_)));
+            if known && self.plain(&of, span) == *x.ty.strip() && (best.is_none() || !any) {
+                best = Some(def);
+            }
+        }
+        best
     }
 
     // ------------------------------------------------------------- operators
@@ -668,11 +701,34 @@ impl<'a> Lowerer<'a> {
 
     /// The items of a Rust iterator.
     pub(super) fn rust_item(&self, t: &Ty) -> Option<RustTy> {
-        let Ty::Named(n, args) = t else { return None };
+        let Ty::Named(n, _) = t else { return None };
         let next = self.crates.fns.get(&format!("{n}.next"))?.first()?;
-        let Path::Method(of @ RustTy::Named(_, names), Some((tr, _)), _) = &next.path else { return None };
-        let RustTy::Option(item) = &next.ret else { return None };
-        if tr != "::std::iter::Iterator" || of.parts().len() != args.len() {
+        let Path::Method(_, Some((tr, _)), _) = &next.path else { return None };
+        let RustTy::Option(item) = self.rust_returns(t, "next")? else { return None };
+        (tr == "::std::iter::Iterator").then_some(*item)
+    }
+
+    /// The items of a `for` over a Rust collection, and what Rust loops over:
+    /// a borrow of it, if it allows that.
+    pub(super) fn rust_loop(&mut self, x: Expr, t: &Ty) -> Option<(Expr, RustTy)> {
+        if let Some(item) = self.rust_item(t) {
+            return Some((self.own_as(x, t), item));
+        }
+        let (own, lent) = (self.rust_returns(t, ITEM), self.rust_returns(t, LENT_ITEM));
+        match (own, lent) {
+            (Some(item), None) => Some((self.own_as(x, t), item)),
+            (Some(item), _) if !matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) => Some((x, item)),
+            (_, Some(item)) => Some((self.borrow(x), item)),
+            _ => None,
+        }
+    }
+
+    /// What a method of a Rust type returns.
+    fn rust_returns(&self, t: &Ty, method: &str) -> Option<RustTy> {
+        let Ty::Named(n, args) = t else { return None };
+        let f = self.crates.fns.get(&format!("{n}.{method}"))?.first()?;
+        let Path::Method(RustTy::Named(_, names), ..) = &f.path else { return None };
+        if names.len() != args.len() {
             return None;
         }
         let types = names
@@ -680,7 +736,7 @@ impl<'a> Lowerer<'a> {
             .zip(args)
             .filter_map(|(n, t)| if let RustTy::Param(p) = n { Some((p.clone(), RustTy::inside(t))) } else { None })
             .collect();
-        Some(item.with(&types))
+        Some(f.ret.with(&types))
     }
 
     /// Can a value of this type be copied with `.clone`? Only a Rust type can

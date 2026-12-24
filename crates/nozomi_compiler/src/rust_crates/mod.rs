@@ -79,6 +79,10 @@ pub enum Path {
 pub struct Generic {
     pub name: String,
     pub text: TextAs,
+    /// It has no bounds, so a value of the program fits as it is.
+    pub is_free: bool,
+    /// The function it can be, if it can: `FnMut(&Captures) -> String`.
+    pub function: Option<RustTy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +191,16 @@ pub fn operator_key(name: &str) -> Option<&'static str> {
     let key = name.strip_prefix("Rust.")?.rsplit_once('.')?.0;
     OPERATORS.iter().map(|o| o.1).find(|k| *k == key)
 }
+
+/// The method `shuffle` of a trait, for a type that Nozomi has itself, is the
+/// function `Rust.(shuffle).0`.
+pub fn trait_method(name: &str) -> Option<&str> {
+    name.strip_prefix("Rust.(")?.rsplit_once(").").map(|n| n.0)
+}
+/// What a `for` over a Rust collection gives, as if it were a method: from the
+/// collection itself, and from a borrow of it.
+pub const ITEM: &str = "(item)";
+pub const LENT_ITEM: &str = "(lent item)";
 
 /// The Nozomi number for a `u128` or an `i128`.
 pub fn narrow(wide: &str) -> &'static str {

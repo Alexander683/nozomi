@@ -1,0 +1,16 @@
+use Rust.shapes.Bag
+use Rust.shapes.Pairs
+use Rust.shapes.Shape
+use Rust.shapes.labels
+
+let main () =
+  let xs: Vector<i32> = [3, 1, 4]
+  print "#{xs.zipped xs.clone:?}"
+  print "#{true.largest:?}"
+  print (labels [Shape.Dot] fun n -> n + 1)
+  let mut bag = Bag.new
+  bag.add 1
+  let mut sum: i32 = 0
+  for n in bag
+    sum += n
+  print "#{sum + "a"}"

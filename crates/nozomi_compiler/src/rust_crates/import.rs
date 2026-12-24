@@ -35,14 +35,19 @@ pub struct Importer {
     crates: Crates,
     /// The Nozomi name of each type, by where it was declared.
     names: HashMap<Vec<String>, String>,
+    /// Where each type is described, by its Nozomi name.
+    homes: HashMap<String, (Rc<Docs>, Id)>,
     queue: Vec<Pending>,
+    /// The traits the program names: their methods work on Nozomi's types too.
+    traits: Vec<Pending>,
     /// The impls of operators that are done, by crate.
     operators: HashSet<(String, Id)>,
     /// How many each operator has.
-    versions: HashMap<&'static str, usize>,
+    versions: HashMap<String, usize>,
     items: Vec<Stmt>,
     /// The types that the program names.
     named: HashSet<String>,
+    shapes: HashMap<String, Type>,
     /// Methods that can't be used, by full name, and why.
     refused: HashMap<String, Refused>,
     /// The `use` line being read.
@@ -55,6 +60,7 @@ pub struct Imported {
     pub refused: HashMap<String, Refused>,
     /// The types that the program never names.
     pub unnamed: HashSet<String>,
+    pub shapes: HashMap<String, Type>,
     pub crates: Crates,
 }
 
@@ -122,11 +128,14 @@ impl Importer {
             docs: HashMap::new(),
             crates: Crates::default(),
             names: HashMap::new(),
+            homes: HashMap::new(),
             queue: Vec::new(),
+            traits: Vec::new(),
             operators: HashSet::new(),
             versions: HashMap::new(),
             items: Vec::new(),
             named: HashSet::new(),
+            shapes: HashMap::new(),
             refused: HashMap::new(),
             span: 0..0,
         }
@@ -215,7 +224,13 @@ impl Importer {
                     Found::Struct(name)
                 }
                 "enum" => Found::Type(self.type_name(&docs, id).map_err(|why| (why, None))?),
-                "trait" => Found::Type(full),
+                "trait" => {
+                    let (docs, id) = self.origin(&docs, id).map_err(|why| (why, None))?;
+                    if !self.traits.iter().any(|t| t.id == id && t.docs.name == docs.name) {
+                        self.traits.push(Pending { name: seen.replace('.', "::"), docs, id, span: span.clone() });
+                    }
+                    Found::Type(full)
+                }
                 "macro" | "proc_macro" | "proc_attribute" | "proc_derive" => return refused("a macro"),
                 "constant" | "static" => {
                     if !self.crates.fns.contains_key(&full) {
@@ -271,6 +286,10 @@ impl Importer {
     /// The declarations, once the whole program is known. `members` holds
     /// every `.name` in it.
     pub fn finish(mut self, members: &HashSet<String>) -> Imported {
+        for t in std::mem::take(&mut self.traits) {
+            self.span = t.span.clone();
+            self.trait_methods(&t, members);
+        }
         while !self.queue.is_empty() {
             while let Some(p) = self.queue.pop() {
                 self.span = p.span.clone();
@@ -280,7 +299,7 @@ impl Importer {
             self.operators(members);
         }
         let unnamed = self.crates.types.keys().filter(|n| !self.named.contains(*n)).cloned().collect();
-        Imported { items: self.items, refused: self.refused, unnamed, crates: self.crates }
+        Imported { items: self.items, refused: self.refused, unnamed, shapes: self.shapes, crates: self.crates }
     }
 
     // ------------------------------------------------------------- types
@@ -324,6 +343,7 @@ impl Importer {
             partial: HashSet::new(),
         };
         self.crates.types.insert(name.clone(), ty);
+        self.homes.insert(name.clone(), (origin.clone(), own_id));
         self.queue.push(Pending { name: name.clone(), docs: origin, id: own_id, span: self.span.clone() });
         Ok(name)
     }
@@ -384,7 +404,10 @@ impl Importer {
                 let name = part("name")?.str().unwrap_or("");
                 match scope.associated.get(name).filter(|_| of_self) {
                     Some(t) => t.clone(),
-                    None => return Err(format!("it uses the associated type `{name}`")),
+                    None => match self.ty(part("self_type")?, scope) {
+                        Ok(RustTy::Iter(t)) if name == "Item" => *t,
+                        _ => return Err(format!("it uses the associated type `{name}`")),
+                    },
                 }
             }
             "resolved_path" => self.named(data, scope)?,
@@ -611,7 +634,7 @@ impl Importer {
                 let Some(params) = params else { return };
                 let mut def = self.declaration(name, &params, &ret);
                 def.generics = generics.clone();
-                let generics = generics.into_iter().map(|name| Generic { name, text: TextAs::Owned }).collect();
+                let generics = generics.into_iter().map(owned_generic).collect();
                 (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false })
             }
             None => return,
@@ -712,7 +735,23 @@ impl Importer {
             let bounds = open.iter().find(|o| o.0 == *own).map(|o| o.1.as_slice()).unwrap_or_default();
             texts.get(own).copied().unwrap_or_else(|| text_as(bounds, ret.mentions(own)))
         };
-        let generics: Vec<Generic> = generics.iter().map(|n| Generic { name: n.clone(), text: text(n) }).collect();
+        let mut shaped = Vec::new();
+        for n in &generics {
+            let bounds = open.iter().find(|o| o.0 == *n).map(|o| o.1.as_slice()).unwrap_or_default();
+            let function = bounds.iter().find_map(|b| self.function_for(&scope.docs, bound(b)?.id?));
+            let bounds: Vec<_> = bounds.iter().filter(|b| bound(b).is_none_or(|b| b.trait_ != "Sized")).collect();
+            let is_free = bounds.is_empty() && !texts.contains_key(n);
+            shaped.push(Generic { name: n.clone(), text: text(n), is_free, function });
+        }
+        let generics = shaped;
+        let mut bounds = Vec::new();
+        for g in &generics {
+            if let Some(t) = &g.function {
+                let key = format!("function {}", self.shapes.len());
+                self.shapes.insert(key.clone(), written_type(t));
+                bounds.push(Bound { param: g.name.clone(), traits: vec![key] });
+            }
+        }
         let written = params[receiver.is_some() as usize..]
             .iter()
             .enumerate()
@@ -730,11 +769,209 @@ impl Importer {
             ret: Some(written_type(&ret)),
             body: no_body(),
             span: self.span.clone(),
-            bounds: vec![],
+            bounds,
         };
         let params = params.into_iter().map(|p| p.1).collect();
         let is_unsafe = def.is_unsafe;
         Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false }))
+    }
+
+    /// The function that has this trait, if one does: regex's `Replacer` is
+    /// there for text, and for `FnMut(&Captures) -> T`.
+    fn function_for(&mut self, docs: &Rc<Docs>, tr: Id) -> Option<RustTy> {
+        let (docs, tr) = self.origin(docs, tr).ok().filter(|o| !STD.contains(&o.0.name.as_str()))?;
+        for id in ids(inner(docs.item(tr)?).1.get("implementations")) {
+            let Some(imp) = docs.item(id).map(|i| inner(i).1) else { continue };
+            let Some(of) = imp.get("for").and_then(|f| f.get("generic")).and_then(Json::str) else { continue };
+            let bounds = bounds_of(imp);
+            let mut scope =
+                Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+            for (p, bounds) in bounds.iter().filter(|b| b.0 != of) {
+                // It makes a value of its own, so text is a `String`.
+                let t = match self.from_bounds(bounds, &scope) {
+                    Ok(Some(RustTy::Ref(false, t))) if matches!(*t, RustTy::Text(_)) => RustTy::Text(Text::String),
+                    Ok(Some(t)) => t,
+                    _ => continue,
+                };
+                scope.types.insert(p.clone(), t);
+            }
+            let bounds = &bounds.iter().find(|b| b.0 == of)?.1;
+            if let Ok(Some(t @ RustTy::Fn(..))) = self.from_bounds(bounds, &scope) {
+                if !t.any(&|t| matches!(t, RustTy::Param(_))) {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+
+    // ------------------------------------------------------------- traits
+
+    /// The methods of a trait for the types that Nozomi has itself: a list can
+    /// `shuffle` because of `impl<T> SliceRandom for [T]`.
+    fn trait_methods(&mut self, p: &Pending, members: &HashSet<String>) {
+        let Some(about) = p.docs.item(p.id).map(|i| inner(i).1) else { return };
+        for id in ids(about.get("implementations")) {
+            let Some(imp) = p.docs.item(id).map(|i| inner(i).1) else { continue };
+            if !imp.get("is_negative").is_some_and(Json::is_true) {
+                // One that can't be used is as good as none.
+                let _ = self.trait_methods_for(p, about, imp, members);
+            }
+        }
+    }
+
+    fn trait_methods_for(
+        &mut self,
+        p: &Pending,
+        about: &Json,
+        imp: &Json,
+        members: &HashSet<String>,
+    ) -> Result<(), Refused> {
+        let mut scope =
+            Scope { docs: p.docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let mut bounds = bounds_of(imp);
+        for (p, bounds) in &mut bounds {
+            let iterates = bounds.iter().filter_map(|b| bound(b)).any(|b| b.trait_ == "Iterator");
+            // A method of the trait can have a `T` of its own.
+            let own = if iterates { "Item".to_string() } else { format!("{p}_") };
+            let t = RustTy::Param(own.clone());
+            scope.types.insert(std::mem::replace(p, own), if iterates { RustTy::Iter(t.boxed()) } else { t });
+        }
+        let of = self.ty(imp.get("for").ok_or("a type is unknown")?, &scope)?;
+        match &of {
+            RustTy::Named(..) | RustTy::Error | RustTy::Fn(..) | RustTy::Ref(..) | RustTy::Box(_) => return Ok(()),
+            RustTy::Slice(t) | RustTy::Iter(t) => {
+                scope.associated.extend(["Output", "Item"].map(|n| (n.to_string(), (**t).clone())));
+            }
+            _ => {}
+        }
+        scope.self_ty = Some(of.clone());
+        let args = self.args(imp.get("trait").ok_or("a trait is unknown")?, &scope)?;
+        let own = ids(imp.get("items"));
+        let own: Vec<&Json> = own.iter().filter_map(|id| p.docs.item(*id)).collect();
+        for item in &own {
+            if let ("assoc_type", t) = inner(item) {
+                if let Some(t) = t.has("type").and_then(|t| self.ty(t, &scope).ok()) {
+                    scope.associated.insert(name(item).into(), t);
+                }
+            }
+        }
+        let provided = ids(about.get("items"));
+        let provided = provided.iter().filter_map(|id| p.docs.item(*id));
+        let provided = provided.filter(|i| !own.iter().any(|o| name(o) == name(i)));
+        let mut trait_scope = scope.clone();
+        trait_scope.types.extend(type_params(about).into_iter().map(|p| p.0).zip(args.iter().cloned()));
+        let all: Vec<(&Json, &Scope)> =
+            own.iter().map(|i| (*i, &scope)).chain(provided.map(|i| (i, &trait_scope))).collect();
+        for (item, scope) in all {
+            let method = name(item);
+            if inner(item).0 != "function" || !members.contains(method) {
+                continue;
+            }
+            let version = *self.versions.entry(method.to_string()).or_default();
+            let full = format!("Rust.({method}).{version}");
+            let path = Path::Method(of.clone(), Some((format!("::{}", p.name), args.clone())), method.into());
+            let (mut def, mut f) = match self.signature(item, &full, path, scope) {
+                Ok(both) => both,
+                Err(why) => {
+                    self.refused.insert(format!("({method})"), why);
+                    continue;
+                }
+            };
+            if def.receiver.take().is_none() {
+                continue;
+            }
+            // `Unique<Self>` has no name for a list, but it gives items.
+            let unnamed = |t: &RustTy| match t {
+                RustTy::Named(_, ts) => ts.iter().any(|t| t.any(&|t| matches!(t, RustTy::Iter(_)))),
+                RustTy::Ref(_, t) => matches!(**t, RustTy::Iter(_)),
+                _ => false,
+            };
+            if unnamed(&f.ret) {
+                let Some(item) = self.items_of(&f.ret) else {
+                    self.refused.insert(format!("({method})"), "the type it returns has no name in Nozomi".into());
+                    continue;
+                };
+                f.ret = RustTy::Iter(item.boxed());
+                def.ret = Some(written_type(&f.ret));
+            }
+            if f.params.iter().chain([&f.ret]).any(|t| t.any(&unnamed)) {
+                continue;
+            }
+            def.unit_param = false;
+            def.params.insert(0, self.param("self".into(), &f.params[0]));
+            add_generics(&mut def, &mut f, &of, &bounds);
+            *self.versions.entry(method.to_string()).or_default() += 1;
+            self.crates.fns.insert(full, vec![f]);
+            self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
+        }
+        Ok(())
+    }
+
+    /// The items of an iterator that a crate declares.
+    fn items_of(&mut self, t: &RustTy) -> Option<RustTy> {
+        let RustTy::Named(name, args) = t else { return None };
+        let (docs, id) = self.homes.get(name)?.clone();
+        let data = inner(docs.item(id)?).1;
+        for imp in ids(data.get("impls")).into_iter().filter_map(|id| docs.item(id)).map(|i| inner(i).1) {
+            let tr = imp.has("trait").and_then(|t| t.get("path")).and_then(Json::str).unwrap_or("");
+            if tr.rsplit("::").next() != Some("Iterator") || !is_for_the_type(imp, id) {
+                continue;
+            }
+            let names = type_params(imp).into_iter().map(|p| (p.0.clone(), RustTy::Param(p.0)));
+            let mut scope =
+                Scope { docs: docs.clone(), self_ty: None, types: names.collect(), associated: HashMap::new() };
+            let RustTy::Named(_, params) = self.ty(imp.get("for")?, &scope).ok()? else { return None };
+            for (p, t) in params.iter().zip(args) {
+                if let RustTy::Param(p) = p {
+                    scope.types.insert(p.clone(), t.clone());
+                }
+            }
+            let item =
+                ids(imp.get("items")).into_iter().filter_map(|id| docs.item(id)).find(|i| self::name(i) == "Item")?;
+            return self.ty(inner(item).1.get("type")?, &scope).ok();
+        }
+        None
+    }
+
+    /// What a `for` over this type gives, if it only has `IntoIterator`.
+    fn loops(&mut self, p: &Pending, data: &Json, scope: &Scope) -> Vec<FnDef> {
+        let mut out = Vec::new();
+        for id in ids(data.get("impls")) {
+            let Some(imp) = p.docs.item(id).map(|i| inner(i).1) else { continue };
+            let tr = imp.has("trait").and_then(|t| t.get("path")).and_then(Json::str).unwrap_or("");
+            if tr.rsplit("::").next() != Some("IntoIterator") || imp.has("blanket_impl").is_some() {
+                continue;
+            }
+            let Some(of) = imp.get("for") else { continue };
+            let lent = of.get("borrowed_ref").filter(|r| !r.get("is_mutable").is_some_and(Json::is_true));
+            let is_owned = is_for_the_type(imp, p.id);
+            if lent.is_none() && !is_owned {
+                continue;
+            }
+            let own = Scope { types: HashMap::new(), ..scope.clone() };
+            let Ok(RustTy::Named(_, names)) = self.ty(lent.and_then(|r| r.get("type")).unwrap_or(of), &own) else {
+                continue;
+            };
+            let item = ids(imp.get("items")).into_iter().filter_map(|id| p.docs.item(id)).find(|i| name(i) == "Item");
+            let Some(Ok(item)) = item.and_then(|i| inner(i).1.get("type")).map(|t| self.ty(t, &own)) else {
+                continue;
+            };
+            // The impl has its own names for the type's parameters.
+            let Some(RustTy::Named(_, params)) = &scope.self_ty else { continue };
+            let names = names.iter().zip(params).filter_map(|(n, t)| match n {
+                RustTy::Param(n) => Some((n.clone(), t.clone())),
+                _ => None,
+            });
+            let item = item.with(&names.collect());
+            let key = if is_owned { ITEM } else { LENT_ITEM };
+            let of = scope.self_ty.clone().expect("checked just now");
+            let (mut def, f) = self.value(key, Path::Method(of, None, key.into()), item);
+            (def.receiver, def.unit_param) = (Some(Receiver::Value), false);
+            self.crates.fns.insert(format!("{}.{key}", p.name), vec![f]);
+            out.push(def);
+        }
+        out
     }
 
     fn param(&self, name: String, t: &RustTy) -> Param {
@@ -807,24 +1044,15 @@ impl Importer {
             }
         }
         let item = items.iter().find(|i| inner(i).0 == "function").ok_or("it has no function")?;
-        let version = *self.versions.entry(key).or_default();
+        let version = *self.versions.entry(key.into()).or_default();
         let full = format!("Rust.{key}.{version}");
         let path = Path::Method(left.clone(), Some((format!("::std::ops::{of}"), args)), name(item).into());
         let (mut def, mut f) = self.signature(item, &full, path, &scope)?;
         // An ordinary function: the value on the left is its first parameter.
         def.receiver = None;
         def.params.insert(0, self.param("left".into(), &f.params[0]));
-        for (p, bounds) in bounds {
-            if f.params.iter().any(|t| t.mentions(&p)) {
-                def.generics.push(p.clone());
-                // One in the type itself is what the value has: `String`.
-                if left.any(&|t| matches!(t, RustTy::Named(..)) && t.mentions(&p)) {
-                    continue;
-                }
-                f.generics.push(Generic { text: text_as(&bounds, f.ret.mentions(&p)), name: p });
-            }
-        }
-        *self.versions.entry(key).or_default() += 1;
+        add_generics(&mut def, &mut f, &left, &bounds);
+        *self.versions.entry(key.into()).or_default() += 1;
         self.crates.fns.insert(full, vec![f]);
         self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
         Ok(())
@@ -944,6 +1172,16 @@ impl Importer {
             t.partial = partial;
         }
         self.methods(p, data, &scope, members);
+        let loops = self.loops(p, data, &scope);
+        if !loops.is_empty() {
+            self.items.push(Stmt::Impl(ImplDef {
+                trait_name: None,
+                ty: written_type(&self_ty),
+                bounds: generics.into_iter().map(|param| Bound { param, traits: vec![] }).collect(),
+                items: vec![Stmt::Fns { rec: false, fns: loops }],
+                span: self.span.clone(),
+            }));
+        }
     }
 
     /// The type a `Deref` leads to, if the program can't name it.
@@ -1176,6 +1414,21 @@ impl Importer {
     }
 }
 
+/// The type parameters of an impl belong to each function made from it.
+fn add_generics(def: &mut FnDef, f: &mut RustFn, of: &RustTy, bounds: &[(String, Vec<&Json>)]) {
+    for (p, bounds) in bounds {
+        if !f.params.iter().any(|t| t.mentions(p)) {
+            continue;
+        }
+        def.generics.push(p.clone());
+        // One in the type itself is what the value has: `String`.
+        if !of.any(&|t| matches!(t, RustTy::Named(..)) && t.mentions(p)) {
+            let text = text_as(bounds, f.ret.mentions(p));
+            f.generics.push(Generic { name: p.clone(), text, is_free: bounds.is_empty(), function: None });
+        }
+    }
+}
+
 /// The type parameters of an item that a call works out, with their bounds.
 fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
     let all = data.get("generics");
@@ -1196,6 +1449,10 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
         out.push((own.to_string(), bounds));
     }
     out
+}
+
+fn owned_generic(name: String) -> Generic {
+    Generic { name, text: TextAs::Owned, is_free: false, function: None }
 }
 
 /// What is around the `dyn Trait` of a parameter, and how text is passed for it.
