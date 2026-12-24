@@ -68,7 +68,7 @@ impl Package {
             if !locked.is_empty() {
                 write("Cargo.lock", &locked)?;
             }
-            write("build.json", &package.cargo(&["build", "--release", "--message-format=json"])?)?;
+            write("build.json", &package.cargo(&["build", "--release", "--message-format=json-render-diagnostics"])?)?;
             write("metadata.json", &package.cargo(&["metadata", "--format-version", "1"])?)?;
             let locked = std::fs::read_to_string(package.dir.join("Cargo.lock")).unwrap_or_default();
             if std::fs::read_to_string(&lock).ok().as_deref() != Some(&locked) {

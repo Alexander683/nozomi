@@ -303,6 +303,8 @@ pub struct Checker<'a> {
     interfaces: &'a [Interface],
     /// Methods of Rust types that can't be used, and why.
     refused: Option<&'a HashMap<String, String>>,
+    /// The types of Rust crates that the program never names.
+    unnamed: Option<&'a HashSet<String>>,
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
@@ -390,6 +392,7 @@ impl<'a> Checker<'a> {
             trusted: false,
             interfaces: &[],
             refused: None,
+            unnamed: None,
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
@@ -559,6 +562,16 @@ fn kind_name(k: Kind) -> &'static str {
 /// of a Map.
 pub fn changes_in_place(name: &str) -> bool {
     matches!(name, "push" | "push_str" | "insert" | "extend")
+}
+
+/// Does this method of a built-in type change its receiver?
+pub fn changes_builtin(ty: &str, name: &str) -> bool {
+    match ty {
+        "Vector" => matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend"),
+        "Map" => matches!(name, "insert" | "remove"),
+        "String" => matches!(name, "push" | "push_str"),
+        _ => false,
+    }
 }
 
 /// The memory orderings an atomic operation can name (D131).

@@ -110,21 +110,20 @@ impl<'a> Lowerer<'a> {
 
     pub(super) fn assign(&mut self, target: E<'a>, op: Option<BinOp>, value: E<'a>, span: &Span, out: &mut Vec<Stmt>) {
         if let ExprKind::Index(base, idx) = &target.kind {
-            let m = self.expr(base, None);
-            if let Ty::Map(k, v) = m.ty.strip().clone() {
-                let x = self.tail(value, &v);
-                let key = self.expr(idx, None);
-                match op {
-                    // `m[k] += v`: the owned key is only made when it's new (D267).
-                    Some(op) => {
-                        let (m, key) = (self.borrow_mut(m), self.borrow(key));
-                        let entry = self.map_entry(m, key, &v, span);
-                        out.push(Stmt::Update(entry, op, x, span.clone()));
-                    }
-                    None => {
-                        let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));
-                        out.push(Stmt::Expr(self.core_map("insert", vec![m, key, x], option((*v).clone()), span)));
-                    }
+            let of = self.type_of(base).strip().clone();
+            if matches!(of, Ty::Map(..)) || self.is_map_behind(&of) {
+                let mut m = if self.crates.is_used() { self.changing(base) } else { self.expr(base, None) };
+                if is_rust(&of) {
+                    m = self.rust_target(&m, true, span).unwrap_or(m);
+                }
+                let done = self.in_rust(m, |l, m| {
+                    let mut out = Vec::new();
+                    l.assign_entry(m, idx, op, value, span, &mut out);
+                    ex(Kind::Block(out, None), Ty::Unit, span)
+                });
+                match done {
+                    Ok(x) => out.push(Stmt::Expr(x)),
+                    Err(m) => self.assign_entry(m, idx, op, value, span, out),
                 }
                 return;
             }
@@ -134,13 +133,33 @@ impl<'a> Lowerer<'a> {
         if is_rust(&place.ty) && !self.changes_itself(&place, op, value, span) {
             if let Some(held) = self.rust_target(&place, true, span) {
                 place = deref_all(held);
-                if !is_place(&place) {
-                    return self.unsupported(span, "a change of text or a list inside a Rust value");
-                }
             }
         }
-        if let Kind::FromRust(..) = place.kind {
-            self.unsupported(span, "a change of this field of a Rust type");
+        if starts_in_rust(&mut place) {
+            if let Some(set) = op.is_none().then(|| self.set_in_rust(&place, value, span)).flatten() {
+                return out.push(Stmt::Expr(set));
+            }
+            // The value first: it may use what is about to change.
+            let x = self.tail(value, &place.ty.clone());
+            let name = self.fresh("new");
+            self.cx.vars.insert(name.clone(), Var { ty: x.ty.clone(), mutable: false, param: None });
+            let new = self.local(&name, span);
+            let done = self.in_rust(place, |l, place| {
+                let new = l.take(new);
+                let change = match op {
+                    Some(op) => Stmt::Update(place, op, new, span.clone()),
+                    None => Stmt::Assign(place, new),
+                };
+                ex(Kind::Block(vec![change], None), Ty::Unit, span)
+            });
+            match done {
+                Ok(change) => {
+                    let pat = Pat::Bind(name, x.ty.clone(), false);
+                    out.extend([Stmt::Let { pat, value: x, else_: None }, Stmt::Expr(change)]);
+                }
+                Err(_) => self.unsupported(span, "a change of something that isn't a place"),
+            }
+            return;
         }
         self.need_mut(&place);
         if let Some(op) = op.filter(|_| is_rust(&place.ty)) {
@@ -162,6 +181,25 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    /// `map[key] = value` and `map[key] += value`
+    fn assign_entry(&mut self, m: Expr, key: E<'a>, op: Option<BinOp>, value: E<'a>, span: &Span, out: &mut Vec<Stmt>) {
+        let Ty::Map(k, v) = m.ty.strip().clone() else { return };
+        let x = self.tail(value, &v);
+        let key = self.expr(key, None);
+        match op {
+            // `m[k] += v`: the owned key is only made when it's new (D267).
+            Some(op) => {
+                let (m, key) = (self.borrow_mut(m), self.borrow(key));
+                let entry = self.map_entry(m, key, &v, span);
+                out.push(Stmt::Update(entry, op, x, span.clone()));
+            }
+            None => {
+                let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));
+                out.push(Stmt::Expr(self.core_map("insert", vec![m, key, x], option((*v).clone()), span)));
+            }
+        }
+    }
+
     /// Is this about the Rust value itself, and not what it leads to?
     fn changes_itself(&mut self, place: &Expr, op: Option<BinOp>, value: E<'a>, span: &Span) -> bool {
         let Some(op) = op else { return self.type_of(value) == place.ty };
@@ -180,6 +218,9 @@ impl<'a> Lowerer<'a> {
         }
         let x = self.expr(iter, None);
         let in_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+        if in_place && matches!(x.kind, Kind::FromRust(..)) {
+            return self.unsupported(&iter.span, "a loop that changes a list inside a Rust value");
+        }
         let x = match &iter.kind {
             ExprKind::Move(_) => self.take(x),
             _ if in_place && is_place(&x) => self.borrow_mut(x),

@@ -1,0 +1,69 @@
+use Rust.shapes.Card
+use Rust.shapes.MOTTO
+use Rust.shapes.Meters
+use Rust.shapes.Move
+use Rust.shapes.Note
+use Rust.shapes.Pin
+use Rust.shapes.SIDES
+use Rust.shapes.Tag
+use Rust.shapes.UNIT
+use Rust.shapes.area_of
+use Rust.shapes.each
+use Rust.shapes.fill
+use Rust.shapes.route
+use Rust.shapes.show
+use Rust.shapes.twice
+use Rust.std.f64.consts.PI
+use Rust.std.sync.Mutex
+use Rust.std.time.Duration
+
+let describe (m: &Move) : String =
+  match m with
+    | .Stop -> "stop"
+    | .Line { to, name } -> "#{name} #{to.x}"
+    | .Turn { degrees } -> "turn #{degrees}"
+
+let main () =
+  print "#{SIDES:?} #{MOTTO} #{UNIT.x} #{Pin.ORIGIN:?} #{PI} #{Duration.MAX > Duration.ZERO}"
+
+  let pin = Pin { x: 1, y: 2 }
+  let moved = { pin with y: 5 }
+  let size = Meters 2.5
+  let _tag = Tag
+  print "#{moved:?} #{size.0} #{area_of &size}"
+
+  let mut card =
+    Card { title: "one", lines: ["a"], votes: Map.new, pins: [moved], nanos: 5, note: None }
+  card.title = "two"
+  card.lines.push "b"
+  card.lines[0] = card.title.clone
+  card.votes["ada"] = 3
+  card.votes["ada"] += 1
+  card.nanos += 7
+  card.pins[0].x = 9
+  card.note = Some "kept"
+  print "#{card:?}"
+  print "#{card.lines.pop:?} #{card.lines:?} #{card.nanos}"
+  let note: Note = card.clone
+  print note.title
+
+  let way = [.Line { to: Pin { x: 3, y: 4 }, name: "a" }, .Turn { degrees: 90.0 }, .Stop]
+  print (route way)
+  for m in way
+    print (describe m)
+
+  print "#{show "text"} #{twice 3 (fun n -> n * n)}"
+  let mut sum: i32 = 0
+  let count (n: i32) =
+    sum += n
+  let done = each 4 count (fun text -> "#{text}!")
+  print "#{done} #{sum}"
+
+  let names: Vector<String> = ["x"]
+  let shared = Mutex.new names.clone
+  for name in ["y", "z"]
+    let mut held = shared.lock |> .unwrap
+    held.push name.clone
+    held[0] = "first"
+  print "#{shared.lock |> .unwrap |> .len}"
+  print "#{fill true:?} #{fill false:?} #{names.get 5:?}"

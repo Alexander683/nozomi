@@ -1,0 +1,9 @@
+enum Pad
+  | None
+  | Zero
+
+let main () =
+  let p: Pad = .Zero
+  let q: Pad = .None
+  let m: Map<String, u32> = Map.new
+  print "#{p:?} #{q:?} #{m.get "a":?}"

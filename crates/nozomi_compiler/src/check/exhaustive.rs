@@ -43,8 +43,9 @@ impl<'a> Checker<'a> {
                         .enums
                         .values()
                         .flat_map(|e| e.variants.iter())
-                        .find(|v| &v.name == name)
-                        .and_then(|v| v.record.clone());
+                        .filter(|v| &v.name == name)
+                        .filter_map(|v| v.record.clone())
+                        .find(|names| fields.iter().all(|(f, _)| names.contains(f)));
                     if let Some(decl) = decl {
                         let subs = decl
                             .iter()

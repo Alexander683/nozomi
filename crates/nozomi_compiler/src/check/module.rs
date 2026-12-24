@@ -71,6 +71,7 @@ impl<'a> Checker<'a> {
     pub(super) fn check(&mut self, file: &'a File) {
         self.interfaces = &file.interfaces;
         self.refused = Some(&file.refused);
+        self.unnamed = Some(&file.unnamed);
         self.collect(&file.items);
         for (i, f) in self.free_fns.iter().enumerate() {
             if let Some(key) = operator_key(&f.name) {

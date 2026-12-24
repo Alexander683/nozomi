@@ -29,6 +29,8 @@ pub struct Importer {
     /// The file the program starts at.
     program: String,
     package: Option<Package>,
+    /// Cargo couldn't build the crates, and an error says so.
+    pub failed: bool,
     docs: HashMap<String, Rc<Docs>>,
     crates: Crates,
     /// The Nozomi name of each type, by where it was declared.
@@ -39,6 +41,8 @@ pub struct Importer {
     /// How many each operator has.
     versions: HashMap<&'static str, usize>,
     items: Vec<Stmt>,
+    /// The types that the program names.
+    named: HashSet<String>,
     /// Methods that can't be used, by full name, and why.
     refused: HashMap<String, Refused>,
     /// The `use` line being read.
@@ -49,6 +53,8 @@ pub struct Importer {
 pub struct Imported {
     pub items: Vec<Stmt>,
     pub refused: HashMap<String, Refused>,
+    /// The types that the program never names.
+    pub unnamed: HashSet<String>,
     pub crates: Crates,
 }
 
@@ -76,9 +82,22 @@ struct Bounded<'j> {
     args: Option<&'j Json>,
 }
 
-/// Traits whose methods Nozomi has its own way to call.
-const OWN_WAY: &[&str] =
-    &["Clone", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Debug", "Display", "Drop", "Error"];
+/// Traits whose methods Nozomi has its own way to call. `Borrow` would hide
+/// the `borrow` of a `RefCell` in an `Rc`.
+const OWN_WAY: &[&str] = &[
+    "Clone",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Debug",
+    "Display",
+    "Drop",
+    "Error",
+    "Borrow",
+    "BorrowMut",
+];
 /// Types of Rust's library that Nozomi has its own for.
 const OWN_TYPES: &[(&str, &str)] = &[
     ("String", "String"),
@@ -99,6 +118,7 @@ impl Importer {
         Importer {
             program: program.into(),
             package: None,
+            failed: false,
             docs: HashMap::new(),
             crates: Crates::default(),
             names: HashMap::new(),
@@ -106,6 +126,7 @@ impl Importer {
             operators: HashSet::new(),
             versions: HashMap::new(),
             items: Vec::new(),
+            named: HashSet::new(),
             refused: HashMap::new(),
             span: 0..0,
         }
@@ -140,7 +161,7 @@ impl Importer {
             return Err((format!("`Rust.{krate}` is a part of `Rust.std`"), Some("write `Rust.std`".into())));
         }
         if krate != "std" && self.package.is_none() {
-            self.build()?;
+            self.build().inspect_err(|_| self.failed = true)?;
         }
         if krate != "std" && !self.lists(krate) {
             return Err((
@@ -188,14 +209,45 @@ impl Importer {
                     }
                     Found::Function(full)
                 }
-                "struct" => Found::Struct(self.type_name(&docs, id).map_err(|why| (why, None))?),
+                "struct" => {
+                    let name = self.type_name(&docs, id).map_err(|why| (why, None))?;
+                    self.constructor(&docs, id, &name);
+                    Found::Struct(name)
+                }
                 "enum" => Found::Type(self.type_name(&docs, id).map_err(|why| (why, None))?),
                 "trait" => Found::Type(full),
                 "macro" | "proc_macro" | "proc_attribute" | "proc_derive" => return refused("a macro"),
-                "constant" | "static" => return refused("a constant"),
-                "type_alias" => return refused("a type alias"),
+                "constant" | "static" => {
+                    if !self.crates.fns.contains_key(&full) {
+                        self.constant(&docs, id, &full, &seen.replace('.', "::"))
+                            .map_err(|why| (format!("`{full}` can't be used yet: {why}"), None))?;
+                    }
+                    Found::Function(full)
+                }
+                "type_alias" => {
+                    let known = self.alias(&docs, id);
+                    match known.map_err(|why| (format!("`{full}` can't be used yet: {why}"), None))? {
+                        RustTy::Named(name, args) if args.iter().all(|a| matches!(a, RustTy::Param(_))) => {
+                            if self.crates.types[&name].is_struct {
+                                Found::Struct(name)
+                            } else {
+                                Found::Type(name)
+                            }
+                        }
+                        t => {
+                            let own = crate::print::ty(&written_type(&t)).replace("Rust.", "");
+                            return Err((
+                                format!("`{full}` is another name for `{own}`"),
+                                Some(format!("write `{own}` instead")),
+                            ));
+                        }
+                    }
+                }
                 other => return refused(&format!("a {other}")),
             };
+            if let Found::Struct(name) | Found::Type(name) = &found {
+                self.named.insert(name.clone());
+            }
             return Ok((found, i + 1));
         }
         Err((format!("`{seen}` is a whole module"), Some(format!("name something in it, as in `use Rust.{seen}.…`"))))
@@ -227,7 +279,8 @@ impl Importer {
             // What an operator returns may be one more type.
             self.operators(members);
         }
-        Imported { items: self.items, refused: self.refused, crates: self.crates }
+        let unnamed = self.crates.types.keys().filter(|n| !self.named.contains(*n)).cloned().collect();
+        Imported { items: self.items, refused: self.refused, unnamed, crates: self.crates }
     }
 
     // ------------------------------------------------------------- types
@@ -264,9 +317,11 @@ impl Importer {
         let ty = RustType {
             path: format!("::{public}"),
             lifetimes: 0,
+            is_struct: declared.kind == "struct",
             clone: false,
             display: false,
             fields: HashMap::new(),
+            partial: HashSet::new(),
         };
         self.crates.types.insert(name.clone(), ty);
         self.queue.push(Pending { name: name.clone(), docs: origin, id: own_id, span: self.span.clone() });
@@ -316,10 +371,13 @@ impl Importer {
                 };
                 // `Any` is what a thread that stopped leaves behind.
                 let errors = ["Error", "std::error::Error", "core::error::Error", "error::Error", "Any"];
-                if !errors.iter().any(|n| named(n)) {
-                    return Err("it uses a `dyn Trait`".into());
+                if errors.iter().any(|n| named(n)) {
+                    return Ok(RustTy::Error);
                 }
-                RustTy::Error
+                match self.from_bounds(&traits.iter().collect::<Vec<_>>(), scope)? {
+                    Some(t @ RustTy::Fn(..)) => t,
+                    _ => return Err("it uses a `dyn Trait`".into()),
+                }
             }
             "qualified_path" => {
                 let of_self = part("self_type")?.get("generic").and_then(Json::str) == Some("Self");
@@ -331,7 +389,14 @@ impl Importer {
             }
             "resolved_path" => self.named(data, scope)?,
             "raw_pointer" => return Err("it uses a raw pointer".into()),
-            "function_pointer" => return Err("it uses a function pointer".into()),
+            "function_pointer" => {
+                let sig = part("sig")?;
+                let inputs = sig.get("inputs").map(|i| i.items()).unwrap_or_default();
+                let inputs = inputs.iter().filter_map(|i| i.items().get(1));
+                let ps = inputs.map(|t| self.ty(t, scope)).collect::<Result<_, _>>()?;
+                let ret = sig.has("output").map_or(Ok(RustTy::Unit), |t| self.ty(t, scope))?;
+                RustTy::Fn(ps, ret.boxed())
+            }
             other => return Err(format!("it uses a type Nozomi doesn't have ({other})")),
         })
     }
@@ -463,16 +528,105 @@ impl Importer {
     // ------------------------------------------------------------- functions
 
     fn function(&mut self, docs: &Rc<Docs>, id: Id, full: &str, path: &str) -> Result<(), Refused> {
-        // Another crate's function, seen through this one.
-        let declared = docs.declared(id).ok_or("rustdoc doesn't describe it")?;
-        let origin = if declared.own { docs.clone() } else { self.docs(&declared.path[0])? };
-        let own_id = if declared.own { Some(id) } else { origin.find(&declared.path) };
-        let item = own_id.and_then(|id| origin.item(id)).ok_or("rustdoc doesn't describe it")?;
+        let (origin, id) = self.origin(docs, id)?;
+        let item = origin.item(id).ok_or("rustdoc doesn't describe it")?;
         let scope = Scope { docs: origin.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
         let (def, f) = self.signature(item, full, Path::Free(format!("::{path}")), &scope)?;
         self.crates.fns.insert(full.into(), vec![f]);
         self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
         Ok(())
+    }
+
+    /// The crate an item is from: others can show it too.
+    fn origin(&mut self, docs: &Rc<Docs>, id: Id) -> Result<(Rc<Docs>, Id), Refused> {
+        let declared = docs.declared(id).ok_or("rustdoc doesn't describe it")?;
+        if declared.own {
+            return Ok((docs.clone(), id));
+        }
+        let origin = self.docs(&declared.path[0])?;
+        let own_id = origin.find(&declared.path).ok_or("rustdoc doesn't describe it")?;
+        Ok((origin, own_id))
+    }
+
+    fn constant(&mut self, docs: &Rc<Docs>, id: Id, full: &str, path: &str) -> Result<(), Refused> {
+        let (docs, id) = self.origin(docs, id)?;
+        let (kind, data) = inner(docs.item(id).ok_or("rustdoc doesn't describe it")?);
+        if data.get("is_mutable").is_some_and(Json::is_true) {
+            return Err("any thread may change it".into());
+        }
+        let scope = Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let mut t = self.ty(data.get("type").ok_or("a type is unknown")?, &scope)?;
+        let mut path = format!("::{path}");
+        if kind == "static" && !t.holds_borrow() {
+            // Everyone shares it.
+            t = RustTy::Ref(false, t.boxed());
+            path = format!("&{path}");
+        }
+        let (def, f) = self.value(full, Path::Free(path), t);
+        self.crates.fns.insert(full.into(), vec![f]);
+        self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
+        Ok(())
+    }
+
+    /// A constant is a function without parameters to the checker.
+    fn value(&self, name: &str, path: Path, ret: RustTy) -> (FnDef, RustFn) {
+        let def = self.declaration(name, &[], &ret);
+        (def, RustFn { path, params: vec![], ret, generics: vec![], is_unsafe: false, is_value: true })
+    }
+
+    fn declaration(&self, name: &str, params: &[RustTy], ret: &RustTy) -> FnDef {
+        FnDef {
+            is_unsafe: false,
+            name: name.into(),
+            generics: vec![],
+            receiver: None,
+            unit_param: params.is_empty(),
+            params: params.iter().enumerate().map(|(i, t)| self.param(format!("x{i}"), t)).collect(),
+            ret: Some(written_type(ret)),
+            body: no_body(),
+            span: self.span.clone(),
+            bounds: vec![],
+        }
+    }
+
+    /// `struct Meters(pub f64)` has a function `Meters`.
+    fn constructor(&mut self, docs: &Rc<Docs>, id: Id, name: &str) {
+        if self.crates.fns.contains_key(name) {
+            return;
+        }
+        let Ok((docs, id)) = self.origin(docs, id) else { return };
+        let Some(item) = docs.item(id).filter(|i| !is_non_exhaustive(i)) else { return };
+        let data = inner(item).1;
+        let generics: Vec<String> = type_params(data).into_iter().filter(|g| !g.1).map(|g| g.0).collect();
+        let types: HashMap<_, _> = generics.iter().map(|g| (g.clone(), RustTy::Param(g.clone()))).collect();
+        let ret = RustTy::Named(name.into(), generics.iter().map(|g| types[g].clone()).collect());
+        let path = Path::Free(self.crates.types[name].path.clone());
+        let (def, f) = match data.get("kind") {
+            Some(k) if k.str() == Some("unit") => self.value(name, path, ret),
+            Some(k) => {
+                let Some(parts) = k.get("tuple") else { return };
+                let scope = Scope { docs: docs.clone(), self_ty: None, types, associated: HashMap::new() };
+                let part = |s: &mut Self, p: &Json| s.ty(inner(docs.item(super::docs::id(p)?)?).1, &scope).ok();
+                let params: Option<Vec<RustTy>> = parts.items().iter().map(|p| part(self, p)).collect();
+                let Some(params) = params else { return };
+                let mut def = self.declaration(name, &params, &ret);
+                def.generics = generics.clone();
+                let generics = generics.into_iter().map(|name| Generic { name, text: TextAs::Owned }).collect();
+                (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false })
+            }
+            None => return,
+        };
+        self.crates.fns.insert(name.into(), vec![f]);
+        self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
+    }
+
+    /// The type that a `type` line gives another name.
+    fn alias(&mut self, docs: &Rc<Docs>, id: Id) -> Result<RustTy, Refused> {
+        let (docs, id) = self.origin(docs, id)?;
+        let data = inner(docs.item(id).ok_or("rustdoc doesn't describe it")?).1;
+        let types = type_params(data).into_iter().map(|p| (p.0.clone(), RustTy::Param(p.0))).collect();
+        let scope = Scope { docs: docs.clone(), self_ty: None, types, associated: HashMap::new() };
+        self.ty(data.get("type").ok_or("a type is unknown")?, &scope)
     }
 
     fn signature(&mut self, item: &Json, name: &str, path: Path, scope: &Scope) -> Result<(FnDef, RustFn), Refused> {
@@ -510,6 +664,7 @@ impl Importer {
         }
         let mut receiver = None;
         let mut params = Vec::new();
+        let mut texts = HashMap::new();
         for (i, input) in inputs.iter().enumerate() {
             let [pname, t] = input.items() else { return Err("its signature is unknown".into()) };
             let pname = pname.str().unwrap_or("");
@@ -528,7 +683,16 @@ impl Importer {
                         }
                     }
                 }
-                None => self.ty(t, &scope)?,
+                // Any value will do for a `&dyn Trait` too.
+                None => match (self.ty(t, &scope), dyn_param(t)) {
+                    (Err(_), Some((around, text))) => {
+                        let own = format!("Any{i}");
+                        generics.push(own.clone());
+                        texts.insert(own.clone(), text);
+                        around(RustTy::Param(own).boxed())
+                    }
+                    (t, _) => t?,
+                },
             };
             if i == 0 && pname == "self" {
                 receiver = Some(match &t {
@@ -546,7 +710,7 @@ impl Importer {
         };
         let text = |own: &String| {
             let bounds = open.iter().find(|o| o.0 == *own).map(|o| o.1.as_slice()).unwrap_or_default();
-            text_as(bounds, ret.mentions(own))
+            texts.get(own).copied().unwrap_or_else(|| text_as(bounds, ret.mentions(own)))
         };
         let generics: Vec<Generic> = generics.iter().map(|n| Generic { name: n.clone(), text: text(n) }).collect();
         let written = params[receiver.is_some() as usize..]
@@ -570,7 +734,7 @@ impl Importer {
         };
         let params = params.into_iter().map(|p| p.1).collect();
         let is_unsafe = def.is_unsafe;
-        Ok((def, RustFn { path, params, ret, generics, is_unsafe }))
+        Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false }))
     }
 
     fn param(&self, name: String, t: &RustTy) -> Param {
@@ -687,18 +851,32 @@ impl Importer {
             fields.insert(key, t);
             Some((name(item).to_string(), written))
         };
+        let mut partial = HashSet::new();
         let deriving = self.traits(p, data);
         if kind == "struct" {
             let mut shown: Vec<(String, Type)> = Vec::new();
             let mut show = |s: &mut Self, scope: &Scope, data: &Json| {
-                for id in ids(data.get("kind").and_then(|k| k.get("plain")).and_then(|k| k.get("fields"))) {
-                    let Some(n) = p.docs.item(id).map(|i| name(i).to_string()) else { continue };
+                let kind = data.get("kind");
+                let plain = kind.and_then(|k| k.get("plain"));
+                let all = plain.and_then(|k| k.get("fields")).or(kind.and_then(|k| k.get("tuple")));
+                let mut whole = !plain.is_some_and(has_hidden);
+                for id in all.map(|a| a.items()).unwrap_or_default().iter().map(super::docs::id) {
+                    let item = id.and_then(|id| p.docs.item(id));
+                    let Some((id, n)) = id.zip(item.map(|i| name(i).to_string())) else {
+                        whole = false;
+                        continue;
+                    };
                     if !shown.iter().any(|f| f.0 == n) {
-                        shown.extend(field(s, scope, id, n));
+                        let found = field(s, scope, id, n);
+                        whole &= found.is_some();
+                        shown.extend(found);
                     }
                 }
+                whole
             };
-            show(self, &scope, data);
+            if !show(self, &scope, data) || is_non_exhaustive(item) {
+                partial.insert(String::new());
+            }
             // The `x` of a `Vec4` is a field of a private type behind it.
             if let Some(target) = self.private_target(p, data, &scope) {
                 show(self, &target.0, target.1);
@@ -728,8 +906,20 @@ impl Importer {
                             .collect();
                         types.map(VariantPayload::Tuple)
                     }
-                    // Variants with named fields come later.
-                    _ => None,
+                    Some((_, data)) => {
+                        let mut whole = !has_hidden(data) && !is_non_exhaustive(v);
+                        let mut fields = Vec::new();
+                        for id in ids(data.get("fields")) {
+                            let named = p.docs.item(id).map(|f| format!("{n}.{}", name(f)));
+                            let found = named.and_then(|key| field(self, &scope, id, key));
+                            whole &= found.is_some();
+                            fields.extend(found);
+                        }
+                        if !whole {
+                            partial.insert(n.clone());
+                        }
+                        Some(VariantPayload::Record(fields))
+                    }
                 };
                 match payload {
                     Some(payload) => variants.push(VariantDef { name: n, payload, from: false }),
@@ -751,6 +941,7 @@ impl Importer {
         if let Some(t) = self.crates.types.get_mut(&p.name) {
             t.lifetimes = lifetimes(data);
             t.fields = fields;
+            t.partial = partial;
         }
         self.methods(p, data, &scope, members);
     }
@@ -922,7 +1113,8 @@ impl Importer {
         let mut fns = Vec::new();
         for (item, scope) in found {
             let n = name(item).to_string();
-            if inner(item).0 != "function" || !wanted(&n) {
+            let (kind, data) = inner(item);
+            if !matches!(kind, "function" | "assoc_const") || !wanted(&n) {
                 continue;
             }
             let full = format!("{}.{n}", p.name);
@@ -933,7 +1125,11 @@ impl Importer {
                 Some(_) => continue,
             };
             let path = Path::Method(of.clone(), from_trait.clone(), n.clone());
-            let (mut def, f) = match self.signature(item, &n, path, &scope) {
+            let made = match data.get("type").filter(|_| kind == "assoc_const") {
+                Some(t) => self.ty(t, &scope).map(|t| self.value(&n, path, t)),
+                None => self.signature(item, &n, path, &scope),
+            };
+            let (mut def, f) = match made {
                 Ok(x) => x,
                 Err(why) => {
                     self.refused.entry(full).or_insert(why);
@@ -1002,6 +1198,20 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
     out
 }
 
+/// What is around the `dyn Trait` of a parameter, and how text is passed for it.
+fn dyn_param(t: &Json) -> Option<(fn(Box<RustTy>) -> RustTy, TextAs)> {
+    let is_dyn = |t: &Json| t.get("dyn_trait").is_some();
+    if let Some(r) = t.get("borrowed_ref") {
+        let mutable = r.get("is_mutable").is_some_and(Json::is_true);
+        let around: fn(_) -> _ = if mutable { |t| RustTy::Ref(true, t) } else { |t| RustTy::Ref(false, t) };
+        return r.get("type").is_some_and(is_dyn).then_some((around, TextAs::Borrowed));
+    }
+    let path = t.get("resolved_path")?;
+    let args = path.get("args")?.get("angle_bracketed")?.get("args")?;
+    let boxed = path.get("path")?.str()?.ends_with("Box") && args.items().first()?.get("type").is_some_and(is_dyn);
+    boxed.then_some((RustTy::Box, TextAs::Owned))
+}
+
 /// How text is passed for a type parameter with these bounds.
 fn text_as(bounds: &[&Json], in_result: bool) -> TextAs {
     let forever = bounds.iter().any(|b| b.get("outlives").and_then(Json::str) == Some("'static"));
@@ -1037,13 +1247,19 @@ fn is_for_the_type(imp: &Json, ty: Id) -> bool {
     imp.get("for").and_then(|f| f.get("resolved_path")).and_then(|p| p.get("id")).and_then(id) == Some(ty)
 }
 
+/// Does it have fields that only its crate can see?
+fn has_hidden(fields: &Json) -> bool {
+    fields.get("has_stripped_fields").is_some_and(Json::is_true)
+}
+
 fn is_non_exhaustive(item: &Json) -> bool {
     let attributes = item.get("attrs").map(|a| a.items()).unwrap_or_default();
     attributes.iter().any(|a| a.str() == Some("non_exhaustive"))
 }
 
 fn bound(b: &Json) -> Option<Bounded<'_>> {
-    let tr = b.get("trait_bound")?.get("trait")?;
+    // Those of a `dyn` have no more around them.
+    let tr = b.get("trait_bound").unwrap_or(b).get("trait")?;
     let path = tr.get("path")?.str()?;
     let trait_ = path.rsplit("::").next().unwrap_or(path).to_string();
     Some(Bounded { trait_, id: tr.get("id").and_then(id), args: tr.has("args") })

@@ -583,7 +583,7 @@ impl nz::Show for {name} {{
                         .collect(),
                 );
                 let path = self.variant_path(ty, &v.name);
-                let payload = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
+                let payload = variant_parts(ty, v, &names);
                 let guard = if inner == "true" { String::new() } else { format!(" if {inner}") };
                 format!("matches!({r}, {path}{payload}{guard})")
             }
@@ -661,7 +661,7 @@ impl nz::Show for {name} {{
                 let names: Vec<String> =
                     ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect();
                 let path = self.variant_path(ty, &var.name);
-                put!(self, "let {path}({}) = {v} else {{ unreachable!() }};\n", names.join(", "));
+                put!(self, "let {path}{} = {v} else {{ unreachable!() }};\n", variant_parts(ty, var, &names));
                 for ((p, n), f) in ps.iter().zip(names).zip(&var.fields) {
                     if n != "_" {
                         self.binds(p, held, &unbox(f, held, n));
@@ -1086,6 +1086,16 @@ impl nz::Show for {name} {{
                 let x = self.take(&v, t);
                 put!(self, "; {x} }}");
             }
+            Kind::InRust { name, ty, place, body } => {
+                // A `match` keeps a lock's guard until the end.
+                put!(self, "match ");
+                self.expr(place);
+                let copy = self.take(&format!("::std::mem::take({name}_at)"), ty);
+                put!(self, " {{ {name}_at => {{ let mut {name} = {copy}; let r = ");
+                self.expr(body);
+                let back = self.give(name, ty);
+                put!(self, "; *{name}_at = {back}; r }} }}");
+            }
             Kind::Collect(item, x, limit) => {
                 self.expr(x);
                 if let Some(n) = limit {
@@ -1269,6 +1279,19 @@ fn unbox(f: &Field, held: Held, n: String) -> String {
         Held::Own => format!("(*{n})"),
         Held::Ref => format!("(&**{n})"),
         Held::Mut => format!("(&mut **{n})"),
+    }
+}
+/// What a pattern has after the name of a variant. Only one from Rust has
+/// names in it.
+fn variant_parts(of: &Ty, v: &Variant, names: &[String]) -> String {
+    if v.record && matches!(of, Ty::Named(n, _) if n.starts_with("Rust.")) {
+        let parts: Vec<String> = v.fields.iter().zip(names).map(|(f, n)| format!("{}: {n}, ", f.name)).collect();
+        return format!(" {{ {}.. }}", parts.concat());
+    }
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("({})", names.join(", "))
     }
 }
 fn binds_any(p: &Pat) -> bool {

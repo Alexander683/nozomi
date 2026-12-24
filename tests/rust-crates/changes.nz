@@ -1,0 +1,45 @@
+use Rust.std.cell.RefCell
+use Rust.std.num.Wrapping
+use Rust.std.rc.Rc
+use Rust.std.sync.Arc
+use Rust.std.sync.Mutex
+use Rust.std.thread.spawn
+
+let main () =
+  let shared = Rc.new (RefCell.new ["a"])
+  let other = shared.clone
+  other.borrow_mut |> .push "c"
+  other.borrow_mut |> .push "b"
+  other.borrow_mut |> .sort
+  let last = shared.borrow_mut |> .pop
+  print "#{last:?} #{shared.borrow.len}"
+
+  let table = RefCell.new [[1.0, 2.0], [3.0]]
+  if true then
+    let mut rows = table.borrow_mut
+    rows[0].push 9.0
+    rows[1][0] = 8.0
+  let text = RefCell.new "old"
+  if true then
+    let mut held = text.borrow_mut
+    held = "new"
+  print "#{table.borrow:?} #{text.borrow}"
+
+  let empty: Map<String, u32> = Map.new
+  let counts = Arc.new (Mutex.new empty)
+  let mut threads = Vector.new
+  for name in ["a", "b", "a"]
+    let mine = counts.clone
+    let name = name.clone
+    threads.push (spawn move fun () ->
+      let mut held = mine.lock |> .unwrap
+      held[name.clone] += 1
+      held.insert "last" 7)
+  for t in move threads
+    t.join |> .unwrap
+  let held = counts.lock |> .unwrap
+  print "#{held.len} #{held.get "a":?} #{held.get "last":?}"
+
+  let start: u8 = 250
+  let more: u8 = 10
+  print "#{(Wrapping start + Wrapping more).0}"

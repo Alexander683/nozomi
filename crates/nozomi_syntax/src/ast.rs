@@ -16,6 +16,8 @@ pub struct File {
     /// Methods of Rust types that can't be used yet, `Rust.regex.Regex.f`,
     /// and why.
     pub refused: HashMap<String, String>,
+    /// The types of Rust crates that the program never names.
+    pub unnamed: HashSet<String>,
 }
 
 /// What a module's `.nzi` file leaves private about its types (D157). Names

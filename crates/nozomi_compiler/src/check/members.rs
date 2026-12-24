@@ -225,6 +225,7 @@ impl<'a> Checker<'a> {
                 let given = [other.clone(), idx.clone()];
                 if self.rust_impls(INDEX, &given, span).is_empty() {
                     if let Some(target) = self.rust_target(other, span) {
+                        let target = self.resolve(&target);
                         return self.index_type(&target, idx, span);
                     }
                 }

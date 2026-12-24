@@ -518,7 +518,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let of = self.type_of(e);
-        if self.rust_method_changes(&of, name) {
+        if self.rust_method_changes(&of, name) || self.crates.is_used() && self.method_changes(&of, name) {
             return self.changing(e);
         }
         self.expr(e, None)
@@ -538,6 +538,14 @@ impl<'a> Lowerer<'a> {
     ) -> Expr {
         let span = &site.span;
         let base = recv.ty.strip().clone();
+        let mut recv = recv;
+        if self.crates.is_used() && self.method_changes(&base, name) {
+            let (args, hint) = (args.clone(), hint.clone());
+            match self.in_rust(recv, |l, there| l.member(there, name, f, args, hint, site, want)) {
+                Ok(x) => return x,
+                Err(same) => recv = same,
+            }
+        }
         if let Ty::Tuple(ts) = &base {
             if let Some(t) = name.parse::<usize>().ok().and_then(|i| ts.get(i)) {
                 return ex(Kind::Field(bx(deref_all(recv)), name.to_string(), false), t.clone(), &f.span);
