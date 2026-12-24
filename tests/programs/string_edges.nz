@@ -18,7 +18,7 @@ let main () =
     built.push c
   print "#{built == text} #{built.bytes == text.bytes}"
   let codes: Vector<u32> = [0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x10000, 0x10ffff]
-  for c in codes.map char.from
+  for c in codes.map (fun code -> (char.try_from code).unwrap)
     let mut one = ""
     one.push c
     print "#{one.bytes:?} #{one.chars[0] == c}"

@@ -26,7 +26,7 @@ let main () =
         high -= 1
       flips += 1
     most = most.max flips
-    if round % 2 == 0 then sum += i64.from flips else sum -= i64.from flips
+    if round % 2 == 0 then sum += i64.truncate_from flips else sum -= i64.truncate_from flips
     // The next order: turn the first `left` cards round by one.
     let mut searching = true
     while searching

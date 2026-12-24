@@ -80,13 +80,13 @@ impl<K: Eq + Hash, V> Map<K, V>
   /// Adds a new key, and gives its slot.
   let add &mut self (hash: u64) (key: K) (value: V) : usize =
     if self.entries.is_full then self.make_room
-    let slot = self.put hash self.entries.end
+    let slot = self.put hash (u32.truncate_from self.entries.end)
     // SAFETY: there is room now.
     unsafe self.entries.push Entry { key, value }
     slot
 
   /// Writes a place into the first free slot for this hash.
-  let put &mut self (hash: u64) (place: usize) : usize =
+  let put &mut self (hash: u64) (place: u32) : usize =
     let last = self.tags.len - 1
     let mut group = usize.from hash && last
     let mut step = 0
@@ -95,7 +95,7 @@ impl<K: Eq + Hash, V> Map<K, V>
       group = (group + step) && last
     let i = Eight.first (Eight.ascii self.tags[group])
     self.tags[group] = Eight.replace self.tags[group] i (tag_of hash)
-    self.places[group * 8 + i] = u32.from place
+    self.places[group * 8 + i] = place
     group * 8 + i
 
   let remove &mut self (key: &K) : V? =
@@ -109,10 +109,11 @@ impl<K: Eq + Hash, V> Map<K, V>
   /// Doubles the table, unless many of the entries were removed.
   let make_room &mut self =
     let groups = if self.entries.gaps * 4 > self.entries.end then self.tags.len else (self.tags.len * 2).max 1
-    self.entries.resize (groups * 6)
+    let room = (u32.try_from (groups * 6)).expect "a Map can't have more than 4 billion entries"
+    self.entries.resize (usize.from room)
     self.tags = Vector.filled groups 0
     self.places = Vector.filled (groups * 8) 0
-    for place in 0..self.entries.end
+    for place in 0..u32.truncate_from self.entries.end
       // SAFETY: there are no gaps now.
-      let hash = self.hash (unsafe self.entries.at place).key
+      let hash = self.hash (unsafe self.entries.at (usize.from place)).key
       self.put hash place

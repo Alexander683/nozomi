@@ -1,0 +1,7 @@
+error[type-mismatch]: `u8.from` can't take a `T`
+error[type-mismatch]: `u8.from` can't take a `u32`: not every `u32` fits a `u8`
+error[type-mismatch]: `u64.from` can't take a `i8`: not every `i8` fits a `u64`
+error[type-mismatch]: `i64.from` can't take a `usize`: not every `usize` fits a `i64`
+error[type-mismatch]: `i32.from` can't take a `u32`: not every `u32` fits a `i32`
+error[type-mismatch]: `char.from` can't take a `u32`: not every `u32` fits a `char`
+error[type-mismatch]: `char.from` can't take a `u32`: not every `u32` fits a `char`

@@ -5,7 +5,7 @@ struct Reading deriving Eq, Debug
 /// One step of a hash: a 128-bit product folded into 64 bits.
 let fold (a: u64) (b: u64) : u64 =
   let product = u128.from a * u128.from b
-  u64.from (product >> 64) ^ u64.from (product && 18446744073709551615)
+  u64.truncate_from (product >> 64) ^ u64.truncate_from (product && 18446744073709551615)
 
 let name (n: u128) =
   match n with

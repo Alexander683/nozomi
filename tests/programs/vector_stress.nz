@@ -7,7 +7,7 @@ let main () =
   let mut sum: u64 = 0
   let steps: u32 = 3000
   for step in 0..steps
-    let n = u32.from (rng.below 1000)
+    let n = u32.truncate_from (rng.below 1000)
     match rng.below 9 with
       | 0 | 1 | 2 ->
         words.push "w#{n}"
