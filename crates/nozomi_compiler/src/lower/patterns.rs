@@ -15,7 +15,13 @@ impl<'a> Lowerer<'a> {
         };
         match &p.kind {
             PatKind::Wild | PatKind::Unit => Pat::Wild,
-            PatKind::Bind { name, mutable } => self.bind(name, *mutable, ty),
+            PatKind::Bind { name, mutable } => {
+                let bound = self.bind(name, *mutable, ty);
+                if let Pat::Bind(core, ..) = &bound {
+                    self.bound.insert(core.clone(), p.span.start);
+                }
+                bound
+            }
             PatKind::Lit(e) => match &e.kind {
                 ExprKind::Int(n) => Pat::Int(*n),
                 ExprKind::Unary(UnOp::Neg, x) if matches!(x.kind, ExprKind::Int(_)) => {

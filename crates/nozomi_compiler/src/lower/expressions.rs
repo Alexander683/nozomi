@@ -524,6 +524,7 @@ impl<'a> Lowerer<'a> {
         if matches!(self.type_of(f), Ty::Fn(..)) {
             let e = self.error("type-mismatch", span, "a function is passed on by its name alone");
             e.help = Some(format!("leave out the `{word}`"));
+            e.fix = Fix::replace(Applies::Machine, span.start..f.span.start, "");
         }
     }
 

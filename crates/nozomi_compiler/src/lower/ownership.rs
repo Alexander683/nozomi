@@ -37,6 +37,7 @@ impl<'a> Lowerer<'a> {
             let e =
                 self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
             e.help = Some("copy it with `.clone`".into());
+            e.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone");
             return;
         }
         let mut e = place;
@@ -56,6 +57,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         let in_vector = matches!(e.kind, Kind::Index(..));
+        let has_name = root(place).is_some();
         let name = root(place).map(source_name).unwrap_or("this").to_string();
         let err = self.error(
             "move-out-of-borrow",
@@ -67,6 +69,7 @@ impl<'a> Lowerer<'a> {
             },
         );
         err.label = Some("an owned value is needed here".into());
+        err.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone").filter(|_| has_name);
         err.help = Some(if in_vector {
             "copy it with `.clone`".into()
         } else {
@@ -106,8 +109,10 @@ impl<'a> Lowerer<'a> {
                     return;
                 }
                 let name = source_name(n).to_string();
+                let bound = self.bound.get(n).copied();
                 let e = self.error("not-mutable", &place.span, format!("`{name}` can't be changed"));
                 e.help = Some(format!("bind it with `let mut {name}`"));
+                e.fix = bound.and_then(|at| Fix::insert(Applies::Machine, at, "mut "));
             }
             Kind::Field(b, ..) | Kind::Index(b, _) => self.need_mut(b),
             Kind::Deref(b) => {

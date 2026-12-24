@@ -8,6 +8,7 @@ pub mod builtins;
 pub mod check;
 pub mod core;
 pub mod eval;
+pub mod fix;
 mod json;
 pub mod lanes;
 pub mod link;

@@ -1,0 +1,134 @@
+//! `nozomi check --json`, `nozomi fix` and `nozomi explain`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn nozomi(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().expect("run nozomi");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (out.status.success(), text(&out.stdout), text(&out.stderr))
+}
+
+/// A file with this text, outside the repository.
+fn file(name: &str, text: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("nozomi-fixes-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("main.nz");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+const BROKEN: &str = "\
+let grow (names: &mut Vector<String>) = names.push \"z\"
+
+let last (names: &Vector<String>) =
+  return names.len
+
+let main () =
+  let names = [\"ann\"]
+  grow names
+  let other = names
+  print \"#{names.len}   #{last other}\"
+";
+
+#[test]
+fn json_has_a_line_for_each_error() {
+    let path = file("json", "let main () =\n  let a = \"é\"\n  let b = a\n  print \"#{a} #{b}\"\n");
+    let (is_good, out, _) = nozomi(&["check", "--json", path.to_str().unwrap()]);
+    assert!(!is_good);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    for part in [
+        r#"{"code":"use-after-move","message":"`a` was moved, so it can't be used here","#,
+        r#""line":4,"column":12,"end_line":4,"end_column":13,"#,
+        r#""notes":[{"message":"it was moved here","#,
+        r#""fix":{"applies":"maybe","edits":[{"#,
+        r#""new":"a.clone"}]}}"#,
+    ] {
+        assert!(lines[0].contains(part), "no {part}:\n{out}");
+    }
+}
+
+#[test]
+fn fix_makes_the_edits_that_need_no_decision() {
+    let path = file("fix", BROKEN);
+    let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert_eq!(out.lines().count(), 3, "{out}");
+    let expected = BROKEN
+        .replace("return names.len", "names.len")
+        .replace("let names = [", "let mut names = [")
+        .replace("grow names\n", "grow &mut names\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    // Whether to copy `names` is for a person.
+    assert!(!is_good && err.contains("error[use-after-move]") && err.contains("1 error"), "{err}");
+}
+
+#[test]
+fn fix_leaves_a_file_with_uncommitted_changes() {
+    let path = file("dirty", BROKEN);
+    let folder = path.parent().unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(folder).status().unwrap().success());
+    let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(!is_good && err.contains("--allow-dirty"), "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), BROKEN);
+}
+
+/// The codes that need several files, a Rust crate or a mistake in the
+/// compiler, so their pages have no program that `check` can try.
+const WITHOUT_EXAMPLE: [&str; 9] = [
+    "backend",
+    "interface-mismatch",
+    "missing-module",
+    "no-main",
+    "non-canonical",
+    "private",
+    "rust-crate",
+    "statement-in-module",
+    "unsupported",
+];
+
+/// The first program on a page has its error, and the second has none.
+#[test]
+fn the_examples_on_the_pages_are_true() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("explain");
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let code = path.file_stem().unwrap().to_str().unwrap();
+        let (is_good, page, _) = nozomi(&["explain", code]);
+        assert!(is_good, "`nozomi explain {code}` doesn't know its page");
+        if WITHOUT_EXAMPLE.contains(&code) {
+            continue;
+        }
+        let examples: Vec<&str> =
+            page.split("```nozomi\n").skip(1).map(|e| e.split_once("```").expect("the end").0).collect();
+        assert!(!examples.is_empty(), "{code} has no example");
+        for (i, example) in examples.iter().enumerate() {
+            let program = file(code, example);
+            let (_, _, err) = nozomi(&["check", "--canonical", program.to_str().unwrap()]);
+            let errors: Vec<&str> = err.lines().filter(|l| l.starts_with("error[")).collect();
+            let is_right =
+                if i == 0 { errors.iter().all(|e| e.contains(code)) && !errors.is_empty() } else { err.is_empty() };
+            assert!(is_right, "example {i} of {code}:\n{err}");
+        }
+    }
+}
+
+/// Every error that a test expects has a page.
+#[test]
+fn every_error_has_a_page() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let (_, pages, _) = nozomi(&["explain"]);
+    for folder in ["type-errors", "ownership-errors", "module-errors", "rust-crates"] {
+        let mut left = vec![tests.join(folder)];
+        while let Some(path) = left.pop() {
+            if path.is_dir() {
+                left.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            } else if path.extension().is_some_and(|e| e == "expect") {
+                for part in std::fs::read_to_string(&path).unwrap().split("error[").skip(1) {
+                    let code = part.split(']').next().unwrap();
+                    assert!(pages.lines().any(|l| l.trim() == code), "`{code}` has no page");
+                }
+            }
+        }
+    }
+}

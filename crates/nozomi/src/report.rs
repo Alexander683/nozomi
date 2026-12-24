@@ -1,0 +1,164 @@
+//! How errors are shown: with the lines they are about, or as JSON.
+
+use crate::line_and_column;
+use nozomi_compiler::build::BuildError;
+use nozomi_compiler::check::CheckError;
+use nozomi_compiler::fix::{Applies, Fix};
+use nozomi_compiler::link::Sources;
+use std::ops::Range;
+use std::process::ExitCode;
+
+/// `error: message`, then the line with the span underlined.
+pub fn print_diagnostic(path: &str, source: &str, span: Range<usize>, message: &str) {
+    let (line, column) = line_and_column(source, span.start);
+    let text = source.lines().nth(line - 1).unwrap_or("");
+    let width = source.get(span.start..span.end).and_then(|s| s.lines().next()).map_or(1, |s| s.chars().count().max(1));
+    let gutter = line.to_string().len();
+    eprintln!("error: {message}");
+    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
+    eprintln!("{:gutter$} |", "");
+    eprintln!("{line} | {text}");
+    eprintln!("{:gutter$} | {}{}", "", " ".repeat(column - 1), "^".repeat(width));
+}
+
+pub fn build_failed(e: BuildError) -> ExitCode {
+    match e {
+        BuildError::Tool(m) => eprintln!("error: {m}"),
+        BuildError::Program(errors, sources) => {
+            for e in &errors {
+                print_error(&sources, e);
+            }
+            count(errors.len());
+        }
+    }
+    ExitCode::FAILURE
+}
+
+pub fn count(n: usize) {
+    eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+}
+
+/// A type error as `toolchain.md` shows them: `error[code]`, the line with
+/// its label, notes that point at other lines, a help line, and the
+/// `nozomi explain` pointer.
+pub fn print_error(sources: &Sources, e: &CheckError) {
+    let (path, source, span) = sources.locate(&e.span);
+    let mut e = CheckError { span, ..e.clone() };
+    // A note about another file can't be drawn under this one's lines.
+    let mut elsewhere = Vec::new();
+    e.notes.retain_mut(|(s, note)| {
+        let (other, _, at) = sources.locate(s);
+        if other != path {
+            elsewhere.push(format!("{}: {note}", sources.place(s)));
+            return false;
+        }
+        *s = at;
+        true
+    });
+    let (line, column) = line_and_column(source, e.span.start);
+    let mut lines: Vec<usize> = vec![line];
+    for (s, _) in &e.notes {
+        lines.push(line_and_column(source, s.start).0);
+    }
+    let gutter = lines.iter().max().unwrap().to_string().len();
+    eprintln!("error[{}]: {}", e.code, e.message);
+    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
+    eprintln!("{:gutter$} |", "");
+    let mut marks: Vec<(Range<usize>, char, String)> =
+        e.notes.iter().map(|(s, m)| (s.clone(), '-', m.clone())).collect();
+    marks.push((e.span.clone(), '^', e.label.clone().unwrap_or_default()));
+    marks.sort_by_key(|m| m.0.start);
+    let mut last_line = 0;
+    for (span, ch, label) in &marks {
+        let (l, c) = line_and_column(source, span.start);
+        if last_line != 0 && l > last_line + 1 {
+            eprintln!("...");
+        }
+        if l != last_line {
+            eprintln!("{l:>gutter$} | {}", source.lines().nth(l - 1).unwrap_or(""));
+        }
+        last_line = l;
+        let width = source[span.start.min(source.len())..span.end.min(source.len())]
+            .lines()
+            .next()
+            .map(|s| s.chars().count())
+            .unwrap_or(1)
+            .max(1);
+        let label = if label.is_empty() { String::new() } else { format!(" {label}") };
+        eprintln!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
+    }
+    eprintln!("{:gutter$} |", "");
+    for n in &elsewhere {
+        eprintln!("{:gutter$} = note: {n}", "");
+    }
+    if let Some(h) = &e.help {
+        eprintln!("{:gutter$} = help: {h}", "");
+    }
+    let fix = e.fix.as_ref();
+    if let Some((line, old, new)) = fix.and_then(|f| changed_line(sources, f)) {
+        eprintln!("{:gutter$} |", "");
+        eprintln!("{line:>gutter$} - {old}");
+        eprintln!("{line:>gutter$} + {new}");
+        eprintln!("{:gutter$} |", "");
+    }
+    let apply = if fix.is_some_and(|f| f.applies == Applies::Machine) { "`nozomi fix` to apply this, or " } else { "" };
+    eprintln!("{:gutter$} = run {apply}`nozomi explain {}` to learn more", "", e.code);
+}
+
+/// The line that a fix changes, before and after. Only a fix of one line has
+/// one.
+fn changed_line(sources: &Sources, fix: &Fix) -> Option<(usize, String, String)> {
+    let first = fix.edits.first()?;
+    let (path, source, at) = sources.locate(&first.span);
+    let start = source[..at.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[at.start..].find('\n').map_or(source.len(), |i| at.start + i);
+    let mut new = source[start..end].to_string();
+    for e in fix.edits.iter().rev() {
+        let (other, _, span) = sources.locate(&e.span);
+        if other != path || span.start < start || span.end > end || e.new.contains('\n') {
+            return None;
+        }
+        new.replace_range(span.start - start..span.end - start, &e.new);
+    }
+    Some((line_and_column(source, start).0, source[start..end].to_string(), new))
+}
+
+/// The error as one line of JSON. Lines and columns count from 1, and `start`
+/// and `end` are bytes in the file.
+pub fn json(sources: &Sources, e: &CheckError) -> String {
+    let mut fields = vec![format!("\"code\":{}", quoted(e.code)), format!("\"message\":{}", quoted(&e.message))];
+    fields.push(place(sources, &e.span));
+    fields.extend(e.label.as_ref().map(|l| format!("\"label\":{}", quoted(l))));
+    let notes = e.notes.iter().map(|(span, n)| format!("{{\"message\":{},{}}}", quoted(n), place(sources, span)));
+    fields.push(format!("\"notes\":[{}]", notes.collect::<Vec<_>>().join(",")));
+    fields.extend(e.help.as_ref().map(|h| format!("\"help\":{}", quoted(h))));
+    if let Some(fix) = &e.fix {
+        let edits = fix.edits.iter().map(|e| format!("{{{},\"new\":{}}}", place(sources, &e.span), quoted(&e.new)));
+        let edits = edits.collect::<Vec<_>>().join(",");
+        fields.push(format!("\"fix\":{{\"applies\":{},\"edits\":[{edits}]}}", quoted(fix.applies.name())));
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+fn place(sources: &Sources, span: &Range<usize>) -> String {
+    let (path, source, at) = sources.locate(span);
+    let ((line, column), (end_line, end_column)) = (line_and_column(source, at.start), line_and_column(source, at.end));
+    let (start, end) = (at.start, at.end);
+    format!(
+        "\"file\":{},\"line\":{line},\"column\":{column},\"end_line\":{end_line},\"end_column\":{end_column},\"start\":{start},\"end\":{end}",
+        quoted(path)
+    )
+}
+
+pub fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}

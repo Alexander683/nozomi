@@ -27,6 +27,7 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
+use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use patterns::alternatives;
@@ -131,6 +132,8 @@ struct Lowerer<'a> {
     counter: usize,
     /// The expression whose type was asked for last.
     at: Span,
+    /// Where each variable gets its name.
+    bound: HashMap<String, usize>,
     /// The function that is being made a value.
     value_of: Option<E<'a>>,
     cx: Ctx<'a>,
@@ -170,6 +173,7 @@ fn lower_from<'a>(
         types: Vec::new(),
         counter: 0,
         at: 0..0,
+        bound: HashMap::new(),
         value_of: None,
         cx: Ctx::default(),
         crates,
@@ -290,14 +294,7 @@ pub fn source_name(core: &str) -> &str {
 
 impl<'a> Lowerer<'a> {
     fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
-        self.errors.push(CheckError {
-            code,
-            message: message.into(),
-            span: span.clone(),
-            label: None,
-            notes: vec![],
-            help: None,
-        });
+        self.errors.push(CheckError::new(code, span, message));
         self.errors.last_mut().unwrap()
     }
     /// Something the program can have as long as `main` doesn't need it.

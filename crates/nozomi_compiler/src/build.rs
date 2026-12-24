@@ -93,8 +93,11 @@ fn translate_with(
         Ok(program) => program,
         Err(errors) => return Err(BuildError::Program(errors, sources)),
     };
-    let errors = crate::ownership::check(&program, &file.library);
+    let mut errors = crate::ownership::check(&program, &file.library);
     if !errors.is_empty() {
+        for e in &mut errors {
+            e.fix = e.fix.take().filter(|f| f.fits(|span| sources.text(span).to_string()));
+        }
         return Err(BuildError::Program(errors, sources));
     }
     let library = file.library.clone();

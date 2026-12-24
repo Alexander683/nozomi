@@ -72,6 +72,9 @@ impl Sources {
         let end = span.end.clamp(span.start, f.end.max(span.start));
         (&f.path, &self.text[f.start..f.end], span.start - f.start..end - f.start)
     }
+    pub fn text(&self, span: &Span) -> &str {
+        &self.text[span.clone()]
+    }
     /// `order.nz:3:5`
     pub fn place(&self, span: &Span) -> String {
         let (path, text, at) = self.locate(span);
@@ -237,7 +240,7 @@ struct Linker {
 impl Linker {
     fn error(&mut self, code: &'static str, span: &Span, message: String, help: Option<String>) {
         if !self.errors.iter().any(|e| e.span == *span) {
-            self.errors.push(CheckError { code, message, span: span.clone(), label: None, notes: vec![], help });
+            self.errors.push(CheckError { help, ..CheckError::new(code, span, message) });
         }
     }
 
@@ -285,16 +288,7 @@ impl Linker {
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
-        for e in errors {
-            self.errors.push(CheckError {
-                code: "syntax",
-                message: e.message,
-                span: e.range,
-                label: None,
-                notes: vec![],
-                help: None,
-            });
-        }
+        self.errors.extend(errors.into_iter().map(|e| CheckError::new("syntax", &e.range, e.message)));
         file.items
     }
 

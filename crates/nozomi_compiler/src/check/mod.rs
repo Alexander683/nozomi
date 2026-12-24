@@ -24,6 +24,7 @@ mod statements;
 mod unify;
 
 use crate::ast::*;
+use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::link::written_name;
 use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
@@ -138,6 +139,14 @@ pub struct CheckError {
     pub label: Option<String>,
     pub notes: Vec<(Span, String)>,
     pub help: Option<String>,
+    pub fix: Option<Fix>,
+}
+
+impl CheckError {
+    pub fn new(code: &'static str, span: &Span, message: impl Into<String>) -> CheckError {
+        let (span, message) = (span.clone(), message.into());
+        CheckError { code, message, span, label: None, notes: vec![], help: None, fix: None }
+    }
 }
 
 // ------------------------------------------------------------- type definitions
@@ -518,14 +527,7 @@ impl<'a> Checker<'a> {
     }
 
     fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
-        self.errors.push(CheckError {
-            code,
-            message: message.into(),
-            span: span.clone(),
-            label: None,
-            notes: vec![],
-            help: None,
-        });
+        self.errors.push(CheckError::new(code, span, message));
         self.errors.last_mut().unwrap()
     }
 
