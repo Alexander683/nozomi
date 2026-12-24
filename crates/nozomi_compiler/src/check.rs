@@ -93,7 +93,7 @@ struct TraitInfo<'a> {
 
 /// Traits the standard library will define; their impls on built-in types
 /// are known to the checker (`builtin_impl`).
-const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator"];
+const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator", "Drop"];
 
 #[derive(Clone)]
 struct Binding {
@@ -142,7 +142,7 @@ enum NodeId {
 }
 
 enum Deferred {
-    Member { recv: Ty, name: String, result: Ty, span: Span },
+    Member { recv: Ty, name: String, result: Ty, span: Span, trusted: bool },
     Index { base: Ty, idx: Ty, result: Ty, span: Span },
     Iter { coll: Ty, elem: Ty, span: Span },
     /// A variant that several enums have: where it is used decides.
@@ -245,6 +245,8 @@ pub struct Checker<'a> {
     /// How many scopes were open where the `par for` around this code
     /// began: names from those scopes are shared between its threads.
     par_depth: usize,
+    /// Inside an `unsafe`.
+    trusted: bool,
     interfaces: &'a [Interface],
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
@@ -328,6 +330,7 @@ impl<'a> Checker<'a> {
             int_ops: Vec::new(),
             variant_enums: HashMap::new(),
             par_depth: 0,
+            trusted: false,
             interfaces: &[],
             fn_generics: HashMap::new(),
             generics: Vec::new(),
@@ -605,6 +608,8 @@ impl<'a> Checker<'a> {
                 Kind::Any => "_".into(),
             },
             Ty::Con(n, args) if n == "Option" && args.len() == 1 => format!("{}?", self.show(&args[0])),
+            Ty::Con(n, args) if n == "MutPtr" => format!("*mut {}", self.show(&args[0])),
+            Ty::Con(n, args) if n == "ConstPtr" => format!("*const {}", self.show(&args[0])),
             Ty::Con(n, args) if args.is_empty() => n,
             Ty::Con(n, args) => format!("{n}<{}>", args.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", ")),
             Ty::Tuple(items) if items.is_empty() => "()".into(),
@@ -788,6 +793,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Ref { inner, .. } => self.conv_type(inner, params, span),
+            Type::Ptr { mutable, inner } => Ty::Con(if *mutable { "MutPtr" } else { "ConstPtr" }.into(), vec![self.conv_type(inner, params, span)]),
             Type::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.conv_type(a, params, span)).collect()),
             Type::Array { elem, .. } | Type::Slice(elem) => Ty::Con("Vector".into(), vec![self.conv_type(elem, params, span)]),
             Type::Option(inner) => Ty::Con("Option".into(), vec![self.conv_type(inner, params, span)]),
@@ -1547,11 +1553,13 @@ impl<'a> Checker<'a> {
                 }
                 None
             }
-            Deferred::Member { recv, name, result, span } => {
+            Deferred::Member { recv, name, result, span, trusted } => {
                 if matches!(self.resolve(&recv), Ty::Var(_)) {
-                    return Some(Deferred::Member { recv, name, result, span });
+                    return Some(Deferred::Member { recv, name, result, span, trusted });
                 }
+                let outer = std::mem::replace(&mut self.trusted, trusted);
                 let t = self.member(&recv, &name, &span);
+                self.trusted = outer;
                 self.expect(&result, &t, &span);
                 None
             }
@@ -1947,7 +1955,17 @@ impl<'a> Checker<'a> {
         true
     }
 
+    fn need_unsafe(&mut self, span: &Span, what: &str) {
+        if !self.trusted {
+            let e = self.error("needs-unsafe", span, format!("{what} needs `unsafe`"));
+            e.help = Some("write `unsafe` before it, with a `// SAFETY:` comment that says why it is sound".into());
+        }
+    }
+
     fn private_method(&mut self, tn: &str, id: NodeId, name: &str, span: &Span) {
+        if self.node_def(id).is_unsafe {
+            self.need_unsafe(span, &format!("calling `{name}`"));
+        }
         let NodeId::Method(n) = id else { return };
         if self.method_defs[n].2.is_some() {
             return; // a trait's method
@@ -2077,7 +2095,14 @@ impl<'a> Checker<'a> {
                             self.expect(&con("bool"), &t, &a.span);
                         }
                     }
-                    UnOp::Deref => {}
+                    UnOp::Deref => {
+                        if let Ty::Con(n, args) = self.resolve(&t) {
+                            if matches!(n.as_str(), "MutPtr" | "ConstPtr") {
+                                self.need_unsafe(span, "following a raw pointer");
+                                return args[0].clone();
+                            }
+                        }
+                    }
                 }
                 t
             }
@@ -2088,6 +2113,12 @@ impl<'a> Checker<'a> {
                 self.infer(expr)
             }
             ExprKind::Move(expr) | ExprKind::Await(expr) => self.infer(expr),
+            ExprKind::Unsafe(expr) => {
+                let outer = std::mem::replace(&mut self.trusted, true);
+                let t = self.infer(expr);
+                self.trusted = outer;
+                t
+            }
             ExprKind::Index(base, idx) => {
                 let bt = self.infer(base);
                 let it = self.infer(idx);
@@ -2115,7 +2146,7 @@ impl<'a> Checker<'a> {
                 for (f, fe) in fields {
                     let vt = self.infer(fe);
                     if let Ty::Var(_) = self.resolve(&bt) {
-                        self.deferred.push(Deferred::Member { recv: bt.clone(), name: f.clone(), result: vt, span: fe.span.clone() });
+                        self.deferred.push(Deferred::Member { recv: bt.clone(), name: f.clone(), result: vt, span: fe.span.clone(), trusted: self.trusted });
                         continue;
                     }
                     let ft = self.field_type(&bt, f, &fe.span);
@@ -2545,6 +2576,9 @@ impl<'a> Checker<'a> {
             // A top-level function: its node's type (generalised once checked).
             if self.scopes[0].get(n).is_some_and(|g| matches!(g.scheme.ty, Ty::Error)) && self.lookup_is_global(n) {
                 if let Some(i) = self.free_fns.iter().position(|f| f.name == n) {
+                    if self.free_fns[i].is_unsafe {
+                        self.need_unsafe(span, &format!("calling `{n}`"));
+                    }
                     let t = self.node_scheme_ty(NodeId::Free(i), span);
                     return if b.auto_call { self.call(&t, vec![], span) } else { t };
                 }
@@ -2605,7 +2639,7 @@ impl<'a> Checker<'a> {
             Ty::Error => return Ty::Error,
             Ty::Var(_) => {
                 let r = self.fresh(Kind::Any, span);
-                self.deferred.push(Deferred::Member { recv: t.clone(), name: name.to_string(), result: r.clone(), span: span.clone() });
+                self.deferred.push(Deferred::Member { recv: t.clone(), name: name.to_string(), result: r.clone(), span: span.clone(), trusted: self.trusted });
                 return r;
             }
             Ty::Tuple(items) => {
@@ -2669,6 +2703,9 @@ impl<'a> Checker<'a> {
         }
         let key = builtin_key(tn);
         if let Some(sig) = builtin_method(key, name) {
+            if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
+                self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
+            }
             if let (Ty::Con(_, args), "Vector") = (&rt, key) {
                 match name {
                     "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
@@ -2739,6 +2776,9 @@ impl<'a> Checker<'a> {
             };
         }
         if let Some(sig) = builtin_static(&tn, name) {
+            if (tn.as_str(), name) == ("Intrinsics", "free") {
+                self.need_unsafe(span, "freeing memory");
+            }
             let s = sig.replace("Self", &tn);
             let t = self.sig(&s, span);
             if let (Ty::Fn(ps, _), "Atomic") = (&t, tn.as_str()) {
@@ -2942,6 +2982,15 @@ fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
         ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
+        ("MutPtr", "read") => "MutPtr<T> -> T",
+        ("MutPtr", "write") => "MutPtr<T> -> T -> ()",
+        ("MutPtr", "add") => "MutPtr<T> -> usize -> MutPtr<T>",
+        ("MutPtr", "copy_from") => "MutPtr<T> -> MutPtr<T> -> usize -> ()",
+        ("MutPtr", "as_const") => "MutPtr<T> -> ConstPtr<T>",
+        ("MutPtr", "is_null") => "MutPtr<T> -> bool",
+        ("ConstPtr", "read") => "ConstPtr<T> -> T",
+        ("ConstPtr", "add") => "ConstPtr<T> -> usize -> ConstPtr<T>",
+        ("ConstPtr", "is_null") => "ConstPtr<T> -> bool",
         ("Atomic", "load") => "Atomic<T> -> Ordering -> T",
         ("Atomic", "store") => "Atomic<T> -> T -> Ordering -> ()",
         ("Atomic", "swap") => "Atomic<T> -> T -> Ordering -> T",
@@ -2993,6 +3042,13 @@ fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Fs", "read") => "String -> Result<String, Io.Error>",
         ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
         ("Io", "read_line") => "String?",
+        ("Ptr", "null_mut") => "MutPtr<T>",
+        ("Ptr", "null") => "ConstPtr<T>",
+        ("Ptr", "from_mut") => "T -> MutPtr<T>",
+        ("Ptr", "from_ref") => "T -> ConstPtr<T>",
+        ("Intrinsics", "alloc") => "usize -> MutPtr<T>",
+        ("Intrinsics", "debug_check") => "bool -> ()",
+        ("Intrinsics", "free") => "MutPtr<T> -> usize -> ()",
         ("Intrinsics", "entropy") => "u32",
         ("Intrinsics", "hash") => "T -> u64 -> u64",
         ("Intrinsics", "replace") => "T -> T -> T",
@@ -3012,7 +3068,7 @@ fn collect_letters(t: &Type, f: &mut impl FnMut(&str)) {
             }
             args.iter().for_each(|a| collect_letters(a, f));
         }
-        Type::Ref { inner, .. } | Type::Slice(inner) | Type::Option(inner) => collect_letters(inner, f),
+        Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => collect_letters(inner, f),
         Type::Array { elem, .. } => collect_letters(elem, f),
         Type::Tuple(items) => items.iter().for_each(|a| collect_letters(a, f)),
         Type::Fn { params, ret } => {
@@ -3058,7 +3114,7 @@ fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<String>) {
             refs_expr(start, names, members);
             refs_expr(end, names, members);
         }
-        ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Await(a) => refs_expr(a, names, members),
+        ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => refs_expr(a, names, members),
         ExprKind::Ref { expr, .. } => refs_expr(expr, names, members),
         ExprKind::Try { expr, label } => {
             refs_expr(expr, names, members);

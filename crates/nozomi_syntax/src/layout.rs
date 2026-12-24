@@ -259,7 +259,7 @@ impl<'a> Layout<'a> {
             // indented body, so it opens a block too.
             TokenKind::Keyword(Keyword::Function) => true,
             TokenKind::Keyword(
-                Keyword::Then | Keyword::Else | Keyword::With | Keyword::In,
+                Keyword::Then | Keyword::Else | Keyword::With | Keyword::In | Keyword::Unsafe,
             ) => true,
             _ => self.is_header(head) && !ends_with_binop(tokens),
         }

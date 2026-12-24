@@ -1,0 +1,11 @@
+struct Noisy
+  name: String
+
+impl Drop for Noisy
+  let drop &mut self = print "bye #{self.name}"
+
+let main () =
+  let a = Noisy { name: "a" }
+  let list = [Noisy { name: "b" }, Noisy { name: "c" }]
+  drop a
+  print "end"

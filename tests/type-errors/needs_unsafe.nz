@@ -1,0 +1,11 @@
+use Nozomi.Block
+
+unsafe let first (p: *const u32) = unsafe p.read
+
+let main () =
+  let p: *mut u32 = Intrinsics.alloc 1
+  p.write 1
+  print "#{p.read} #{*p} #{first p.as_const}"
+  let mut b: Block<u32> = Block.new 1
+  b.write 0 5
+  Intrinsics.free p 1

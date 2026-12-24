@@ -114,6 +114,7 @@ pub fn expr(e: &Expr) -> String {
             expr(a)
         ),
         ExprKind::Ref { mutable, expr: a } => format!("({} {})", if *mutable { "&mut" } else { "&" }, expr(a)),
+        ExprKind::Unsafe(a) => format!("(unsafe {})", expr(a)),
         ExprKind::Move(a) => format!("(move {})", expr(a)),
         ExprKind::Index(a, b) => format!("(index {} {})", expr(a), expr(b)),
         ExprKind::Tuple(items) => format!("(tuple {})", items.iter().map(expr).collect::<Vec<_>>().join(" ")),

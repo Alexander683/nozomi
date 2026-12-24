@@ -34,7 +34,7 @@ pub fn is_prelude_fn(n: &str) -> bool {
 pub fn is_builtin_type(n: &str) -> bool {
     matches!(
         n,
-        "Vector" | "Map" | "String" | "List" | "Atomic" | "Intrinsics" | "Fs" | "Io" | "Option" | "Result"
+        "Vector" | "Map" | "String" | "List" | "Atomic" | "Ptr" | "Intrinsics" | "Fs" | "Io" | "Option" | "Result"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize"
             | "f32" | "f64" | "char" | "bool"
     )
@@ -88,6 +88,7 @@ pub fn debug(v: &Value) -> String {
         ),
         Value::Range(a, b) => format!("{a}..{b}"),
         Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
+        Value::Ptr(..) => "*mut".into(),
         Value::Struct(o) => {
             let TypeKind::Struct { fields } = &o.ty.kind else { return o.ty.name.clone() };
             let vals = o.fields.borrow();
@@ -425,6 +426,7 @@ const ZERO_ARG: &[&str] = &[
     "opt.is_some", "opt.is_none", "opt.unwrap", "res.is_ok", "res.is_err", "res.unwrap",
     "range.len", "range.sum", "range.enumerate", "range.count",
     "any.clone", "any.share",
+    "ptr.read", "ptr.is_null", "ptr.as_const",
 ];
 
 fn kind_prefix(v: &Value) -> &'static str {
@@ -437,10 +439,37 @@ fn kind_prefix(v: &Value) -> &'static str {
         Value::Char(_) => "char",
         Value::Range(..) => "range",
         Value::Atomic(_) => "atomic",
+        Value::Ptr(..) => "ptr",
         Value::Variant(var) if matches!(var.name.as_str(), "Some" | "None") && var.ty.is_none() => "opt",
         Value::Variant(var) if matches!(var.name.as_str(), "Ok" | "Err") && var.ty.is_none() => "res",
         _ => "any",
     }
+}
+
+fn pointer<'a>(v: &Value<'a>, span: &Span) -> R<'a, (Slots<'a>, usize)> {
+    match v {
+        Value::Ptr(Some(slots), at) => Ok((slots.clone(), *at)),
+        Value::Ptr(None, _) => err(span, "this pointer is null"),
+        other => err(span, format!("expected a raw pointer, found a {}", other.type_name())),
+    }
+}
+const OUTSIDE: &str = "this pointer is outside its memory, or the memory was freed";
+pub fn read_slot<'a>(p: &Value<'a>, span: &Span) -> R<'a, Value<'a>> {
+    let (slots, at) = pointer(p, span)?;
+    let slot = slots.borrow().get(at).cloned();
+    match slot {
+        Some(Some(v)) => Ok(v),
+        Some(None) => err(span, "nothing was written here yet"),
+        None => err(span, OUTSIDE),
+    }
+}
+pub fn write_slot<'a>(p: &Value<'a>, v: Value<'a>, span: &Span) -> R<'a, ()> {
+    let (slots, at) = pointer(p, span)?;
+    match slots.borrow_mut().get_mut(at) {
+        Some(slot) => *slot = Some(v),
+        None => return err(span, OUTSIDE),
+    }
+    Ok(())
 }
 
 /// `v.name` for a built-in value.
@@ -470,6 +499,7 @@ const WITH_ARGS: &[&str] = &[
     "res.expect", "res.unwrap_or", "res.map", "res.map_err",
     "range.map", "range.filter", "range.fold",
     "atomic.load", "atomic.store", "atomic.swap", "atomic.fetch_add", "atomic.fetch_sub",
+    "ptr.write", "ptr.add", "ptr.copy_from",
 ];
 
 /// 32 bits nobody can predict, for seeding `Random`.
@@ -494,6 +524,9 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Vector" | "List", "new") => return Ok(Value::list(vec![])),
         ("Map", "new") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
         ("String", "new") => return Ok(Value::str("")),
+        ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
+        ("Ptr", "from_mut" | "from_ref") => format!("Ptr.{name}"),
+        ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check") => format!("Intrinsics.{name}"),
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
         ("Vector" | "List", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
@@ -548,7 +581,7 @@ fn items_of<'a>(v: &Value<'a>, span: &Span) -> R<'a, Vec<Value<'a>>> {
 /// Call the built-in `name`. A method gets its receiver in `recv`; called
 /// as a function value (`String.trim`), the receiver is the first argument.
 pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut args: Vec<(Option<String>, Value<'a>)>, span: &Span) -> R<'a, Value<'a>> {
-    let needs_recv = ["str.", "list.", "map.", "atomic.", "int.", "float.", "opt.", "res.", "range.", "any."]
+    let needs_recv = ["str.", "list.", "map.", "atomic.", "ptr.", "int.", "float.", "opt.", "res.", "range.", "any."]
         .iter()
         .any(|p| name.starts_with(p))
         || (name.starts_with("char.") && !name.ends_with("from"));
@@ -660,6 +693,38 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             };
             *cell.borrow_mut() = new;
             Ok(if name == "atomic.store" { Value::Unit } else { old })
+        }
+        "Intrinsics.alloc" => Ok(Value::Ptr(Some(Rc::new(RefCell::new(vec![None; as_int(&a(0)?, span)?.max(0) as usize]))), 0)),
+        "Intrinsics.debug_check" => match a(0)? {
+            Value::Bool(true) => Ok(Value::Unit),
+            _ => err(span, "an unsafe operation was used outside its rules"),
+        },
+        "Intrinsics.free" => {
+            let (slots, _) = pointer(&a(0)?, span)?;
+            slots.borrow_mut().clear();
+            Ok(Value::Unit)
+        }
+        "Ptr.from_mut" | "Ptr.from_ref" | "Intrinsics.replace" | "Intrinsics.hash" => err(span, format!("`nozomi run` doesn't have `{name}` yet; `nozomi build` does")),
+        "ptr.is_null" => Ok(Value::Bool(matches!(r, Value::Ptr(None, _)))),
+        "ptr.as_const" => Ok(r),
+        "ptr.add" => {
+            let (slots, at) = pointer(&r, span)?;
+            Ok(Value::Ptr(Some(slots), at + as_int(&a(0)?, span)? as usize))
+        }
+        "ptr.read" => read_slot(&r, span),
+        "ptr.write" => {
+            write_slot(&r, a(0)?, span)?;
+            Ok(Value::Unit)
+        }
+        "ptr.copy_from" => {
+            let ((to, at), (from, start)) = (pointer(&r, span)?, pointer(&a(0)?, span)?);
+            let count = as_int(&a(1)?, span)? as usize;
+            let moved: Vec<_> = from.borrow().iter().skip(start).take(count).cloned().collect();
+            if moved.len() < count || at + count > to.borrow().len() {
+                return err(span, "this copies memory outside what was allocated");
+            }
+            to.borrow_mut()[at..at + count].clone_from_slice(&moved);
+            Ok(Value::Unit)
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.iter" => Ok(r),

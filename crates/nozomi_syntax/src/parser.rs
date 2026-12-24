@@ -356,6 +356,10 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(TokenKind::Keyword(Keyword::Const)) => self.const_item(),
                 Some(TokenKind::Keyword(Keyword::Type)) => self.type_alias(),
                 Some(TokenKind::Keyword(Keyword::Distinct)) => self.type_alias(),
+                // `unsafe let`, `unsafe val` (D345).
+                Some(TokenKind::Keyword(Keyword::Unsafe)) if self.unsafe_item_ahead() => {
+                    self.take();
+                }
                 Some(TokenKind::Keyword(Keyword::Val)) => self.val_line(),
                 Some(TokenKind::Keyword(Keyword::Let)) => self.let_statement(),
                 Some(TokenKind::Keyword(Keyword::For)) | Some(TokenKind::Keyword(Keyword::Par)) => {
@@ -623,6 +627,22 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.type_expression();
         }
         self.close();
+    }
+
+    fn block_or_call(&mut self) {
+        if self.layouted.events.get(self.pos).is_some_and(|e| e.kind == EventKind::Indent) {
+            self.block_or_body();
+        } else if matches!(self.next_punct(), Some(Punct::Amp | Punct::Star)) {
+            self.unary();
+        } else {
+            self.call();
+        }
+    }
+
+    fn unsafe_item_ahead(&self) -> bool {
+        self.layouted.events.get(self.pos + 1).is_some_and(|e| {
+            e.kind == EventKind::Token && matches!(self.lexed.tokens[e.token as usize].kind, TokenKind::Keyword(Keyword::Let | Keyword::Val))
+        })
     }
 
     /// `val name : types`, with `package` / `default` modifiers.
@@ -1429,7 +1449,11 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.open(NodeKind::Prefix);
                 self.take();
                 self.take_kw(Keyword::Mut);
-                self.postfix();
+                if self.at_punct(Punct::Star) {
+                    self.unary(); // `&mut *pointer`
+                } else {
+                    self.postfix();
+                }
                 self.close();
             }
             Some(Punct::LBrace) if self.record_update_ahead() => {
@@ -1810,7 +1834,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                 // The awaited/unsafe expression is one argument's worth of
                 // call: its trailing `.await` belongs to the whole call (D170).
                 self.await_guard += 1;
-                self.call();
+                self.block_or_call();
                 self.await_guard -= 1;
                 self.close();
             }

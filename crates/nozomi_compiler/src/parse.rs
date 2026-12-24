@@ -48,6 +48,7 @@ fn opens_block_at_end(kind: K, text: &str) -> bool {
             | K::Kw(Keyword::Else)
             | K::Kw(Keyword::With)
             | K::Kw(Keyword::In)
+            | K::Kw(Keyword::Unsafe)
             | K::Kw(Keyword::Function)
     ) || (kind == K::Ident && text == "do")
 }
@@ -253,7 +254,7 @@ pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
     let toks = layout(&source[start..], start, &mut errors);
     let mut p = Parser { src: source, toks, pos: 0, errors, base: 0, else_taken: false };
     let items = p.statements_until_end();
-    (File { items, interfaces: Vec::new() }, p.errors)
+    (File { items, interfaces: Vec::new(), library: Vec::new() }, p.errors)
 }
 
 struct Parser<'s> {
@@ -522,6 +523,17 @@ impl<'s> Parser<'s> {
             K::Ident if self.text() == "mod" && self.peek_at(1).kind == K::Ident && !self.peek_at(1).first_on_line => {
                 self.bump();
                 Ok(Stmt::Mod { name: self.ident()?, span: self.span_from(start) })
+            }
+            // `unsafe let`, `unsafe val` (D345).
+            K::Kw(Keyword::Unsafe) if matches!(self.peek_at(1).kind, K::Kw(Keyword::Let) | K::Kw(Keyword::Val)) => {
+                self.bump();
+                let mut stmt = self.statement()?;
+                match &mut stmt {
+                    Stmt::Fns { fns, .. } => fns.iter_mut().for_each(|f| f.is_unsafe = true),
+                    Stmt::Val(v) => v.is_unsafe = true,
+                    _ => self.error_here("only a function can be `unsafe`: put `unsafe` before the expression")?,
+                }
+                Ok(stmt)
             }
             K::Kw(Keyword::Val) => Ok(self.val_or_skip(start, false)),
             K::Ident if matches!(self.text(), "package" | "default") && self.peek_at(1).kind == K::Kw(Keyword::Val) => {
@@ -851,7 +863,7 @@ impl<'s> Parser<'s> {
             if label.is_some() {
                 return Err(());
             }
-            return Ok(ValDef { name, bounds, default, receiver, params, ret: ty, span: self.span_from(start) });
+            return Ok(ValDef { is_unsafe: false, name, bounds, default, receiver, params, ret: ty, span: self.span_from(start) });
         }
     }
 
@@ -1164,7 +1176,7 @@ impl<'s> Parser<'s> {
         } else {
             self.expr_or_block()?
         };
-        Ok(FnDef { name, generics, receiver, unit_param, params, ret, body, span: self.span_from(start), bounds })
+        Ok(FnDef { is_unsafe: false, name, generics, receiver, unit_param, params, ret, body, span: self.span_from(start), bounds })
     }
 
     // ----- types
@@ -1229,7 +1241,7 @@ impl<'s> Parser<'s> {
                     self.bump();
                 }
                 let inner = self.ty_atom()?;
-                Type::Ref { mutable, inner: Box::new(inner) }
+                Type::Ptr { mutable, inner: Box::new(inner) }
             }
             K::Ident if self.text() == "_" => {
                 self.bump();
@@ -1560,7 +1572,9 @@ impl<'s> Parser<'s> {
             K::P(Punct::Amp) => {
                 self.bump();
                 let mutable = self.eat_kw(Keyword::Mut);
-                ExprKind::Ref { mutable, expr: Box::new(self.chain()?) }
+                // `&mut *pointer`
+                let place = if self.at_p(Punct::Star) { self.unary()? } else { self.chain()? };
+                ExprKind::Ref { mutable, expr: Box::new(place) }
             }
             K::Kw(Keyword::Move) => {
                 self.bump();
@@ -1573,7 +1587,8 @@ impl<'s> Parser<'s> {
             K::Kw(Keyword::Try) => return self.try_expr(),
             K::Kw(Keyword::Unsafe) => {
                 self.bump();
-                return self.unary();
+                let inner = if self.kind() == K::Indent { self.block_expr()? } else { self.unary()? };
+                ExprKind::Unsafe(Box::new(inner))
             }
             _ => return self.call(),
         };
@@ -1695,7 +1710,8 @@ impl<'s> Parser<'s> {
             }
             K::Kw(Keyword::Unsafe) => {
                 self.bump();
-                self.arg_atom()
+                let inner = self.arg_atom()?;
+                Ok(Expr { kind: ExprKind::Unsafe(Box::new(inner)), span: self.span_from(start) })
             }
             K::P(Punct::Dot) if !is_upper(self.text_of(self.peek_at(1))) => {
                 // `.is_paid`, `.address.city`: no arguments of its own.
@@ -1973,7 +1989,8 @@ impl<'s> Parser<'s> {
             }
             K::Kw(Keyword::Unsafe) => {
                 self.bump();
-                return self.call();
+                let inner = if self.kind() == K::Indent { self.block_expr()? } else { self.call()? };
+                ExprKind::Unsafe(Box::new(inner))
             }
             _ => {
                 self.error_here("expected an expression")?;
@@ -2359,7 +2376,7 @@ fn number_holes(e: &mut Expr, holes: &mut Vec<String>) {
             *n = name;
         }
         ExprKind::Closure { .. } | ExprKind::Function(_) => {}
-        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Await(a) => number_holes(a, holes),
+        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => number_holes(a, holes),
         ExprKind::Ref { expr, .. } => number_holes(expr, holes),
         ExprKind::Try { expr, .. } => number_holes(expr, holes),
         ExprKind::Call(f, args) => {

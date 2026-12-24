@@ -239,7 +239,7 @@ impl<'a> Lowerer<'a> {
 
     fn is_copy(&self, t: &Ty) -> bool {
         match t {
-            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) => true,
+            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) | Ty::Ptr(..) => true,
             Ty::Option(t) => self.is_copy(t),
             Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
             Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t)),
@@ -302,6 +302,8 @@ impl<'a> Lowerer<'a> {
             }
             "Range" => Ty::Range(next()),
             "Atomic" => Ty::Atomic(next()),
+            "MutPtr" => Ty::Ptr(next(), true),
+            "ConstPtr" => Ty::Ptr(next(), false),
             "Option" => Ty::Option(next()),
             "Result" => Ty::Result(next(), next()),
             "Box" => *next(),
@@ -337,6 +339,7 @@ impl<'a> Lowerer<'a> {
                 self.unsupported(&(0..0), "a borrow stored in a struct or an enum");
                 Ty::Unit
             }
+            Type::Ptr { mutable, inner } => Ty::Ptr(bx(self.written(inner, generics)), *mutable),
             Type::Tuple(ts) if ts.is_empty() => Ty::Unit,
             Type::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.written(t, generics)).collect()),
             Type::Array { elem, .. } | Type::Slice(elem) => vector(self.written(elem, generics)),
@@ -451,7 +454,7 @@ impl<'a> Lowerer<'a> {
             (_, Ty::Ref(a) | Ty::RefMut(a)) => self.learn(scheme, a, s),
             (check::Ty::Con(_, args), a) => {
                 let actual: Vec<&Ty> = match a {
-                    Ty::Vector(t) | Ty::Range(t) | Ty::Option(t) => vec![t],
+                    Ty::Vector(t) | Ty::Range(t) | Ty::Option(t) | Ty::Ptr(t, _) => vec![t],
                     Ty::Map(a, b) | Ty::Result(a, b) => vec![a, b],
                     Ty::Named(_, ts) => ts.iter().collect(),
                     _ => vec![],
@@ -646,9 +649,19 @@ impl<'a> Lowerer<'a> {
         }
         let (name, _, _) = self.instance(main, None, None, tys, None);
         let mut p = Program { main: name, args, ..Program::default() };
-        while let Some(job) = self.jobs.pop() {
-            let f = self.function(job);
-            p.fns.push(f);
+        let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
+        loop {
+            while let Some(job) = self.jobs.pop() {
+                let f = self.function(job);
+                p.fns.push(f);
+            }
+            for ty in self.types.clone().into_iter().skip(glue.len()) {
+                let of = ["Drop", "Clone"].map(|tr| self.trait_fn(&ty, tr));
+                glue.insert(ty, of);
+            }
+            if self.jobs.is_empty() && glue.len() == self.types.len() {
+                break;
+            }
         }
         p.fns.reverse();
         let mut i = 0;
@@ -666,9 +679,17 @@ impl<'a> Lowerer<'a> {
                 continue;
             };
             let (copy, deriving) = (self.derives(n, "Copy"), self.deriving(n).to_vec());
-            p.types.push(TypeDef { ty, copy, deriving, kind });
+            let [drop, clone] = glue.remove(&ty).unwrap_or_default();
+            p.types.push(TypeDef { ty, copy, deriving, kind, drop, clone });
         }
         p
+    }
+
+    /// The one method of `impl Drop for …` or `impl Clone for …`.
+    fn trait_fn(&mut self, ty: &Ty, tr: &str) -> Option<String> {
+        let Ty::Named(n, _) = ty else { return None };
+        let def = self.t.methods.get(n)?.iter().find(|m| m.1.as_deref() == Some(tr))?.0;
+        Some(self.instance(def, Some(n.clone()), None, vec![ty.clone()], None).0)
     }
 
     /// The copy of `def` for these argument types: its name, the types its
@@ -1269,6 +1290,11 @@ impl<'a> Lowerer<'a> {
                 }
                 UnOp::Deref => {
                     let x = self.expr(a, None);
+                    if let Ty::Ptr(t, mutable) = x.ty.strip().clone() {
+                        let x = self.own_as(x, &Ty::Ptr(t.clone(), mutable));
+                        let ty = if mutable { Ty::RefMut(t) } else { Ty::Ref(t) };
+                        return deref(ex(Kind::Std(if mutable { "ptr.place_mut" } else { "ptr.place" }, vec![x]), ty, span));
+                    }
                     deref(x)
                 }
             },
@@ -1276,6 +1302,7 @@ impl<'a> Lowerer<'a> {
                 let x = self.expr(expr, None);
                 if *mutable { self.borrow_mut(x) } else { self.borrow(x) }
             }
+            ExprKind::Unsafe(x) => self.expr(x, want),
             ExprKind::Move(x) => {
                 let x = self.expr(x, None);
                 let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { deref_all(x) } else { x };
@@ -1965,6 +1992,8 @@ impl<'a> Lowerer<'a> {
             ("Vector" | "List", "new") => return std(Kind::Vector(vec![])),
             ("Map", "new") => return self.core_map("new", vec![], ty, span),
             ("String", "new") => return std(Kind::Str(String::new())),
+            ("Ptr", "null_mut") => return std(Kind::Std("ptr.null_mut", vec![])),
+            ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
             (_, "MAX") if int => return std(Kind::Limit("MAX")),
@@ -1977,6 +2006,33 @@ impl<'a> Lowerer<'a> {
         }
         let usize_ = Ty::Int("usize");
         match (tn, name) {
+            ("Ptr", "from_mut" | "from_ref") => {
+                let x = self.arg(&args[0].1, None);
+                if name == "from_mut" {
+                    let x = self.borrow_mut(x);
+                    std(Kind::Std("ptr.from_mut", vec![x]))
+                } else {
+                    let x = self.borrow(x);
+                    std(Kind::Std("ptr.from_ref", vec![x]))
+                }
+            }
+            ("Intrinsics", "alloc") => {
+                let n = self.arg_as(&args[0].1, &usize_);
+                std(Kind::Std("alloc", vec![n]))
+            }
+            ("Intrinsics", "debug_check") => {
+                let ok = self.scalar(match &args[0].1 {
+                    Arg::Ast(e) => e,
+                    _ => return unit(span),
+                });
+                std(Kind::Std("debug_check", vec![ok]))
+            }
+            ("Intrinsics", "free") => {
+                let p = self.arg(&args[0].1, None);
+                let t = p.ty.strip().clone();
+                let (p, n) = (self.own_as(p, &t), self.arg_as(&args[1].1, &usize_));
+                std(Kind::Std("free", vec![p, n]))
+            }
             ("Intrinsics", "replace") => {
                 let place = self.arg(&args[0].1, None);
                 let (place, x) = (self.borrow_mut(place), self.arg_as(&args[1].1, &ty));
@@ -2185,6 +2241,25 @@ impl<'a> Lowerer<'a> {
                         _ => Ty::Str.by_ref(),
                     };
                     xs.push(self.arg_as(&a(i), &t));
+                }
+                std(n, xs, ty)
+            }
+            Ty::Ptr(t, _) => {
+                let n = match name {
+                    "read" => "ptr.read",
+                    "write" => "ptr.write",
+                    "add" => "ptr.add",
+                    "copy_from" => "ptr.copy_from",
+                    "as_const" => "ptr.as_const",
+                    "is_null" => "ptr.is_null",
+                    _ => return self.no_std(name, span),
+                };
+                let mut xs = vec![self.own_as(recv, &base)];
+                match name {
+                    "write" => xs.push(self.arg_as(&a(0), t)),
+                    "add" => xs.push(self.arg_as(&a(0), &usize_)),
+                    "copy_from" => xs.extend([self.arg_as(&a(0), &base), self.arg_as(&a(1), &usize_)]),
+                    _ => {}
                 }
                 std(n, xs, ty)
             }

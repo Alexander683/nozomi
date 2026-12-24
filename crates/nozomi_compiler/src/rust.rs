@@ -91,6 +91,7 @@ impl<'a> Printer<'a> {
             Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
             Ty::Ref(t) => format!("&{}", self.ty(t)),
             Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
+            Ty::Ptr(t, mutable) => format!("*{} {}", if *mutable { "mut" } else { "const" }, self.ty(t)),
         }
     }
     fn field_ty(&self, f: &Field) -> String {
@@ -101,7 +102,21 @@ impl<'a> Printer<'a> {
         let name = self.names[&t.ty].clone();
         let Ty::Named(source, _) = &t.ty else { return };
         let source = crate::link::short_name(source);
-        let mut derives = vec!["Clone"];
+        // A type with a destructor is never copied field by field: that would
+        // run it twice.
+        let mut derives = vec![];
+        if t.clone.is_none() && t.drop.is_none() {
+            derives.push("Clone");
+        } else {
+            let body = match &t.clone {
+                Some(f) => format!("{f}(self)"),
+                None => format!("nz::trap(\"a `{source}` can't be copied: it has a destructor and no `impl Clone`\", \"\")"),
+            };
+            put!(self, "impl Clone for {name} {{ fn clone(&self) -> Self {{ {body} }} }}\n");
+        }
+        if let Some(f) = &t.drop {
+            put!(self, "impl Drop for {name} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
+        }
         if t.copy {
             derives.push("Copy");
         }
@@ -980,13 +995,14 @@ impl nz::Show for {name} {{
             _ => {
                 let turbofish = match (n, &e.ty) {
                     ("string.parse", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
+                    ("alloc" | "ptr.null" | "ptr.null_mut", Ty::Ptr(t, _)) => format!("::<{}>", self.ty(t)),
                     ("int.from", t) => format!("::<{}>", self.ty(t)),
                     ("int.try_from", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     _ => String::new(),
                 };
                 let traps = matches!(
                     n,
-                    "vector.insert" | "vector.remove" | "vector.slice" | "items.sum" | "items.max" | "items.min" | "int.abs" | "int.pow" | "int.from" | "char.from"
+                    "debug_check" | "vector.insert" | "vector.remove" | "vector.slice" | "items.sum" | "items.max" | "items.min" | "int.abs" | "int.pow" | "int.from" | "char.from"
                         | "option.unwrap" | "atomic.fetch_add" | "atomic.fetch_sub" | "option.expect" | "result.unwrap" | "result.expect"
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));

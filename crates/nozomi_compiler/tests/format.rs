@@ -20,7 +20,7 @@ fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
 
 fn sources() -> Vec<(String, String)> {
     let mut paths = Vec::new();
-    for dir in ["std", "std/core", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
+    for dir in ["std", "std/core", "tests/programs", "tests/native", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
         files_in(dir, &mut paths);
     }
     paths.sort();

@@ -27,6 +27,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Json", true, include_str!("../../../std/json.nz"), include_str!("../../../std/json.nzi")),
     ("Math", true, include_str!("../../../std/math.nz"), include_str!("../../../std/math.nzi")),
     ("Random", true, include_str!("../../../std/random.nz"), include_str!("../../../std/random.nzi")),
+    ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),
 ];
@@ -121,8 +122,9 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     }
     items.append(&mut l.modules[main].items);
     let interfaces = l.interfaces();
+    let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
     l.errors.sort_by_key(|e| e.span.start);
-    Linked { file: File { items, interfaces }, sources: l.sources, errors: l.errors }
+    Linked { file: File { items, interfaces, library }, sources: l.sources, errors: l.errors }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -338,6 +340,7 @@ impl Linker {
         let unit = matches!(&v.params[..], [ValParam { label: None, ty: Type::Tuple(t), .. }] if t.is_empty());
         let params = if unit { Vec::new() } else { v.params };
         let same = v.receiver == def.receiver
+            && v.is_unsafe == def.is_unsafe
             && unit == (def.unit_param && def.params.is_empty())
             && params.iter().map(|p| &p.label).eq(def.params.iter().map(|p| &p.label));
         // Types have no spans of their own, so equal ones print the same.
@@ -750,7 +753,7 @@ impl Linker {
                     None => {}
                 }
             }
-            Type::Ref { inner, .. } | Type::Slice(inner) | Type::Option(inner) => self.ty(inner, generics, span),
+            Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => self.ty(inner, generics, span),
             Type::Array { elem, len } => {
                 self.ty(elem, generics, span);
                 if let Some(l) = len {
@@ -959,7 +962,7 @@ impl Linker {
                 self.expr(start);
                 self.expr(end);
             }
-            ExprKind::Unary(_, a) | ExprKind::Ref { expr: a, .. } | ExprKind::Move(a) | ExprKind::Await(a) => self.expr(a),
+            ExprKind::Unary(_, a) | ExprKind::Ref { expr: a, .. } | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => self.expr(a),
             ExprKind::Tuple(xs) | ExprKind::Array(xs) => xs.iter_mut().for_each(|x| self.expr(x)),
             ExprKind::Struct { name, fields } => {
                 if !name[0].starts_with('.') && name[0] != "Self" {

@@ -12,6 +12,8 @@ pub type Span = std::ops::Range<usize>;
 pub struct File {
     pub items: Vec<Stmt>,
     pub interfaces: Vec<Interface>,
+    /// The standard library's part of the text.
+    pub library: Vec<Span>,
 }
 
 /// What a module's `.nzi` file leaves private about its types (D157). Names
@@ -89,6 +91,8 @@ pub struct TraitDef {
 /// A `let` that takes parameters: a function or a method.
 #[derive(Debug, Clone)]
 pub struct FnDef {
+    /// `unsafe let`: a call must be inside `unsafe`.
+    pub is_unsafe: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub receiver: Option<Receiver>,
@@ -113,6 +117,7 @@ pub struct Bound {
 /// A `val` line: a signature in an interface or a trait (D196, D217).
 #[derive(Debug, Clone)]
 pub struct ValDef {
+    pub is_unsafe: bool,
     pub name: String,
     pub bounds: Vec<Bound>,
     /// `default val`: the trait gives a body.
@@ -154,6 +159,8 @@ pub struct Param {
 pub enum Type {
     Path { segments: Vec<String>, args: Vec<Type> },
     Ref { mutable: bool, inner: Box<Type> },
+    /// `*mut T`, `*const T`
+    Ptr { mutable: bool, inner: Box<Type> },
     Tuple(Vec<Type>),
     Array { elem: Box<Type>, len: Option<Box<Expr>> },
     Slice(Box<Type>),
@@ -323,6 +330,7 @@ pub enum ExprKind {
     Ref { mutable: bool, expr: Box<Expr> },
     /// `move x`
     Move(Box<Expr>),
+    Unsafe(Box<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),

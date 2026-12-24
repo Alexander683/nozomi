@@ -1,0 +1,22 @@
+/// Memory for a fixed number of items, which may be empty.
+///
+/// It doesn't know which of its slots hold something. Whoever uses it does,
+/// so touching one is `unsafe`: the index must be in range, and a slot must
+/// be written before it is read. Debug builds check the index. Dropping a
+/// Block frees the memory but not the items still in it.
+struct Block<T>
+
+impl Block<T>
+  val new : usize -> Self
+  val len : &self -> usize
+  /// Fills a slot. What was in it isn't dropped.
+  unsafe val write : &mut self -> usize -> T -> ()
+  /// Moves an item out and leaves its slot empty.
+  unsafe val take : &mut self -> usize -> T
+  unsafe val at : &self -> usize -> &T
+  unsafe val at_mut : &mut self -> usize -> &mut T
+  /// Moves `count` items from one place in the Block to another:
+  /// `block.shift source target count`.
+  unsafe val shift : &mut self -> usize -> usize -> usize -> ()
+  /// Moves everything to new memory of this size.
+  val resize : &mut self -> usize -> ()

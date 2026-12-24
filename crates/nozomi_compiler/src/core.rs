@@ -32,6 +32,8 @@ pub enum Ty {
     Fn(Vec<Ty>, Box<Ty>),
     Ref(Box<Ty>),
     RefMut(Box<Ty>),
+    /// `*mut T` when true, else `*const T`.
+    Ptr(Box<Ty>, bool),
 }
 
 impl Ty {
@@ -72,6 +74,9 @@ pub struct TypeDef {
     pub copy: bool,
     pub deriving: Vec<String>,
     pub kind: TypeKind,
+    /// The functions of its `impl Drop` and `impl Clone`.
+    pub drop: Option<String>,
+    pub clone: Option<String>,
 }
 
 #[derive(Debug)]

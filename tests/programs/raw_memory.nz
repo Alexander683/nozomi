@@ -1,0 +1,39 @@
+/// Raw pointers, and the Block built on them.
+use Nozomi.Block
+
+struct Point deriving Copy, Clone
+  x: i32
+  y: i32
+
+unsafe let sum (start: *const u32) (count: usize) =
+  let mut total = 0
+  for i in 0..count
+    total += unsafe (start.add i).read
+  total
+
+let main () =
+  let start: *mut u32 = Intrinsics.alloc 3
+  // SAFETY: there are 3 slots, all written before they are read.
+  unsafe
+    start.write 1
+    (start.add 1).write 2
+    (start.add 2).write 3
+    *(start.add 1) += 40
+    print "#{sum start.as_const 3} #{*start}"
+    Intrinsics.free start 3
+
+  let nothing: *mut Point = Ptr.null_mut
+  print "#{nothing.is_null}"
+
+  let mut words: Block<String> = Block.new 2
+  // SAFETY: slots 0 and 1 are written first, and each is taken once.
+  unsafe
+    words.write 0 "one"
+    words.write 1 "two"
+    (words.at_mut 0).push '!'
+    print "#{words.at 0} #{(words.at 1).len}"
+    words.resize 4
+    words.shift 0 2 2
+    let first = words.take 2
+    let second = words.take 3
+    print "#{first} #{second} #{words.len}"

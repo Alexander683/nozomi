@@ -32,8 +32,12 @@ builds but is refused by `nozomi run`, whose numbers can't be lent.
 `nozomi build` uses the Map in `std/core/map.nz`: `lower.rs` (`core_map`) turns
 map operations into calls of it, and `rust.rs` (`map_glue`) adds what loops
 need. `nozomi run` keeps its own (`builtins.rs`), for speed, and
-`tests/programs/map_stress.nz` compares the two. Next: raw memory and `Vector`,
-then `String` on top of it; both are still Rust (`runtime.rs`).
+`tests/programs/map_stress.nz` compares the two. Next: `Vector`, then
+`String` on top of it; both are still Rust (`runtime.rs`).
+Raw memory (D345, D346): pointers are built in, `std/block.nz` is written on
+them, and the checker reports `needs-unsafe`. `nozomi run` has pointers into
+`Intrinsics.alloc`, but not `Ptr.from_mut` and `Ptr.from_ref`, and refuses a
+program's own `impl Drop`; such programs are tested in `tests/native/`.
 The formatter was brought up to the current syntax: its layout pass follows the
 compiler's, its operator table is right, D322 ended the pipe rewrite, and
 `tests/format.rs` checks that it accepts, keeps the meaning of, and settles on

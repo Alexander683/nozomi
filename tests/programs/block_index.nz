@@ -1,0 +1,6 @@
+use Nozomi.Block
+
+let main () =
+  let mut b: Block<u32> = Block.new 2
+  // SAFETY: none, this is wrong on purpose.
+  unsafe b.write 5 1

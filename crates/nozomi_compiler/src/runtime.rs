@@ -578,6 +578,41 @@ pub fn result_unwrap_or<T, E>(x: Result<T, E>, d: T) -> T { x.unwrap_or(d) }
 pub fn result_map<T, U, E>(x: Result<T, E>, f: impl FnOnce(T) -> U) -> Result<U, E> { x.map(f) }
 pub fn result_map_err<T, E, F>(x: Result<T, E>, f: impl FnOnce(E) -> F) -> Result<T, F> { x.map_err(f) }
 
+// ---- raw memory: `unsafe` is checked in the Nozomi code
+
+pub fn debug_check(ok: bool, at: &str) {
+    if cfg!(debug_assertions) && !ok { trap("an unsafe operation was used outside its rules", at) }
+}
+
+pub fn alloc<T>(count: usize) -> *mut T {
+    let layout = std::alloc::Layout::array::<T>(count).unwrap_or_else(|_| trap("this is too much memory", "alloc"));
+    if layout.size() == 0 { return std::ptr::dangling_mut() }
+    let p = unsafe { std::alloc::alloc(layout) };
+    if p.is_null() { std::alloc::handle_alloc_error(layout) }
+    p.cast()
+}
+pub fn free<T>(p: *mut T, count: usize) {
+    let Ok(layout) = std::alloc::Layout::array::<T>(count) else { return };
+    if layout.size() > 0 { unsafe { std::alloc::dealloc(p.cast(), layout) } }
+}
+pub trait Pointer: Copy { type To; fn at(self) -> *const Self::To; fn add(self, n: usize) -> Self; }
+impl<T> Pointer for *mut T { type To = T; fn at(self) -> *const T { self } fn add(self, n: usize) -> Self { unsafe { self.add(n) } } }
+impl<T> Pointer for *const T { type To = T; fn at(self) -> *const T { self } fn add(self, n: usize) -> Self { unsafe { self.add(n) } } }
+pub fn ptr_null<T>() -> *const T { std::ptr::null() }
+pub fn ptr_null_mut<T>() -> *mut T { std::ptr::null_mut() }
+pub fn ptr_from_mut<T>(x: &mut T) -> *mut T { x }
+pub fn ptr_from_ref<T>(x: &T) -> *const T { x }
+pub fn ptr_as_const<T>(p: *mut T) -> *const T { p }
+pub fn ptr_is_null<P: Pointer>(p: P) -> bool { p.at().is_null() }
+pub fn ptr_add<P: Pointer>(p: P, n: usize) -> P { p.add(n) }
+pub fn ptr_read<P: Pointer>(p: P) -> P::To { unsafe { p.at().read() } }
+pub fn ptr_write<T>(p: *mut T, x: T) { unsafe { p.write(x) } }
+pub fn ptr_copy_from<T>(to: *mut T, from: *mut T, count: usize) { unsafe { std::ptr::copy(from, to, count) } }
+pub fn ptr_place<'a, T>(p: *const T) -> &'a T { unsafe { &*p } }
+pub fn ptr_place_mut<'a, T>(p: *mut T) -> &'a mut T { unsafe { &mut *p } }
+impl<T> Show for *mut T { fn debug(&self, out: &mut String) { out.push_str("*mut") } }
+impl<T> Show for *const T { fn debug(&self, out: &mut String) { out.push_str("*mut") } }
+
 pub fn default<T: Default>() -> T { T::default() }
 pub fn replace<T>(place: &mut T, new: T) -> T { std::mem::replace(place, new) }
 

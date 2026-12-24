@@ -59,7 +59,7 @@ impl<'a> Value<'a> {
     /// copied instead.
     pub fn is_shared(&self) -> bool {
         match self {
-            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) => true,
+            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) | Value::Ptr(..) => true,
             Value::Struct(o) => !o.ty.copy,
             _ => false,
         }
@@ -188,11 +188,16 @@ pub enum Value<'a> {
     Range(i64, i64),
     /// `Atomic<T>`. The interpreter has one thread.
     Atomic(Rc<RefCell<Value<'a>>>),
+    /// A raw pointer: some allocated slots, and which one. No slots is null.
+    Ptr(Option<Slots<'a>>, usize),
     Struct(Rc<Obj<'a>>),
     Variant(Rc<VariantVal<'a>>),
     Func(Rc<Func<'a>>),
     Type(Rc<TypeInfo<'a>>),
 }
+
+/// Allocated memory. A slot nobody wrote to is empty.
+pub type Slots<'a> = Rc<RefCell<Vec<Option<Value<'a>>>>>;
 
 /// An insertion-ordered map (D267).
 #[derive(Default)]
@@ -321,6 +326,7 @@ impl<'a> Value<'a> {
             Value::Map(_) => "Map".into(),
             Value::Range(..) => "Range".into(),
             Value::Atomic(_) => "Atomic".into(),
+            Value::Ptr(..) => "raw pointer".into(),
             Value::Struct(o) => o.ty.name.clone(),
             Value::Variant(v) => match &v.ty {
                 Some(t) => t.name.clone(),

@@ -1,0 +1,49 @@
+struct Block<T>
+  start: *mut T
+  size: usize
+
+impl Block<T>
+  let new size = Self { start: Intrinsics.alloc size, size }
+
+  let len &self = self.size
+
+  unsafe let write &mut self i item =
+    Intrinsics.debug_check (i < self.size)
+    // SAFETY: the slot is inside the memory.
+    unsafe (self.start.add i).write item
+
+  unsafe let take &mut self i =
+    Intrinsics.debug_check (i < self.size)
+    // SAFETY: the caller has filled this slot.
+    unsafe (self.start.add i).read
+
+  unsafe let at &self i =
+    Intrinsics.debug_check (i < self.size)
+    // SAFETY: as in `take`, and the borrow can't outlive the Block.
+    unsafe &*(self.start.add i)
+
+  unsafe let at_mut &mut self i =
+    Intrinsics.debug_check (i < self.size)
+    // SAFETY: as in `at`.
+    unsafe &mut *(self.start.add i)
+
+  unsafe let shift &mut self source target count =
+    Intrinsics.debug_check (source + count <= self.size && target + count <= self.size)
+    // SAFETY: both ranges are inside the memory, and may overlap.
+    unsafe (self.start.add target).copy_from (self.start.add source) count
+
+  let resize &mut self size =
+    let start = Intrinsics.alloc size
+    let kept = if size < self.size then size else self.size
+    // SAFETY: both have room for `kept` items, and the old memory isn't used
+    // again.
+    unsafe
+      start.copy_from self.start kept
+      Intrinsics.free self.start self.size
+    self.start = start
+    self.size = size
+
+impl Drop for Block<T>
+  let drop &mut self =
+    // SAFETY: the memory came from `alloc` with this size, and dies here.
+    unsafe Intrinsics.free self.start self.size

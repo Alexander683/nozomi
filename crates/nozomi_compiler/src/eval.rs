@@ -38,6 +38,7 @@ pub enum Output {
 }
 
 pub struct Interp<'a> {
+    library: Vec<Span>,
     pub types: HashMap<String, Rc<TypeInfo<'a>>>,
     traits: HashMap<String, &'a TraitDef>,
     pub globals: Env<'a>,
@@ -94,6 +95,7 @@ impl<'a> Interp<'a> {
             self_ty: Vec::new(),
             depth: 0,
             out,
+            library: Vec::new(),
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
             variant_enums: HashMap::new(),
@@ -136,6 +138,7 @@ impl<'a> Interp<'a> {
 
     fn run_file(&mut self, file: &'a File, args: Vec<String>) -> Result<i32, RtError> {
         let globals = self.globals.clone();
+        self.library = file.library.clone();
         self.register_items(&file.items, &globals);
         for stmt in &file.items {
             if is_item(stmt) {
@@ -615,15 +618,26 @@ impl<'a> Interp<'a> {
                     other => err(&target.span, format!("can't index into a {}", other.type_name())),
                 }
             }
-            ExprKind::Unary(UnOp::Deref, inner) if op.is_none() => {
+            ExprKind::Unary(UnOp::Deref, inner) if op.is_some() => {
+                let p = self.eval(inner, env)?;
+                if !matches!(p, Value::Ptr(..)) {
+                    return self.assign(inner, op, rhs, env, span);
+                }
+                let new = combine(self, builtins::read_slot(&p, span)?)?;
+                builtins::write_slot(&p, new, span)
+            }
+            ExprKind::Unary(UnOp::Deref, inner) => {
                 // `*self = …`: whoever lent the value must see the new one.
                 let old = self.eval(inner, env)?;
+                if matches!(old, Value::Ptr(..)) {
+                    return builtins::write_slot(&old, rhs, span);
+                }
                 if !old.replace(&rhs) {
                     return self.assign(inner, op, rhs, env, span);
                 }
                 Ok(())
             }
-            ExprKind::Unary(UnOp::Deref, inner) | ExprKind::Ref { expr: inner, .. } => self.assign(inner, op, rhs, env, span),
+            ExprKind::Ref { expr: inner, .. } | ExprKind::Unsafe(inner) => self.assign(inner, op, rhs, env, span),
             _ => err(&target.span, "this can't be assigned to"),
         }
     }
@@ -824,11 +838,12 @@ impl<'a> Interp<'a> {
                     (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
                     (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                     (UnOp::Not, Value::Int(n)) => Ok(Value::Int(!n)),
+                    (UnOp::Deref, p @ Value::Ptr(..)) => builtins::read_slot(&p, &e.span),
                     (UnOp::Deref, v) => Ok(v),
                     (op, v) => err(&e.span, format!("`{}` doesn't apply to a {}", if *op == UnOp::Neg { "-" } else { "!" }, v.type_name())),
                 }
             }
-            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Await(expr) => self.eval(expr, env),
+            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Unsafe(expr) | ExprKind::Await(expr) => self.eval(expr, env),
             ExprKind::Index(base, idx) => {
                 let b = self.eval(base, env)?;
                 let i = self.eval(idx, env)?;
@@ -1119,6 +1134,11 @@ impl<'a> Interp<'a> {
                 Some(v) => out.push(v),
                 None => return err(span, format!("the field `{}` of `{}` is missing", names[i], ty.name)),
             }
+        }
+        // The library's destructors only free memory, which happens anyway.
+        let destructor = ty.methods.borrow().get("drop").copied();
+        if destructor.is_some_and(|d| !self.library.iter().any(|r| r.contains(&d.span.start))) {
+            return err(span, format!("`{}` has a destructor, which `nozomi run` can't run yet; `nozomi build` can", ty.name));
         }
         Ok(Value::Struct(Rc::new(Obj { ty: ty.clone(), fields: RefCell::new(out) })))
     }
@@ -1626,7 +1646,7 @@ fn expr_fallible(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Try { .. } => true,
         ExprKind::Closure { .. } | ExprKind::Function(_) => false,
-        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Await(a) => expr_fallible(a),
+        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => expr_fallible(a),
         ExprKind::Ref { expr, .. } => expr_fallible(expr),
         ExprKind::Call(f, args) => expr_fallible(f) || args.iter().any(|a| expr_fallible(&a.value)),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_fallible(a) || expr_fallible(b),

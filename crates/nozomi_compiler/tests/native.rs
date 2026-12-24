@@ -61,22 +61,31 @@ fn show(e: BuildError) -> String {
     }
 }
 
+/// Build a program and compare what it prints with its `.out` or `.err`.
+fn prints_what_it_should(path: &Path, work: &Path) -> Result<(), String> {
+    let source = std::fs::read_to_string(path).unwrap();
+    let program = work.join("program");
+    build(&path.to_string_lossy(), &source, work, &program, false).map_err(show)?;
+    let args = std::fs::read_to_string(path.with_extension("args")).unwrap_or_default();
+    let out = Command::new(&program).args(args.split_whitespace()).current_dir(root()).output().map_err(|e| e.to_string())?;
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if let Ok(expected) = std::fs::read_to_string(path.with_extension("err")) {
+        let got = stderr.lines().next().unwrap_or("").trim_start_matches("error: ");
+        return if got == expected.trim() && out.status.code() == Some(1) { Ok(()) } else { Err(format!("expected the error\n  {}\ngot\n  {stderr}", expected.trim())) };
+    }
+    let expected = std::fs::read_to_string(path.with_extension("out")).unwrap_or_default();
+    if stdout == expected && out.status.success() { Ok(()) } else { Err(format!("--- expected\n{expected}--- got ({})\n{stdout}{stderr}", out.status)) }
+}
+
 #[test]
 fn native_programs_print_what_the_interpreter_does() {
-    each_program("tests/programs", |path, work| {
-        let source = std::fs::read_to_string(path).unwrap();
-        let program = work.join("program");
-        build(&path.to_string_lossy(), &source, work, &program, false).map_err(show)?;
-        let args = std::fs::read_to_string(path.with_extension("args")).unwrap_or_default();
-        let out = Command::new(&program).args(args.split_whitespace()).current_dir(root()).output().map_err(|e| e.to_string())?;
-        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        if let Ok(expected) = std::fs::read_to_string(path.with_extension("err")) {
-            let got = stderr.lines().next().unwrap_or("").trim_start_matches("error: ");
-            return if got == expected.trim() && out.status.code() == Some(1) { Ok(()) } else { Err(format!("expected the error\n  {}\ngot\n  {stderr}", expected.trim())) };
-        }
-        let expected = std::fs::read_to_string(path.with_extension("out")).unwrap_or_default();
-        if stdout == expected && out.status.success() { Ok(()) } else { Err(format!("--- expected\n{expected}--- got ({})\n{stdout}{stderr}", out.status)) }
-    });
+    each_program("tests/programs", prints_what_it_should);
+}
+
+/// What `nozomi run` can't do yet.
+#[test]
+fn programs_only_the_backend_runs() {
+    each_program("tests/native", prints_what_it_should);
 }
 
 #[test]
