@@ -1,0 +1,6 @@
+let main () =
+  let a: Atomic<u128> = Atomic.new 5
+  let b: i128 = 170141183460469231731687303715884105728
+  let c: u128 = -1
+  let d: u64 = b
+  print "#{b} #{c} #{d}"

@@ -34,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 
 type E<'a> = &'a ast::Expr;
 
-pub(crate) const INTS: &[&str] = &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize"];
+pub(crate) use check::INTS;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Mode {

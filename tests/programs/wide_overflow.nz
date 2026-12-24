@@ -1,0 +1,5 @@
+let after (n: u128) = n + 1
+
+let main () =
+  print (after 1)
+  print (after u128.MAX)

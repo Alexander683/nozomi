@@ -117,9 +117,6 @@ pub enum RustTy {
     Unit,
     /// A number, a `bool` or a `char`.
     Prim(String),
-    /// `u128` or `i128`: a `u64` or `i64` in Nozomi, and a larger number stops
-    /// the program.
-    Wide(String),
     Text(Text),
     Vec(Box<RustTy>),
     Slice(Box<RustTy>),
@@ -202,15 +199,6 @@ pub fn trait_method(name: &str) -> Option<&str> {
 pub const ITEM: &str = "(item)";
 pub const LENT_ITEM: &str = "(lent item)";
 
-/// The Nozomi number for a `u128` or an `i128`.
-pub fn narrow(wide: &str) -> &'static str {
-    if wide == "i128" {
-        "i64"
-    } else {
-        "u64"
-    }
-}
-
 /// The body of every imported function starts here, past the end of any file.
 const FOREIGN: usize = usize::MAX;
 
@@ -231,7 +219,7 @@ impl RustTy {
         use RustTy::*;
         let mut one = |t: &RustTy| f(t).boxed();
         match self {
-            Unit | Prim(_) | Wide(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
             Vec(t) => Vec(one(t)),
             Slice(t) => Slice(one(t)),
             Array(t, n) => Array(one(t), n.clone()),
@@ -255,7 +243,7 @@ impl RustTy {
     pub fn parts(&self) -> Vec<&RustTy> {
         use RustTy::*;
         match self {
-            Unit | Prim(_) | Wide(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
             Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | AnyRange(t) | Ref(_, t) => {
                 vec![t]
             }

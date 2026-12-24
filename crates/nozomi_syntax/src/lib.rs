@@ -10,6 +10,7 @@ pub mod layout;
 pub mod lexer;
 pub mod parser;
 pub mod tree;
+pub mod whole;
 
 /// Parse `source` into a lossless syntax tree, collecting errors instead of
 /// stopping at the first one.

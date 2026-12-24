@@ -23,6 +23,7 @@ mod unify;
 
 use crate::ast::*;
 use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
+use crate::Whole;
 use exhaustive::*;
 use expressions::*;
 use members::*;
@@ -66,7 +67,8 @@ fn fn_ty(params: Vec<Ty>, ret: Ty) -> Ty {
     Ty::Fn(params.into_iter().map(|ty| FnParam { label: None, ty, optional: false }).collect(), Box::new(ret))
 }
 
-const INTS: &[&str] = &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize"];
+pub(crate) const INTS: &[&str] =
+    &["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "usize", "isize"];
 const FLOATS: &[&str] = &["f32", "f64"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,7 +277,7 @@ pub struct Checker<'a> {
     impl_defs: Vec<&'a ImplDef>,
     int_ops: Vec<(Span, Ty)>,
     variant_enums: HashMap<Span, String>,
-    int_lits: Vec<(Span, i128, Ty)>,
+    int_lits: Vec<(Span, Whole, Ty)>,
     vars: Vec<VarInfo>,
     scopes: Vec<HashMap<String, Binding>>,
     structs: HashMap<String, StructInfo<'a>>,
@@ -370,18 +372,23 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
     (errors, facts, typed)
 }
 
-/// The range of an integer type, as i128.
-pub fn int_range(name: &str) -> (i128, i128) {
-    match name {
-        "i8" => (i8::MIN as i128, i8::MAX as i128),
-        "i16" => (i16::MIN as i128, i16::MAX as i128),
-        "i32" => (i32::MIN as i128, i32::MAX as i128),
-        "u8" => (0, u8::MAX as i128),
-        "u16" => (0, u16::MAX as i128),
-        "u32" => (0, u32::MAX as i128),
-        "u64" | "usize" => (0, u64::MAX as i128),
-        _ => (i64::MIN as i128, i64::MAX as i128),
-    }
+/// `$body` with `$t` as the Rust type of this name.
+macro_rules! by_int_type {
+    ($name:expr, $t:ident => $body:expr) => {
+        by_int_type!(@ $name, $t, $body, i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 usize isize)
+    };
+    (@ $name:expr, $t:ident, $body:expr, $($of:ident)*) => {
+        match $name {
+            $(stringify!($of) => { type $t = $of; $body })*
+            other => unreachable!("`{other}` isn't a whole number type"),
+        }
+    };
+}
+pub(crate) use by_int_type;
+
+/// The smallest and largest number of an integer type.
+pub fn int_range(name: &str) -> (Whole, Whole) {
+    by_int_type!(name, T => (T::MIN.into(), T::MAX.into()))
 }
 
 impl<'a> Checker<'a> {

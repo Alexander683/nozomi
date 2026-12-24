@@ -101,6 +101,16 @@ impl<'a> Checker<'a> {
             };
             let p0 = params[0].ty.clone();
             self.expect(&p0, &recv, span);
+            // What the interpreter needs to know about numbers.
+            match (name, &ret) {
+                ("abs" | "pow" | "sum", _) => self.int_ops.push((span.clone(), (*ret).clone())),
+                ("parse", t) => {
+                    if let Ty::Con(_, parts) = &**t {
+                        self.int_ops.push((span.clone(), parts[0].clone()));
+                    }
+                }
+                _ => {}
+            }
             if name == "sum" {
                 self.require_kind(&ret, Kind::Num, span, "`sum`");
             }

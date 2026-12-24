@@ -7,6 +7,7 @@
 //! every binding site (`Value::copied`), so they behave as values.
 
 use crate::ast::{Arm, BinOp, Expr, FnDef, Pat};
+use crate::Whole;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -211,6 +212,8 @@ pub enum Value<'a> {
     Unit,
     Bool(bool),
     Int(i64),
+    /// One that doesn't fit an `i64`.
+    Large(Rc<Whole>),
     Float(f64),
     Char(char),
     Str(Rc<RefCell<String>>),
@@ -232,6 +235,20 @@ pub enum Value<'a> {
 /// Allocated memory. A slot nobody wrote to is empty.
 pub type Slots<'a> = Rc<RefCell<Vec<Option<Value<'a>>>>>;
 
+/// The type of an operation on whole numbers.
+#[derive(Clone, Copy)]
+pub struct IntType {
+    pub name: &'static str,
+    /// Its range, as far as an `i64` goes.
+    pub small: (i64, i64),
+}
+impl IntType {
+    pub fn new(name: &'static str) -> IntType {
+        let (lo, hi) = crate::check::int_range(name);
+        IntType { name, small: (lo.try_into().unwrap_or(i64::MIN), hi.try_into().unwrap_or(i64::MAX)) }
+    }
+}
+
 /// An insertion-ordered map (D267).
 #[derive(Default)]
 pub struct MapData<'a> {
@@ -244,6 +261,7 @@ pub enum Key {
     Unit,
     Bool(bool),
     Int(i64),
+    Large(Whole),
     Char(char),
     Str(String),
     Tuple(Vec<Key>),
@@ -281,6 +299,17 @@ impl<'a> Value<'a> {
     }
     pub fn list(items: Vec<Value<'a>>) -> Self {
         Value::List(Rc::new(RefCell::new(items)))
+    }
+    pub fn whole(n: impl Into<Whole>) -> Self {
+        let n = n.into();
+        i64::try_from(n).map_or_else(|_| Value::Large(Rc::new(n)), Value::Int)
+    }
+    pub fn as_whole(&self) -> Option<Whole> {
+        match self {
+            Value::Int(n) => Some((*n).into()),
+            Value::Large(n) => Some(**n),
+            _ => None,
+        }
     }
     pub fn tuple(items: Vec<Value<'a>>) -> Self {
         Value::Tuple(Rc::new(items))
@@ -355,7 +384,7 @@ impl<'a> Value<'a> {
         match self {
             Value::Unit => "()".into(),
             Value::Bool(_) => "bool".into(),
-            Value::Int(_) => "integer".into(),
+            Value::Int(_) | Value::Large(_) => "integer".into(),
             Value::Float(_) => "float".into(),
             Value::Char(_) => "char".into(),
             Value::Str(_) => "String".into(),
@@ -384,6 +413,7 @@ impl<'a> Value<'a> {
             Value::Unit => Key::Unit,
             Value::Bool(b) => Key::Bool(*b),
             Value::Int(n) => Key::Int(*n),
+            Value::Large(n) => Key::Large(**n),
             Value::Char(c) => Key::Char(*c),
             Value::Str(s) => Key::Str(s.borrow().clone()),
             Value::Tuple(t) => Key::Tuple(t.iter().map(|v| v.key()).collect::<Option<_>>()?),

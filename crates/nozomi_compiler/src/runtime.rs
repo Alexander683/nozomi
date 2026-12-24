@@ -177,7 +177,7 @@ pub trait Num: Copy {
     fn neg(self, at: &str) -> Self;
     fn zero() -> Self;
 }
-pub trait Int: Num {
+pub trait Int: Num + Ord {
     fn wrap_add(self, o: Self, at: &str) -> Self;
     fn wrap_sub(self, o: Self, at: &str) -> Self;
     fn wrap_mul(self, o: Self, at: &str) -> Self;
@@ -186,9 +186,15 @@ pub trait Int: Num {
     fn abs(self, at: &str) -> Self;
     fn pow(self, e: u32, at: &str) -> Self;
     fn narrow(n: i128) -> Option<Self>;
-    fn wide(self) -> i128;
-    /// Call `f` with every number from `start` up to `end`.
-    fn each(start: i128, end: i128, f: impl FnMut(Self));
+    fn narrow_unsigned(n: u128) -> Option<Self>;
+    fn next(self) -> Option<Self>;
+    /// How many numbers there are up to `end`, and the one after `n` of them.
+    fn count_to(self, end: Self) -> u128;
+    fn skip(self, n: u128) -> Self;
+    /// Every number up to `end`.
+    fn up_to(self, end: Self) -> impl DoubleEndedIterator<Item = Self>;
+    /// Call `f` with this number and the ones after it, `count` in all.
+    fn each(self, count: u128, f: impl FnMut(Self));
     const NAME: &'static str;
 }
 #[cold]
@@ -234,21 +240,24 @@ macro_rules! ints { ($($t:ident)*) => { $(
             match self.checked_pow(e) { Some(x) => x, None => trap("integer overflow in `pow`", at) }
         }
         fn narrow(n: i128) -> Option<Self> { n.try_into().ok() }
-        fn wide(self) -> i128 { self as i128 }
-        #[inline(always)] fn each(start: i128, end: i128, mut f: impl FnMut(Self)) {
-            if start < end {
-                // The last one apart: `end` itself may not fit the type.
-                let last = (end - 1) as $t;
-                for n in start as $t..last { f(n) }
+        fn narrow_unsigned(n: u128) -> Option<Self> { n.try_into().ok() }
+        fn next(self) -> Option<Self> { self.checked_add(1) }
+        fn count_to(self, end: Self) -> u128 { if self < end { (end as u128).wrapping_sub(self as u128) } else { 0 } }
+        fn skip(self, n: u128) -> Self { self.wrapping_add(n as $t) }
+        fn up_to(self, end: Self) -> impl DoubleEndedIterator<Item = Self> { self..end }
+        #[inline(always)] fn each(self, count: u128, mut f: impl FnMut(Self)) {
+            if count > 0 {
+                // The last one apart: the one after it may not fit the type.
+                let last = self.skip(count - 1);
+                for n in self..last { f(n) }
                 f(last)
             }
         }
         const NAME: &'static str = stringify!($t);
     }
-    impl Number for $t { fn to_i128(self) -> i128 { self as i128 } fn to_f64(self) -> f64 { self as f64 } }
     impl Show for $t {
         fn debug(&self, out: &mut String) { use std::fmt::Write; write!(out, "{self}").unwrap() }
-        fn compound(&self) -> bool { (*self as i128) < 0 }
+        fn compound(&self) -> bool { *self < 0 }
     }
 )* } }
 macro_rules! floats { ($($t:ident)*) => { $(
@@ -261,7 +270,6 @@ macro_rules! floats { ($($t:ident)*) => { $(
         #[inline(always)] fn neg(self, _: &str) -> Self { -self }
         #[inline(always)] fn zero() -> Self { 0.0 }
     }
-    impl Number for $t { fn to_i128(self) -> i128 { self as i128 } fn to_f64(self) -> f64 { self as f64 } }
     impl Show for $t {
         fn debug(&self, out: &mut String) {
             use std::fmt::Write;
@@ -270,42 +278,64 @@ macro_rules! floats { ($($t:ident)*) => { $(
         fn compound(&self) -> bool { *self < 0.0 }
     }
 )* } }
-ints!(i8 i16 i32 i64 u8 u16 u32 u64 usize isize);
+ints!(i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 usize isize);
 floats!(f32 f64);
 
 /// Anything `u32.from` or `f64.from` takes.
 pub trait Number: Copy {
-    fn to_i128(self) -> i128;
+    fn to_int<T: Int>(self) -> Option<T>;
     fn to_f64(self) -> f64;
+    fn text(self) -> std::string::String;
+}
+macro_rules! numbers { ($($t:ident)*) => { $(
+    impl Number for $t {
+        fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
+        fn to_f64(self) -> f64 { self as f64 }
+        fn text(self) -> std::string::String { self.to_string() }
+    }
+)* } }
+numbers!(i8 i16 i32 i64 i128 u8 u16 u32 u64 usize isize f32 f64);
+impl Number for u128 {
+    fn to_int<T: Int>(self) -> Option<T> { T::narrow_unsigned(self) }
+    fn to_f64(self) -> f64 { self as f64 }
+    fn text(self) -> std::string::String { self.to_string() }
 }
 impl Number for char {
-    fn to_i128(self) -> i128 { self as i128 }
+    fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
     fn to_f64(self) -> f64 { self as u32 as f64 }
+    fn text(self) -> std::string::String { (self as u32).to_string() }
 }
 impl Number for bool {
-    fn to_i128(self) -> i128 { self as i128 }
+    fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
     fn to_f64(self) -> f64 { self as u8 as f64 }
+    fn text(self) -> std::string::String { (self as u8).to_string() }
 }
 #[inline(always)]
 pub fn int_from<T: Int>(x: impl Number, at: &str) -> T {
-    let n = x.to_i128();
-    match T::narrow(n) {
+    match x.to_int() {
         Some(x) => x,
-        None => trap(&format!("{n} doesn't fit in {}: use `{}.try_from`", T::NAME, T::NAME), at),
+        None => misfit(x, T::NAME, at),
     }
 }
 pub fn int_try_from<T: Int>(x: impl Number) -> Result<T, String> {
-    let n = x.to_i128();
-    T::narrow(n).ok_or_else(|| format!("{n} doesn't fit in {}", T::NAME).into())
+    x.to_int().ok_or_else(|| format!("{} doesn't fit in {}", x.text(), T::NAME).into())
 }
-fn to_char(n: i128) -> Option<char> { u32::try_from(n).ok().and_then(char::from_u32) }
+#[cold]
+#[inline(never)]
+fn misfit(x: impl Number, name: &str, at: &str) -> ! {
+    trap(&format!("{} doesn't fit in {name}: use `{name}.try_from`", x.text()), at)
+}
+#[cold]
+#[inline(never)]
+fn not_a_char(x: impl Number, at: &str) -> ! { trap(&format!("{} is not a character", x.text()), at) }
+#[inline(always)]
+fn to_char(x: impl Number) -> Option<char> { x.to_int().and_then(char::from_u32) }
+#[inline(always)]
 pub fn char_from(x: impl Number, at: &str) -> char {
-    let n = x.to_i128();
-    to_char(n).unwrap_or_else(|| trap(&format!("{n} is not a character"), at))
+    match to_char(x) { Some(c) => c, None => not_a_char(x, at) }
 }
 pub fn char_try_from(x: impl Number) -> Result<char, String> {
-    let n = x.to_i128();
-    to_char(n).ok_or_else(|| format!("{n} is not a character").into())
+    to_char(x).ok_or_else(|| format!("{} is not a character", x.text()).into())
 }
 pub fn int_abs<T: Int>(x: T, at: &str) -> T { x.abs(at) }
 pub fn int_pow<T: Int>(x: T, e: u32, at: &str) -> T { x.pow(e, at) }
@@ -332,14 +362,14 @@ pub fn order<T: PartialOrd>(a: T, b: T, at: &str) -> Ordering {
 pub struct Range<T> { start: T, end: T }
 impl<T: Int> Range<T> {
     pub fn new(start: T, end: T, inclusive: bool, at: &str) -> Self {
-        let end = match T::narrow(end.wide() + inclusive as i128) {
+        let end = match if inclusive { end.next() } else { Some(end) } {
             Some(end) => end,
             None => trap("this range ends past the largest value of its type", at),
         };
         Range { start, end }
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = T> {
-        (self.start.wide()..self.end.wide()).map(|n| T::narrow(n).unwrap())
+        self.start.up_to(self.end)
     }
 }
 
@@ -614,9 +644,6 @@ pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
     // SAFETY: the memory is from the same allocator, with this many slots.
     unsafe { Vec::from_raw_parts(items.f_block.f_start, items.f_count, items.f_block.f_size) }
 }
-pub fn narrow<T: TryInto<U>, U>(x: T) -> U {
-    x.try_into().unwrap_or_else(|_| trap("this number from Rust doesn't fit in 64 bits", ""))
-}
 pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
     let count = items.len();
     items.try_into().unwrap_or_else(|_| trap(&format!("this Rust function takes {N} items, not {count}"), ""))
@@ -802,10 +829,11 @@ pub trait Work: Send + Sized {
     fn cut(&mut self, n: usize) -> Self;
     fn run(self, f: impl FnMut(Self::Item));
 }
-pub struct Numbers<T> { start: i128, end: i128, of: std::marker::PhantomData<T> }
+pub struct Numbers<T> { start: T, count: u128 }
 impl<T: Int> Numbers<T> {
     pub fn new(start: T, end: T, inclusive: bool) -> Self {
-        Numbers { start: start.wide(), end: end.wide() + inclusive as i128, of: std::marker::PhantomData }
+        let last = inclusive && start <= end;
+        Numbers { start, count: start.count_to(end).saturating_add(last as u128) }
     }
 }
 impl<T: Int> Range<T> {
@@ -813,14 +841,15 @@ impl<T: Int> Range<T> {
 }
 impl<T: Int + Send> Work for Numbers<T> {
     type Item = T;
-    fn len(&self) -> usize { (self.end - self.start).clamp(0, usize::MAX as i128) as usize }
+    fn len(&self) -> usize { self.count.min(usize::MAX as u128) as usize }
     fn cut(&mut self, n: usize) -> Self {
         let start = self.start;
-        self.start += n as i128;
-        Numbers { start, end: self.start, of: self.of }
+        self.start = start.skip(n as u128);
+        self.count -= n as u128;
+        Numbers { start, count: n as u128 }
     }
     #[inline(always)]
-    fn run(self, f: impl FnMut(T)) { T::each(self.start, self.end, f) }
+    fn run(self, f: impl FnMut(T)) { self.start.each(self.count, f) }
 }
 impl<'a, T: Sync> Work for &'a [T] {
     type Item = &'a T;
@@ -942,7 +971,6 @@ pub fn atomic_fetch_sub<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -
     old
 }
 
-/// 32 bits nobody can predict, for seeding `Random`.
 /// The hash of a map's key: each word is folded into a 128-bit product, as
 /// foldhash and wyhash do (D270).
 pub fn hash<K: Hash>(key: &K, seed: u64) -> u64 {
@@ -972,6 +1000,7 @@ impl std::hash::Hasher for Folded {
     fn write_usize(&mut self, x: usize) { self.word(x as u64) }
     fn finish(&self) -> u64 { self.0 }
 }
+/// 32 bits nobody can predict, for seeding `Random`.
 pub fn entropy() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new().build_hasher().finish() as u32

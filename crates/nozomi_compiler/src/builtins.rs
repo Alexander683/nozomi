@@ -6,8 +6,10 @@
 //! be replaced by the owner's Nozomi code. `STAND_INS` lists them all.
 
 use crate::ast::BinOp;
+use crate::check::{by_int_type, int_range, INTS};
 use crate::eval::{err, Interp, R};
 use crate::value::*;
+use crate::Whole;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -49,10 +51,12 @@ pub fn is_builtin_type(n: &str) -> bool {
             | "i16"
             | "i32"
             | "i64"
+            | "i128"
             | "u8"
             | "u16"
             | "u32"
             | "u64"
+            | "u128"
             | "usize"
             | "isize"
             | "f32"
@@ -62,18 +66,51 @@ pub fn is_builtin_type(n: &str) -> bool {
     )
 }
 
-fn int_bounds(t: &str) -> Option<(i128, i128)> {
-    Some(match t {
-        "i8" => (i8::MIN as i128, i8::MAX as i128),
-        "i16" => (i16::MIN as i128, i16::MAX as i128),
-        "i32" => (i32::MIN as i128, i32::MAX as i128),
-        "i64" | "isize" => (i64::MIN as i128, i64::MAX as i128),
-        "u8" => (0, u8::MAX as i128),
-        "u16" => (0, u16::MAX as i128),
-        "u32" => (0, u32::MAX as i128),
-        "u64" | "usize" => (0, i64::MAX as i128),
-        _ => return None,
+/// `a op b` on numbers of this type, unless it overflows.
+fn int_op(op: BinOp, a: Whole, b: Whole, ty: &str) -> Option<Whole> {
+    use BinOp::*;
+    by_int_type!(ty, T => {
+        let shift = u32::try_from(b).ok();
+        let (a, b) = (T::try_from(a).ok()?, T::try_from(b).ok()?);
+        match op {
+            Add => a.checked_add(b),
+            Sub => a.checked_sub(b),
+            Mul => a.checked_mul(b),
+            Div => a.checked_div(b),
+            Rem => a.checked_rem(b),
+            WrapAdd => Some(a.wrapping_add(b)),
+            WrapSub => Some(a.wrapping_sub(b)),
+            WrapMul => Some(a.wrapping_mul(b)),
+            // A bit shifted out is an overflow.
+            Shl => shift.and_then(|n| a.checked_shl(n).filter(|r| r >> n == a)),
+            Shr | Compose => shift.and_then(|n| a.checked_shr(n)),
+            Xor => Some(a ^ b),
+            And => Some(a & b),
+            Or => Some(a | b),
+            _ => unreachable!(),
+        }
+        .map(Whole::from)
     })
+}
+/// `-a` on a number of this type.
+pub fn int_neg(a: Whole, ty: &str) -> Option<Whole> {
+    let (lo, hi) = int_range(ty);
+    Some(-a).filter(|n| lo <= *n && *n <= hi)
+}
+/// `!a` on a number of this type.
+pub fn int_not(a: Whole, ty: &str) -> Option<Whole> {
+    by_int_type!(ty, T => T::try_from(a).ok().map(|a| (!a).into()))
+}
+/// A type that holds these numbers, where the checker found none: in a function
+/// for any type.
+pub fn some_int_type(of: &[Whole]) -> &'static str {
+    if of.iter().all(|n| i64::try_from(*n).is_ok()) {
+        "i64"
+    } else if of.iter().any(|n| n.is_negative()) {
+        "i128"
+    } else {
+        "u128"
+    }
 }
 
 // ------------------------------------------------------------- formatting
@@ -99,6 +136,7 @@ pub fn debug(v: &Value) -> String {
         Value::Unit => "()".into(),
         Value::Bool(b) => b.to_string(),
         Value::Int(n) => n.to_string(),
+        Value::Large(n) => n.to_string(),
         Value::Float(f) => fmt_float(*f),
         Value::Char(c) => format!("{c:?}"),
         Value::Str(s) => format!("{:?}", s.borrow()),
@@ -134,7 +172,7 @@ pub fn debug(v: &Value) -> String {
             for f in vals.iter() {
                 let d = debug(f);
                 let needs_parens = matches!(f, Value::Variant(v) if !v.fields.borrow().is_empty() && v.field_names.is_none())
-                    || matches!(f, Value::Int(n) if *n < 0)
+                    || f.as_whole().is_some_and(|n| n.is_negative())
                     || matches!(f, Value::Float(x) if *x < 0.0);
                 s.push(' ');
                 if needs_parens {
@@ -202,6 +240,10 @@ pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, 
     } else if hex {
         match v {
             Value::Int(n) => format!("{n:x}"),
+            Value::Large(n) => match u128::try_from(**n) {
+                Ok(n) => format!("{n:x}"),
+                Err(()) => format!("{:x}", i128::try_from(**n).expect("a negative number is signed")),
+            },
             other => return err(span, format!("`x` needs an integer, found {}", other.type_name())),
         }
     } else {
@@ -217,7 +259,7 @@ pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, 
         return Ok(body);
     }
     let pad = width - len;
-    let numeric = matches!(v, Value::Int(_) | Value::Float(_));
+    let numeric = matches!(v, Value::Int(_) | Value::Large(_) | Value::Float(_));
     let align = align.unwrap_or(if numeric { '>' } else { '<' });
     let fill_s = |n: usize| std::iter::repeat_n(fill, n).collect::<String>();
     Ok(match align {
@@ -252,6 +294,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
         (Value::Unit, Value::Unit) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => a.as_whole() == b.as_whole(),
         (Value::Char(x), Value::Char(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => *x.borrow() == *y.borrow(),
         (Value::Float(_), Value::Float(_)) => {
@@ -318,6 +361,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
 pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering> {
     Ok(match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => a.as_whole().cmp(&b.as_whole()),
         (Value::Float(x), Value::Float(y)) => match x.partial_cmp(y) {
             Some(o) => o,
             None => return err(span, "a NaN can't be ordered: use `total_cmp`"),
@@ -371,54 +415,32 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
         }
     }
     match (&a, &b) {
-        (Value::Int(x), Value::Int(y)) => {
-            let (x, y) = (*x, *y);
-            let r = match op {
-                Add => x.checked_add(y),
-                Sub => x.checked_sub(y),
-                Mul => x.checked_mul(y),
-                Div => {
-                    if y == 0 {
-                        return err(span, "division by zero");
-                    }
-                    x.checked_div(y)
-                }
-                Rem => {
-                    if y == 0 {
-                        return err(span, "remainder by zero");
-                    }
-                    x.checked_rem(y)
-                }
-                WrapAdd => Some(x.wrapping_add(y)),
-                WrapSub => Some(x.wrapping_sub(y)),
-                WrapMul => Some(x.wrapping_mul(y)),
-                Shl => u32::try_from(y).ok().and_then(|s| x.checked_shl(s)),
-                Shr | Compose => u32::try_from(y).ok().and_then(|s| x.checked_shr(s)),
-                Xor => Some(x ^ y),
-                And => Some(x & y),
-                Or => Some(x | y),
-                _ => unreachable!(),
-            };
+        (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => {
             // The checker's type for this operation, if it found one.
-            let r = match (r, it.int_ops.get(span)) {
-                (Some(n), Some(t)) => {
-                    let (lo, hi) = crate::check::int_range(t);
-                    let n128 = n as i128;
-                    if matches!(op, WrapAdd | WrapSub | WrapMul) {
-                        let width = hi - lo + 1;
-                        Some(((n128 - lo).rem_euclid(width) + lo) as i64)
-                    } else if n128 < lo || n128 > hi {
-                        None
-                    } else {
-                        Some(n)
-                    }
+            let of = it.int_ops.get(span).copied();
+            if matches!(b, Value::Int(0)) && matches!(op, Div | Rem) {
+                return err(span, if op == Div { "division by zero" } else { "remainder by zero" });
+            }
+            // Most numbers are small, and so are their results.
+            if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
+                let r = match op {
+                    Add => x.checked_add(*y),
+                    Sub => x.checked_sub(*y),
+                    Mul => x.checked_mul(*y),
+                    Div => x.checked_div(*y),
+                    Rem => x.checked_rem(*y),
+                    _ => None,
+                };
+                let (lo, hi) = of.map_or((i64::MIN, i64::MAX), |t| t.small);
+                if let Some(r) = r.filter(|r| lo <= *r && *r <= hi) {
+                    return Ok(Value::Int(r));
                 }
-                (r, _) => r,
-            };
-            match r {
-                Some(n) => Ok(Value::Int(n)),
+            }
+            let (x, y) = a.as_whole().zip(b.as_whole()).expect("two whole numbers");
+            match int_op(op, x, y, of.map_or_else(|| some_int_type(&[x, y]), |t| t.name)) {
+                Some(n) => Ok(Value::whole(n)),
                 None => {
-                    let t = it.int_ops.get(span).map(|t| format!(" on `{t}`")).unwrap_or_default();
+                    let t = of.map(|t| format!(" on `{}`", t.name)).unwrap_or_default();
                     err(
                         span,
                         format!("integer overflow in `{}`{t} (it traps, always; `{}%` wraps)", op.text(), op.text()),
@@ -439,7 +461,7 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
         }
         (Value::Bool(x), Value::Bool(y)) if op == Xor => Ok(Value::Bool(x ^ y)),
         (Value::Str(_), Value::Str(_)) if op == Add => err(span, "String has no `+`: write \"#{a}#{b}\""),
-        (Value::Int(_), Value::Float(_)) | (Value::Float(_), Value::Int(_)) => err(
+        (Value::Int(_) | Value::Large(_), Value::Float(_)) | (Value::Float(_), Value::Int(_) | Value::Large(_)) => err(
             span,
             format!("`{}` needs the same type on both sides: integer and float (convert with `f64.from`)", op.text()),
         ),
@@ -520,7 +542,7 @@ fn kind_prefix(v: &Value) -> &'static str {
         Value::Str(_) => "str",
         Value::List(_) => "list",
         Value::Map(_) => "map",
-        Value::Int(_) => "int",
+        Value::Int(_) | Value::Large(_) => "int",
         Value::Float(_) => "float",
         Value::Char(_) => "char",
         Value::Range(..) => "range",
@@ -641,12 +663,9 @@ fn entropy() -> u32 {
 
 /// `Type.name` for a built-in type.
 pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) -> R<'a, Value<'a>> {
-    if let Some((lo, hi)) = int_bounds(ty) {
-        match name {
-            "MAX" => return Ok(Value::Int(hi.min(i64::MAX as i128) as i64)),
-            "MIN" => return Ok(Value::Int(lo as i64)),
-            _ => {}
-        }
+    if INTS.contains(&ty) && matches!(name, "MIN" | "MAX") {
+        let (lo, hi) = int_range(ty);
+        return Ok(Value::whole(if name == "MIN" { lo } else { hi }));
     }
     if matches!(ty, "f32" | "f64") && name == "PI" {
         return Ok(Value::Float(std::f64::consts::PI));
@@ -664,7 +683,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("String", "from") => "String.from".to_string(),
         ("Atomic", "new") => "Atomic.new".to_string(),
         ("Fs", "read" | "write") => format!("Fs.{name}"),
-        (t, "from" | "try_from") if int_bounds(t).is_some() || matches!(t, "f32" | "f64" | "char") => {
+        (t, "from" | "try_from") if INTS.contains(&t) || matches!(t, "f32" | "f64" | "char") => {
             format!("{t}.{name}")
         }
         ("String", m)
@@ -713,8 +732,13 @@ fn as_str<'a>(v: &Value<'a>, span: &Span) -> R<'a, String> {
 fn as_int<'a>(v: &Value<'a>, span: &Span) -> R<'a, i64> {
     match v {
         Value::Int(n) => Ok(*n),
+        Value::Large(n) => err(span, format!("{n} is too large here")),
         other => err(span, format!("expected an integer, found {}", other.type_name())),
     }
+}
+
+fn as_whole<'a>(v: &Value<'a>, span: &Span) -> R<'a, Whole> {
+    v.as_whole().ok_or(()).or_else(|_| err(span, format!("expected an integer, found {}", v.type_name())))
 }
 
 fn items_of<'a>(v: &Value<'a>, span: &Span) -> R<'a, Vec<Value<'a>>> {
@@ -790,8 +814,12 @@ pub fn call<'a>(
         "str.parse" => {
             let s = as_str(&r, span)?;
             let t = s.trim();
-            Ok(if let Ok(n) = t.parse::<i64>() {
-                Value::ok(Value::Int(n))
+            let of = it.int_ops.get(span).map(|t| t.name);
+            let whole = by_int_type!(of.unwrap_or("i64"), T => t.parse::<T>().ok().map(Whole::from));
+            Ok(if let Some(n) = whole {
+                Value::ok(Value::whole(n))
+            } else if of.is_some() {
+                Value::err(Value::str(format!("`{s}` is not a number")))
             } else if let Ok(f) = t.parse::<f64>() {
                 Value::ok(Value::Float(f))
             } else {
@@ -1121,23 +1149,23 @@ pub fn call<'a>(
         }
 
         // ---- numbers and chars
-        "int.abs" => as_int(&r, span)?
-            .checked_abs()
-            .map(Value::Int)
-            .ok_or(())
-            .or_else(|_| err(span, "integer overflow in `abs`")),
-        "int.pow" => {
-            let e = as_int(&a(0)?, span)?;
-            let b = as_int(&r, span)?;
-            u32::try_from(e)
-                .ok()
-                .and_then(|e| b.checked_pow(e))
-                .map(Value::Int)
-                .ok_or(())
-                .or_else(|_| err(span, "integer overflow in `pow`"))
+        "int.abs" | "int.pow" => {
+            let n = as_whole(&r, span)?;
+            let ty = it.int_ops.get(span).map_or_else(|| some_int_type(&[n]), |t| t.name);
+            let of = if name == "int.abs" {
+                if n.is_negative() {
+                    int_neg(n, ty)
+                } else {
+                    Some(n)
+                }
+            } else {
+                let times = u32::try_from(as_int(&a(0)?, span)?).ok();
+                by_int_type!(ty, T => T::try_from(n).ok().zip(times).and_then(|(n, e)| n.checked_pow(e)).map(Whole::from))
+            };
+            of.map(Value::whole).ok_or(()).or_else(|_| err(span, format!("integer overflow in `{}`", &name[4..])))
         }
-        "int.min" => Ok(Value::Int(as_int(&r, span)?.min(as_int(&a(0)?, span)?))),
-        "int.max" => Ok(Value::Int(as_int(&r, span)?.max(as_int(&a(0)?, span)?))),
+        "int.min" => Ok(Value::whole(as_whole(&r, span)?.min(as_whole(&a(0)?, span)?))),
+        "int.max" => Ok(Value::whole(as_whole(&r, span)?.max(as_whole(&a(0)?, span)?))),
         "float.sqrt" | "float.abs" | "float.floor" | "float.ceil" | "float.round" | "float.ieee_eq" | "float.min"
         | "float.max" | "float.total_cmp" => {
             let Value::Float(x) = r else { return err(span, format!("`{}` needs a float", &name[6..])) };
@@ -1183,6 +1211,7 @@ pub fn call<'a>(
             if matches!(ty, "f32" | "f64") {
                 return match v {
                     Value::Int(i) => Ok(Value::Float(i as f64)),
+                    Value::Large(n) => Ok(Value::Float(n.to_f64())),
                     Value::Float(f) => Ok(Value::Float(f)),
                     other => err(span, format!("`{ty}.from` can't take a {}", other.type_name())),
                 };
@@ -1197,22 +1226,23 @@ pub fn call<'a>(
                     other => err(span, format!("`char.from` can't take a {}", other.type_name())),
                 };
             }
-            let (lo, hi) = int_bounds(ty).unwrap();
-            let n: i128 = match v {
-                Value::Int(i) => i as i128,
-                Value::Char(c) => c as i128,
-                Value::Bool(b) => b as i128,
+            let (lo, hi) = int_range(ty);
+            let n: Whole = match v {
+                Value::Int(i) => i.into(),
+                Value::Large(n) => *n,
+                Value::Char(c) => (c as u32).into(),
+                Value::Bool(b) => (b as u8).into(),
                 other => return err(span, format!("`{ty}.from` can't take a {}", other.type_name())),
             };
             let fits = n >= lo && n <= hi;
             if try_ {
                 Ok(if fits {
-                    Value::ok(Value::Int(n as i64))
+                    Value::ok(Value::whole(n))
                 } else {
                     Value::err(Value::str(format!("{n} doesn't fit in {ty}")))
                 })
             } else if fits {
-                Ok(Value::Int(n as i64))
+                Ok(Value::whole(n))
             } else {
                 err(span, format!("{n} doesn't fit in {ty}: use `{ty}.try_from`"))
             }

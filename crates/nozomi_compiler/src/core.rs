@@ -12,6 +12,7 @@
 
 use crate::ast::{BinOp, Span};
 use crate::rust_crates::{Crates, RustFn, RustTy};
+use crate::Whole;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -165,7 +166,7 @@ impl Expr {
 pub enum Kind {
     Unit,
     Bool(bool),
-    Int(i128),
+    Int(Whole),
     Float(f64),
     Char(char),
     Str(String),
@@ -272,7 +273,7 @@ pub enum Pat {
     /// Bind a name of this type; `true` copies the value out of a borrow.
     Bind(String, Ty, bool),
     Bool(bool),
-    Int(i128),
+    Int(Whole),
     Char(char),
     Str(String),
     Tuple(Vec<Pat>),

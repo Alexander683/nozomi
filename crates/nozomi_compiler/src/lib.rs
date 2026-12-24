@@ -16,7 +16,7 @@ pub mod rust;
 pub mod rust_crates;
 pub mod value;
 
-pub use nozomi_syntax::ast;
+pub use nozomi_syntax::{ast, whole::Whole};
 
 /// 1-based line and column of byte `offset` in `source`.
 pub fn line_col(source: &str, offset: usize) -> (usize, usize) {

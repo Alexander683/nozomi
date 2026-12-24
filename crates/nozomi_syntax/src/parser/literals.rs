@@ -58,11 +58,7 @@ impl Parser<'_> {
             if c == '_' {
                 if i + 1 < bytes.len()
                     && bytes[i + 1].is_ascii_alphabetic()
-                    && (radix != 16
-                        || !bytes[i + 1].is_ascii_hexdigit()
-                        || bytes[i + 1] == 'u'
-                        || bytes[i + 1] == 'i'
-                        || bytes[i + 1] == 'f')
+                    && (radix != 16 || !bytes[i + 1].is_ascii_hexdigit() || bytes[i + 1] == 'u' || bytes[i + 1] == 'i')
                 {
                     // suffix
                     if bytes[i + 1] == 'f' {
@@ -100,10 +96,11 @@ impl Parser<'_> {
                 }
             }
         } else {
-            match i128::from_str_radix(&digits, radix) {
-                Ok(n) => Ok(ExprKind::Int(n)),
+            match u128::from_str_radix(&digits, radix) {
+                Ok(n) => Ok(ExprKind::Int(n.into())),
                 Err(_) => {
-                    self.error(t.span.clone(), format!("`{text}` is not a number"));
+                    let why = if digits.is_empty() { "is not a number" } else { "is too large: a `u128` has 128 bits" };
+                    self.error(t.span.clone(), format!("`{text}` {why}"));
                     Err(())
                 }
             }
