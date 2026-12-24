@@ -34,6 +34,9 @@ map operations into calls of it, and `rust.rs` (`map_glue`) adds what loops
 need. `nozomi run` keeps its own (`builtins.rs`), for speed, and
 `tests/programs/map_stress.nz` compares the two. Next: `Vector`, then
 `String` on top of it; both are still Rust (`runtime.rs`).
+`tests/native/stack.nz` is a first Vector on `Block`; what is left is
+literals, patterns, slices, loops, `par for` and the `items_` functions, which
+all expect Rust's `Vec`.
 Raw memory (D345, D346): pointers are built in, `std/block.nz` is written on
 them, and the checker reports `needs-unsafe`. `nozomi run` has pointers into
 `Intrinsics.alloc`, but not `Ptr.from_mut` and `Ptr.from_ref`, and refuses a

@@ -1468,10 +1468,16 @@ impl<'a> Checker<'a> {
     fn node_scheme_ty(&mut self, n: NodeId, span: &Span) -> Ty {
         let s = self.node_ty[&n].clone();
         if self.checked.contains(&n) {
-            self.instantiate(&s, span)
-        } else {
-            s.ty
+            return self.instantiate(&s, span);
         }
+        // With every type written there is nothing to work out first, so a
+        // call may pick its own type arguments, as after the check.
+        let def = self.node_def(n);
+        if def.ret.is_some() && def.params.iter().all(|p| p.ty.is_some()) {
+            let s = self.generalize(&s.ty);
+            return self.instantiate(&s, span);
+        }
+        s.ty
     }
 
     // ------------------------------------------------------------- deferred

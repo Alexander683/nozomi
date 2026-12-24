@@ -1,0 +1,52 @@
+/// A growing list written on `Block`: what `Vector` will be.
+use Nozomi.Block
+
+struct Stack<T>
+  block: Block<T>
+  count: usize
+
+impl Stack<T>
+  let new () = Self { block: Block.new 0, count: 0 }
+  let len &self = self.count
+
+  let push &mut self (item: T) =
+    if self.count == self.block.len then self.grow
+    // SAFETY: `grow` made room, and this slot is empty.
+    unsafe self.block.write self.count item
+    self.count += 1
+
+  let grow &mut self =
+    self.block.resize (if self.count == 0 then 4 else self.count * 2)
+
+  let pop &mut self : T? =
+    return None if self.count == 0
+    self.count -= 1
+    // SAFETY: the slot was filled, and `count` no longer covers it.
+    Some (unsafe self.block.take self.count)
+
+  let get &self (i: usize) : &T? =
+    return None if i >= self.count
+    // SAFETY: every slot below `count` is filled.
+    Some (unsafe self.block.at i)
+
+impl Drop for Stack<T>
+  let drop &mut self =
+    while self.count > 0
+      drop self.pop
+
+let main () =
+  let n: usize = 1000
+  let mut names: Stack<String> = Stack.new
+  names.push "a"
+  names.push "b"
+  print "#{names.get 1:?} #{names.pop:?} #{names.len} #{names.get 1:?}"
+  let mut total: u64 = 0
+  let rounds: u32 = 20
+  for _ in 0..rounds
+    let mut xs: Stack<u64> = Stack.new
+    for i in 0..n
+      xs.push (u64.from i)
+    for i in 0..n
+      if let Some x = xs.get i then
+        total = total +% x * 3
+  print "#{total}"
