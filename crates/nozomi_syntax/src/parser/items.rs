@@ -1,0 +1,515 @@
+//! `struct`, `enum`, `trait`, `impl`, `const`, `val` and `let`.
+
+use super::patterns::can_fail;
+use super::tokens::K;
+use super::{is_upper, PResult, Parser};
+use crate::ast::*;
+use crate::lexer::{Keyword, Punct};
+use crate::tree::NodeKind;
+
+impl Parser<'_> {
+    pub(super) fn deriving(&mut self) -> PResult<Vec<String>> {
+        let mut out = Vec::new();
+        if self.at_ident_text("deriving") {
+            self.bump();
+            loop {
+                let mut name = self.ident()?;
+                while self.at_p(Punct::Dot) && self.peek().touches {
+                    self.bump();
+                    name.push('.');
+                    name.push_str(&self.ident()?);
+                }
+                out.push(name);
+                if !self.eat_p(Punct::Comma) {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub(super) fn generic_names(&mut self) -> PResult<Vec<String>> {
+        let mut out = Vec::new();
+        if self.at_p(Punct::Lt) {
+            self.flat_node(NodeKind::Generics, |p| p.generic_names_inner(&mut out));
+        }
+        Ok(out)
+    }
+
+    pub(super) fn generic_names_inner(&mut self, out: &mut Vec<String>) {
+        self.bump();
+        let mut depth = 1;
+        while depth > 0 {
+            match self.kind() {
+                K::P(Punct::Lt) => depth += 1,
+                K::P(Punct::Gt) => depth -= 1,
+                K::P(Punct::ShiftRight) => depth -= 2,
+                K::Ident if depth == 1 && is_upper(self.text()) => out.push(self.text().to_string()),
+                K::Eof | K::Newline => break,
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+
+    /// `<T: Shape + Eq, U, const N: usize>`: names and bounds.
+    pub(super) fn generic_params(&mut self) -> PResult<Vec<Bound>> {
+        let mut out = Vec::new();
+        if !self.at_p(Punct::Lt) {
+            return Ok(out);
+        }
+        self.flat_node(NodeKind::Generics, |p| p.generic_params_inner(&mut out))?;
+        Ok(out)
+    }
+
+    pub(super) fn generic_params_inner(&mut self, out: &mut Vec<Bound>) -> PResult<()> {
+        self.bump();
+        loop {
+            match self.kind() {
+                K::P(Punct::Gt) => {
+                    self.bump();
+                    break;
+                }
+                K::Eof | K::Newline | K::Indent => break,
+                K::P(Punct::Comma) | K::Lifetime => {
+                    self.bump();
+                }
+                K::Kw(Keyword::Const) => {
+                    self.bump();
+                    let param = self.ident()?;
+                    if self.eat_p(Punct::Colon) {
+                        self.ty_atom()?;
+                    }
+                    out.push(Bound { param, traits: Vec::new() });
+                }
+                K::Ident => {
+                    let param = self.bump_text();
+                    let mut traits = Vec::new();
+                    if self.eat_p(Punct::Colon) {
+                        // Each bound is a path, maybe with arguments
+                        // (`Iterator<Item = u32>`): keep its last name.
+                        let mut depth = 0;
+                        let mut want = true;
+                        loop {
+                            match self.kind() {
+                                K::P(Punct::Lt) => depth += 1,
+                                K::P(Punct::Gt) if depth == 0 => break,
+                                K::P(Punct::Gt) => depth -= 1,
+                                K::P(Punct::Comma) if depth == 0 => break,
+                                K::P(Punct::Plus) if depth == 0 => want = true,
+                                K::Ident if depth == 0 => {
+                                    if want {
+                                        traits.push(self.text().to_string());
+                                        want = false;
+                                    } else if let Some(last) = traits.last_mut() {
+                                        // `Std.Display`: the last segment.
+                                        *last = self.text().to_string();
+                                    }
+                                }
+                                K::Eof | K::Newline => break,
+                                _ => {}
+                            }
+                            self.bump();
+                        }
+                    }
+                    out.push(Bound { param, traits });
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A `val` line, or, in a form not parsed yet, a skipped declaration.
+    pub(super) fn val_or_skip(&mut self, start: usize, default: bool) -> Stmt {
+        let (pos, errors, steps) = (self.pos, self.errors.len(), self.steps.len());
+        let line = self.val_line(start, default);
+        while self.type_lines > 0 && line.is_ok() {
+            self.type_lines -= 1;
+            self.skip_newlines();
+            if self.kind() == K::Dedent {
+                self.bump();
+            }
+        }
+        self.type_lines = 0;
+        match line {
+            Ok(v) if self.at_line_end() => Stmt::Val(v),
+            _ => {
+                self.pos = pos;
+                self.errors.truncate(errors);
+                self.steps.truncate(steps);
+                self.skip_line();
+                Stmt::Decl { kind: "val", span: self.span_from(start) }
+            }
+        }
+    }
+
+    pub(super) fn val_line(&mut self, start: usize, default: bool) -> PResult<ValDef> {
+        self.bump(); // val
+        let name = self.member_name()?;
+        let bounds = self.generic_params()?;
+        self.expect_p(Punct::Colon)?;
+        let mut receiver = None;
+        if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Ident && self.text_of(self.peek_at(1)) == "self" {
+            self.node(NodeKind::TypeRef, |p| (p.bump(), p.bump()));
+            receiver = Some(Receiver::Ref);
+        } else if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Kw(Keyword::Mut) && self.peek_at(2).kind == K::Ident && self.text_of(self.peek_at(2)) == "self" {
+            self.node(NodeKind::TypeRef, |p| (p.bump(), p.bump(), p.bump()));
+            receiver = Some(Receiver::RefMut);
+        } else if self.kind() == K::Ident && self.text() == "self" {
+            self.bump();
+            receiver = Some(Receiver::Value);
+        }
+        if receiver.is_some() {
+            self.arrow()?;
+        }
+        let mut params = Vec::new();
+        loop {
+            let (label, ty, default_value) = if self.at_p(Punct::Tilde) {
+                self.node(NodeKind::LabeledParam, |p| {
+                    p.bump();
+                    let l = p.ident()?;
+                    p.expect_p(Punct::Colon)?;
+                    let t = p.ty_atom()?;
+                    let value = if p.eat_p(Punct::Assign) { Some(p.expr()?) } else { None };
+                    Ok((Some(l), t, value))
+                })?
+            } else {
+                (None, self.ty_atom()?, None)
+            };
+            if self.at_p(Punct::Arrow) {
+                self.arrow()?;
+                params.push(ValParam { label, ty, default: default_value });
+                continue;
+            }
+            if label.is_some() {
+                return Err(());
+            }
+            return Ok(ValDef { is_unsafe: false, name, bounds, default, receiver, params, ret: ty, span: self.span_from(start) });
+        }
+    }
+
+    /// The `->` of a type, a node of its own.
+    pub(super) fn arrow(&mut self) -> PResult<()> {
+        self.node(NodeKind::TypeArrow, |p| p.expect_p(Punct::Arrow))?;
+        // A type may go on under the line that ends in `->`.
+        while self.kind() == K::Indent || (self.type_lines > 0 && self.kind() == K::Newline) {
+            self.type_lines += usize::from(self.kind() == K::Indent);
+            self.bump();
+        }
+        Ok(())
+    }
+
+    pub(super) fn struct_item(&mut self, start: usize, attributes: Vec<String>) -> PResult<Stmt> {
+        self.bump(); // struct
+        let name = self.ident()?;
+        let generics = self.generic_names()?;
+        let deriving = self.deriving()?;
+        let mut fields = Vec::new();
+        self.lines("field", |p| {
+            p.node(NodeKind::Field, |p| {
+                let fname = p.ident()?;
+                p.expect_p(Punct::Colon)?;
+                fields.push((fname, p.ty()?));
+                Ok(())
+            })
+        });
+        Ok(Stmt::Struct(StructDef { name, generics, fields, deriving, attributes, span: self.span_from(start) }))
+    }
+
+    pub(super) fn enum_item(&mut self, start: usize) -> PResult<Stmt> {
+        self.bump(); // enum
+        let name = self.ident()?;
+        let generics = self.generic_names()?;
+        let deriving = self.deriving()?;
+        let mut variants = Vec::new();
+        self.lines("variant", |p| {
+            p.flat_node(NodeKind::EnumVariant, |p| {
+                p.expect_p(Punct::Pipe)?;
+                let vname = p.ident()?;
+                let payload = if p.at_p(Punct::LBrace) {
+                    VariantPayload::Record(p.record_field_types()?)
+                } else {
+                    let mut tys = Vec::new();
+                    while !p.at_line_end() && !p.at_ident_text("from") {
+                        tys.push(p.ty_atom()?);
+                    }
+                    if tys.is_empty() { VariantPayload::None } else { VariantPayload::Tuple(tys) }
+                };
+                let from = p.at_ident_text("from");
+                if from {
+                    p.bump();
+                }
+                variants.push(VariantDef { name: vname, payload, from });
+                Ok(())
+            })
+        });
+        Ok(Stmt::Enum(EnumDef { name, generics, variants, deriving, span: self.span_from(start) }))
+    }
+
+    /// The lines of a `struct` or `enum`, when it has any.
+    pub(super) fn lines(&mut self, what: &str, mut line: impl FnMut(&mut Self) -> PResult<()>) {
+        if self.kind() != K::Indent {
+            return;
+        }
+        self.bump();
+        self.node(NodeKind::Block, |p| loop {
+            p.skip_newlines();
+            match p.kind() {
+                K::Dedent => {
+                    p.bump();
+                    break;
+                }
+                K::Eof => break,
+                _ => {}
+            }
+            let r = line(p);
+            if r.is_err() || !p.at_line_end() {
+                if r.is_ok() {
+                    let _ = p.error_here(format!("expected the end of the {what}"));
+                }
+                p.skip_line();
+            }
+        });
+    }
+
+    pub(super) fn record_field_types(&mut self) -> PResult<Vec<(String, Type)>> {
+        self.expect_p(Punct::LBrace)?;
+        let mut out = Vec::new();
+        while !self.at_p(Punct::RBrace) {
+            let name = self.ident()?;
+            self.expect_p(Punct::Colon)?;
+            let ty = self.ty()?;
+            out.push((name, ty));
+            if !self.eat_p(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect_p(Punct::RBrace)?;
+        Ok(out)
+    }
+
+    pub(super) fn item_block(&mut self) -> Vec<Stmt> {
+        if self.kind() == K::Indent {
+            self.bump();
+            self.node(NodeKind::Block, |p| p.block_body())
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn impl_item(&mut self, start: usize) -> PResult<Stmt> {
+        self.bump(); // impl
+        let bounds = self.generic_params()?;
+        let first = self.ty()?;
+        let (trait_name, ty) = if self.eat_kw(Keyword::For) {
+            (Some(first), self.ty()?)
+        } else {
+            (None, first)
+        };
+        let items = self.item_block();
+        Ok(Stmt::Impl(ImplDef { trait_name, ty, bounds, items, span: self.span_from(start) }))
+    }
+
+    pub(super) fn trait_item(&mut self, start: usize) -> PResult<Stmt> {
+        self.bump(); // trait
+        let name = self.ident()?;
+        self.generic_names()?;
+        // `trait Shape: Debug` — bounds are for the checker.
+        while !self.at_line_end() && self.kind() != K::Indent {
+            self.bump();
+        }
+        let items = self.item_block();
+        Ok(Stmt::Trait(TraitDef { name, items, span: self.span_from(start) }))
+    }
+
+    pub(super) fn const_item(&mut self, start: usize) -> PResult<Stmt> {
+        self.bump(); // const
+        let name = self.ident()?;
+        let ty = if self.eat_p(Punct::Colon) { Some(self.node(NodeKind::Type, |p| p.ty())?) } else { None };
+        self.expect_p(Punct::Assign)?;
+        let value = self.expr_or_block()?;
+        Ok(Stmt::Const { name, ty, value, span: self.span_from(start) })
+    }
+
+    pub(super) fn let_statement(&mut self) -> PResult<Stmt> {
+        let word = |n: usize| self.peek_at(n).kind;
+        let mut name = 1;
+        while matches!(word(name), K::Kw(Keyword::Async | Keyword::Rec)) {
+            name += 1;
+        }
+        let is_fn = word(name - 1) == K::Kw(Keyword::Rec) || self.function_ahead(name);
+        self.node(if is_fn { NodeKind::Def } else { NodeKind::LetStmt }, |p| p.let_inner(is_fn))
+    }
+
+    pub(super) fn let_inner(&mut self, is_fn: bool) -> PResult<Stmt> {
+        let start = self.peek().span.start;
+        self.bump(); // let
+        self.eat_kw(Keyword::Async);
+        let rec = self.eat_kw(Keyword::Rec);
+        let stmt = if is_fn {
+            let mut fns = vec![self.fn_def(start)?];
+            while self.newline_then(|k, _| k == K::Kw(Keyword::And)) {
+                self.skip_newlines();
+                let s = self.peek().span.start;
+                fns.push(self.node(NodeKind::Binding, |p| {
+                    p.bump(); // and
+                    p.fn_def(s)
+                })?);
+            }
+            Stmt::Fns { rec, fns }
+        } else {
+            let from = self.peek().span.start;
+            let mutable = self.eat_kw(Keyword::Mut);
+            let mut pat = self.node(NodeKind::Pattern, |p| p.pattern())?;
+            if mutable {
+                let PatKind::Bind { mutable, .. } = &mut pat.kind else {
+                    self.error(pat.span, "`mut` goes before a single name");
+                    return Err(());
+                };
+                *mutable = true;
+                pat.span.start = from;
+            }
+            let ty = self.annotation()?;
+            self.expect_p(Punct::Assign)?;
+            // `let Ok x = try f y else fail …`: a pattern that can fail
+            // claims the `else`.
+            let taken = self.else_taken || can_fail(&pat);
+            let value = self.with_else_taken(taken, |p| p.expr_or_block())?;
+            let else_ = if !self.else_taken && self.eat_kw(Keyword::Else) { Some(self.expr_or_block()?) } else { None };
+            Stmt::Let { pat, ty, value, else_, span: self.span_from(start) }
+        };
+        // `let … in` and its body: the binding's scope ends with the body.
+        if self.eat_kw(Keyword::In) {
+            if self.kind() != K::Indent && self.at_line_end() {
+                self.node(NodeKind::InBody, |_| ());
+                return Ok(stmt);
+            }
+            let body = self.node(NodeKind::InBody, |p| p.expr_or_block())?;
+            let mut stmts = vec![stmt];
+            match body.kind {
+                ExprKind::Block(more) => stmts.extend(more),
+                _ => stmts.push(Stmt::Expr(body)),
+            }
+            return Ok(Stmt::Expr(Expr { kind: ExprKind::Block(stmts), span: self.span_from(start) }));
+        }
+        Ok(stmt)
+    }
+
+    /// `: Type`, when there is one.
+    pub(super) fn annotation(&mut self) -> PResult<Option<Type>> {
+        if !self.eat_p(Punct::Colon) {
+            return Ok(None);
+        }
+        self.node(NodeKind::TypeAnnot, |p| p.ty()).map(Some)
+    }
+
+    /// Does a function definition start `n` tokens from here? A lower-case
+    /// name followed by parameters (not `=` or `:`) is one.
+    pub(super) fn function_ahead(&self, n: usize) -> bool {
+        let t = self.peek_at(n);
+        if t.kind != K::Ident && t.kind != K::Kw(Keyword::Next) {
+            return false;
+        }
+        let name = self.text_of(t);
+        if is_upper(name) || name == "_" {
+            return false;
+        }
+        let next = self.peek_at(n + 1);
+        !matches!(next.kind, K::P(Punct::Assign) | K::P(Punct::Colon))
+            && !(next.kind == K::P(Punct::Lt) && !next.touches)
+    }
+
+    pub(super) fn fn_def(&mut self, start: usize) -> PResult<FnDef> {
+        let (name, bounds) = self.node(NodeKind::DefName, |p| {
+            let name = p.ident()?;
+            let bounds = if p.at_p(Punct::Lt) && p.peek().touches { p.generic_params()? } else { Vec::new() };
+            Ok((name, bounds))
+        })?;
+        let generics: Vec<String> = bounds.iter().map(|b| b.param.clone()).collect();
+        let mut def = FnDef { is_unsafe: false, name, generics, receiver: None, unit_param: false, params: Vec::new(), ret: None, body: Expr { kind: ExprKind::Todo, span: start..start }, span: start..start, bounds };
+        loop {
+            match self.kind() {
+                K::P(Punct::Assign | Punct::Colon) => break,
+                K::P(Punct::Amp) => self.node(NodeKind::Receiver, |p| p.borrowed_param(&mut def))?,
+                K::Ident if self.text() == "self" => {
+                    self.node(NodeKind::Param, |p| p.bump());
+                    def.receiver = Some(Receiver::Value);
+                }
+                K::P(Punct::Tilde) => self.flat_node(NodeKind::LabeledParam, |p| p.labelled_param(start, &mut def))?,
+                // `(~top = 10)`, as D317 writes it.
+                K::P(Punct::LParen) if self.peek_at(1).kind == K::P(Punct::Tilde) => self.flat_node(NodeKind::Params, |p| p.labelled_param(start, &mut def))?,
+                K::P(Punct::LParen) => self.flat_node(NodeKind::Params, |p| p.group_param(&mut def))?,
+                K::Ident | K::P(Punct::LBrace | Punct::LBracket) | K::Kw(Keyword::Mut) => {
+                    let pat = self.node(NodeKind::Param, |p| p.pattern_atom())?;
+                    def.params.push(Param { pat, label: None, default: None, ty: None });
+                }
+                _ => self.error_here("expected a parameter or `=`")?,
+            }
+        }
+        def.ret = self.annotation()?;
+        self.expect_p(Punct::Assign)?;
+        def.body = self.node(NodeKind::DefBody, |p| p.expr_or_block())?;
+        def.span = self.span_from(start);
+        Ok(def)
+    }
+
+    /// `&self`, `&mut self`, or a borrowed pattern.
+    pub(super) fn borrowed_param(&mut self, def: &mut FnDef) -> PResult<()> {
+        self.bump();
+        let mutable = self.eat_kw(Keyword::Mut);
+        if self.at_ident_text("self") {
+            self.bump();
+            def.receiver = Some(if mutable { Receiver::RefMut } else { Receiver::Ref });
+        } else {
+            let pat = self.pattern_atom()?;
+            def.params.push(Param { pat, label: None, default: None, ty: None });
+        }
+        Ok(())
+    }
+
+    /// `~name`, `~(top = 10)` or `(~top = 10)`.
+    pub(super) fn labelled_param(&mut self, start: usize, def: &mut FnDef) -> PResult<()> {
+        let grouped = self.eat_p(Punct::LParen);
+        self.bump(); // ~
+        let grouped = self.eat_p(Punct::LParen) || grouped;
+        let mut span = self.peek().span.clone();
+        let label = self.ident()?;
+        let (mut ty, mut default) = (None, None);
+        if grouped {
+            ty = if self.eat_p(Punct::Colon) { Some(self.ty()?) } else { None };
+            default = if self.eat_p(Punct::Assign) { Some(self.expr()?) } else { None };
+            self.expect_p(Punct::RParen)?;
+            span = self.span_from(start);
+        }
+        let pat = Pat { kind: PatKind::Bind { name: label.clone(), mutable: false }, span };
+        def.params.push(Param { pat, label: Some(label), default, ty });
+        Ok(())
+    }
+
+    /// `()`, `(mut order)`, `(a, b)`, `(price: Money)`.
+    pub(super) fn group_param(&mut self, def: &mut FnDef) -> PResult<()> {
+        let start = self.peek().span.start;
+        self.bump(); // (
+        if self.eat_p(Punct::RParen) {
+            def.unit_param = true;
+            return Ok(());
+        }
+        let mut pat = self.pattern()?;
+        let mut ty = None;
+        if self.eat_p(Punct::Colon) {
+            ty = Some(self.ty()?);
+        } else if self.at_p(Punct::Comma) {
+            let mut items = vec![pat];
+            while self.eat_p(Punct::Comma) && !self.at_p(Punct::RParen) {
+                items.push(self.pattern()?);
+            }
+            pat = Pat { kind: PatKind::Tuple(items), span: start..self.peek().span.end };
+        }
+        self.expect_p(Punct::RParen)?;
+        def.params.push(Param { pat, label: None, default: None, ty });
+        Ok(())
+    }
+}

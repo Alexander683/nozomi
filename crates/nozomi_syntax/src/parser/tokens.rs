@@ -1,0 +1,104 @@
+//! The tokens of a file, with the lines and blocks they form.
+
+use crate::ast::Span;
+use crate::layout::{self, EventKind};
+use crate::lexer::{self, Keyword, Lexed, Punct, Token, TokenKind};
+use crate::tree::ParseError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum K {
+    Ident,
+    Lit,
+    Lifetime,
+    Kw(Keyword),
+    P(Punct),
+    Newline,
+    Indent,
+    Dedent,
+    Eof,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Tok {
+    pub(super) kind: K,
+    /// Where it is in `Lexed::tokens`.
+    pub(super) token: Option<u32>,
+    pub(super) span: Span,
+    /// The first token on its physical line.
+    pub(super) first_on_line: bool,
+    /// No gap between this token and the previous one.
+    pub(super) touches: bool,
+}
+
+fn token_kind(kind: TokenKind) -> K {
+    match kind {
+        TokenKind::Ident => K::Ident,
+        TokenKind::Literal => K::Lit,
+        TokenKind::Lifetime => K::Lifetime,
+        TokenKind::Keyword(k) => K::Kw(k),
+        TokenKind::Punct(p) => K::P(p),
+    }
+}
+
+/// Lex and lay out `source`, starting byte offsets at `base`.
+pub(super) fn layout(source: &str, base: usize, errors: &mut Vec<ParseError>) -> Vec<Tok> {
+    layout_lexed(&lexer::lex(source), source, base, errors)
+}
+
+pub(super) fn layout_lexed(lexed: &Lexed, source: &str, base: usize, errors: &mut Vec<ParseError>) -> Vec<Tok> {
+    let layouted = layout::layout(lexed);
+    let found = lexed.errors.iter().map(|e| (&e.range, &e.message)).chain(layouted.errors.iter().map(|e| (&e.range, &e.message)));
+    errors.extend(found.map(|(range, message)| ParseError { range: range.start + base..range.end + base, message: message.clone() }));
+    let end = source.len() + base;
+    let events = &layouted.events;
+    let mut out: Vec<Tok> = Vec::with_capacity(events.len() + 1);
+    let mut prev: Option<&Token> = None;
+    for (i, event) in events.iter().enumerate() {
+        let at = || events[i..].iter().find(|e| e.kind == EventKind::Token).map_or(end, |e| lexed.tokens[e.token as usize].range.start + base);
+        match event.kind {
+            EventKind::Token => {
+                let t = &lexed.tokens[event.token as usize];
+                out.push(Tok {
+                    kind: token_kind(t.kind),
+                    token: Some(event.token),
+                    span: t.range.start + base..t.range.end + base,
+                    first_on_line: prev.is_none_or(|p| p.line != t.line),
+                    touches: prev.is_some_and(|p| t.touches(p)),
+                });
+                prev = Some(t);
+            }
+            // The INDENT says it all.
+            EventKind::Newline if events.get(i + 1).is_some_and(|e| e.kind == EventKind::Indent) => {}
+            EventKind::Newline => out.push(virt(K::Newline, at())),
+            EventKind::Indent => out.push(virt(K::Indent, at())),
+            EventKind::Dedent => out.push(virt(K::Dedent, at())),
+        }
+    }
+    out.push(virt(K::Eof, end));
+    out
+}
+
+fn virt(kind: K, at: usize) -> Tok {
+    Tok { kind, token: None, span: at..at, first_on_line: false, touches: false }
+}
+
+/// The laid-out token stream, one logical line per output line (for
+/// debugging the layout rule: `nozomi tokens file.nz`).
+pub fn debug_tokens(source: &str) -> String {
+    let mut errors = Vec::new();
+    let toks = layout(source, 0, &mut errors);
+    let mut out = String::new();
+    for t in &toks {
+        match t.kind {
+            K::Newline => out.push_str("⏎\n"),
+            K::Indent => out.push_str("{INDENT} "),
+            K::Dedent => out.push_str("{DEDENT} "),
+            K::Eof => out.push_str("{EOF}"),
+            _ => {
+                out.push_str(&source[t.span.clone()]);
+                out.push(if t.touches { '·' } else { ' ' });
+            }
+        }
+    }
+    out
+}

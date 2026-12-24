@@ -149,8 +149,7 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Decide what happens between two consecutive lines. The compiler's
-    /// parser has the same rules (`layout` in its `parse.rs`).
+    /// Decide what happens between two consecutive lines.
     fn boundary(&mut self, prev: &Line, line: &Line) {
         let prev_tokens = &self.lexed.tokens[prev.first as usize..prev.end as usize];
         let head = &self.lexed.tokens[self.head as usize];

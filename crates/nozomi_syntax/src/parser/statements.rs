@@ -1,0 +1,316 @@
+//! Statements, and how the parser goes on after a mistake.
+
+use super::tokens::K;
+use super::{PResult, Parser};
+use crate::ast::*;
+use crate::lexer::{Keyword, Punct};
+use crate::tree::NodeKind;
+
+impl Parser<'_> {
+    pub(super) fn statements_until_end(&mut self) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        loop {
+            self.skip_newlines();
+            match self.kind() {
+                K::Eof => break,
+                K::Dedent => {
+                    // A stray dedent at the top level.
+                    self.bump();
+                    continue;
+                }
+                K::Indent => {
+                    // A stray indented block: parse it as a block statement.
+                    let start = self.peek().span.start;
+                    self.bump();
+                    let stmts = self.node(NodeKind::Block, |p| p.block_body());
+                    out.push(Stmt::Expr(Expr { kind: ExprKind::Block(stmts), span: self.span_from(start) }));
+                    continue;
+                }
+                _ => {}
+            }
+            self.statement_into(&mut out);
+        }
+        out
+    }
+
+    /// After an INDENT: statements until the matching DEDENT.
+    pub(super) fn block_body(&mut self) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        loop {
+            self.skip_newlines();
+            match self.kind() {
+                K::Eof => break,
+                K::Dedent => {
+                    self.bump();
+                    break;
+                }
+                K::Indent => {
+                    let start = self.peek().span.start;
+                    self.bump();
+                    let stmts = self.node(NodeKind::Block, |p| p.block_body());
+                    out.push(Stmt::Expr(Expr { kind: ExprKind::Block(stmts), span: self.span_from(start) }));
+                    continue;
+                }
+                _ => {}
+            }
+            self.statement_into(&mut out);
+        }
+        out
+    }
+
+    pub(super) fn statement_into(&mut self, out: &mut Vec<Stmt>) {
+        let before = self.pos;
+        match self.statement() {
+            Ok(stmt) => {
+                out.push(stmt);
+                if !self.at_line_end() {
+                    let _ = self.error_here("expected the end of the line");
+                    self.rest_of_line();
+                }
+            }
+            Err(()) => self.skip_line(),
+        }
+        if self.pos == before {
+            self.bump();
+        }
+    }
+
+    /// What is left on a line that should have ended. It goes in the tree as
+    /// what it looks like, so that the formatter can still space it.
+    pub(super) fn rest_of_line(&mut self) {
+        let errors = self.errors.len();
+        while !self.at_line_end() {
+            let before = self.pos;
+            if self.assign_op().is_some() {
+                let _ = self.assignment();
+            } else if self.statement().is_err() {
+                self.skip_line();
+            }
+            if self.pos == before {
+                break;
+            }
+        }
+        self.errors.truncate(errors);
+        self.skip_line();
+    }
+
+    /// `=` is `Some(None)`, and `+=` names its operator.
+    pub(super) fn assign_op(&self) -> Option<Option<BinOp>> {
+        Some(match self.kind() {
+            K::P(Punct::Assign) => None,
+            K::P(Punct::PlusAssign) => Some(BinOp::Add),
+            K::P(Punct::MinusAssign) => Some(BinOp::Sub),
+            K::P(Punct::StarAssign) => Some(BinOp::Mul),
+            K::P(Punct::SlashAssign) => Some(BinOp::Div),
+            K::P(Punct::PercentAssign) => Some(BinOp::Rem),
+            _ => return None,
+        })
+    }
+
+    /// The operator of an assignment and its value.
+    pub(super) fn assignment(&mut self) -> PResult<Expr> {
+        self.node(NodeKind::AssignStmt, |p| {
+            p.bump();
+            p.expr_or_block()
+        })
+    }
+
+    pub(super) fn statement(&mut self) -> PResult<Stmt> {
+        let start = self.peek().span.start;
+        self.statement_at = self.pos;
+        match self.kind() {
+            K::P(Punct::Hash) => {
+                // `#[attr]` on its own line: kept as a declaration.
+                self.flat_node(NodeKind::Attribute, |p| p.skip_brackets_after_hash());
+                Ok(Stmt::Decl { kind: "attribute", span: self.span_from(start) })
+            }
+            K::Kw(Keyword::Use) => {
+                let path = self.node(NodeKind::UseItem, |p| {
+                    p.bump();
+                    p.node(NodeKind::Path, |p| {
+                        let mut path = vec![p.ident()?];
+                        while p.eat_p(Punct::Dot) {
+                            path.push(p.ident()?);
+                        }
+                        Ok(path)
+                    })
+                })?;
+                Ok(Stmt::Use { path, span: self.span_from(start) })
+            }
+            K::Ident if self.text() == "mod" && self.peek_at(1).kind == K::Ident && !self.peek_at(1).first_on_line => {
+                self.bump();
+                Ok(Stmt::Mod { name: self.ident()?, span: self.span_from(start) })
+            }
+            // `unsafe let`, `unsafe val` (D345).
+            K::Kw(Keyword::Unsafe) if matches!(self.peek_at(1).kind, K::Kw(Keyword::Let) | K::Kw(Keyword::Val)) => {
+                self.bump();
+                let mut stmt = self.statement()?;
+                match &mut stmt {
+                    Stmt::Fns { fns, .. } => fns.iter_mut().for_each(|f| f.is_unsafe = true),
+                    Stmt::Val(v) => v.is_unsafe = true,
+                    _ => self.error_here("only a function can be `unsafe`: put `unsafe` before the expression")?,
+                }
+                Ok(stmt)
+            }
+            K::Kw(Keyword::Val) => Ok(self.node(NodeKind::ValLine, |p| p.val_or_skip(start, false))),
+            K::Ident if matches!(self.text(), "package" | "default") && self.peek_at(1).kind == K::Kw(Keyword::Val) => {
+                let default = self.text() == "default";
+                Ok(self.node(NodeKind::ValLine, |p| {
+                    p.bump();
+                    p.val_or_skip(start, default)
+                }))
+            }
+            K::Kw(Keyword::Type) | K::Kw(Keyword::Distinct) => {
+                self.node(NodeKind::TypeAlias, |p| {
+                    while !p.at_line_end() && !p.eat_p(Punct::Assign) {
+                        p.bump();
+                    }
+                    p.node(NodeKind::Type, |p| p.skip_line());
+                });
+                Ok(Stmt::Decl { kind: "type", span: self.span_from(start) })
+            }
+            K::Ident if self.text() == "select" && self.peek_at(1).kind == K::Indent => {
+                // `select` arms (M9, concurrency): not run by the interpreter.
+                self.node(NodeKind::SelectStmt, |p| {
+                    p.bump();
+                    p.node(NodeKind::Block, |p| p.arms())
+                })?;
+                Ok(Stmt::Decl { kind: "select", span: self.span_from(start) })
+            }
+            K::Ident if self.text() == "extern" => {
+                self.flat_node(NodeKind::ExternItem, |p| p.skip_line());
+                Ok(Stmt::Decl { kind: "extern", span: self.span_from(start) })
+            }
+            K::Kw(Keyword::Struct) => self.node(NodeKind::StructItem, |p| p.struct_item(start, Vec::new())),
+            K::Kw(Keyword::Enum) => self.node(NodeKind::EnumItem, |p| p.enum_item(start)),
+            K::Kw(Keyword::Impl) => self.node(NodeKind::ImplItem, |p| p.impl_item(start)),
+            K::Kw(Keyword::Trait) => self.node(NodeKind::TraitItem, |p| p.trait_item(start)),
+            K::Kw(Keyword::Const) => self.node(NodeKind::ConstItem, |p| p.const_item(start)),
+            K::Kw(Keyword::Let) => self.let_statement(),
+            K::Kw(Keyword::For) | K::Kw(Keyword::Par) => self.node(NodeKind::ForStmt, |p| p.for_statement()),
+            K::Kw(Keyword::While) => {
+                let (cond, body) = self.node(NodeKind::WhileStmt, |p| {
+                    p.bump();
+                    Ok((p.expr()?, p.block_expr()?))
+                })?;
+                Ok(Stmt::While { cond, body: Box::new(body), span: self.span_from(start) })
+            }
+            K::Kw(Keyword::Return) | K::Kw(Keyword::Next) => self.jump(),
+            K::Ident if matches!(self.text(), "break" | "fail") => self.jump(),
+            _ => {
+                let target = self.expr()?;
+                if let Some(op) = self.assign_op() {
+                    let value = self.assignment()?;
+                    return Ok(Stmt::Assign { target, op, value, span: self.span_from(start) });
+                }
+                Ok(Stmt::Expr(target))
+            }
+        }
+    }
+
+    pub(super) fn skip_brackets_after_hash(&mut self) {
+        self.bump(); // #
+        if self.at_p(Punct::LBracket) {
+            let mut depth = 0;
+            loop {
+                match self.kind() {
+                    K::P(Punct::LBracket) => depth += 1,
+                    K::P(Punct::RBracket) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            self.bump();
+                            break;
+                        }
+                    }
+                    K::Eof => break,
+                    _ => {}
+                }
+                self.bump();
+            }
+        }
+    }
+
+    /// `return e`, `next`, `break`, `fail e`, each with an optional `if`.
+    pub(super) fn jump(&mut self) -> PResult<Stmt> {
+        let start = self.peek().span.start;
+        let (word, value, guard) = self.node(NodeKind::Jump, |p| {
+            let word = p.bump_text();
+            let value = if p.at_line_end() || p.at_kw(Keyword::If) { None } else { Some(p.expr()?) };
+            let guard = if p.eat_kw(Keyword::If) { Some(p.node(NodeKind::Guard, |p| p.expr())?) } else { None };
+            Ok((word, value, guard))
+        })?;
+        let span = self.span_from(start);
+        Ok(match word.as_str() {
+            "return" => Stmt::Return { value, guard, span },
+            "next" => Stmt::Next { guard, span },
+            "break" => Stmt::Break { guard, span },
+            _ => match value {
+                Some(value) => Stmt::Fail { value, guard, span },
+                None => {
+                    self.error(span.clone(), "`fail` needs a value");
+                    return Err(());
+                }
+            },
+        })
+    }
+
+    pub(super) fn for_statement(&mut self) -> PResult<Stmt> {
+        let start = self.peek().span.start;
+        let par = self.eat_kw(Keyword::Par);
+        self.expect_kw(Keyword::For)?;
+        let mutable = self.eat_kw(Keyword::Mut);
+        let mut pat = self.node(NodeKind::Pattern, |p| p.pattern())?;
+        if mutable {
+            if let PatKind::Bind { mutable, .. } = &mut pat.kind {
+                *mutable = true;
+            }
+        }
+        self.expect_kw(Keyword::In)?;
+        let iter = self.expr()?;
+        let body = self.block_expr()?;
+        Ok(Stmt::For { par, pat, iter, body: Box::new(body), span: self.span_from(start) })
+    }
+
+    /// An indented block after a header line.
+    pub(super) fn block_expr(&mut self) -> PResult<Expr> {
+        let start = self.peek().span.start;
+        if self.kind() == K::Indent {
+            self.bump();
+            let stmts = self.node(NodeKind::Block, |p| p.with_else_taken(false, |p| p.block_body()));
+            Ok(Expr { kind: ExprKind::Block(stmts), span: self.span_from(start) })
+        } else {
+            self.error_here("expected an indented block")?;
+            unreachable!()
+        }
+    }
+
+    pub(super) fn with_else_taken<T>(&mut self, taken: bool, parse: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.else_taken, taken);
+        let r = parse(self);
+        self.else_taken = before;
+        r
+    }
+
+    /// An indented block, or an expression on the same line.
+    pub(super) fn expr_or_block(&mut self) -> PResult<Expr> {
+        if self.kind() == K::Indent {
+            self.block_expr()
+        } else {
+            self.expr()
+        }
+    }
+
+    /// Like `expr_or_block`, but a one-line body may be an assignment or a
+    /// jump: `| .Failed n -> n += 1`, `if c then x.y = z`.
+    pub(super) fn body(&mut self) -> PResult<Expr> {
+        if self.kind() == K::Indent {
+            return self.block_expr();
+        }
+        let start = self.peek().span.start;
+        let stmt = self.statement()?;
+        Ok(match stmt {
+            Stmt::Expr(e) => e,
+            other => Expr { kind: ExprKind::Block(vec![other]), span: self.span_from(start) },
+        })
+    }
+}

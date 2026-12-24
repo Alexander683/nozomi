@@ -1,6 +1,7 @@
 //! Every doc fixture parses to an AST with no errors.
 
-use nozomi_compiler::{line_col, parse::parse_file};
+use nozomi_compiler::line_col;
+use nozomi_syntax::parser::parse_file;
 
 #[test]
 fn doc_fixtures_parse_to_ast() {
@@ -21,7 +22,7 @@ fn doc_fixtures_parse_to_ast() {
         let source = std::fs::read_to_string(path).unwrap();
         let (_, errors) = parse_file(&source);
         for e in errors {
-            let (l, c) = line_col(&source, e.span.start);
+            let (l, c) = line_col(&source, e.range.start);
             failures.push(format!("{name}:{l}:{c}: {}", e.message));
         }
     }

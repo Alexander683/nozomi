@@ -1,17 +1,14 @@
 //! Speed bench for the front end (task 13; M0's target is 5 million lines
 //! per second per core). Reads every `.nz` fixture, concatenates them into
 //! one source and repeats it until the source is at least 1 million lines,
-//! then runs the pipeline and prints lines/sec per stage. Run with:
+//! then times the lexer, the parse the compiler does and the one the formatter
+//! does, each from the start. Run with:
 //!
 //! ```sh
 //! timeout 120 cargo run --release --example bench
 //! ```
 //!
-//! Concatenating the fixtures into one big source is intentional: the parse
-//! runs on a realistic multi-file-sized chunk of code, and one pass measures
-//! the whole pipeline (lex + layout + parse + tree) rather than per-file
-//! startup noise. The stages are timed separately so a later session can see
-//! which stage is the slowest; the sum is the full `parse` cost.
+//! One big source measures the parser and not the start of each file.
 
 use std::time::Instant;
 
@@ -49,34 +46,14 @@ fn main() {
     }
     let lines = source.lines().count();
 
-    // Stage timings (the same order `parse` runs them).
-    let start = Instant::now();
-    let lexed = nozomi_syntax::lexer::lex(&source);
-    let t_lex = start.elapsed();
-    let layouted = nozomi_syntax::layout::layout(&lexed);
-    let t_layout = start.elapsed() - t_lex;
-    let mut builder = nozomi_syntax::tree::Builder::new(&source, &lexed);
-    let t_builder = start.elapsed() - t_lex - t_layout;
-    nozomi_syntax::parser::Parser::new(&lexed, &layouted, &mut builder).run();
-    let t_parse = start.elapsed() - t_lex - t_layout - t_builder;
-    let parsed = builder.finish();
-    let total = start.elapsed();
-
-    let rate = |secs: std::time::Duration| lines as f64 / secs.as_secs_f64();
-    println!(
-        "{} fixtures, {}x each -> {} lines",
-        paths.len(),
-        repeats,
-        lines
-    );
-    println!("  lex:    {t_lex:?}  {:.0} lines/sec", rate(t_lex));
-    println!("  layout: {t_layout:?}  {:.0} lines/sec", rate(t_layout));
-    println!("  builder open: {t_builder:?}");
-    println!("  parse:  {t_parse:?}  {:.0} lines/sec", rate(t_parse));
-    println!(
-        "  total:  {total:?}  {:.0} lines/sec  (errors: {}, tree nodes: {})",
-        rate(total),
-        parsed.errors.len(),
-        parsed.tree.nodes.len(),
-    );
+    let time = |what: &str, run: &dyn Fn() -> usize| {
+        let start = Instant::now();
+        let errors = run();
+        let took = start.elapsed();
+        println!("  {what:<10} {took:>9.1?}  {:>9.0} lines/sec  ({errors} errors)", lines as f64 / took.as_secs_f64());
+    };
+    println!("{} fixtures, {repeats}x each -> {lines} lines", paths.len());
+    time("lex", &|| nozomi_syntax::lexer::lex(&source).errors.len());
+    time("program", &|| nozomi_syntax::parser::parse_file(&source).1.len());
+    time("tree", &|| nozomi_syntax::parse(&source).errors.len());
 }

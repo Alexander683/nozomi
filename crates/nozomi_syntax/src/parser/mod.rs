@@ -1,0 +1,290 @@
+//! The parser: the one place that knows Nozomi's grammar.
+//!
+//! It gives two results from one reading. The compiler gets a [`File`], which
+//! holds what the program means. The formatter gets a [`crate::tree::Tree`],
+//! which keeps every byte: while a rule reads its tokens, [`Parser::node`]
+//! notes which part of the tree they belong to.
+//!
+//! Nothing stops the parse. A rule that fails reports its error and returns
+//! `Err`, and the statement around it skips to the end of its line.
+
+mod expressions;
+mod items;
+mod literals;
+mod patterns;
+mod statements;
+#[cfg(test)]
+mod tests;
+mod tokens;
+mod types;
+
+use crate::ast::*;
+use crate::lexer::{Keyword, Lexed, Punct};
+use crate::tree::{Builder, NodeKind, ParseError};
+use tokens::{layout, layout_lexed, Tok, K};
+
+pub use expressions::SHORTHAND;
+pub use tokens::debug_tokens;
+
+pub fn parse_file(source: &str) -> (File, Vec<ParseError>) {
+    parse_part(source, 0)
+}
+
+/// Parse the part of `source` from `start` on. Spans are in the whole.
+pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
+    let mut errors = Vec::new();
+    let toks = layout(&source[start..], start, &mut errors);
+    let mut p = Parser::new(source, toks, errors);
+    let items = p.statements_until_end();
+    (File { items, interfaces: Vec::new(), library: Vec::new() }, p.errors)
+}
+
+/// Parse `source` into a tree that keeps every byte, for the formatter.
+pub(crate) fn build_tree(source: &str, lexed: &Lexed, builder: &mut Builder) {
+    let mut errors = Vec::new();
+    let toks = layout_lexed(lexed, source, 0, &mut errors);
+    let mut p = Parser::new(source, toks, errors);
+    p.statements_until_end();
+    builder.open(NodeKind::File);
+    for step in p.steps {
+        match step {
+            Step::Open(kind) => builder.open(kind),
+            Step::Token(token) => builder.token(token),
+            Step::Close => drop(builder.close()),
+        }
+    }
+    builder.close();
+    p.errors.into_iter().for_each(|e| builder.error(e.range, e.message));
+}
+
+/// The syntax tree, in the order the parser meets its parts.
+#[derive(Clone, Copy)]
+enum Step {
+    Open(NodeKind),
+    Token(u32),
+    Close,
+}
+
+struct Parser<'s> {
+    /// The whole file's text; spans index into it.
+    src: &'s str,
+    toks: Vec<Tok>,
+    pos: usize,
+    errors: Vec<ParseError>,
+    steps: Vec<Step>,
+    /// Inside a node whose tokens the tree keeps in one flat list.
+    flat: bool,
+    /// Blocks that only hold the rest of a type (see `arrow`).
+    type_lines: usize,
+    /// Where the last statement started: an `if` or `match` there is a
+    /// statement in the tree, not an operand.
+    statement_at: usize,
+    /// The next `else` belongs to the `if` or `let` being parsed, not to a
+    /// `try` inside it (D342).
+    else_taken: bool,
+}
+
+type PResult<T> = Result<T, ()>;
+
+fn is_upper(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_uppercase())
+}
+
+/// Parse a type written in Nozomi syntax (`Vector<T> -> (T -> U) -> Vector<U>`).
+pub fn parse_type(src: &str) -> Result<Type, Vec<ParseError>> {
+    let mut errors = Vec::new();
+    let mut toks = layout(src, 0, &mut errors);
+    toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
+    let mut p = Parser::new(src, toks, errors);
+    let t = p.ty();
+    if p.kind() != K::Eof {
+        let _ = p.error_here("expected the end of the type");
+    }
+    match t {
+        Ok(t) if p.errors.is_empty() => Ok(t),
+        _ => Err(p.errors),
+    }
+}
+
+impl<'s> Parser<'s> {
+    fn new(src: &'s str, toks: Vec<Tok>, errors: Vec<ParseError>) -> Self {
+        Parser { src, toks, pos: 0, errors, steps: Vec::new(), flat: false, type_lines: 0, statement_at: usize::MAX, else_taken: false }
+    }
+
+    /// Everything `parse` reads becomes one node of the tree.
+    fn node<T>(&mut self, kind: NodeKind, parse: impl FnOnce(&mut Self) -> T) -> T {
+        if self.flat {
+            return parse(self);
+        }
+        self.steps.push(Step::Open(kind));
+        let r = parse(self);
+        self.steps.push(Step::Close);
+        r
+    }
+
+    /// A node with nothing but tokens in it.
+    fn flat_node<T>(&mut self, kind: NodeKind, parse: impl FnOnce(&mut Self) -> T) -> T {
+        self.node(kind, |p| {
+            let before = std::mem::replace(&mut p.flat, true);
+            let r = parse(p);
+            p.flat = before;
+            r
+        })
+    }
+
+    fn peek(&self) -> &Tok {
+        &self.toks[self.pos]
+    }
+    fn peek_at(&self, n: usize) -> &Tok {
+        let i = (self.pos + n).min(self.toks.len() - 1);
+        &self.toks[i]
+    }
+    fn kind(&self) -> K {
+        self.peek().kind
+    }
+    fn text_of(&self, t: &Tok) -> &'s str {
+        &self.src[t.span.clone()]
+    }
+    fn text(&self) -> &'s str {
+        self.text_of(self.peek())
+    }
+    fn bump(&mut self) -> Tok {
+        let t = self.toks[self.pos].clone();
+        self.steps.extend(t.token.map(Step::Token));
+        if self.pos < self.toks.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+    fn at_p(&self, p: Punct) -> bool {
+        self.kind() == K::P(p) && !(p == Punct::Pipe && self.text() == "||")
+    }
+    fn at_kw(&self, k: Keyword) -> bool {
+        self.kind() == K::Kw(k)
+    }
+    fn at_ident_text(&self, s: &str) -> bool {
+        self.kind() == K::Ident && self.text() == s
+    }
+    fn eat_p(&mut self, p: Punct) -> bool {
+        if self.at_p(p) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+    fn eat_kw(&mut self, k: Keyword) -> bool {
+        if self.at_kw(k) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+    fn error(&mut self, span: Span, msg: impl Into<String>) {
+        self.errors.push(ParseError { range: span, message: msg.into() });
+    }
+    fn error_here(&mut self, msg: impl Into<String>) -> PResult<()> {
+        let span = self.peek().span.clone();
+        let found = match self.kind() {
+            K::Newline => "the end of the line".to_string(),
+            K::Indent => "an indented block".to_string(),
+            K::Dedent => "the end of the block".to_string(),
+            K::Eof => "the end of the file".to_string(),
+            _ => format!("`{}`", self.text()),
+        };
+        self.error(span, format!("{}, found {found}", msg.into()));
+        Err(())
+    }
+    fn expect_p(&mut self, p: Punct) -> PResult<Tok> {
+        if self.at_p(p) {
+            Ok(self.bump())
+        } else {
+            self.error_here(format!("expected `{}`", p.text()))?;
+            unreachable!()
+        }
+    }
+    fn expect_kw(&mut self, k: Keyword) -> PResult<Tok> {
+        if self.at_kw(k) {
+            Ok(self.bump())
+        } else {
+            self.error_here(format!("expected `{}`", k.text()))?;
+            unreachable!()
+        }
+    }
+    fn ident(&mut self) -> PResult<String> {
+        if self.kind() == K::Ident || self.kind() == K::Kw(Keyword::Next) {
+            Ok(self.bump_text())
+        } else {
+            self.error_here("expected a name")?;
+            unreachable!()
+        }
+    }
+    /// A name after `.`: any word, keywords included (`counts.with`).
+    fn member_name(&mut self) -> PResult<String> {
+        if matches!(self.kind(), K::Ident | K::Kw(_)) {
+            Ok(self.bump_text())
+        } else {
+            self.error_here("expected a name after `.`")?;
+            unreachable!()
+        }
+    }
+
+    fn bump_text(&mut self) -> String {
+        let t = self.bump();
+        self.src[t.span].to_string()
+    }
+    fn span_from(&self, start: usize) -> Span {
+        let end = self.toks[..self.pos]
+            .iter()
+            .rev()
+            .find(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent | K::Eof))
+            .map(|t| t.span.end)
+            .unwrap_or(start);
+        start..end.max(start)
+    }
+    fn at_line_end(&self) -> bool {
+        matches!(self.kind(), K::Newline | K::Dedent | K::Eof)
+    }
+    /// A NEWLINE followed by `tok`: the statement continues on the next
+    /// line (`else` after a block, the next `| arm`, `and`).
+    fn newline_then(&self, pred: impl Fn(K, &str) -> bool) -> bool {
+        let mut n = 0;
+        while self.peek_at(n).kind == K::Newline {
+            n += 1;
+        }
+        let t = self.peek_at(n);
+        pred(t.kind, self.text_of(t))
+    }
+    fn skip_newlines(&mut self) {
+        while self.kind() == K::Newline {
+            self.bump();
+        }
+    }
+    /// Skip to the end of the logical line, over any nested blocks.
+    fn skip_line(&mut self) {
+        let mut depth = 0usize;
+        loop {
+            match self.kind() {
+                K::Eof => return,
+                K::Indent => depth += 1,
+                K::Dedent => {
+                    if depth == 0 {
+                        return;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        self.bump();
+                        if self.kind() == K::Newline {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                K::Newline if depth == 0 => return,
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+}

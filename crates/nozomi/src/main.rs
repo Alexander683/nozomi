@@ -107,7 +107,7 @@ fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
 /// exits 0 whatever the parse said.
 fn fmt(path: &str, source: &str) -> ExitCode {
     let formatted = nozomi_syntax::format::format(source);
-    let parses = |text: &str| nozomi_compiler::parse::parse_file(text).1.is_empty();
+    let parses = |text: &str| nozomi_syntax::parser::parse_file(text).1.is_empty();
     if parses(source) && !parses(&formatted) {
         eprintln!("{path}: not formatted: the result wouldn't parse, which is a bug in `nozomi fmt`");
         return ExitCode::FAILURE;
@@ -153,13 +153,13 @@ fn compiler_command(args: &[String]) -> ExitCode {
         }
     };
     if args[0] == "tokens" {
-        println!("{}", nozomi_compiler::parse::debug_tokens(&source));
+        println!("{}", nozomi_syntax::parser::debug_tokens(&source));
         return ExitCode::SUCCESS;
     }
     if args[0] == "ast" {
-        let (file, errors) = nozomi_compiler::parse::parse_file(&source);
+        let (file, errors) = nozomi_syntax::parser::parse_file(&source);
         for e in &errors {
-            print_diagnostic(path, &source, e.span.clone(), &e.message);
+            print_diagnostic(path, &source, e.range.clone(), &e.message);
         }
         println!("{}", nozomi_compiler::print::file(&file));
         return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };

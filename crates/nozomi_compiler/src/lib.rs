@@ -1,8 +1,8 @@
-//! Nozomi's compiler: source to AST (`parse`), and the tree-walking
-//! interpreter (`eval`) that runs programs while the checker and the
-//! backends are built (roadmap M1–M3).
+//! Nozomi's compiler.
+//!
+//! `link` joins a program's files, `check` gives everything a type, and then
+//! `eval` runs the program or `lower`, `rust` and `build` compile it.
 
-pub mod ast;
 pub mod build;
 pub mod builtins;
 pub mod check;
@@ -11,10 +11,11 @@ pub mod eval;
 mod json;
 pub mod link;
 pub mod lower;
-pub mod parse;
 pub mod print;
 pub mod rust;
 pub mod value;
+
+pub use nozomi_syntax::ast;
 
 /// 1-based line and column of byte `offset` in `source`.
 pub fn line_col(source: &str, offset: usize) -> (usize, usize) {

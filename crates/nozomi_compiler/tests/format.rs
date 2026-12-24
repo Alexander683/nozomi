@@ -55,7 +55,7 @@ fn report(failures: Vec<String>) {
 fn the_formatter_parses_what_the_compiler_does() {
     let mut failures = Vec::new();
     for (name, source) in sources() {
-        if !nozomi_compiler::parse::parse_file(&source).1.is_empty() {
+        if !nozomi_syntax::parser::parse_file(&source).1.is_empty() {
             continue;
         }
         for e in nozomi_syntax::parse(&source).errors {
@@ -86,14 +86,14 @@ fn formatting_twice_changes_nothing_more() {
 fn formatting_keeps_the_meaning() {
     let mut failures = Vec::new();
     for (name, source) in sources() {
-        let (before, errors) = nozomi_compiler::parse::parse_file(&source);
+        let (before, errors) = nozomi_syntax::parser::parse_file(&source);
         if !errors.is_empty() {
             continue;
         }
         let formatted = format(&source);
-        let (after, errors) = nozomi_compiler::parse::parse_file(&formatted);
+        let (after, errors) = nozomi_syntax::parser::parse_file(&formatted);
         if let Some(e) = errors.first() {
-            let line = formatted[..e.span.start].lines().count();
+            let line = formatted[..e.range.start].lines().count();
             failures.push(format!("{name}: doesn't parse any more: {}: {}", e.message, formatted.lines().nth(line.saturating_sub(1)).unwrap_or("")));
             continue;
         }

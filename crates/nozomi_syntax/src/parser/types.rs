@@ -1,0 +1,117 @@
+//! Types: `&T`, `[T]`, `Vector<T>`, `A -> B`, `T?`.
+
+use super::tokens::K;
+use super::{PResult, Parser};
+use crate::ast::*;
+use crate::lexer::{Keyword, Punct};
+use crate::tree::NodeKind;
+
+impl Parser<'_> {
+    pub(super) fn ty(&mut self) -> PResult<Type> {
+        let first = self.ty_atom()?;
+        if self.at_p(Punct::Arrow) {
+            let mut params = vec![first];
+            while self.at_p(Punct::Arrow) {
+                params.push(self.node(NodeKind::TypeArrow, |p| {
+                    p.bump();
+                    p.ty_atom()
+                })?);
+            }
+            let ret = params.pop().unwrap();
+            return Ok(Type::Fn { params, ret: Box::new(ret) });
+        }
+        Ok(first)
+    }
+
+    pub(super) fn ty_atom(&mut self) -> PResult<Type> {
+        let mut t = match self.kind() {
+            K::P(Punct::Amp) => self.node(NodeKind::TypeRef, |p| {
+                p.bump();
+                if p.kind() == K::Lifetime {
+                    p.bump();
+                }
+                let mutable = p.eat_kw(Keyword::Mut);
+                Ok(Type::Ref { mutable, inner: Box::new(p.ty_atom()?) })
+            })?,
+            K::P(Punct::LParen) => self.node(NodeKind::TypeTuple, |p| {
+                p.bump();
+                let mut items = Vec::new();
+                while !p.at_p(Punct::RParen) {
+                    items.push(p.ty()?);
+                    if !p.eat_p(Punct::Comma) {
+                        break;
+                    }
+                }
+                p.expect_p(Punct::RParen)?;
+                Ok(if items.len() == 1 { items.pop().unwrap() } else { Type::Tuple(items) })
+            })?,
+            K::P(Punct::LBracket) => self.node(NodeKind::TypeArray, |p| {
+                p.bump();
+                let elem = Box::new(p.ty()?);
+                let len = if p.eat_p(Punct::Semicolon) { Some(Box::new(p.expr()?)) } else { None };
+                p.expect_p(Punct::RBracket)?;
+                Ok(if len.is_some() { Type::Array { elem, len } } else { Type::Slice(elem) })
+            })?,
+            // `*mut T`, `*const T`: raw pointers (D276).
+            K::P(Punct::Star) => self.node(NodeKind::TypePtr, |p| {
+                p.bump();
+                let mutable = p.eat_kw(Keyword::Mut);
+                p.eat_kw(Keyword::Const);
+                Ok(Type::Ptr { mutable, inner: Box::new(p.ty_atom()?) })
+            })?,
+            K::Lifetime => {
+                self.bump();
+                return self.ty_atom();
+            }
+            K::Ident if self.text() == "_" => {
+                self.bump();
+                Type::Infer
+            }
+            K::Ident if self.text() == "dyn" => {
+                self.bump();
+                self.ty_atom()?
+            }
+            K::Ident => {
+                let mut segments = vec![self.bump_text()];
+                while self.at_p(Punct::Dot) && self.peek().touches && self.peek_at(1).kind == K::Ident {
+                    self.bump();
+                    segments.push(self.bump_text());
+                }
+                let mut args = Vec::new();
+                if self.at_p(Punct::Lt) && self.peek().touches {
+                    args = self.type_args()?;
+                }
+                Type::Path { segments, args }
+            }
+            _ => {
+                self.error_here("expected a type")?;
+                unreachable!()
+            }
+        };
+        while self.at_p(Punct::Question) && self.peek().touches {
+            self.node(NodeKind::TypeOptional, |p| p.bump());
+            t = Type::Option(Box::new(t));
+        }
+        Ok(t)
+    }
+
+    /// `<T, U>` after a type's or a function's name.
+    pub(super) fn type_args(&mut self) -> PResult<Vec<Type>> {
+        self.flat_node(NodeKind::Generics, |p| {
+            p.bump(); // <
+            let mut args = Vec::new();
+            while !p.at_p(Punct::Gt) {
+                if p.kind() == K::Lifetime {
+                    p.bump();
+                } else {
+                    args.push(p.ty()?);
+                }
+                if !p.eat_p(Punct::Comma) {
+                    break;
+                }
+            }
+            p.expect_p(Punct::Gt)?;
+            Ok(args)
+        })
+    }
+}

@@ -11,7 +11,7 @@
 //! lifetimes (`&T` is checked as `T`), sized integer arithmetic limits.
 
 use crate::ast::*;
-use crate::parse::parse_type;
+use nozomi_syntax::parser::parse_type;
 use std::collections::{HashMap, HashSet};
 
 // ------------------------------------------------------------- types

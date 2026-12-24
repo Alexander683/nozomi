@@ -1,0 +1,187 @@
+use crate::parse;
+use crate::tree::Tree;
+
+fn dump(tree: &Tree, id: u32, depth: usize) {
+    let node = tree.node(id);
+    eprintln!("{:indent$}{:?} {:?}", "", node.kind, node.range, indent = depth * 2);
+    for child in tree.child_ids(id) {
+        dump(tree, *child, depth + 1);
+    }
+}
+
+/// Print the tree shapes of the constructs the tests cover. A debugging
+/// aid for the next session, and a lossless/no-error check of its own.
+#[test]
+fn dump_trees() {
+    for source in [
+        "let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n",
+        "let text = try fs::read (try args::get 1)\n",
+        "let packed = (mode << 4) || low\n",
+        "let f a = if a then 1 else 2\nval cost : &[u8] -> usize\nlet v: u32 -> u32 = f\n",
+        "let label = if count == 1 then \"item\" else \"items\"\n",
+        "let nested: Vector<Vector<u32>> = []\n",
+        "let main () =\n  let text = try fs::read (try args::get 1)\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
+        "let path = try args::get 1 else \"usage: wc FILE\"\n",
+        "// src/order.nzi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.nz\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    next if order.is_empty()\n    let label = try carrier.label_for(order)\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
+        "enum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nstruct Item\n  name: String\n  price: Money\n  qty: u32\n\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\ntype OrderId = distinct u64\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let is_empty &self = self.items.is_empty()\n\nenum Hitbox\n  | Circle f32\n  | Rect { x: f32, y: f32, width: f32, height: f32 }\n\nenum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n  | Mul Box<Expr> Box<Expr>\n\nlet rec eval expr =\n  match expr with\n    | .Num n -> n\n    | .Add a b -> eval a + eval b\n    | .Mul a b -> eval a * eval b\n\nlet sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum\n\nlet mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields\ncursor.x += 0.5\nlet order = Order::new 42                  // Order is abstract: a constructor\n\nlet shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`
+",
+        "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n\nlet x = Box::new (.Num 1)\nlet y = Box::new (.Num 1)\n", 
+    ] {
+        eprintln!("=== {source:?}");
+        let parsed = parse(source);
+        dump(&parsed.tree, parsed.tree.root, 0);
+        assert!(parsed.errors.is_empty(), "errors in {source:?}: {:?}", parsed.errors);
+        assert_eq!(parsed.tree.to_text(), source, "not lossless: {source:?}");
+        dump(&parsed.tree, parsed.tree.root, 0);
+        eprintln!("errors: {:?}", parsed.errors);
+    }
+}
+
+fn check(source: &str) {
+    let parsed = parse(source);
+    assert!(parsed.errors.is_empty(), "errors in {source:?}: {:?}", parsed.errors);
+    assert_eq!(parsed.tree.to_text(), source, "not lossless: {source:?}");
+}
+
+#[test]
+fn empty_input_keeps_every_byte() {
+    check("");
+    check("// nothing\n");
+    check("\n\n");
+}
+
+#[test]
+fn juxtaposed_calls_and_suffixes() {
+    check("let text = try fs::read (try args::get 1)\n");
+    check("let page = try await http::get url\n");
+    check("let port = try table.get \"port\" else .Missing \"port\"\n");
+    check("let n = if a then try f x else 2\n");
+    check("let Ok n = try f x else return\n");
+    check("let n = if a then (try f x else .Bad) else 2\n");
+    check("let Point { x, .. } = try f x else .Bad\n");
+    check("let port = configured.unwrap_or(8080)\n");
+    check("let first = xs[0]\n");
+    check("let all = sum xs [0]\n");
+}
+
+#[test]
+fn definitions_and_bindings() {
+    check("let main () =\n  Ok ()\n");
+    check("let rec is_even n = if n == 0 then true else is_odd (n - 1)\n");
+    check("let mut count: u32 = 0\ncount += 1\n");
+    check("let .Shipped at = order.status else return None\n");
+    check("let (user, orders) = try await try_join (load_user id) (load_orders id)\n");
+}
+
+#[test]
+fn items_and_interfaces() {
+    check("struct Order\n  id: u64\n");
+    check("enum Status\n  | Pending\n  | Shipped Time\n");
+    check("impl Order\n  let new id = Self { id, items: [], status: .Pending }\n");
+    check("val largest<T: Shape> : &[T] -> &T?\n");
+    check("trait Shape\n  val area : &self -> f64\n");
+}
+
+#[test]
+fn types_with_generics() {
+    check("let mut totals: Map<CustomerId, Money> = Map::new ()\n");
+    check("let nested: Vector<Vector<u32>> = []\n");
+    check("type OrderId = distinct u64\n");
+    check("val connect : &str -> ~port:u16 = 5432 -> Db\n");
+}
+
+#[test]
+fn control_flow() {
+    check("for order in orders\n  ship order\n");
+    check("while queue.has_items()\n  process queue.pop()\n");
+    check("if order.is_late() then\n  notify_customer order\n");
+    check("let label = if count == 1 then \"item\" else \"items\"\n");
+    check("match hitbox with\n  | .Circle r -> std::f32::PI * r * r\n");
+    check("while true\n  select\n    | job <- jobs.recv() -> try run job\n");
+}
+
+#[test]
+fn operators_keep_the_precedence() {
+    check("let doubled = area w h * 2\n");
+    check("let mixed = hash *% 31\n");
+    check("let packed = (mode << 4) || low\n");
+    check("let report = path |> try fs::read |> parse_rows |> summarise\n");
+    check("let total: u32 = prices.fold(0, (+))\n");
+}
+
+#[test]
+fn closures_and_blocks() {
+    check("let subtotal items = items.map(fun item -> item.price).sum()\n");
+    check("let used: usize = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n");
+    check("try db.transaction(fun tx ->\n  try tx.insert(order)\n  Ok ()\n)\n");
+    check("let mut guard = stats.lock() in\n  guard.hits += 1\n");
+}
+
+#[test]
+fn broken_input_is_kept_not_dropped() {
+    // Nonsense still reconstructs byte for byte.
+    let source = "= ) ] , ~ ~ =\n";
+    let parsed = parse(source);
+    assert_eq!(parsed.tree.to_text(), source);
+    assert!(!parsed.errors.is_empty());
+}
+
+#[test]
+fn random_token_soup_never_panics() {
+    // A built-in fuzz: every shuffle of a small token vocabulary must
+    // parse, keep its bytes, and terminate.
+    let words = [
+        "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match",
+        "with", "when", "return", "next", "fun", "function", "struct", "enum", "impl", "val",
+        "x", "y", "f", "g",
+    ];
+    let puncts = ["(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|",
+        "|>", "&&", "||", "<", ">", ":", "~", "?", "#", "@", "try", "else"];
+    let mut state: u64 = 0x2545_F491_4E6D_6944;
+    let mut next = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 33) as usize
+    };
+    for round in 0..400 {
+        let mut source = String::new();
+        let count = 1 + next() % 24;
+        for _ in 0..count {
+            if next() % 4 == 0 {
+                source.push('\n');
+            } else if next() % 3 == 0 {
+                source.push_str(words[next() % words.len()]);
+                source.push(' ');
+            } else {
+                source.push_str(puncts[next() % puncts.len()]);
+                source.push(' ');
+            }
+        }
+        let parsed = parse(&source);
+        assert_eq!(parsed.tree.to_text(), source, "round {round}: {source:?}");
+    }
+}
+
+#[test]
+fn a_lone_quote_is_an_error_and_not_a_crash() {
+    for source in ["print \"", "print '", "print r\"", "print b\"", "print sql\""] {
+        let parsed = parse(source);
+        assert!(!parsed.errors.is_empty(), "no error in {source:?}");
+        assert_eq!(parsed.tree.to_text(), source);
+    }
+}
+
+#[test]
+fn a_type_goes_on_under_its_arrow() {
+    check("val open : u32 ->\n  &str ->\n  Result<u32, ReadError>\nval close : u32 -> ()\n");
+    let (file, _) = crate::parser::parse_file("val open : u32 ->\n  &str -> bool\nlet x = 1\n");
+    let crate::ast::Stmt::Val(open) = &file.items[0] else { panic!("{:?}", file.items[0]) };
+    assert_eq!(open.params.len(), 2);
+    assert_eq!(file.items.len(), 2);
+}
+
+/// One mistake is one error, and the lines after it are read as usual.
+#[test]
+fn the_line_after_a_mistake_is_read() {
+    let (file, errors) = crate::parser::parse_file("let a = 1 = 2\nlet b = 3\n");
+    assert_eq!((file.items.len(), errors.len()), (2, 1), "{errors:?}");
+}

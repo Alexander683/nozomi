@@ -1,7 +1,6 @@
-//! The abstract syntax tree the compiler works on.
+//! The program, as the compiler works on it.
 //!
-//! The lossless tree in `nozomi_syntax` keeps every byte for the formatter;
-//! this tree keeps only meaning. Every node that can fail at run time or
+//! `tree` keeps every byte for the formatter; this keeps only meaning. Every node that can fail at run time or
 //! in the checker carries a `Span`, a byte range in its file.
 
 use std::collections::{HashMap, HashSet};

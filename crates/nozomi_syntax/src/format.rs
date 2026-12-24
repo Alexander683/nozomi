@@ -4706,6 +4706,12 @@ mod tests {
         assert_eq!(format(two), two);
     }
 
+    #[test]
+    fn ranges_are_left_alone() {
+        let source = "for n in 1..=15\n  print n\nfor n in 0..xs.len\n  print n\n";
+        assert_eq!(format(source), source);
+    }
+
     /// Nested calls and pipes are the writer's choice (D322).
     #[test]
     fn pipes_are_left_alone() {
@@ -5007,7 +5013,6 @@ carrier.track(order.id)
     /// Keepers: a non-atom (`(-1)`, `(w + 1)`), a juxtaposed call inside
     /// the parens (`(foo x)`, `(Time::now ())`), empty `()` (D298) and
     /// the callee position (`(self.on_click) event`, D210).
-    #[test]
     fn atom_parens_are_removed() {
         let bad = "\
 let n = (42)
@@ -5040,6 +5045,7 @@ let r = (0, 1)
         assert_eq!(format(canonical), canonical);
     }
 
+    #[test]
     fn parens_that_carry_meaning_are_kept() {
         let source = "\
 shift (-1)

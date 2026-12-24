@@ -1,6 +1,7 @@
 //! The parser builds the trees the syntax sketch describes.
 
-use nozomi_compiler::{parse::parse_file, print};
+use nozomi_compiler::print;
+use nozomi_syntax::parser::parse_file;
 
 fn ast(src: &str) -> String {
     let (file, errors) = parse_file(src);
@@ -56,7 +57,7 @@ fn try_leaves_the_else_of_an_if_or_let() {
 #[test]
 fn a_question_mark_says_to_write_try() {
     for (source, write) in [("let a = f x?\n", "write `try` in front of it"), ("let a = f x ? .Bad 1\n", "write `try … else …`")] {
-        let (_, errors) = nozomi_compiler::parse::parse_file(source);
+        let (_, errors) = nozomi_syntax::parser::parse_file(source);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].message.contains(write), "{}", errors[0].message);
     }

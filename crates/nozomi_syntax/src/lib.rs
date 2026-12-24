@@ -1,9 +1,10 @@
-//! The Nozomi front end: lexer, layout pass, lossless syntax tree, parser.
+//! Nozomi's front end: tokens (`lexer`), lines and blocks (`layout`), the
+//! grammar (`parser`) and the formatter (`format`).
 //!
-//! M0 covers lexing, the layout rule (D204), and a lossless parse. Formatting
-//! and checking come in later increments, but the tree built here already
-//! carries every byte of the source so the formatter can work on broken code.
+//! The parser gives the compiler a program (`ast`) and the formatter a tree
+//! that keeps every byte (`tree`).
 
+pub mod ast;
 pub mod format;
 pub mod lexer;
 pub mod layout;
@@ -14,9 +15,8 @@ pub mod tree;
 /// stopping at the first one.
 pub fn parse(source: &str) -> tree::Parse {
     let lexed = lexer::lex(source);
-    let layouted = layout::layout(&lexed);
     let mut builder = tree::Builder::new(source, &lexed);
-    parser::Parser::new(&lexed, &layouted, &mut builder).run();
+    parser::build_tree(source, &lexed, &mut builder);
     builder.finish()
 }
 

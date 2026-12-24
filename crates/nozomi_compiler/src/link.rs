@@ -219,9 +219,9 @@ impl Linker {
     }
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
-        let (file, errors) = crate::parse::parse_part(&self.sources.text[..part.end], part.start);
+        let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
         for e in errors {
-            self.errors.push(CheckError { code: "syntax", message: e.message, span: e.span, label: None, notes: vec![], help: None });
+            self.errors.push(CheckError { code: "syntax", message: e.message, span: e.range, label: None, notes: vec![], help: None });
         }
         file.items
     }
@@ -458,7 +458,7 @@ impl Linker {
             if self.loaded_methods.contains(name) {
                 continue;
             }
-            let wanted = crate::parse::parse_file(text).0.items.iter().any(|s| match s {
+            let wanted = nozomi_syntax::parser::parse_file(text).0.items.iter().any(|s| match s {
                 Stmt::Impl(i) => i.items.iter().any(|s| matches!(s, Stmt::Fns { fns, .. } if fns.iter().any(|f| self.members.contains(&f.name)))),
                 _ => false,
             });

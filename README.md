@@ -162,8 +162,8 @@ More programs are in [`examples/`](examples).
 
 | Folder | What it holds |
 | --- | --- |
-| `crates/nozomi_syntax` | Tokens, indentation, the syntax tree and the formatter |
-| `crates/nozomi_compiler` | The parser, type checker, interpreter and Rust backend |
+| `crates/nozomi_syntax` | Tokens, indentation, the parser and the formatter |
+| `crates/nozomi_compiler` | The type checker, interpreter and Rust backend |
 | `crates/nozomi` | The `nozomi` command |
 | `std` | The standard library: `.nz` is the code, `.nzi` its public types and docs |
 | `tests` | Nozomi programs with the output or errors they must give |
