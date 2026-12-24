@@ -1,0 +1,12 @@
+let small<T: Copy> (x: T) = u8.from x
+
+let main () =
+  let n: u32 = 300
+  let below: i8 = -1
+  let long = "hello".len
+  print "#{u8.from n} #{u64.from below} #{i64.from long} #{i32.from n} #{char.from n}"
+  let letters = [n].map char.from
+  // These fit.
+  print "#{u64.from n} #{i64.from n} #{u64.from long} #{i16.from below} #{char.from "A".bytes[0]}"
+  // A float rounds.
+  print "#{f64.from long} #{f32.from n}"

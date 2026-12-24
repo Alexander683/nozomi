@@ -536,11 +536,12 @@ impl<'a> Checker<'a> {
         let from = match self.resolve(t) {
             Ty::Con(from, _) => from,
             Ty::Var(v) if self.vars[v as usize].kind == Kind::Float => "f64".into(),
-            Ty::Var(_) | Ty::Param(_) | Ty::Error => return,
+            Ty::Var(_) | Ty::Error => return,
             _ => String::new(),
         };
         let is_float = FLOATS.contains(&from.as_str());
-        let fits = INTS.contains(&from.as_str())
+        let is_int = INTS.contains(&from.as_str());
+        let is_possible = is_int
             || match to {
                 "String" | "Vector" => true,
                 "f32" | "f64" => is_float,
@@ -548,7 +549,13 @@ impl<'a> Checker<'a> {
                 _ if name == "truncate_from" => is_float,
                 _ => from == "char" || from == "bool",
             };
-        if fits {
+        if is_possible {
+            if name == "from" && !always_fits(&from, to) {
+                let message = format!("`{to}.from` can't take a `{from}`: not every `{from}` fits a `{to}`");
+                let other = if to == "char" { "" } else { &format!(", and `{to}.truncate_from x` keeps what fits") };
+                self.error("type-mismatch", span, message).help =
+                    Some(format!("`{to}.try_from x` gives a Result{other}"));
+            }
             return;
         }
         let shown = self.show(t);
@@ -672,4 +679,22 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+/// Is every `from` also a `to` (D45)? `usize` has 64 bits, and a float rounds.
+fn always_fits(from: &str, to: &str) -> bool {
+    let signed = |t: &str| t.starts_with('i');
+    let bits = |t: &str| match t {
+        "usize" | "isize" => 64,
+        "char" => 21,
+        "bool" => 1,
+        t => t[1..].parse().unwrap_or(0),
+    };
+    match to {
+        "char" => from == "u8",
+        _ if !INTS.contains(&to) => true,
+        _ if signed(from) => signed(to) && bits(from) <= bits(to),
+        _ if signed(to) => bits(from) < bits(to),
+        _ => bits(from) <= bits(to),
+    }
 }
