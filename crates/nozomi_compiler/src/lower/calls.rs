@@ -413,6 +413,16 @@ impl<'a> Lowerer<'a> {
                 let x = self.arg_as(&args[0].1, &Ty::Int("u64"));
                 std(Kind::Std("trailing_zeros", vec![x]))
             }
+            (_, "all" | "load") if let Ty::Lanes(of, _) = ty => {
+                let of = self.named(of, vec![]);
+                if name == "all" {
+                    let x = self.arg_as(&args[0].1, &of);
+                    return std(Kind::Std("lanes.all", vec![x]));
+                }
+                let items = self.arg(&args[0].1, None);
+                let (items, at) = (self.borrow(items), self.arg_as(&args[1].1, &usize_));
+                std(Kind::Std("lanes.load", vec![items, at]))
+            }
             ("Vector" | "List", "from") => {
                 let x = self.arg(&args[0].1, Some(&ty));
                 self.own_as(x, &ty)

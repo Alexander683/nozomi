@@ -109,7 +109,7 @@ impl<'a> Checker<'a> {
                         self.int_ops.push((span.clone(), t.clone()));
                     }
                     UnOp::Not => {
-                        if !matches!(self.resolve(&t), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
+                        if !matches!(self.resolve(&t), Ty::Con(ref n, _) if has_bits(n)) {
                             self.expect(&con("bool"), &t, &a.span);
                         }
                         self.int_ops.push((span.clone(), t.clone()));
@@ -495,7 +495,7 @@ impl<'a> Checker<'a> {
                 lt
             }
             And | Or => {
-                if matches!(self.resolve(&lt), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
+                if matches!(self.resolve(&lt), Ty::Con(ref n, _) if has_bits(n)) {
                     self.expect(&lt, &rt, &b.span);
                     return lt;
                 }
@@ -716,4 +716,9 @@ pub(super) fn last_expr_span(e: &Expr) -> Span {
         }
     }
     e.span.clone()
+}
+
+/// Do `&&`, `||` and `!` work on this type one bit at a time?
+fn has_bits(ty: &str) -> bool {
+    INTS.contains(&ty) || lanes(ty).is_some_and(|(of, _)| !of.starts_with('f'))
 }

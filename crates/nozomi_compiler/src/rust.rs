@@ -16,7 +16,7 @@ macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 
 mod convert;
 
-const RUNTIME: &str = include_str!("runtime.rs");
+const RUNTIME: &str = concat!(include_str!("runtime.rs"), include_str!("runtime/lanes.rs"));
 
 pub struct Output {
     pub source: String,
@@ -84,7 +84,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         w.types.insert(t.ty.clone(), t);
     }
     w.out.push_str(
-        "// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n#![feature(dropck_eyepatch)]\n\n",
+        "// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n#![feature(dropck_eyepatch, portable_simd)]\n\n",
     );
     for t in &p.types {
         w.type_def(t);
@@ -119,6 +119,8 @@ impl<'a> Printer<'a> {
             Ty::Bool => "bool".into(),
             Ty::Char => "char".into(),
             Ty::Int(n) | Ty::Float(n) => n.to_string(),
+            Ty::Lanes("bool", n) => format!("nz::Flags<{n}>"),
+            Ty::Lanes(of, n) => format!("nz::Lanes<{of}, {n}>"),
             Ty::Str => "String".into(),
             Ty::Error => "nz::Error".into(),
             Ty::Vector(t) => format!("Vector<{}>", self.ty(t)),
@@ -1290,6 +1292,7 @@ impl nz::Show for {name} {{
                 let turbofish = match (n, &e.ty) {
                     ("string.parse", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     ("alloc" | "ptr.null" | "ptr.null_mut", Ty::Ptr(t, _)) => format!("::<{}>", self.ty(t)),
+                    ("lanes.all" | "lanes.load", Ty::Lanes(of, n)) => format!("::<{of}, {n}>"),
                     ("int.from", t) => format!("::<{}>", self.ty(t)),
                     ("int.try_from", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     _ => String::new(),
@@ -1301,6 +1304,7 @@ impl nz::Show for {name} {{
                         | "vector.remove"
                         | "vector.slice"
                         | "vector.append"
+                        | "lanes.load"
                         | "items.sum"
                         | "items.max"
                         | "items.min"

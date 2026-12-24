@@ -85,8 +85,9 @@ fn compile(
     found.extend(libraries.folders.iter().map(|f| format!("-Ldependency={}", f.display())));
     found.extend(libraries.native.iter().cloned());
     let result = Command::new("rustc")
-        // The generated code uses one unstable feature, `dropck_eyepatch`, for
-        // the reason `rust.rs` gives. This allows it for this crate only.
+        // The generated code uses two unstable features: `dropck_eyepatch`,
+        // for the reason `rust.rs` gives, and `portable_simd` for types such
+        // as `f32x8`. This allows them for this crate only.
         .env("RUSTC_BOOTSTRAP", CRATE)
         .args(["--edition=2024", "--error-format=json", "--crate-name", CRATE, "-Cpanic=abort", "-C", level])
         .args(found)
