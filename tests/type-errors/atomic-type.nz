@@ -1,0 +1,5 @@
+let main () =
+  let name = Atomic.new "ana"
+  let ratio = Atomic.new 1.5
+  let count: Atomic<u32> = Atomic.new 0
+  let ready = Atomic.new true

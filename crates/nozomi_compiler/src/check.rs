@@ -1039,6 +1039,18 @@ impl<'a> Checker<'a> {
         };
         let int_traits = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default"];
         let float_traits = ["Copy", "Clone", "Debug", "Display", "Default"];
+        if tr == ATOMIC {
+            return match self.resolve(ty) {
+                Ty::Error => Some(true),
+                Ty::Var(v) => match self.vars[v as usize].kind {
+                    Kind::Int => Some(true),
+                    Kind::Float => Some(false),
+                    _ => None,
+                },
+                Ty::Con(n, _) => Some(n == "bool" || INTS.contains(&n.as_str())),
+                _ => Some(false),
+            };
+        }
         match self.resolve(ty) {
             Ty::Error => Some(true),
             Ty::Var(v) => match self.vars[v as usize].kind {
@@ -1086,6 +1098,11 @@ impl<'a> Checker<'a> {
 
     fn impl_error(&mut self, ty: &Ty, tr: &str, span: &Span, param: Option<u32>) {
         let t = self.show(ty);
+        if tr == ATOMIC {
+            let e = self.error("atomic-type", span, format!("an `Atomic` can't hold a `{t}`"));
+            e.help = Some("it holds an integer or a `bool`, which the processor can change in one step (D343)".into());
+            return;
+        }
         let rt = self.resolve(ty);
         let user = match &rt {
             Ty::Con(n, _) if self.structs.contains_key(n) => Some(("struct", n.clone())),
@@ -2544,7 +2561,11 @@ impl<'a> Checker<'a> {
         }
         if let Some(sig) = builtin_static(&tn, name) {
             let s = sig.replace("Self", &tn);
-            return self.sig(&s, span);
+            let t = self.sig(&s, span);
+            if let (Ty::Fn(ps, _), "Atomic") = (&t, tn.as_str()) {
+                self.need(&ps[0].ty, ATOMIC, span);
+            }
+            return t;
         }
         // `String.trim`, `Vector.len`: a method as a function value.
         let key = builtin_key(&tn);
@@ -2674,6 +2695,9 @@ pub fn is_ordering(name: &str) -> bool {
     matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
 }
 
+/// Not a trait: the constraint on the `T` of an `Atomic<T>` (D343).
+const ATOMIC: &str = "atomic";
+
 pub const RACE_HELP: &str = "count in an `Atomic`, or change the item itself with `par for mut`";
 
 fn builtin_alias(n: &str) -> String {
@@ -2733,8 +2757,6 @@ fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
         ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
-        // DESIGN-Q: D131 names the orderings, but no page names the atomic
-        // type, its operations, or whether `fetch_add` traps on overflow.
         ("Atomic", "load") => "Atomic<T> -> Ordering -> T",
         ("Atomic", "store") => "Atomic<T> -> T -> Ordering -> ()",
         ("Atomic", "swap") => "Atomic<T> -> T -> Ordering -> T",
