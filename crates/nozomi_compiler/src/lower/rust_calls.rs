@@ -16,6 +16,27 @@ fn made(path: Path, params: Vec<RustTy>, xs: Vec<Expr>, ty: Ty, span: &Span) -> 
     let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false };
     ex(Kind::Rust(bx(f), xs), ty, span)
 }
+/// The result of a call as Rust returns it.
+fn raw(f: &RustFn) -> RustFn {
+    RustFn { ret: RustTy::Core(Ty::Unit), generics: vec![], ..f.clone() }
+}
+/// The items that Rust lends or makes one at a time, and what to loop over.
+pub(super) fn lent_items(e: &Expr) -> Option<(Expr, RustTy)> {
+    let item = match e.from_rust()? {
+        RustTy::Iter(t) => (**t).clone(),
+        RustTy::Ref(false, t) => match &**t {
+            RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) => RustTy::Ref(false, t.clone()),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let x = match &e.kind {
+        Kind::Rust(f, xs) => ex(Kind::Rust(bx(raw(f)), xs.clone()), e.ty.clone(), &e.span),
+        Kind::FromRust(_, x) => (**x).clone(),
+        _ => return None,
+    };
+    Some((x, item))
+}
 /// Can Rust leave an empty value in its place while this one changes?
 fn has_default(t: &RustTy) -> bool {
     match t {
@@ -624,8 +645,7 @@ impl<'a> Lowerer<'a> {
                     return None;
                 }
                 // The borrow itself, as Rust returns it.
-                let raw = RustFn { ret: RustTy::Core(Ty::Unit), generics: vec![], ..(**f).clone() };
-                Some((ex(Kind::Rust(bx(raw), xs.clone()), Ty::RefMut(bx(e.ty.clone())), &e.span), *t))
+                Some((ex(Kind::Rust(bx(raw(f)), xs.clone()), Ty::RefMut(bx(e.ty.clone())), &e.span), *t))
             }
             _ => None,
         }

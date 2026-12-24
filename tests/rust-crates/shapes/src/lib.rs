@@ -694,3 +694,31 @@ pub fn labels<L: Label>(shapes: &[Shape], mut label: L) -> String {
     let all: Vec<String> = shapes.iter().map(|s| label.label(s)).collect();
     all.join(", ")
 }
+
+/// Never ends, so a program must stop on its own.
+pub fn odd_numbers() -> impl Iterator<Item = u32> {
+    (0..).map(|n| n * 2 + 1)
+}
+
+/// A part of a text, as a parser has it.
+#[derive(Debug, Clone)]
+pub struct Token<'a> {
+    text: &'a str,
+    pub marks: Vec<u8>,
+    pub tags: Vec<String>,
+}
+pub fn first_token(text: &str) -> Token<'_> {
+    let text = text.split(' ').next().unwrap_or("");
+    Token { text, marks: vec![1, 2], tags: vec!["x".into(), "y".into()] }
+}
+impl<'a> Token<'a> {
+    pub fn as_str(&self) -> &'a str {
+        self.text
+    }
+    pub fn marks(&self) -> &[u8] {
+        &self.marks
+    }
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+}

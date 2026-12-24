@@ -539,6 +539,13 @@ impl<'a> Lowerer<'a> {
         let span = &site.span;
         let base = recv.ty.strip().clone();
         let mut recv = recv;
+        // Only as many as it needs, of an `impl Iterator`.
+        if let ("take", Some((_, n)), Kind::Rust(f, _)) = (name, args.first(), &recv.kind) {
+            if let (RustTy::Iter(_), Some((x, item))) = (&f.ret, lent_items(&recv)) {
+                let limit = self.arg_as(n, &Ty::Int("usize"));
+                return ex(Kind::Collect(item, bx(x), Some(bx(limit))), recv.ty.clone(), span);
+            }
+        }
         if self.crates.is_used() && self.method_changes(&base, name) {
             let (args, hint) = (args.clone(), hint.clone());
             match self.in_rust(recv, |l, there| l.member(there, name, f, args, hint, site, want)) {

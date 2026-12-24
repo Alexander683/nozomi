@@ -1,0 +1,42 @@
+use Rust.shapes.first_token
+use Rust.shapes.odd_numbers
+
+let size (text: &String) = text.len
+
+let total (xs: &Vector<u8>) =
+  let mut sum: u32 = 0
+  for x in xs
+    sum += u32.from x
+  sum
+
+let main () =
+  // An `impl Iterator` works as the loop asks for its items.
+  let mut sum: u32 = 0
+  for n in odd_numbers
+    if n > 9 then break
+    sum += n
+  print "#{sum} #{odd_numbers.take 3:?}"
+
+  // What Rust lends isn't copied to be read.
+  let text = "ada and bob"
+  let word = first_token text
+  print "#{size word.as_str} #{word.as_str} #{total word.marks} #{word.marks.len}"
+  let kind = match word.as_str with
+    | "ada" -> "a name"
+    | _ -> "a word"
+  print kind
+  for tag in word.tags
+    print tag
+  for mark in word.marks
+    print mark
+
+  // A value that is kept is a copy.
+  let mut kept = word.as_str
+  kept.push_str "!"
+  print "#{kept} #{text}"
+
+  // `other` is a part of `grown`, so this takes a copy first.
+  let mut grown = "one two"
+  let other = first_token grown
+  grown.push_str other.as_str
+  print grown
