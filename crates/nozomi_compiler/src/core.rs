@@ -150,6 +150,17 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// Its type in Rust, if it comes from there.
+    pub fn from_rust(&self) -> Option<&RustTy> {
+        match &self.kind {
+            Kind::Rust(f, _) => Some(&f.ret),
+            Kind::FromRust(t, _) => Some(t),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Kind {
     Unit,

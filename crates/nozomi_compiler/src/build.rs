@@ -1,9 +1,11 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
+use crate::ast::Span;
 use crate::check::{check_file_typed, CheckError};
 use crate::link::{link_for_build, Sources};
 use crate::rust::{print, translate_error};
 use crate::rust_crates::Libraries;
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -19,10 +21,10 @@ pub enum BuildError {
 
 /// The Rust source for a program, without compiling it.
 pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildError> {
-    translate(path, source).map(|r| r.0)
+    translate(path, source).map(|r| print(&r.0, &r.1, &HashSet::new()))
 }
 
-fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources, Libraries), BuildError> {
+fn translate(path: &str, source: &str) -> Result<(crate::core::Program, Sources, Libraries), BuildError> {
     let crate::link::Linked { file, sources, errors, crates } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
@@ -32,15 +34,45 @@ fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources, 
         return Err(BuildError::Program(errors, sources));
     }
     match crate::lower::lower(&file, typed, &crates) {
-        Ok(program) => Ok((print(&program, &sources), sources, crates.libraries)),
+        Ok(program) => Ok((program, sources, crates.libraries)),
         Err(errors) => Err(BuildError::Program(errors, sources)),
     }
 }
 
+/// What `rustc` says when something is still borrowed.
+const BORROWED: [&str; 7] = ["E0499", "E0502", "E0505", "E0506", "E0515", "E0597", "E0716"];
+
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (rust, sources, libraries) = translate(path, source)?;
+    let (program, sources, libraries) = translate(path, source)?;
+    let mut copied = HashSet::new();
+    loop {
+        let rust = print(&program, &sources, &copied);
+        let (mut errors, borrowed) = compile(&rust, &libraries, work, out, optimize)?;
+        if errors.is_empty() {
+            return Ok(());
+        }
+        // Something that Rust lends is in the way: try again with a copy of it.
+        let is_in_way = |s: &Span| borrowed.iter().any(|b| b.start < s.end && s.start < b.end);
+        let in_way: Vec<_> = rust.lent.iter().filter(|(s, _)| is_in_way(s)).map(|l| l.1.clone()).collect();
+        if in_way.is_empty() {
+            errors.sort_by_key(|e| e.span.start);
+            return Err(BuildError::Program(errors, sources));
+        }
+        copied.extend(in_way);
+    }
+}
+
+/// Run `rustc`. Its errors come back as Nozomi's, with the parts of the Rust
+/// source where something is borrowed for too long.
+fn compile(
+    rust: &crate::rust::Output,
+    libraries: &Libraries,
+    work: &Path,
+    out: &Path,
+    optimize: bool,
+) -> Result<(Vec<CheckError>, Vec<Span>), BuildError> {
     let main = work.join("main.rs");
     let tool = |what: &str, e: std::io::Error| BuildError::Tool(format!("{what}: {e}"));
     std::fs::create_dir_all(work).map_err(|e| tool("cannot make the build folder", e))?;
@@ -51,7 +83,7 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
         found.extend(["--extern".to_string(), format!("{name}={}", file.display())]);
     }
     found.extend(libraries.folders.iter().map(|f| format!("-Ldependency={}", f.display())));
-    found.extend(libraries.native);
+    found.extend(libraries.native.iter().cloned());
     let result = Command::new("rustc")
         // The generated code uses one unstable feature, `dropck_eyepatch`, for
         // the reason `rust.rs` gives. This allows it for this crate only.
@@ -64,10 +96,10 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
         .output()
         .map_err(|e| tool("cannot run `rustc`, which `nozomi build` needs (https://rustup.rs)", e))?;
     if result.status.success() {
-        return Ok(());
+        return Ok((vec![], vec![]));
     }
     let text = String::from_utf8_lossy(&result.stderr);
-    let mut errors = Vec::new();
+    let (mut errors, mut borrowed) = (Vec::new(), Vec::new());
     for line in text.lines() {
         let Some(d) = crate::json::parse(line) else { continue };
         if d.get("level").and_then(|l| l.str()) != Some("error") {
@@ -85,7 +117,12 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
             spans.iter().filter_map(|s| Some((range(s)?, s.get("label")?.str()?.to_string()))).collect();
         let code = d.get("code").and_then(|c| c.get("code")).and_then(|c| c.str()).unwrap_or("");
         let message = d.get("message").and_then(|m| m.str()).unwrap_or("");
-        let e = translate_error(&rust, code, message, &primary, &others);
+        if BORROWED.contains(&code) {
+            // From where the borrow starts to where it is needed.
+            let all = || others.iter().map(|o| &o.0).chain([&primary]);
+            borrowed.extend(all().map(|s| s.start).min().zip(all().map(|s| s.end).max()).map(|(a, b)| a..b));
+        }
+        let e = translate_error(rust, code, message, &primary, &others);
         if !errors.iter().any(|o: &CheckError| o.span == e.span && o.code == e.code) {
             errors.push(e);
         }
@@ -93,6 +130,5 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
     if errors.is_empty() {
         return Err(BuildError::Tool(format!("`rustc` failed:\n{text}")));
     }
-    errors.sort_by_key(|e| e.span.start);
-    Err(BuildError::Program(errors, sources))
+    Ok((errors, borrowed))
 }

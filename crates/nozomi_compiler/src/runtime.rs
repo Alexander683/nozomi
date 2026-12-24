@@ -575,10 +575,26 @@ impl std::fmt::Write for String {
 
 // ---- values that go to Rust crates and come back
 
-/// Rust and Nozomi get memory from the same place and describe it to it the
-/// same way, so text and lists change hands without a copy.
 /// Says what type `x` has.
 pub fn typed<T>(x: T) -> T { x }
+/// A String or a Vector around something that Rust owns, for a program that
+/// only borrows it. It has no room, so it never changes or frees it.
+pub struct Lent<'a, T>(std::mem::ManuallyDrop<T>, std::marker::PhantomData<&'a T>);
+impl<T> std::ops::Deref for Lent<'_, T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &T { &self.0 }
+}
+#[inline(always)]
+pub fn lend_text(x: &str) -> Lent<'_, String> { Lent(std::mem::ManuallyDrop::new(text(x)), std::marker::PhantomData) }
+#[inline(always)]
+pub fn lend_list<T>(x: &[T]) -> Lent<'_, Vector<T>> {
+    use std::marker::PhantomData as P;
+    let block = super::Block { f_start: x.as_ptr().cast_mut(), f_size: 0, items: P };
+    Lent(std::mem::ManuallyDrop::new(Vector { f_block: block, f_count: x.len(), items: P }), P)
+}
+// Rust and Nozomi get memory from the same place and describe it to it the
+// same way, so text and lists change hands without a copy.
 pub fn text_from(text: std::string::String) -> String { text.into() }
 pub fn rust_text(text: String) -> std::string::String {
     // The bytes of a literal belong to the program.

@@ -29,7 +29,7 @@ use crate::check::{self, CheckError, Typed};
 use crate::core::*;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use patterns::alternatives;
-use rust_calls::{is_rust, starts_in_rust};
+use rust_calls::{is_rust, lent_items, starts_in_rust};
 use std::collections::{HashMap, HashSet};
 
 type E<'a> = &'a ast::Expr;

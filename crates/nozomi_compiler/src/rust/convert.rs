@@ -127,7 +127,8 @@ impl Printer<'_> {
 
     // ------------------------------------------------------------- calls
 
-    pub(super) fn rust_call(&mut self, f: &RustFn, xs: &[Expr], span: &Span) {
+    /// `lent`: the program only borrows the result, so it isn't copied.
+    pub(super) fn rust_call(&mut self, f: &RustFn, xs: &[Expr], lent: bool, span: &Span) {
         let start = self.out.len();
         if let Path::Set = f.path {
             put!(self, "*(");
@@ -208,9 +209,10 @@ impl Printer<'_> {
         // Without a block around it, what the result borrows from can live as
         // long as in Nozomi: to the end of the statement.
         let hole = "\u{0}";
-        let once = self.take(hole, &f.ret).matches(hole).count() == 1;
+        let take = |s: &Self, x: &str| s.lent(x, &f.ret).filter(|_| lent).unwrap_or_else(|| s.take(x, &f.ret));
+        let once = take(self, hole).matches(hole).count() == 1;
         let result = self.fresh("r");
-        let taken = self.take(if once && swapped.is_empty() { hole } else { &result }, &f.ret);
+        let taken = take(self, if once && swapped.is_empty() { hole } else { &result });
         let (before, after) = match taken.split_once(hole) {
             Some((before, after)) => (format!("({before}"), format!("{after})")),
             None if swapped.is_empty() => (format!("{{ let {result} = "), format!("; {taken} }}")),
@@ -390,6 +392,41 @@ impl Printer<'_> {
             }
             t => self.give(&format!("(*{x}).clone()"), t),
         }
+    }
+
+    /// A borrow from Rust as a Nozomi one, for the types where that needs no
+    /// copy.
+    fn lent(&self, x: &str, t: &RustTy) -> Option<String> {
+        let RustTy::Ref(false, t) = t else { return None };
+        match &**t {
+            RustTy::Text(Text::Str | Text::String) => Some(format!("nz::lend_text(&{x}[..])")),
+            RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) if matches!(**t, RustTy::Prim(_)) => {
+                Some(format!("nz::lend_list(&{x}[..])"))
+            }
+            _ => None,
+        }
+    }
+    /// A borrow of text or a list from Rust, if it can stay where it is.
+    pub(super) fn lend_from_rust(&mut self, e: &Expr) -> bool {
+        if self.copied.contains(&e.span) || e.from_rust().is_none_or(|t| self.lent("", t).is_none()) {
+            return false;
+        }
+        let start = self.out.len();
+        put!(self, "(&*");
+        match &e.kind {
+            Kind::Rust(f, xs) => self.rust_call(f, xs, true, &e.span),
+            Kind::FromRust(t, x) => {
+                let v = self.fresh("r");
+                put!(self, "{{ let {v} = ");
+                self.expr(x);
+                let x = self.lent(&v, t).expect("checked just now");
+                put!(self, "; {x} }}");
+            }
+            _ => unreachable!(),
+        }
+        put!(self, ")");
+        self.lent.push((start..self.out.len(), e.span.clone()));
+        true
     }
 
     /// A Rust value as a Nozomi one. `lower/rust_calls.rs` has its type.

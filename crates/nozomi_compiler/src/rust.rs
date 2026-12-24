@@ -9,7 +9,7 @@ use crate::ast::{BinOp, Span};
 use crate::core::*;
 use crate::lower::{parse_spec, source_name};
 use crate::rust_crates::RustTy;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
@@ -23,6 +23,8 @@ pub struct Output {
     /// Ranges of `source` and the Nozomi code they came from, inner first.
     map: Vec<(Span, Span)>,
     uses_crates: bool,
+    /// Where it borrows text or a list from Rust, in `source` and in Nozomi.
+    pub lent: Vec<(Span, Span)>,
 }
 
 /// How a matched value is held while it is taken apart.
@@ -43,9 +45,13 @@ struct Printer<'a> {
     crates: &'a crate::rust_crates::Crates,
     filled_maps: &'a HashMap<Ty, String>,
     counter: usize,
+    copied: &'a HashSet<Span>,
+    lent: Vec<(Span, Span)>,
 }
 
-pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
+/// Text and lists that Rust lends stay where they are, except in the places
+/// `copied`: `text.push_str m.as_str` needs a copy if `m` is a match in `text`.
+pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a HashSet<Span>) -> Output {
     let mut w = Printer {
         out: String::new(),
         map: Vec::new(),
@@ -55,6 +61,8 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
         crates: &p.crates,
         filled_maps: &p.filled_maps,
         counter: 0,
+        copied,
+        lent: Vec::new(),
     };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
@@ -80,7 +88,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     w.out.push_str("mod nz {\n");
     w.out.push_str(RUNTIME);
     w.out.push_str("}\n");
-    Output { source: w.out, map: w.map, uses_crates: p.crates.is_used() }
+    Output { source: w.out, map: w.map, uses_crates: p.crates.is_used(), lent: w.lent }
 }
 
 impl<'a> Printer<'a> {
@@ -850,6 +858,7 @@ impl nz::Show for {name} {{
                 let Kind::Str(s) = &p.kind else { unreachable!() };
                 put!(self, "{{ static TEXT: nz::Literal = nz::literal({s:?}); &TEXT.0 }}");
             }
+            Kind::Ref(p) if self.lend_from_rust(p) => {}
             Kind::Ref(p) => {
                 put!(self, "(&");
                 self.expr(p);
@@ -1038,9 +1047,13 @@ impl nz::Show for {name} {{
                 let label = self.fresh("'m");
                 let v = self.fresh("on_");
                 put!(self, "{label}: {{ let mut {v} = ");
-                self.expr(subject);
+                let is_lent = !arms.iter().any(|a| binds_any(&a.pat)) && self.lend_from_rust(subject);
+                if !is_lent {
+                    self.expr(subject);
+                }
                 put!(self, ";\n");
-                let (held, look) = held(&subject.ty, &v);
+                let ty = if is_lent { Ty::Ref(Box::new(subject.ty.clone())) } else { subject.ty.clone() };
+                let (held, look) = held(&ty, &v);
                 for arm in arms {
                     let test = self.test(&arm.pat, &look);
                     put!(self, "if {test} {{\n");
@@ -1078,7 +1091,7 @@ impl nz::Show for {name} {{
             }
             Kind::Break => put!(self, "break"),
             Kind::Next => put!(self, "continue"),
-            Kind::Rust(f, xs) => self.rust_call(f, xs, &e.span),
+            Kind::Rust(f, xs) => self.rust_call(f, xs, false, &e.span),
             Kind::FromRust(t, x) => {
                 let v = self.fresh("r");
                 put!(self, "{{ let {v} = ");

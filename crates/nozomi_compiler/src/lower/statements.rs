@@ -218,6 +218,13 @@ impl<'a> Lowerer<'a> {
         }
         let x = self.expr(iter, None);
         let in_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+        if !par && !in_place {
+            if let Some((x, item)) = lent_items(&x) {
+                let elem = self.taken(&item, &iter.span);
+                let stmt = self.for_body(par, pat, &elem, Iter::Rust(x, item), body);
+                return out.push(stmt);
+            }
+        }
         if in_place && matches!(x.kind, Kind::FromRust(..)) {
             return self.unsupported(&iter.span, "a loop that changes a list inside a Rust value");
         }
