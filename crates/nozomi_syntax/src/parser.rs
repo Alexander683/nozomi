@@ -1599,7 +1599,7 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     self.open(NodeKind::Member);
                     self.take(); // `.`
-                    if self.at_ident() || (self.at_token() && self.touches_prev() && matches!(self.next_kind(), Some(TokenKind::Keyword(_)))) {
+                    if self.at_ident() || (self.at_token() && self.touches_prev() && matches!(self.next_kind(), Some(TokenKind::Keyword(_) | TokenKind::Literal))) {
                         self.take();
                     }
                     if self.generics_ahead() {

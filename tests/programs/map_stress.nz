@@ -1,0 +1,29 @@
+/// Thousands of random changes to a Map, checked against a plain Vector.
+let main () =
+  let mut rng = Random.Rng.seeded 7
+  let mut map: Map<String, usize> = Map.new
+  let mut plain: Vector<(String, usize)> = []
+  for step in 0..4000
+    let key = "k#{rng.below 90}"
+    let at = plain.position (fun (k, _) -> k == key)
+    if rng.below 3 == 0 then
+      let removed = map.remove key
+      let expected = if let Some i = at then Some (plain.remove i).1 else None
+      if removed != expected then print "remove #{key} at #{step}"
+    else
+      let old = map.insert key.clone step
+      if let Some i = at then
+        if old != Some plain[i].1 then print "insert #{key} at #{step}"
+        plain[i] = (key, step)
+      else
+        plain.push (key, step)
+  print "#{map.len} #{map.to_vector == plain}"
+  map["k1"] += 5
+  map["new"] += 1
+  print "#{map.get "new":?} #{map.keys.len} #{map.values.sum}"
+  let keys: u32 = 90
+  let mut found = 0
+  for i in 0..keys
+    if let Some step = map.get "k#{i}" then
+      found += step % 2
+  print "#{found}"

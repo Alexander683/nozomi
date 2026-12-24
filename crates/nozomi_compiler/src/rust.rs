@@ -80,7 +80,7 @@ impl<'a> Printer<'a> {
             Ty::Str => "String".into(),
             Ty::Error => "nz::Error".into(),
             Ty::Vector(t) => format!("Vec<{}>", self.ty(t)),
-            Ty::Map(k, v) => format!("nz::Map<{}, {}>", self.ty(k), self.ty(v)),
+            Ty::Map(k, v) => self.ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
             Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
             Ty::Atomic(t) => format!("nz::Atomic<{}>", self.ty(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
@@ -119,10 +119,16 @@ impl<'a> Printer<'a> {
         put!(self, "#[derive({})]\n", derives.join(", "));
         match &t.kind {
             TypeKind::Struct(fields) => {
+                let is_map = matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_MAP);
                 put!(self, "struct {name} {{\n");
                 for f in fields {
                     let ty = self.field_ty(f);
                     put!(self, "    f_{}: {ty},\n", f.name);
+                }
+                if is_map {
+                    let Ty::Named(_, kv) = &t.ty else { unreachable!() };
+                    self.map_glue(&name, &kv[0], &kv[1]);
+                    return;
                 }
                 put!(self, "}}\nimpl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
                 self.show_fields(fields, |f| format!("self.f_{}", f.name));
@@ -160,6 +166,28 @@ impl<'a> Printer<'a> {
                 put!(self, "        }}\n    }}\n    fn compound(&self) -> bool {{ {compound} }}\n}}\n\n");
             }
         }
+    }
+    /// What loops, `{:?}` and `Default` need of the Map in
+    /// `std/core/map.nz`.
+    fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
+        let (k, v) = (self.ty(k), self.ty(v));
+        put!(
+            self,
+            "}}
+impl {name} {{
+    fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{ self.f_entries.iter().map(|e| (&e.f_key, &e.f_value)) }}
+    fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{ self.f_entries.iter_mut().map(|e| (&e.f_key, &mut e.f_value)) }}
+    fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{ self.f_entries.into_iter().map(|e| (e.f_key, e.f_value)) }}
+}}
+impl Default for {name} {{
+    fn default() -> Self {{ {name} {{ f_seed: nz::entropy() as u64, f_entries: vec![], f_slots: vec![] }} }}
+}}
+impl nz::Show for {name} {{
+    fn debug(&self, out: &mut String) {{ nz::show_map(self.iter(), out) }}
+}}
+
+"
+        );
     }
     fn has_float(&self, t: &TypeDef) -> bool {
         fn float(t: &Ty) -> bool {
@@ -941,6 +969,10 @@ impl<'a> Printer<'a> {
                 self.expr(&xs[0]);
                 put!(self, ") as {ty})");
             }
+            "map.keys" => self.method(&xs[0], ".iter().map(|e| e.0).collect::<Vec<_>>()"),
+            "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vec<_>>()"),
+            "map.values" => self.method(&xs[0], ".iter().map(|e| e.1).collect::<Vec<_>>()"),
+            "map.values_copied" => self.method(&xs[0], ".iter().map(|e| *e.1).collect::<Vec<_>>()"),
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),

@@ -296,7 +296,10 @@ impl<'a> Lowerer<'a> {
             "String" | "str" => Ty::Str,
             "Error" | "Io.Error" => Ty::Error,
             "Vector" | "Vec" | "List" => Ty::Vector(next()),
-            "Map" => Ty::Map(next(), next()),
+            "Map" => {
+                self.named(crate::link::CORE_MAP, args);
+                Ty::Map(next(), next())
+            }
             "Range" => Ty::Range(next()),
             "Atomic" => Ty::Atomic(next()),
             "Option" => Ty::Option(next()),
@@ -698,9 +701,9 @@ impl<'a> Lowerer<'a> {
         // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
         let ret = match (&def.ret, ret) {
             // `&Entry?`: maybe a borrowed one.
-            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t)) if matches!(**inner, Type::Option(_)) => Ty::Option(bx(t.by_ref())),
+            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t)) if matches!(**inner, Type::Option(_)) && !self.is_copy(&t) => Ty::Option(bx(t.by_ref())),
             (Some(Type::Ref { mutable: false, .. }), t) if !self.is_copy(&t) => t.by_ref(),
-            (Some(Type::Option(inner)), Ty::Option(t)) if matches!(**inner, Type::Ref { mutable: false, .. }) => Ty::Option(bx(t.by_ref())),
+            (Some(Type::Option(inner)), Ty::Option(t)) if matches!(**inner, Type::Ref { mutable: false, .. }) && !self.is_copy(&t) => Ty::Option(bx(t.by_ref())),
             (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
             (_, t) => t,
         };
@@ -945,12 +948,12 @@ impl<'a> Lowerer<'a> {
                     // `m[k] += v`: the owned key is only made when it's new (D267).
                     Some(op) => {
                         let (m, key) = (self.borrow_mut(m), self.borrow(key));
-                        let entry = ex(Kind::Std("map.entry", vec![m, key]), Ty::RefMut(v), span);
-                        out.push(Stmt::Update(deref(entry), op, x, span.clone()));
+                        let entry = self.map_entry(m, key, &v, span);
+                        out.push(Stmt::Update(entry, op, x, span.clone()));
                     }
                     None => {
                         let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));
-                        out.push(Stmt::Expr(ex(Kind::Std("map.insert", vec![m, key, x]), option((*v).clone()), span)));
+                        out.push(Stmt::Expr(self.core_map("insert", vec![m, key, x], option((*v).clone()), span)));
                     }
                 }
                 return;
@@ -1960,7 +1963,7 @@ impl<'a> Lowerer<'a> {
         let std = |kind| ex(kind, ty.clone(), span);
         match (tn, name) {
             ("Vector" | "List", "new") => return std(Kind::Vector(vec![])),
-            ("Map", "new") => return std(Kind::Std("map.new", vec![])),
+            ("Map", "new") => return self.core_map("new", vec![], ty, span),
             ("String", "new") => return std(Kind::Str(String::new())),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
@@ -1974,6 +1977,11 @@ impl<'a> Lowerer<'a> {
         }
         let usize_ = Ty::Int("usize");
         match (tn, name) {
+            ("Intrinsics", "replace") => {
+                let place = self.arg(&args[0].1, None);
+                let (place, x) = (self.borrow_mut(place), self.arg_as(&args[1].1, &ty));
+                std(Kind::Std("replace", vec![place, x]))
+            }
             ("Intrinsics", "hash") => {
                 let key = self.arg(&args[0].1, None);
                 let (key, seed) = (self.borrow(key), self.arg_as(&args[1].1, &Ty::Int("u64")));
@@ -2039,6 +2047,29 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// A call of a method in `std/core/map.nz`.
+    fn core_map(&mut self, name: &str, args: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
+        let core = crate::link::CORE_MAP;
+        let as_core = |t: &Ty| match t.strip() {
+            Ty::Map(k, v) => Ty::Named(core.into(), vec![(**k).clone(), (**v).clone()]),
+            t => t.clone(),
+        };
+        let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core Map").0;
+        let mut actual: Vec<Ty> = args.iter().map(|a| a.ty.strip().clone()).collect();
+        if let Some(map) = actual.first_mut() {
+            *map = as_core(map);
+        }
+        let hint = as_core(&ty);
+        let (name, params, _) = self.instance(def, Some(core.into()), None, actual, Some(&hint));
+        let args = args.into_iter().zip(params).enumerate().map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) }).collect();
+        ex(Kind::Call(name, args), ty, span)
+    }
+    /// The place of `m[k]`, which starts out empty or 0 (D267).
+    fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {
+        let start = ex(Kind::Std("default", vec![]), v.clone(), span);
+        deref(self.core_map("entry", vec![m, key, start], Ty::RefMut(bx(v.clone())), span))
+    }
+
     /// `m[k].push x` changes the entry of `k`, and makes one first when there
     /// is none (D267).
     fn receiver(&mut self, e: E<'a>, name: &str) -> Expr {
@@ -2048,7 +2079,7 @@ impl<'a> Lowerer<'a> {
                 let Ty::Map(_, v) = m.ty.strip().clone() else { return unit(&e.span) };
                 let key = self.expr(idx, None);
                 let (m, key) = (self.borrow_mut(m), self.borrow(key));
-                return deref(ex(Kind::Std("map.entry", vec![m, key]), Ty::RefMut(v), &e.span));
+                return self.map_entry(m, key, &v, &e.span);
             }
         }
         self.expr(e, None)
@@ -2184,7 +2215,7 @@ impl<'a> Lowerer<'a> {
                 match name {
                     "len" | "is_empty" => {
                         let r = self.borrow(recv);
-                        std(if name == "len" { "map.len" } else { "map.is_empty" }, vec![r], ty)
+                        self.core_map(name, vec![r], ty, span)
                     }
                     "keys" | "values" => {
                         let t = seen(self, if name == "keys" { &k } else { &v });
@@ -2204,20 +2235,20 @@ impl<'a> Lowerer<'a> {
                     "get" => {
                         let t = seen(self, &v);
                         let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
-                        std(if matches!(t, Ty::Ref(_)) { "map.get" } else { "map.get_copied" }, vec![r, key], option(t))
+                        self.core_map("get", vec![r, key], option(t), span)
                     }
                     "contains_key" => {
                         let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
-                        std("map.contains_key", vec![r, key], ty)
+                        self.core_map("contains_key", vec![r, key], ty, span)
                     }
                     "remove" => {
                         let (r, key) = (self.borrow_mut(recv), self.arg_as(&a(0), &k.by_ref()));
-                        std("map.remove", vec![r, key], option(v))
+                        self.core_map("remove", vec![r, key], option(v), span)
                     }
                     "insert" => {
                         let r = self.borrow_mut(recv);
                         let (key, x) = (self.arg_as(&a(0), &k), self.arg_as(&a(1), &v));
-                        std("map.insert", vec![r, key, x], option(v))
+                        self.core_map("insert", vec![r, key, x], option(v), span)
                     }
                     _ => self.no_std(name, span),
                 }

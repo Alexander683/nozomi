@@ -386,17 +386,16 @@ fn list<T: Show>(items: impl Iterator<Item = T>, out: &mut String) {
 impl<T: Show> Show for Vec<T> {
     fn debug(&self, out: &mut String) { out.push('['); list(self.iter(), out); out.push(']') }
 }
-impl<K: Show, V: Show> Show for Map<K, V> {
-    fn debug(&self, out: &mut String) {
-        out.push('{');
-        for (i, (k, v)) in self.iter().enumerate() {
-            if i > 0 { out.push_str(", ") }
-            k.debug(out);
-            out.push_str(": ");
-            v.debug(out);
-        }
-        out.push('}')
+/// What `{:?}` shows of a `Map`.
+pub fn show_map<'a, K: Show + 'a, V: Show + 'a>(entries: impl Iterator<Item = (&'a K, &'a V)>, out: &mut String) {
+    out.push('{');
+    for (i, (k, v)) in entries.enumerate() {
+        if i > 0 { out.push_str(", ") }
+        k.debug(out);
+        out.push_str(": ");
+        v.debug(out);
     }
+    out.push('}')
 }
 impl<T: AtomicValue + Show> Show for Atomic<T> {
     fn debug(&self, out: &mut String) { out.push_str("Atomic"); payload(&T::load(&self.0, Order::Relaxed), out) }
@@ -579,88 +578,8 @@ pub fn result_unwrap_or<T, E>(x: Result<T, E>, d: T) -> T { x.unwrap_or(d) }
 pub fn result_map<T, U, E>(x: Result<T, E>, f: impl FnOnce(T) -> U) -> Result<U, E> { x.map(f) }
 pub fn result_map_err<T, E, F>(x: Result<T, E>, f: impl FnOnce(E) -> F) -> Result<T, F> { x.map_err(f) }
 
-/// A hash map that keeps insertion order (D267): the entries in a row, and
-/// a table of their positions.
-#[derive(Clone)]
-pub struct Map<K, V> {
-    entries: Vec<(u64, K, V)>,
-    /// Position + 1 of an entry, or 0; the length is a power of two.
-    table: Vec<u32>,
-    hasher: RandomState,
-}
-impl<K, V> Map<K, V> {
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> { self.entries.iter().map(|e| (&e.1, &e.2)) }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> { self.entries.iter_mut().map(|e| (&e.1, &mut e.2)) }
-    pub fn into_iter(self) -> impl Iterator<Item = (K, V)> { self.entries.into_iter().map(|e| (e.1, e.2)) }
-    fn rebuild(&mut self) {
-        let size = (self.entries.len() * 2 + 2).next_power_of_two().max(8);
-        self.table = vec![0; size];
-        for (i, e) in self.entries.iter().enumerate() {
-            let mut slot = e.0 as usize & (size - 1);
-            while self.table[slot] != 0 { slot = (slot + 1) & (size - 1) }
-            self.table[slot] = i as u32 + 1;
-        }
-    }
-}
-impl<K: Hash + Eq, V> Map<K, V> {
-    /// The entry with this key, or its hash and the free slot for it.
-    fn find(&self, k: &K) -> Result<usize, (u64, usize)> {
-        let hash = self.hasher.hash_one(k);
-        if self.table.is_empty() { return Err((hash, 0)) }
-        let mask = self.table.len() - 1;
-        let mut slot = hash as usize & mask;
-        loop {
-            match self.table[slot] {
-                0 => return Err((hash, slot)),
-                i => {
-                    let e = &self.entries[i as usize - 1];
-                    if e.0 == hash && e.1 == *k { return Ok(i as usize - 1) }
-                }
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-    fn add(&mut self, (hash, slot): (u64, usize), k: K, v: V) {
-        self.entries.push((hash, k, v));
-        if self.entries.len() * 4 > self.table.len() * 3 {
-            self.rebuild();
-        } else {
-            self.table[slot] = self.entries.len() as u32;
-        }
-    }
-}
-impl<K, V> Default for Map<K, V> {
-    fn default() -> Self { map_new() }
-}
-pub fn map_new<K, V>() -> Map<K, V> { Map { entries: vec![], table: vec![], hasher: RandomState::new() } }
-pub fn map_len<K, V>(m: &Map<K, V>) -> usize { m.entries.len() }
-pub fn map_is_empty<K, V>(m: &Map<K, V>) -> bool { m.entries.is_empty() }
-pub fn map_keys<K, V>(m: &Map<K, V>) -> Vec<&K> { m.iter().map(|e| e.0).collect() }
-pub fn map_keys_copied<K: Copy, V>(m: &Map<K, V>) -> Vec<K> { m.iter().map(|e| *e.0).collect() }
-pub fn map_values<K, V>(m: &Map<K, V>) -> Vec<&V> { m.iter().map(|e| e.1).collect() }
-pub fn map_values_copied<K, V: Copy>(m: &Map<K, V>) -> Vec<V> { m.iter().map(|e| *e.1).collect() }
-pub fn map_get<'a, K: Hash + Eq, V>(m: &'a Map<K, V>, k: &K) -> Option<&'a V> { m.find(k).ok().map(|i| &m.entries[i].2) }
-pub fn map_get_copied<K: Hash + Eq, V: Copy>(m: &Map<K, V>, k: &K) -> Option<V> { map_get(m, k).copied() }
-pub fn map_contains_key<K: Hash + Eq, V>(m: &Map<K, V>, k: &K) -> bool { m.find(k).is_ok() }
-pub fn map_insert<K: Hash + Eq, V>(m: &mut Map<K, V>, k: K, v: V) -> Option<V> {
-    match m.find(&k) {
-        Ok(i) => Some(std::mem::replace(&mut m.entries[i].2, v)),
-        Err(free) => { m.add(free, k, v); None }
-    }
-}
-pub fn map_remove<K: Hash + Eq, V>(m: &mut Map<K, V>, k: &K) -> Option<V> {
-    let i = m.find(k).ok()?;
-    let e = m.entries.remove(i);
-    m.rebuild();
-    Some(e.2)
-}
-pub fn map_entry<'a, K: Hash + Eq + Clone, V: Default>(m: &'a mut Map<K, V>, k: &K) -> &'a mut V {
-    let i = match m.find(k) {
-        Ok(i) => i,
-        Err(free) => { m.add(free, k.clone(), V::default()); m.entries.len() - 1 }
-    };
-    &mut m.entries[i].2
-}
+pub fn default<T: Default>() -> T { T::default() }
+pub fn replace<T>(place: &mut T, new: T) -> T { std::mem::replace(place, new) }
 
 pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(path).map_err(|e| Error(e.to_string())) }
 pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(path, text).map_err(|e| Error(e.to_string())) }

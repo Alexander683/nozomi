@@ -86,10 +86,24 @@ pub struct Linked {
 }
 
 /// Read a program that starts at the file `path`.
+/// The type `nozomi build` uses for `Map`. `nozomi run` has its own.
+pub const CORE_MAP: &str = "Nozomi.Core.Map";
+const CORE: &[(&str, &str, &str)] = &[(CORE_MAP, "std/core/map.nz", include_str!("../../../std/core/map.nz"))];
+
 pub fn link(path: &str, source: &str) -> Linked {
+    link_with(path, source, &[])
+}
+/// With the parts of the library that only a built program needs.
+pub fn link_for_build(path: &str, source: &str) -> Linked {
+    link_with(path, source, CORE)
+}
+fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let mut l = Linker::default();
     let dir = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
     let main = l.add("", path.to_string(), source, dir, false, None);
+    for (name, path, text) in core {
+        l.add(name, path.to_string(), text, PathBuf::new(), true, None);
+    }
     l.load_mods(main);
     // Resolving a name can bring in a library module, so the list grows.
     let mut i = 0;

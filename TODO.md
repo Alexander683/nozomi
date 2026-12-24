@@ -27,8 +27,13 @@ Gaps: a program's own `struct Box` runs but doesn't build, with a message that
 doesn't say the name is taken; `package val` counts as public, because
 there is only one package; lifetimes, `async` and field views in a `val` line
 are refused; `nozomi interface` (a draft `.nzi`) isn't there; `use Rust.…`
-is refused; what `Vector`, `String` and `Map` do at the bottom is still Rust
-(`builtins.rs`, `runtime.rs`), because Nozomi has no raw memory yet.
+is refused; a function that returns `&mut` to a number, a variant or a tuple
+builds but is refused by `nozomi run`, whose numbers can't be lent.
+`nozomi build` uses the Map in `std/core/map.nz`: `lower.rs` (`core_map`) turns
+map operations into calls of it, and `rust.rs` (`map_glue`) adds what loops
+need. `nozomi run` keeps its own (`builtins.rs`), for speed, and
+`tests/programs/map_stress.nz` compares the two. Next: raw memory and `Vector`,
+then `String` on top of it; both are still Rust (`runtime.rs`).
 The formatter was brought up to the current syntax: its layout pass follows the
 compiler's, its operator table is right, D322 ended the pipe rewrite, and
 `tests/format.rs` checks that it accepts, keeps the meaning of, and settles on

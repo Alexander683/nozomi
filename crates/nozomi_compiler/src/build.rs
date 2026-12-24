@@ -1,7 +1,7 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
 use crate::check::{check_file_typed, CheckError};
-use crate::link::{link, Sources};
+use crate::link::{link_for_build, Sources};
 use crate::rust::{print, translate_error};
 use std::path::Path;
 use std::process::Command;
@@ -19,7 +19,7 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
 }
 
 fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources), BuildError> {
-    let crate::link::Linked { file, sources, errors } = link(path, source);
+    let crate::link::Linked { file, sources, errors } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }

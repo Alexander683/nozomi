@@ -20,7 +20,7 @@ fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
 
 fn sources() -> Vec<(String, String)> {
     let mut paths = Vec::new();
-    for dir in ["std", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
+    for dir in ["std", "std/core", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
         files_in(dir, &mut paths);
     }
     paths.sort();
@@ -111,6 +111,7 @@ fn formatting_keeps_the_meaning() {
 fn the_library_is_formatted() {
     let mut paths = Vec::new();
     files_in("std", &mut paths);
+    files_in("std/core", &mut paths);
     let failures = paths
         .iter()
         .filter(|p| {
