@@ -25,9 +25,25 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
     translate(path, source).map(|t| print(&t.program, &t.sources, &HashSet::new()))
 }
 
-/// Every error in a program or a module, without building it.
+/// Every error in a program, without building it. For the file of a module,
+/// the errors its program has in that file, or in its interface.
 pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
-    translate_with(path, source, crate::lower::lower_all).map(|_| ())
+    let Some(main) = crate::program::main_file(Path::new(path)) else {
+        return translate_with(path, source, crate::lower::lower_all).map(|_| ());
+    };
+    let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
+    let Err(e) = translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) else { return Ok(()) };
+    let BuildError::Program(mut errors, sources) = e else { return Err(e) };
+    let place = |path: &str| Path::new(path).canonicalize().ok().map(|p| p.with_extension("nz"));
+    errors.retain(|e| place(sources.locate(&e.span).0) == place(path));
+    if errors.is_empty() {
+        // An error in another file can hide one in this file.
+        return Err(BuildError::Tool(format!(
+            "`{path}` can't be checked while another file has errors: run `nozomi check {}`",
+            main.display()
+        )));
+    }
+    Err(BuildError::Program(errors, sources))
 }
 
 /// The same before the interpreter runs a program, which is allowed to use

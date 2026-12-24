@@ -109,6 +109,30 @@ fn errors_are_found_everywhere() {
     }
 }
 
+/// A module's file is checked as a part of its program, wherever `check`
+/// runs, and only its own errors are shown.
+#[test]
+fn modules_are_checked_in_their_program() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let run = |folder: &str, file: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nozomi"));
+        let out = command.args(["check", file]).current_dir(tests.join(folder)).output().expect("run nozomi");
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for (folder, file) in [
+        ("modules/bank", "account.nz"),
+        ("modules/shop", "order.nz"),
+        ("modules/shop", "order/pricing.nz"),
+        ("modules/shop/order", "pricing.nz"),
+    ] {
+        assert_eq!(run(folder, file), (true, String::new()), "{file}");
+    }
+    let (is_good, errors) = run("module-errors/mismatch", "vault.nz");
+    assert!(!is_good && errors.contains("5 errors") && !errors.contains("main.nz"), "{errors}");
+    let (is_good, errors) = run("module-errors/private", "vault.nz");
+    assert!(!is_good && errors.contains("another file has errors"), "{errors}");
+}
+
 /// The interpreter can't run these, so `run` builds them.
 #[test]
 fn run_builds_what_it_has_to() {
