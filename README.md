@@ -127,8 +127,8 @@ error[non-exhaustive]: this `match` doesn't cover every `Status`
 
 ### The library is written in Nozomi
 
-Even the hash map: [`std/core/map.nz`](std/core/map.nz) is under 100 lines, and
-meant to be read.
+Even [`Vector`](std/core/vector.nz) and the [hash map](std/core/map.nz). Both are
+under 150 lines, and meant to be read.
 
 ## Try It
 
@@ -154,7 +154,7 @@ More programs are in [`examples/`](examples).
 - **Libraries.** There is no package manager, and Rust crates can't be used
   yet. They come next.
 - **Async, networking and C interop** are designed, but not built.
-- **`Vector` and `String`** are still Rust inside compiled programs.
+- **`String`** is still Rust inside compiled programs.
 - **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.
 - **Editors** have no Nozomi plugin yet.
 

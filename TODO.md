@@ -11,13 +11,9 @@ being written in Nozomi, in `std/`. The owner allowed Claude to write it, which
 relaxes rule 12 of AGENTS.md for work they ask for. Comments in `std/` say only
 what the name and the code don't.
 
-- [ ] **29. `Vector` in Nozomi.** `std/core/vector.nz` on `Block`, used by
-  `nozomi build` the way it uses `std/core/map.nz` (`core_map` in `lower.rs`,
-  `map_glue` in `rust.rs`). `tests/native/stack.nz` is a first version. Left:
-  literals, patterns, slices, loops, `par for` and the `items_` functions, which
-  all expect Rust's `Vec`. Done when `runtime.rs` has no `Vec` stand-in, the
-  tests pass, and a push/read loop is no slower than before.
-- [ ] **30. `String` in Nozomi**, on `Vector<u8>`, in the same way.
+- [ ] **30. `String` in Nozomi**, on `Vector<u8>`, the way `nozomi build` uses
+  `std/core/vector.nz` (`core_vector` in `lower/calls.rs`, and the `Vector` part
+  of `runtime.rs`).
 - [ ] **31. Rust crates.** `use Rust.…` (D308, `../docs/design/interop.md`).
 - [ ] **19. Block comments.** `/* … */` (D52) isn't lexed: the compiler reports a
   syntax error and `nozomi fmt` writes `/ * … * /`. Make it trivia in `lexer.rs`.
@@ -68,6 +64,8 @@ The language:
 - It needs `rustc`. What it can't do yet is reported as `unsupported`.
 - No `par for` over a user's own iterator, and no shared pool of threads (D100,
   D292): each loop starts its own.
+- The generated Rust uses one unstable feature, `dropck_eyepatch`, as Rust's own
+  `Vec` does (`rust.rs`). A future `rustc` could change it.
 
 `nozomi fmt`:
 
@@ -88,7 +86,9 @@ The language:
   modules (`link.rs`)?
 - **`take` and `skip` on a Vector variable.** The docs have them on iterators
   only. For elements that aren't `Copy`, `build` lets them consume the Vector
-  (`lower.rs`).
+  (`lower/library.rs`).
+- **Drop order in a Vector.** D90 covers locals and fields. Items are dropped
+  first to last (`std/core/vector.nz`).
 - **Ranges.** The docs use `a..b` and `a..=b` but don't define them (`ast.rs`).
 - **Format specs.** `#{n:05}` and `#{n:x}` work, but D315 doesn't list them, and
   `#{-5:05}` prints `000-5`.

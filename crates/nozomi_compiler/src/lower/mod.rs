@@ -1,6 +1,7 @@
 //! AST and checker types to the typed core (`core.rs`).
 //!
 //! - **Generics:** each function is copied once per set of argument types.
+//!   Only the functions of `std/core/vector.nz` stay generic.
 //! - **Borrow modes (D196):** a parameter without an annotation starts as a
 //!   read-only borrow. When its body changes it, it becomes `&mut`; when its
 //!   body moves it, it is taken by value. The whole program is lowered again

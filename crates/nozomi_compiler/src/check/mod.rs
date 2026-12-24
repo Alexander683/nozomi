@@ -235,7 +235,7 @@ pub struct Facts {
     pub map_entries: HashMap<Span, String>,
 }
 
-/// Every type the checker found, for the backends (`lower.rs`). Nodes are
+/// Every type the checker found, for the backends (`lower/`). Nodes are
 /// keyed by address, so the `File` must not move while this is used.
 #[derive(Default)]
 pub struct Typed<'a> {

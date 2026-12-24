@@ -1,0 +1,33 @@
+/// Types and methods with the same names as the library's own.
+struct Block
+  items: Vector<u32>
+
+struct Items deriving Clone
+  start: usize
+  words: Vector<String>
+
+impl Block
+  let push &mut self n =
+    self.items.push n
+    self.items.reverse
+  let len &self = self.items.len
+  let take &mut self = self.items.pop
+
+impl Items
+  let new () = Self { start: 0, words: [] }
+  let reserve &mut self word =
+    self.words.push word
+    self.words.extend [self.words[0].clone]
+  let slice &self = self.words[self.start].clone
+
+let main () =
+  let mut block = Block { items: [] }
+  block.push 1
+  block.push 2
+  block.push 3
+  print "#{block.len} #{block.take:?} #{block.items:?}"
+  let mut items = Items.new
+  items.reserve "a"
+  let copy = items.clone
+  items.reserve "b"
+  print "#{items.slice} #{items.words:?} #{copy:?}"

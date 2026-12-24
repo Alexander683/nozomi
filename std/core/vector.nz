@@ -87,16 +87,19 @@ impl Vector<T>
 impl<T: Clone> Vector<T>
   let filled count (item: T) =
     let mut all = Self.with_capacity count
-    for _ in 0..count
-      all.push item.clone
+    for i in 0..count
+      // SAFETY: there is room for `count` items, and this slot is empty.
+      unsafe all.block.write i item.clone
+    all.count = count
     all
 
   /// The caller checks that both ends are inside the Vector.
   unsafe let slice &self (start: usize) (end: usize) : Self =
     let mut part = Self.with_capacity (end - start)
     for i in start..end
-      // SAFETY: every slot below `count` is filled.
-      part.push (unsafe self.block.at i).clone
+      // SAFETY: the item is there, and `part` has an empty slot for it.
+      unsafe part.block.write (i - start) (self.block.at i).clone
+    part.count = end - start
     part
 
 impl<T: Eq> Vector<T>
@@ -111,6 +114,7 @@ impl<T: Clone> Clone for Vector<T>
   let clone &self = unsafe self.slice 0 self.count
 
 impl Drop for Vector<T>
+  // DESIGN-Q: are items dropped first to last? D90 covers locals and fields.
   let drop &mut self =
     for i in 0..self.count
       // SAFETY: every slot below `count` is filled, and none is used again.
