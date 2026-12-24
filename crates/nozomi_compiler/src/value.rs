@@ -55,6 +55,15 @@ pub enum Container<'a> {
 }
 
 impl<'a> Value<'a> {
+    /// Does everyone who holds this value see a change to it? A number is
+    /// copied instead.
+    pub fn is_shared(&self) -> bool {
+        match self {
+            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) => true,
+            Value::Struct(o) => !o.ty.copy,
+            _ => false,
+        }
+    }
     /// Put `new` where everyone who shares this value sees it. False for a
     /// value that isn't shared, such as a number.
     pub fn replace(&self, new: &Value<'a>) -> bool {

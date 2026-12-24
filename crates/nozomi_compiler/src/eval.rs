@@ -1193,13 +1193,8 @@ impl<'a> Interp<'a> {
     /// the function: put what it made of them where they came from.
     fn give_back(&mut self, receiver: Option<&'a Expr>, args: &'a [Arg], env: &Env<'a>) -> R<'a, ()> {
         let lent = std::mem::take(&mut self.lent);
-        let shared = |v: &Value| match v {
-            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) => true,
-            Value::Struct(o) => !o.ty.copy,
-            _ => false,
-        };
         if let (Some(place), Some(v)) = (receiver.filter(|e| is_place(e)), lent.receiver) {
-            if !shared(&v) {
+            if !v.is_shared() {
                 self.assign(place, None, v, env, &place.span)?;
             }
         }
@@ -1210,7 +1205,7 @@ impl<'a> Interp<'a> {
                 None => positional.next(),
             };
             if let (ExprKind::Ref { mutable: true, expr }, Some((_, v))) = (&a.value.kind, left) {
-                if !shared(v) {
+                if !v.is_shared() {
                     self.assign(expr, None, v.clone(), env, &expr.span)?;
                 }
             }
@@ -1512,7 +1507,14 @@ impl<'a> Interp<'a> {
         if let Some(t) = self_ty {
             self.self_ty.push(t);
         }
+        let lends_result = match &def.ret {
+            Some(Type::Option(t)) => lends(&Some((**t).clone())),
+            t => lends(t),
+        };
         let result = match self.eval(&def.body, &scope) {
+            Ok(v) | Err(Ctrl::Return(v)) if lends_result && !lendable(&v) => {
+                err(span, format!("`nozomi run` can't return a `&mut` to this value ({}) yet; `nozomi build` can", v.type_name()))
+            }
             Ok(v) => Ok(v),
             Err(Ctrl::Return(v)) => Ok(v),
             Err(Ctrl::Break) | Err(Ctrl::Next) => err(span, "`break` or `next` outside a loop"),
@@ -1559,6 +1561,14 @@ pub fn type_last_name(t: &Type) -> Option<String> {
         Type::Path { segments, .. } => segments.last().cloned(),
         Type::Ref { inner, .. } => type_last_name(inner),
         _ => None,
+    }
+}
+
+/// Can a function return this as a `&mut`, or would it be a copy?
+fn lendable(v: &Value) -> bool {
+    match v {
+        Value::Variant(o) if matches!(o.name.as_str(), "Some" | "None") => o.fields.borrow().iter().all(|v| v.is_shared()),
+        v => v.is_shared(),
     }
 }
 

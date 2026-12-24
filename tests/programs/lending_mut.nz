@@ -1,0 +1,10 @@
+struct Shelf<T>
+  items: Vector<T>
+
+impl<T> Shelf<T>
+  let slot &mut self (i: usize) : &mut T = &mut self.items[i]
+
+let main () =
+  let mut words = Shelf { items: ["a", "b"] }
+  (words.slot 0).push 'z'
+  print "#{words.items:?}"

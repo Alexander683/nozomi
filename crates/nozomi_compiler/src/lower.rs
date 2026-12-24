@@ -585,6 +585,9 @@ impl<'a> Lowerer<'a> {
         if let Ty::Ref(_) = want {
             return self.borrow(e);
         }
+        if let Ty::RefMut(_) = want {
+            return self.borrow_mut(e);
+        }
         if matches!(e.ty, Ty::Ref(_) | Ty::RefMut(_)) {
             return self.own_as(deref(e), want);
         }
@@ -698,9 +701,10 @@ impl<'a> Lowerer<'a> {
             (Some(Type::Ref { mutable: false, inner }), Ty::Option(t)) if matches!(**inner, Type::Option(_)) => Ty::Option(bx(t.by_ref())),
             (Some(Type::Ref { mutable: false, .. }), t) if !self.is_copy(&t) => t.by_ref(),
             (Some(Type::Option(inner)), Ty::Option(t)) if matches!(**inner, Type::Ref { mutable: false, .. }) => Ty::Option(bx(t.by_ref())),
+            (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
             (_, t) => t,
         };
-        let lends = matches!(&ret, Ty::Ref(_)) || matches!(&ret, Ty::Option(t) if matches!(**t, Ty::Ref(_)));
+        let lends = matches!(&ret, Ty::Ref(_) | Ty::RefMut(_)) || matches!(&ret, Ty::Option(t) if matches!(**t, Ty::Ref(_)));
         if lends && def.receiver.is_none() && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1 {
             self.unsupported(&def.span, "a function that returns a borrow of one of several parameters");
         }
