@@ -1,0 +1,13 @@
+/// Searches, splits and replaces in a text of 4 MB.
+let main () =
+  let rounds: u32 = 12
+  let line = "2026-12-24 10:15:03 request served in 12 ms, 200 OK\n"
+  let mut text = line.repeat 80000
+  text.push_str "2026-12-24 10:15:04 disk full\n"
+  let mut sum: usize = 0
+  for _ in 0..rounds
+    sum += (text.find "disk full").unwrap_or 0
+    sum += text.lines.len
+    sum += (text.replace "served" "done").len
+    if text.contains "panicked" then sum += 1
+  print "#{sum} #{(text.split " ").len}"

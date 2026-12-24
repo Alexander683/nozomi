@@ -1,0 +1,398 @@
+//! `nozomi bench [name…] [--against <git revision>]`: how fast the programs
+//! in `benches/` are.
+//!
+//! Each `benches/x.nz` is an ordinary program that prints something. It is
+//! compared with the program the previous run built, or with the one from
+//! another git revision, and with `benches/x.rs` if that exists: the same
+//! program in Rust. All of them must print the same.
+//!
+//! The old program runs again, in turns with the new one, because a time from
+//! an earlier day says little about today's computer.
+
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const USAGE: &str = "usage: nozomi bench [name…] [--against <git revision>]";
+/// How long to measure each program, and in how many runs.
+const TIME: Duration = Duration::from_millis(700);
+const RUNS: std::ops::RangeInclusive<usize> = 5..=40;
+/// A smaller difference than this is never reported.
+const SMALL: f64 = 0.03;
+
+pub fn command(args: &[String]) -> ExitCode {
+    match bench(args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn bench(args: &[String]) -> Result<bool, String> {
+    let (mut wanted, mut against) = (Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--against" => against = Some(it.next().ok_or(USAGE)?),
+            a if a.starts_with('-') => return Err(USAGE.into()),
+            a => wanted.push(a.to_string()),
+        }
+    }
+    let names = names(&wanted)?;
+    let work = std::env::current_dir().map_err(text)?.join("target/bench");
+    let (new, last) = (work.join("new"), work.join("last"));
+    for folder in [&new, &last] {
+        std::fs::create_dir_all(folder).map_err(text)?;
+    }
+    let this = std::env::current_exe().map_err(text)?;
+    let old = against.map(|revision| Old::at(revision, &work, &this)).transpose()?;
+
+    eprintln!("building {} programs…", names.len());
+    let built = in_parallel(&names, |name| {
+        let source = PathBuf::from(format!("benches/{name}.nz"));
+        let program = build(&this, &source, &new.join(name))?;
+        let before = match &old {
+            // An older compiler may not know what the program uses.
+            Some(old) => build(&old.compiler, &old.benches.join(format!("{name}.nz")), &old.programs.join(name)).ok(),
+            None => Some(last.join(name)).filter(|p| p.exists()),
+        };
+        let rust = PathBuf::from(format!("benches/{name}.rs"));
+        let rust = rust.exists().then(|| build_rust(&rust, &work.join(format!("{name}-rust")))).transpose()?;
+        Ok(Programs { new: program, before, rust })
+    });
+
+    let before = against.map_or("last run".to_string(), |r| r.to_string());
+    println!("{:<16} {:>9}  {:>6}  {:<18} {:>8}  {:>8}", "", "time", "noise", before, "Rust", "memory");
+    let mut fine = true;
+    for (name, programs) in names.iter().zip(built) {
+        let row = programs.and_then(|p| measure(&p));
+        match row {
+            Ok(times) => {
+                println!("{name:<16} {}", times.row());
+                if old.is_none() || !last.join(name).exists() {
+                    keep(&new, &last, name)?;
+                }
+            }
+            Err(message) => {
+                println!("{name:<16} {message}");
+                fine = false;
+            }
+        }
+        let _ = std::io::stdout().flush();
+    }
+    Ok(fine)
+}
+
+fn text(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+/// The programs in `benches/`, or the wanted ones.
+fn names(wanted: &[String]) -> Result<Vec<String>, String> {
+    let folder = std::fs::read_dir("benches").map_err(|_| "there is no folder `benches` here")?;
+    let mut all: Vec<String> = folder
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "nz"))
+        .filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()))
+        .collect();
+    all.sort();
+    if let Some(name) = wanted.iter().find(|w| !all.contains(w)) {
+        return Err(format!("there is no `benches/{name}.nz`; there are: {}", all.join(", ")));
+    }
+    all.retain(|n| wanted.is_empty() || wanted.contains(n));
+    Ok(all)
+}
+
+/// The new programs are what the next run compares with.
+fn keep(new: &Path, last: &Path, name: &str) -> Result<(), String> {
+    for file in [name.to_string(), format!("{name}.rs")] {
+        std::fs::copy(new.join(&file), last.join(&file)).map_err(text)?;
+    }
+    Ok(())
+}
+
+// ---- building
+
+struct Programs {
+    new: PathBuf,
+    before: Option<PathBuf>,
+    rust: Option<PathBuf>,
+}
+
+/// Where the programs of another git revision come from.
+struct Old {
+    compiler: PathBuf,
+    benches: PathBuf,
+    programs: PathBuf,
+}
+
+impl Old {
+    /// In Nozomi's own repository, the compiler of that revision builds today's
+    /// benchmarks. Anywhere else, this compiler builds the benchmarks of that
+    /// revision.
+    fn at(revision: &str, work: &Path, this: &Path) -> Result<Old, String> {
+        let git = |args: &[&str]| -> Result<Vec<u8>, String> {
+            let out = Command::new("git").args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("fatal: ").to_string());
+            }
+            Ok(out.stdout)
+        };
+        let line = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_string();
+        let commit = line(git(&["rev-parse", "--verify", &format!("{revision}^{{commit}}")])?);
+        let root = line(git(&["rev-parse", "--show-toplevel"])?);
+        let here = line(git(&["rev-parse", "--show-prefix"])?);
+        let folder = work.join(&commit[..12]);
+        let files = folder.join("files");
+        if !files.exists() {
+            let archive = folder.join("files.tar");
+            std::fs::create_dir_all(&folder).map_err(text)?;
+            git(&["-C", &root, "archive", "-o", &archive.to_string_lossy(), &commit])?;
+            // Unpacked under another name, so that a stopped run isn't taken for
+            // a finished one.
+            let partial = folder.join("partial");
+            std::fs::create_dir_all(&partial).map_err(text)?;
+            run(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&partial))?;
+            std::fs::rename(&partial, &files).map_err(text)?;
+        }
+        let programs = folder.join("programs");
+        std::fs::create_dir_all(&programs).map_err(text)?;
+        let manifest = files.join("crates/nozomi/Cargo.toml");
+        if !manifest.exists() {
+            return Ok(Old { compiler: this.to_path_buf(), benches: files.join(here).join("benches"), programs });
+        }
+        let target = folder.join("target");
+        eprintln!("building the compiler of {revision}…");
+        let mut cargo = Command::new("cargo");
+        cargo.args(["build", "--release", "--quiet", "--manifest-path"]).arg(&manifest);
+        run(cargo.arg("--target-dir").arg(&target))?;
+        Ok(Old { compiler: target.join("release/nozomi"), benches: "benches".into(), programs })
+    }
+}
+
+fn run(command: &mut Command) -> Result<(), String> {
+    let out = command.output().map_err(|e| format!("cannot run {:?}: {e}", command.get_program()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim_end().to_string())
+}
+
+/// Builds a program, and keeps its Rust next to it.
+fn build(compiler: &Path, source: &Path, out: &Path) -> Result<PathBuf, String> {
+    let rust = Command::new(compiler).arg("build").arg("--rust").arg(source).output().map_err(text)?;
+    std::fs::write(out.with_extension("rs"), rust.stdout).map_err(text)?;
+    run(Command::new(compiler).arg("build").arg(source).arg("-o").arg(out))
+        .map_err(|e| format!("doesn't build:\n{e}"))?;
+    Ok(out.to_path_buf())
+}
+
+fn build_rust(source: &Path, out: &Path) -> Result<PathBuf, String> {
+    run(Command::new("rustc").args(["--edition=2021", "-Copt-level=3", "-Cpanic=abort", "-o"]).arg(out).arg(source))
+        .map_err(|e| format!("the Rust doesn't build:\n{e}"))?;
+    Ok(out.to_path_buf())
+}
+
+/// Half of the processors: `rustc` uses several itself.
+fn in_parallel<T: Send>(names: &[String], work: impl Fn(&str) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(2);
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(names.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(name) = names.get(i) else { break };
+                let result = work(name);
+                done.lock().unwrap().push((i, result));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
+
+// ---- measuring
+
+/// The runs of one program.
+#[derive(Default)]
+struct Runs {
+    seconds: Vec<f64>,
+    memory: u64,
+}
+
+impl Runs {
+    /// The fastest run is the one that was disturbed least.
+    fn best(&self) -> f64 {
+        self.seconds.iter().copied().fold(f64::INFINITY, f64::min)
+    }
+    /// How far the typical run is from the fastest.
+    fn noise(&self) -> f64 {
+        let mut all = self.seconds.clone();
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2] / self.best() - 1.0
+    }
+}
+
+struct Times {
+    new: Runs,
+    before: Option<Runs>,
+    /// The program before was the same.
+    unchanged: bool,
+    rust: Option<Runs>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Change {
+    Same,
+    Faster(f64),
+    Slower(f64),
+}
+
+/// A change counts when it is larger than the noise of both.
+fn change(new: &Runs, before: &Runs) -> Change {
+    let ratio = new.best() / before.best();
+    let least = 1.0 + SMALL.max(new.noise()).max(before.noise());
+    if ratio > least {
+        Change::Slower(ratio)
+    } else if ratio < 1.0 / least {
+        Change::Faster(1.0 / ratio)
+    } else {
+        Change::Same
+    }
+}
+
+impl Times {
+    fn row(&self) -> String {
+        let painted = |code: u8, text: String| {
+            let text = format!("{text:<18}");
+            if std::io::stdout().is_terminal() {
+                format!("\x1b[{code}m{text}\x1b[0m")
+            } else {
+                text
+            }
+        };
+        let before = match &self.before {
+            _ if self.unchanged => painted(2, "same program".into()),
+            None => painted(2, "-".into()),
+            Some(before) => match change(&self.new, before) {
+                Change::Same => painted(0, "same".into()),
+                Change::Faster(x) => painted(32, format!("{x:.2}x faster")),
+                Change::Slower(x) => painted(31, format!("{x:.2}x slower")),
+            },
+        };
+        let rust = self.rust.as_ref().map_or("-".into(), |r| format!("{:.2}x", self.new.best() / r.best()));
+        format!(
+            "{:>6.1} ms  {:>5.1}%  {before} {rust:>8}  {:>5.1} MB",
+            self.new.best() * 1000.0,
+            self.new.noise() * 100.0,
+            self.new.memory as f64 / 1e6
+        )
+    }
+}
+
+fn measure(programs: &Programs) -> Result<Times, String> {
+    let rust_of = |p: &Path| std::fs::read(p.with_extension("rs")).ok();
+    let unchanged = programs.before.as_ref().is_some_and(|b| rust_of(b) == rust_of(&programs.new));
+    let before = programs.before.as_deref().filter(|_| !unchanged);
+    let all = [Some(programs.new.as_path()), before, programs.rust.as_deref()];
+
+    // Once to warm up, and to see that they agree.
+    let mut expected: Option<Vec<u8>> = None;
+    let mut longest = Duration::ZERO;
+    for program in all.iter().flatten() {
+        let (time, _, output) = once(program)?;
+        longest = longest.max(time);
+        match &expected {
+            None => expected = Some(output),
+            Some(e) if *e != output => return Err(format!("prints something else than {}", program.display())),
+            _ => {}
+        }
+    }
+    let count = (TIME.as_secs_f64() / longest.as_secs_f64().max(1e-6)) as usize;
+    let mut runs = all.map(|p| p.map(|_| Runs::default()));
+    for _ in 0..count.clamp(*RUNS.start(), *RUNS.end()) {
+        for (program, runs) in all.iter().zip(&mut runs) {
+            if let (Some(program), Some(runs)) = (program, runs) {
+                let (time, memory, _) = once(program)?;
+                runs.seconds.push(time.as_secs_f64());
+                runs.memory = runs.memory.max(memory);
+            }
+        }
+    }
+    let [new, before, rust] = runs;
+    Ok(Times { new: new.unwrap(), before, unchanged, rust })
+}
+
+/// One run: how long it took, the most memory it had, and what it printed.
+fn once(program: &Path) -> Result<(Duration, u64, Vec<u8>), String> {
+    let start = Instant::now();
+    let mut child = Command::new(program)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    let mut output = Vec::new();
+    child.stdout.take().unwrap().read_to_end(&mut output).map_err(text)?;
+    let (ok, memory) = wait(child)?;
+    let time = start.elapsed();
+    if !ok {
+        return Err(format!("{} failed", program.display()));
+    }
+    Ok((time, memory, output))
+}
+
+/// Waits for a program: did it succeed, and the most bytes of memory it had.
+#[cfg(unix)]
+fn wait(child: std::process::Child) -> Result<(bool, u64), String> {
+    /// The C `struct rusage` of 64-bit systems: two times of two words each,
+    /// then the memory, then 13 more counters.
+    #[repr(C)]
+    struct Usage {
+        times: [i64; 4],
+        memory: i64,
+        rest: [i64; 13],
+    }
+    extern "C" {
+        fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Usage) -> i32;
+    }
+    let (mut status, mut usage) = (0, Usage { times: [0; 4], memory: 0, rest: [0; 13] });
+    // SAFETY: both pointers are to values that live here, and nothing else waits
+    // for this child.
+    let pid = unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) };
+    if pid < 0 {
+        return Err(text(std::io::Error::last_os_error()));
+    }
+    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    Ok((status == 0, usage.memory as u64 * unit))
+}
+#[cfg(not(unix))]
+fn wait(mut child: std::process::Child) -> Result<(bool, u64), String> {
+    Ok((child.wait().map_err(text)?.success(), 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runs(ms: &[f64]) -> Runs {
+        Runs { seconds: ms.iter().map(|m| m / 1000.0).collect(), memory: 0 }
+    }
+
+    #[test]
+    fn only_a_change_above_the_noise_counts() {
+        let steady = runs(&[100.0, 100.5, 101.0]);
+        assert_eq!(change(&runs(&[102.0, 102.0, 103.0]), &steady), Change::Same);
+        assert!(matches!(change(&runs(&[120.0, 121.0, 122.0]), &steady), Change::Slower(x) if x > 1.19 && x < 1.21));
+        assert!(matches!(change(&runs(&[50.0, 50.0, 51.0]), &steady), Change::Faster(x) if x > 1.99 && x < 2.01));
+        // The typical run is 30% from the fastest, so 20% says nothing.
+        assert_eq!(change(&runs(&[120.0, 156.0, 160.0]), &steady), Change::Same);
+    }
+}

@@ -1,0 +1,20 @@
+/// Builds and drops many trees: small allocations.
+enum Tree
+  | Leaf
+  | Node Tree Tree
+
+let grow (depth: u32) : Tree = if depth == 0 then .Leaf else .Node (grow (depth - 1)) (grow (depth - 1))
+
+let count (tree: &Tree) : u64 =
+  match tree with
+    | .Leaf -> 1
+    | .Node left right -> 1 + count left + count right
+
+let main () =
+  let rounds: u32 = 40
+  let kept = grow 18
+  let mut sum: u64 = 0
+  for _ in 0..rounds
+    let tree = grow 14
+    sum += count tree
+  print "#{sum} #{count kept}"

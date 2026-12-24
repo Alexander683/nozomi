@@ -25,9 +25,14 @@
 //! native binary, next to the file unless `-o` names a place. It goes through
 //! Rust, so it needs `rustc` (D341). `--rust` prints the Rust instead.
 //!
+//! `nozomi bench [name…] [--against <git revision>]` — time the programs in
+//! `benches/` (`bench.rs`).
+//!
 //! A diagnostic is a declared data structure with an owner ("## Diagnostics"
 //! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
 //! the parser reports.
+
+mod bench;
 
 use std::process::ExitCode;
 
@@ -39,6 +44,9 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "build") {
         return build_command(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "bench") {
+        return bench::command(&args[1..]);
+    }
     // `--canonical` is a flag on `check`; strip it before matching.
     let canonical = args.iter().any(|arg| arg == "--canonical");
     let args: Vec<String> = args.into_iter().filter(|arg| arg != "--canonical").collect();
@@ -48,7 +56,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi build <file.nz> [-o <program>] | nozomi types <file.nz>");
+            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi build <file.nz> [-o <program>] | nozomi bench [name…] | nozomi types <file.nz>");
             return ExitCode::FAILURE;
         }
     };

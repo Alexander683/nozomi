@@ -1,0 +1,73 @@
+struct Body {
+    x: f64,
+    y: f64,
+    z: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    mass: f64,
+}
+
+const SUN_MASS: f64 = 39.47841760435743;
+const YEAR: f64 = 365.24;
+
+fn body(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) -> Body {
+    Body { x, y, z, vx: vx * YEAR, vy: vy * YEAR, vz: vz * YEAR, mass: mass * SUN_MASS }
+}
+
+fn planets() -> Vec<Body> {
+    vec![
+        body(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+        body(4.841431442464721, -1.1603200440274284, -0.10362204447112311, 0.001660076642744037, 0.007699011184197404, -0.0000690460016972063, 0.0009547919384243266),
+        body(8.34336671824458, 4.124798564124305, -0.4035234171143214, -0.002767425107268624, 0.004998528012349172, 0.00002304172975737639, 0.0002858859806661308),
+        body(12.894369562139131, -15.111151401698631, -0.22330757889265573, 0.002964601375647616, 0.0023784717395948095, -0.000029658956854023756, 0.00004366244043351563),
+        body(15.379697114850917, -25.919314609987964, 0.17925877295037118, 0.0026806777249038932, 0.001628241700382423, -0.00009515922545197159, 0.000051513890204661145),
+    ]
+}
+
+fn energy(bodies: &Vec<Body>) -> f64 {
+    let mut sum = 0.0;
+    for i in 0..bodies.len() {
+        let a = &bodies[i];
+        sum += 0.5 * a.mass * (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz);
+        for j in i + 1..bodies.len() {
+            let b = &bodies[j];
+            let (dx, dy, dz) = (a.x - b.x, a.y - b.y, a.z - b.z);
+            sum -= a.mass * b.mass / (dx * dx + dy * dy + dz * dz).sqrt();
+        }
+    }
+    sum
+}
+
+fn advance(bodies: &mut Vec<Body>, dt: f64) {
+    for i in 0..bodies.len() {
+        for j in i + 1..bodies.len() {
+            let dx = bodies[i].x - bodies[j].x;
+            let dy = bodies[i].y - bodies[j].y;
+            let dz = bodies[i].z - bodies[j].z;
+            let square = dx * dx + dy * dy + dz * dz;
+            let pull = dt / (square * square.sqrt());
+            let (from_i, from_j) = (bodies[i].mass * pull, bodies[j].mass * pull);
+            bodies[i].vx -= dx * from_j;
+            bodies[i].vy -= dy * from_j;
+            bodies[i].vz -= dz * from_j;
+            bodies[j].vx += dx * from_i;
+            bodies[j].vy += dy * from_i;
+            bodies[j].vz += dz * from_i;
+        }
+    }
+    for i in 0..bodies.len() {
+        bodies[i].x += dt * bodies[i].vx;
+        bodies[i].y += dt * bodies[i].vy;
+        bodies[i].z += dt * bodies[i].vz;
+    }
+}
+
+fn main() {
+    let mut bodies = planets();
+    println!("{:.9}", energy(&bodies));
+    for _ in 0..1_000_000 {
+        advance(&mut bodies, 0.01);
+    }
+    println!("{:.9}", energy(&bodies));
+}

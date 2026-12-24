@@ -288,6 +288,11 @@ impl nz::Show for {name} {{
             let bounds: Vec<&str> = bounds.iter().map(|b| rust_trait(b)).collect();
             generics.push(if bounds.is_empty() { p.clone() } else { format!("{p}: {}", bounds.join(" + ")) });
         }
+        // As a call, every push reads and writes the length in memory, which
+        // makes a loop of them 2.5 times slower.
+        if f.name == "string_push" {
+            self.out.push_str("#[inline(always)]\n");
+        }
         put!(self, "fn {}{}(", f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
             let mut ty = self.ty(t);
