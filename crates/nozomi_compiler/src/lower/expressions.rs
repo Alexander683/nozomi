@@ -163,9 +163,9 @@ impl<'a> Lowerer<'a> {
                 let xs = items.iter().map(|i| self.tail(i, &elem)).collect();
                 ex(Kind::Vector(xs), vector(elem), span)
             }
-            ExprKind::Struct { .. } | ExprKind::RecordUpdate { .. } if is_rust(&self.type_of(e)) => {
-                self.unsupported(&e.span, "a Rust type made from its fields");
-                unit(&e.span)
+            ExprKind::Struct { name, fields } if is_rust(&self.type_of(e)) => {
+                let ty = self.type_of(e);
+                self.rust_record(name[0].strip_prefix('.'), fields, ty, span)
             }
             ExprKind::Struct { name, fields } => {
                 let ty = self.type_of(e);
@@ -206,6 +206,9 @@ impl<'a> Lowerer<'a> {
                 let b = self.expr(base, None);
                 let ty = b.ty.strip().clone();
                 let b = self.own_as(b, &ty);
+                if is_rust(&ty) {
+                    return self.rust_update(b, fields, span);
+                }
                 let def = self.variants(&ty).into_iter().next();
                 let mut out = Vec::new();
                 for (f, fe) in fields {

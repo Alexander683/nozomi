@@ -468,3 +468,94 @@ impl std::ops::Mul<Point> for f32 {
         p * self
     }
 }
+
+pub const SIDES: [u32; 3] = [3, 4, 6];
+pub static MOTTO: &str = "all shapes";
+pub static UNIT: Pin = Pin { x: 1, y: 1 };
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pin {
+    pub x: i32,
+    pub y: i32,
+}
+impl Pin {
+    pub const ORIGIN: Pin = Pin { x: 0, y: 0 };
+}
+
+#[derive(Debug, Clone)]
+pub struct Meters(pub f64);
+pub struct Tag;
+
+#[derive(Debug, Clone, Default)]
+pub struct Card {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub votes: HashMap<String, u32>,
+    pub pins: Vec<Pin>,
+    pub nanos: u128,
+    pub note: Option<String>,
+}
+pub type Note = Card;
+pub type Rows = Vec<Vec<String>>;
+
+#[derive(Debug, Clone)]
+pub enum Move {
+    Stop,
+    Line { to: Pin, name: String },
+    Turn { degrees: f64 },
+}
+pub fn route(moves: &[Move]) -> String {
+    let one = |m: &Move| match m {
+        Move::Stop => "stop".to_string(),
+        Move::Line { to, name } => format!("{name} to {},{}", to.x, to.y),
+        Move::Turn { degrees } => format!("turn {degrees}"),
+    };
+    moves.iter().map(one).collect::<Vec<_>>().join("; ")
+}
+
+pub trait Surface {
+    fn area(&self) -> f64;
+}
+impl Surface for Meters {
+    fn area(&self) -> f64 {
+        self.0 * self.0
+    }
+}
+pub fn area_of(shape: &dyn Surface) -> f64 {
+    shape.area()
+}
+pub fn show(value: Box<dyn std::fmt::Display>) -> String {
+    format!("<{value}>")
+}
+pub fn twice(n: i32, f: fn(i32) -> i32) -> i32 {
+    f(f(n))
+}
+pub fn each(n: i32, f: &mut dyn FnMut(i32), done: Box<dyn Fn(&str) -> String>) -> String {
+    (0..n).for_each(f);
+    done("done")
+}
+
+#[derive(Debug, Clone)]
+pub struct Secret {
+    pub shown: i32,
+    hidden: i32,
+}
+impl Secret {
+    pub fn sum(&self) -> i32 {
+        self.shown + self.hidden
+    }
+}
+
+/// Its `None` isn't that of `Option`.
+#[derive(Debug, Clone, Copy)]
+pub enum Fill {
+    None,
+    Full,
+}
+pub fn fill(full: bool) -> Fill {
+    if full {
+        Fill::Full
+    } else {
+        Fill::None
+    }
+}

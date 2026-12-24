@@ -193,7 +193,8 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: macros, constants and async functions.
+- **Rust crates**: macros, derives, async functions, and numbers as type
+  parameters.
 - **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
 - **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.

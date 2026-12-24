@@ -72,8 +72,7 @@ impl Printer<'_> {
             RustTy::Array(t, n) => format!("[{}; {n}]", one(t)),
             RustTy::Option(t) => format!("Option<{}>", one(t)),
             RustTy::Result(a, b) => format!("Result<{}, {}>", one(a), one(b)),
-            // Any hasher will do.
-            RustTy::Map(k, v) => format!("::std::collections::HashMap<{}, {}, _>", one(k), one(v)),
+            RustTy::Map(k, v) => format!("::std::collections::HashMap<{}, {}>", one(k), one(v)),
             RustTy::Tuple(ts) => format!("({},)", all(ts).join(", ")),
             RustTy::Box(t) => format!("Box<{}>", one(t)),
             RustTy::Ref(true, t) => format!("&mut {}", one(t)),
@@ -130,6 +129,25 @@ impl Printer<'_> {
 
     pub(super) fn rust_call(&mut self, f: &RustFn, xs: &[Expr], span: &Span) {
         let start = self.out.len();
+        if let Path::Set = f.path {
+            put!(self, "*(");
+            self.expr(&xs[0]);
+            put!(self, ") = ");
+            self.argument(&xs[1], &f.params[1]);
+            return self.map.push((start..self.out.len(), span.clone()));
+        }
+        if let Path::Update(names) = &f.path {
+            put!(self, "{{ let mut base = ");
+            self.expr(&xs[0]);
+            for (n, (x, t)) in names.iter().zip(xs[1..].iter().zip(&f.params[1..])) {
+                put!(self, "; let u_{n} = ");
+                self.argument(x, t);
+            }
+            let all: String = names.iter().map(|n| format!("base.{n} = u_{n}; ")).collect();
+            put!(self, "; {all}base }}");
+            return self.map.push((start..self.out.len(), span.clone()));
+        }
+        let mut names_of: &[String] = &[];
         let path = match &f.path {
             Path::Free(p) => p.clone(),
             Path::Method(of, None, name) => format!("<{}>::{name}", self.rust_ty(of)),
@@ -148,6 +166,18 @@ impl Printer<'_> {
                 }
                 format!("{path}::{name}")
             }
+            Path::Record(of, variant, names) => {
+                names_of = names;
+                let RustTy::Named(n, _) = of else { unreachable!("only a Rust type has a record") };
+                let variant = variant.as_ref().map(|v| format!("::{v}")).unwrap_or_default();
+                format!("{}{variant}", self.crates.types[n].path)
+            }
+            Path::Set | Path::Update(_) => unreachable!("written above"),
+        };
+        let (open, close) = match &f.path {
+            Path::Record(..) => (" { ", " }"),
+            _ if f.is_value => ("", ""),
+            _ => ("(", ")"),
         };
         // The other arguments are worked out before a value is borrowed to be
         // changed. A `match` keeps what they borrow from until the call ends.
@@ -205,8 +235,11 @@ impl Printer<'_> {
             let ty = self.rust_ty(&f.ret);
             put!(self, "nz::typed::<{ty}>(");
         }
-        put!(self, "{}{path}(", if f.is_unsafe { "unsafe { " } else { "" });
+        put!(self, "{}{path}{open}", if f.is_unsafe { "unsafe { " } else { "" });
         for (i, (x, t)) in xs.iter().zip(&f.params).enumerate() {
+            if let Some(name) = names_of.get(i) {
+                put!(self, "{name}: ");
+            }
             match names.get(&i) {
                 Some(v) if is_swapped(t) => put!(self, "&mut {v}"),
                 Some(v) => put!(self, "{v}"),
@@ -214,7 +247,7 @@ impl Printer<'_> {
             }
             put!(self, ", ");
         }
-        put!(self, "){}{}", if f.is_unsafe { " }" } else { "" }, if typed { ")" } else { "" });
+        put!(self, "{close}{}{}", if f.is_unsafe { " }" } else { "" }, if typed { ")" } else { "" });
         put!(self, "{}{after}", if early.is_empty() { "" } else { " }" });
         for i in &swapped {
             let RustTy::Ref(_, inside) = &f.params[*i] else { continue };
@@ -230,6 +263,24 @@ impl Printer<'_> {
 
     /// One argument, converted.
     fn argument(&mut self, x: &Expr, t: &RustTy) {
+        // `&dyn Fn(u32)` and `Box<dyn Fn(u32)>`
+        if let RustTy::Ref(_, f) | RustTy::Box(f) = t {
+            if let RustTy::Fn(..) = **f {
+                put!(
+                    self,
+                    "{}",
+                    if let RustTy::Ref(true, _) = t {
+                        "&mut ("
+                    } else if let RustTy::Box(_) = t {
+                        "Box::new("
+                    } else {
+                        "&("
+                    }
+                );
+                self.argument(x, f);
+                return put!(self, ")");
+            }
+        }
         // A literal needs no String around it.
         if let (Kind::Ref(s), RustTy::Ref(false, t)) = (&x.kind, t) {
             if let (Kind::Str(s), RustTy::Text(Text::Str)) = (&s.kind, &**t) {
@@ -276,7 +327,7 @@ impl Printer<'_> {
     // ------------------------------------------------------------- conversions
 
     /// An owned Nozomi value as an owned Rust one.
-    fn give(&self, x: &str, t: &RustTy) -> String {
+    pub(super) fn give(&self, x: &str, t: &RustTy) -> String {
         if t.is_same() {
             return x.to_string();
         }

@@ -149,7 +149,17 @@ impl<'a> Checker<'a> {
     pub(super) fn place(&mut self, target: &'a Expr) -> Ty {
         if let ExprKind::Index(base, idx) = &target.kind {
             let bt = self.infer(base);
-            if let Ty::Con(n, args) = self.resolve(&bt) {
+            if self.is_open(&bt) {
+                self.solve(false);
+            }
+            let mut held = self.resolve(&bt);
+            if let Some(t) = Some(&held).filter(|t| self.is_rust(t)).and_then(|t| self.rust_target(t, &base.span)) {
+                let map = self.resolve(&t);
+                if matches!(&map, Ty::Con(n, _) if n == "Map") {
+                    held = map;
+                }
+            }
+            if let Ty::Con(n, args) = held {
                 if n == "Map" {
                     let it = self.infer(idx);
                     self.expect(&args[0], &it, &idx.span);

@@ -3,3 +3,5 @@
 3: error[rust-crate]: `Rust.std.collections.HashMap` is `Map` in Nozomi
 4: error[rust-crate]: `package.toml` doesn't list a Rust crate `missing`
 5: error[rust-crate]: `std.fs` is a whole module
+6: error[rust-crate]: `Rust.std.println` is a macro, which can't be used yet
+7: error[rust-crate]: `Rust.shapes.Rows` is another name for `Vector<Vector<String>>`

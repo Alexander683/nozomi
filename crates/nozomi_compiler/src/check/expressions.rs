@@ -71,7 +71,9 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Field(base, name) => {
                 if let ExprKind::Name(tn) = &base.kind {
-                    if self.lookup(tn).is_none() && self.is_type_name(tn) {
+                    // `Rust.shapes.Meters` is a function too.
+                    let shadowed = self.lookup(tn).is_some() && !tn.starts_with("Rust.");
+                    if !shadowed && self.is_type_name(tn) {
                         return self.associated(tn, name, span);
                     }
                 }

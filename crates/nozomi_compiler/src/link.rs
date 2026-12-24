@@ -146,7 +146,7 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let interfaces = l.interfaces();
     let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
     l.errors.sort_by_key(|e| e.span.start);
-    let file = File { items, interfaces, library, refused: imported.refused };
+    let file = File { items, interfaces, library, refused: imported.refused, unnamed: imported.unnamed };
     Linked { file, sources: l.sources, errors: l.errors, crates: imported.crates }
 }
 
@@ -677,7 +677,11 @@ impl Linker {
     /// The item of a Rust crate that `regex.Regex.new` starts with.
     fn rust_path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
         let program = &self.program;
-        let found = self.rust.get_or_insert_with(|| Importer::new(program)).resolve(names, span);
+        let rust = self.rust.get_or_insert_with(|| Importer::new(program));
+        if rust.failed {
+            return None;
+        }
+        let found = rust.resolve(names, span);
         match found {
             Ok((Found::Function(full), used)) => Some((Target::Item(full, Item::Value), used)),
             Ok((Found::Struct(full), used)) => Some((Target::Item(full, Item::Struct), used)),

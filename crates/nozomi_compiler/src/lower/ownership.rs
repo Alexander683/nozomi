@@ -181,6 +181,9 @@ impl<'a> Lowerer<'a> {
     }
     pub(super) fn borrow_mut(&mut self, e: Expr) -> Expr {
         let e = deref_all(e);
+        if matches!(e.kind, Kind::FromRust(..)) {
+            self.unsupported(&e.span, "a `&mut` of text or a list inside a Rust value");
+        }
         self.need_mut(&e);
         let (ty, span) = (Ty::RefMut(bx(e.ty.clone())), e.span.clone());
         ex(Kind::RefMut(bx(e)), ty, &span)

@@ -55,14 +55,7 @@ impl<'a> Checker<'a> {
         if let Some((_, id)) = self.methods.get(n).and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
             return matches!(self.node_def(*id).receiver, Some(crate::ast::Receiver::RefMut));
         }
-        match n.as_str() {
-            "Vector" => {
-                matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend")
-            }
-            "Map" => matches!(name, "insert" | "remove"),
-            "String" => matches!(name, "push" | "push_str"),
-            _ => false,
-        }
+        changes_builtin(n, name)
     }
     /// `counter.fetch_add 1 .Relaxed`: note the integer type, so it traps
     /// at its limit, and check that the ordering fits.

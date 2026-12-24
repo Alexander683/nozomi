@@ -224,6 +224,14 @@ pub enum Kind {
     Rust(Box<RustFn>, Vec<Expr>),
     /// A value of this Rust type as the Nozomi value `Expr::ty` says.
     FromRust(RustTy, Box<Expr>),
+    /// Text or a list inside a Rust value, which `body` changes under this
+    /// name: `place` is a `&mut` of it.
+    InRust {
+        name: String,
+        ty: RustTy,
+        place: Box<Expr>,
+        body: Box<Expr>,
+    },
     /// What a Rust iterator over items of this type still has, as a Vector:
     /// all of it, or at most so many.
     Collect(RustTy, Box<Expr>, Option<Box<Expr>>),

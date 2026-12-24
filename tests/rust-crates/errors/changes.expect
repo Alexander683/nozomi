@@ -1,0 +1,6 @@
+9: error[unsupported]: `nozomi build` can't compile a `&mut` of text or a list inside a Rust value yet
+10: error[unsupported]: `nozomi build` can't compile a loop that changes a list inside a Rust value yet
+12: error[type-mismatch]: the field `degrees` is missing
+14: error[not-mutable]: `kept` can't be changed
+15: error[not-mutable]: `kept` can't be changed
+16: error[private]: a `Rust.shapes.Secret` can't be made from its fields: this program can't use all of them

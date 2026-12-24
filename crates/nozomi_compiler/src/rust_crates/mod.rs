@@ -14,7 +14,7 @@ pub use import::{Found, Importer, Problem};
 
 use crate::ast::{Expr, ExprKind, FnDef};
 use crate::core::Ty;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// The crates a program uses, and what the backend needs to call them.
@@ -55,6 +55,8 @@ pub struct RustFn {
     /// Its own type parameters.
     pub generics: Vec<Generic>,
     pub is_unsafe: bool,
+    /// A constant: its name is all there is to call.
+    pub is_value: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +66,12 @@ pub enum Path {
     Method(RustTy, Option<(String, Vec<RustTy>)>, String),
     /// A variant of this enum. It is only called when it holds something.
     Variant(RustTy, String),
+    /// A struct made from these fields, or a variant of an enum.
+    Record(RustTy, Option<String>, Vec<String>),
+    /// A copy of the first argument with these fields changed.
+    Update(Vec<String>),
+    /// `*place = value`
+    Set,
 }
 
 /// A type parameter of a function, and how text is passed for it.
@@ -89,10 +97,14 @@ pub struct RustType {
     pub path: String,
     /// How many lifetimes it takes: it borrows from something if it has any.
     pub lifetimes: usize,
+    pub is_struct: bool,
     pub clone: bool,
     pub display: bool,
     /// Its fields, or those of each variant, by `field` or `Variant.0`.
     pub fields: HashMap<String, RustTy>,
+    /// The structs and variants with a field the program can't see: `""` for
+    /// the struct itself.
+    pub partial: HashSet<String>,
 }
 
 /// A type in the signature of a Rust function.
