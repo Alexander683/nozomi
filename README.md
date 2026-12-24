@@ -145,6 +145,7 @@ target/release/nozomi run examples/orders.nz
 | `nozomi run file.nz` | Checks and runs a program, without compiling it |
 | `nozomi build file.nz` | Makes a native program |
 | `nozomi fmt file.nz` | Formats a file |
+| `nozomi bench` | Times the programs in `benches`, against the last run and against Rust |
 | `nozomi check file.nz` | Reports syntax errors |
 
 More programs are in [`examples/`](examples).
@@ -165,6 +166,7 @@ More programs are in [`examples/`](examples).
 | `crates/nozomi_compiler` | The type checker, interpreter and Rust backend |
 | `crates/nozomi` | The `nozomi` command |
 | `std` | The standard library: `.nz` is the code, `.nzi` its public types and docs |
+| `benches` | Programs that measure speed, each in Nozomi and in Rust |
 | `tests` | Nozomi programs with the output or errors they must give |
 
 `cargo test` runs every test.
