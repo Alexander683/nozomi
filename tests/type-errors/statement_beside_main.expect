@@ -1,0 +1,1 @@
+error[statement-beside-main]: this file has a `main`, so nothing runs outside its functions

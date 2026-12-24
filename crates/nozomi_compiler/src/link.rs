@@ -147,6 +147,7 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     items.splice(..0, imported.items);
     let interfaces = l.interfaces();
     let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
+    l.script(&mut items);
     l.errors.sort_by_key(|e| e.span.start);
     let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
     let file = File { items, interfaces, library, refused, unnamed, shapes };
@@ -617,6 +618,38 @@ impl Linker {
                 );
             }
         }
+    }
+
+    /// The statements of a script become its `main`.
+    fn script(&mut self, items: &mut Vec<Stmt>) {
+        let is_item = |s: &mut Stmt| !matches!(s, Stmt::Const { .. }) && !crate::eval::is_item(s);
+        let statements: Vec<Stmt> = items.extract_if(.., is_item).collect();
+        let (Some(first), Some(last)) = (statements.first(), statements.last()) else { return };
+        let (first, last) = (stmt_span(first), stmt_span(last));
+        let has_main = items.iter().any(|s| matches!(s, Stmt::Fns { fns, .. } if fns.iter().any(|f| f.name == "main")));
+        if has_main {
+            self.error(
+                "statement-beside-main",
+                &first,
+                "this file has a `main`, so nothing runs outside its functions".into(),
+                Some("put this in `main`, or make it a `const`".into()),
+            );
+            return;
+        }
+        let span = first.start..last.end;
+        let main = FnDef {
+            is_unsafe: false,
+            name: "main".into(),
+            generics: vec![],
+            receiver: None,
+            unit_param: true,
+            params: vec![],
+            ret: None,
+            body: Expr { kind: ExprKind::Block(statements), span: span.clone() },
+            span,
+            bounds: vec![],
+        };
+        items.push(Stmt::Fns { rec: false, fns: vec![main] });
     }
 
     // ------------------------------------------------------------- names

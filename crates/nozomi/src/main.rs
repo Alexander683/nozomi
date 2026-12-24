@@ -204,7 +204,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if crates.is_used() {
+    if crates.is_used() || nozomi_compiler::must_build::must_build(&file) {
         return run_built(path, &source, &args[2..]);
     }
     let program_args: Vec<String> = args[2..].to_vec();
@@ -232,8 +232,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// The interpreter can't call Rust, so a program that uses a crate is built
-/// first.
+/// `run` for a program that the interpreter can't run, or that uses Rust.
 fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
     let work = std::env::temp_dir().join(format!("nozomi-run-{}", std::process::id()));
     let program = work.join("program");

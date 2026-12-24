@@ -13,6 +13,7 @@ use crate::value::*;
 use crate::Whole;
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::rc::Rc;
 
 pub mod lanes;
@@ -119,11 +120,11 @@ pub fn some_int_type(of: &[Whole]) -> &'static str {
 
 // ------------------------------------------------------------- formatting
 
-pub fn fmt_float(f: f64) -> String {
+fn fmt_float(f: f64, digits: impl std::fmt::Display) -> String {
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 {
         format!("{f:.1}")
     } else {
-        format!("{f}")
+        digits.to_string()
     }
 }
 
@@ -141,7 +142,8 @@ pub fn debug(v: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(n) => n.to_string(),
         Value::Large(n) => n.to_string(),
-        Value::Float(f) => fmt_float(*f),
+        Value::Float(f) => fmt_float(*f, f),
+        Value::Single(f) => fmt_float(*f as f64, f),
         Value::Char(c) => format!("{c:?}"),
         Value::Str(s) => format!("{:?}", s.borrow()),
         Value::Tuple(t) => format!("({})", t.iter().map(debug).collect::<Vec<_>>().join(", ")),
@@ -178,7 +180,7 @@ pub fn debug(v: &Value) -> String {
                 let d = debug(f);
                 let needs_parens = matches!(f, Value::Variant(v) if !v.fields.borrow().is_empty() && v.field_names.is_none())
                     || f.as_whole().is_some_and(|n| n.is_negative())
-                    || matches!(f, Value::Float(x) if *x < 0.0);
+                    || f.as_float().is_some_and(|x| x < 0.0);
                 s.push(' ');
                 if needs_parens {
                     s.push_str(&format!("({d})"));
@@ -254,6 +256,7 @@ pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, 
     } else {
         match (v, prec) {
             (Value::Float(f), Some(p)) => format!("{f:.p$}"),
+            (Value::Single(f), Some(p)) => format!("{f:.p$}"),
             (_, Some(_)) => return err(span, format!("a precision needs a float, found {}", v.type_name())),
             _ => display(v),
         }
@@ -264,7 +267,7 @@ pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, 
         return Ok(body);
     }
     let pad = width - len;
-    let numeric = matches!(v, Value::Int(_) | Value::Large(_) | Value::Float(_));
+    let numeric = matches!(v, Value::Int(_) | Value::Large(_) | Value::Float(_) | Value::Single(_));
     let align = align.unwrap_or(if numeric { '>' } else { '<' });
     let fill_s = |n: usize| std::iter::repeat_n(fill, n).collect::<String>();
     Ok(match align {
@@ -288,6 +291,7 @@ pub fn index_of<'a>(i: &Value<'a>, len: usize, span: &Span) -> R<'a, usize> {
 pub fn zero_like<'a>(v: &Value<'a>) -> Value<'a> {
     match v {
         Value::Float(_) => Value::Float(0.0),
+        Value::Single(_) => Value::Single(0.0),
         Value::Str(_) => Value::str(""),
         Value::List(_) => Value::list(vec![]),
         _ => Value::Int(0),
@@ -302,7 +306,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
         (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => a.as_whole() == b.as_whole(),
         (Value::Char(x), Value::Char(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => *x.borrow() == *y.borrow(),
-        (Value::Float(_), Value::Float(_)) => {
+        (Value::Float(_), Value::Float(_)) | (Value::Single(_), Value::Single(_)) => {
             return err(span, "floats have no `==`: use `.ieee_eq` or compare with a tolerance (D92)")
         }
         (Value::Tuple(x), Value::Tuple(y)) => {
@@ -367,10 +371,12 @@ pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering>
     Ok(match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => a.as_whole().cmp(&b.as_whole()),
-        (Value::Float(x), Value::Float(y)) => match x.partial_cmp(y) {
-            Some(o) => o,
-            None => return err(span, "a NaN can't be ordered: use `total_cmp`"),
-        },
+        (Value::Float(_), Value::Float(_)) | (Value::Single(_), Value::Single(_)) => {
+            match a.as_float().partial_cmp(&b.as_float()) {
+                Some(o) => o,
+                None => return err(span, "a NaN can't be ordered: use `total_cmp`"),
+            }
+        }
         (Value::Char(x), Value::Char(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Str(x), Value::Str(y)) => x.borrow().as_str().cmp(y.borrow().as_str()),
@@ -454,25 +460,37 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
                 }
             }
         }
-        (Value::Float(x), Value::Float(y)) => {
-            let (x, y) = (*x, *y);
-            Ok(Value::Float(match op {
-                Add => x + y,
-                Sub => x - y,
-                Mul => x * y,
-                Div => x / y,
-                Rem => x % y,
-                _ => return err(span, format!("`{}` doesn't apply to floats", op.text())),
-            }))
-        }
+        (Value::Float(x), Value::Float(y)) => float_op(op, *x, *y, span).map(Value::Float),
+        (Value::Single(x), Value::Single(y)) => float_op(op, *x, *y, span).map(Value::Single),
         (Value::Bool(x), Value::Bool(y)) if op == Xor => Ok(Value::Bool(x ^ y)),
         (Value::Str(_), Value::Str(_)) if op == Add => err(span, "String has no `+`: write \"#{a}#{b}\""),
-        (Value::Int(_) | Value::Large(_), Value::Float(_)) | (Value::Float(_), Value::Int(_) | Value::Large(_)) => err(
-            span,
-            format!("`{}` needs the same type on both sides: integer and float (convert with `f64.from`)", op.text()),
-        ),
+        (x, y)
+            if x.as_whole().is_some() && y.as_float().is_some() || x.as_float().is_some() && y.as_whole().is_some() =>
+        {
+            err(
+                span,
+                format!(
+                    "`{}` needs the same type on both sides: integer and float (convert with `f64.from`)",
+                    op.text()
+                ),
+            )
+        }
         (x, y) => err(span, format!("`{}` doesn't apply to a {} and a {}", op.text(), x.type_name(), y.type_name())),
     }
+}
+
+fn float_op<'a, T>(op: BinOp, x: T, y: T, span: &Span) -> R<'a, T>
+where
+    T: Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T> + Rem<Output = T>,
+{
+    Ok(match op {
+        BinOp::Add => x + y,
+        BinOp::Sub => x - y,
+        BinOp::Mul => x * y,
+        BinOp::Div => x / y,
+        BinOp::Rem => x % y,
+        _ => return err(span, format!("`{}` doesn't apply to floats", op.text())),
+    })
 }
 
 // ------------------------------------------------------------- methods
@@ -549,7 +567,7 @@ fn kind_prefix(v: &Value) -> &'static str {
         Value::List(_) => "list",
         Value::Map(_) => "map",
         Value::Int(_) | Value::Large(_) => "int",
-        Value::Float(_) => "float",
+        Value::Float(_) | Value::Single(_) => "float",
         Value::Char(_) => "char",
         Value::Range(..) => "range",
         Value::Atomic(_) => "atomic",
@@ -681,7 +699,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         return Ok(Value::whole(if name == "MIN" { lo } else { hi }));
     }
     if matches!(ty, "f32" | "f64") && name == "PI" {
-        return Ok(Value::Float(std::f64::consts::PI));
+        return Ok(Value::float(std::f64::consts::PI, ty == "f32"));
     }
     let full = match (ty, name) {
         (_, "all" | "load" | "from") if lanes(ty).is_some() => format!("{ty}.{name}"),
@@ -838,6 +856,10 @@ pub fn call<'a>(
             let s = as_str(&r, span)?;
             let t = s.trim();
             let of = it.int_ops.get(span).map(|t| t.name);
+            if it.singles.contains(span) {
+                let n = t.parse().map(Value::Single);
+                return Ok(n.map_or_else(|_| Value::err(Value::str(format!("`{s}` is not a number"))), Value::ok));
+            }
             let whole = by_int_type!(of.unwrap_or("i64"), T => t.parse::<T>().ok().map(Whole::from));
             Ok(if let Some(n) = whole {
                 Value::ok(Value::whole(n))
@@ -1043,9 +1065,9 @@ pub fn call<'a>(
         )),
         "list.sum" | "range.sum" => {
             let items = items_of(&r, span)?;
-            let mut acc = match items.first() {
-                Some(Value::Float(_)) => Value::Float(0.0),
-                _ => Value::Int(0),
+            let mut acc = match it.int_ops.contains_key(span) {
+                true => Value::Int(0),
+                false => Value::float(0.0, it.singles.contains(span)),
             };
             for x in items {
                 acc = binop(it, BinOp::Add, acc, x, span)?;
@@ -1196,21 +1218,21 @@ pub fn call<'a>(
         "int.max" => Ok(Value::whole(as_whole(&r, span)?.max(as_whole(&a(0)?, span)?))),
         "float.sqrt" | "float.abs" | "float.floor" | "float.ceil" | "float.round" | "float.ieee_eq" | "float.min"
         | "float.max" | "float.total_cmp" => {
-            let Value::Float(x) = r else { return err(span, format!("`{}` needs a float", &name[6..])) };
-            let other = || match a(0) {
-                Ok(Value::Float(y)) => Ok(y),
-                Ok(v) => err(span, format!("expected a float, found {}", v.type_name())),
-                Err(e) => Err(e),
+            let Some(x) = r.as_float() else { return err(span, format!("`{}` needs a float", &name[6..])) };
+            let other = || {
+                let v = a(0)?;
+                v.as_float().map_or_else(|| err(span, format!("expected a float, found {}", v.type_name())), Ok)
             };
+            let float = |x| Value::float(x, matches!(r, Value::Single(_)));
             Ok(match name {
-                "float.sqrt" => Value::Float(x.sqrt()),
-                "float.abs" => Value::Float(x.abs()),
-                "float.floor" => Value::Float(x.floor()),
-                "float.ceil" => Value::Float(x.ceil()),
-                "float.round" => Value::Float(x.round()),
+                "float.sqrt" => float(x.sqrt()),
+                "float.abs" => float(x.abs()),
+                "float.floor" => float(x.floor()),
+                "float.ceil" => float(x.ceil()),
+                "float.round" => float(x.round()),
                 "float.ieee_eq" => Value::Bool(x == other()?),
-                "float.min" => Value::Float(x.min(other()?)),
-                "float.max" => Value::Float(x.max(other()?)),
+                "float.min" => float(x.min(other()?)),
+                "float.max" => float(x.max(other()?)),
                 _ => Value::Int(match x.total_cmp(&other()?) {
                     Ordering::Less => -1,
                     Ordering::Equal => 0,
@@ -1237,11 +1259,12 @@ pub fn call<'a>(
             let whole = match a(0)? {
                 Value::Int(i) => Whole::from(i),
                 Value::Large(n) => *n,
-                Value::Float(f) => {
+                ref v if v.as_float().is_some() => {
+                    let f = v.as_float().unwrap_or_default();
                     let whole = Whole::truncated(f).filter(|n| by_int_type!(ty, T => T::try_from(*n).is_ok()));
                     return match whole {
                         Some(n) => Ok(Value::whole(n)),
-                        None => err(span, format!("{f} doesn't fit in {ty}")),
+                        None => err(span, format!("{} doesn't fit in {ty}", display(v))),
                     };
                 }
                 other => return err(span, format!("`{n}` can't take a {}", other.type_name())),
@@ -1253,11 +1276,10 @@ pub fn call<'a>(
             let v = a(0)?;
             let try_ = n.ends_with(".try_from");
             if matches!(ty, "f32" | "f64") {
-                return match v {
-                    Value::Int(i) => Ok(Value::Float(i as f64)),
-                    Value::Large(n) => Ok(Value::Float(n.to_f64())),
-                    Value::Float(f) => Ok(Value::Float(f)),
-                    other => err(span, format!("`{ty}.from` can't take a {}", other.type_name())),
+                let n = v.as_float().or_else(|| v.as_whole().map(Whole::to_f64));
+                return match n {
+                    Some(n) => Ok(Value::float(n, ty == "f32")),
+                    None => err(span, format!("`{ty}.from` can't take a {}", v.type_name())),
                 };
             }
             if ty == "char" {

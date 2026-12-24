@@ -31,6 +31,7 @@ use exhaustive::*;
 use expressions::*;
 use module::*;
 pub use names::names_in;
+pub(crate) use names::refs_stmt;
 use names::*;
 use nozomi_syntax::parser::parse_type;
 pub(crate) use par_for::RACE_HELP;
@@ -234,6 +235,8 @@ struct RetCtx {
 #[derive(Debug, Default, Clone)]
 pub struct Facts {
     pub int_ops: HashMap<Span, &'static str>,
+    /// Where a number or an operation is an `f32`.
+    pub singles: HashSet<Span>,
     /// The enum of each `.Variant`, by its span: two enums can have
     /// variants of the same name.
     pub variants: HashMap<Span, String>,
@@ -357,6 +360,8 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
         if let Ty::Con(n, _) = c.resolve(&t) {
             if let Some(name) = INTS.iter().find(|i| **i == n) {
                 facts.int_ops.insert(span, *name);
+            } else if n == "f32" {
+                facts.singles.insert(span);
             }
         }
     }

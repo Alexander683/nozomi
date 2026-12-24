@@ -186,7 +186,7 @@ target/release/nozomi run examples/orders.nz
 
 | Command | What it does |
 | --- | --- |
-| `nozomi run file.nz` | Checks and runs a program, without compiling it unless it uses Rust crates |
+| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates |
 | `nozomi build file.nz` | Makes a native program |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
@@ -200,7 +200,6 @@ More programs are in [`examples/`](examples).
   parameters.
 - **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
-- **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.
 - **Editors** have no Nozomi plugin yet.
 
 ## Inside the Repo

@@ -220,7 +220,10 @@ pub enum Value<'a> {
     Int(i64),
     /// One that doesn't fit an `i64`.
     Large(Rc<Whole>),
+    /// An `f64`.
     Float(f64),
+    /// An `f32`.
+    Single(f32),
     Char(char),
     Str(Rc<RefCell<String>>),
     Tuple(Rc<Vec<Value<'a>>>),
@@ -388,12 +391,27 @@ impl<'a> Value<'a> {
         }
     }
 
+    pub fn as_float(&self) -> Option<f64> {
+        match self {
+            Value::Float(x) => Some(*x),
+            Value::Single(x) => Some(*x as f64),
+            _ => None,
+        }
+    }
+    pub fn float(x: f64, is_single: bool) -> Value<'a> {
+        if is_single {
+            Value::Single(x as f32)
+        } else {
+            Value::Float(x)
+        }
+    }
+
     pub fn type_name(&self) -> String {
         match self {
             Value::Unit => "()".into(),
             Value::Bool(_) => "bool".into(),
             Value::Int(_) | Value::Large(_) => "integer".into(),
-            Value::Float(_) => "float".into(),
+            Value::Float(_) | Value::Single(_) => "float".into(),
             Value::Char(_) => "char".into(),
             Value::Str(_) => "String".into(),
             Value::Tuple(_) => "tuple".into(),

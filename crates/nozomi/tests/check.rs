@@ -94,3 +94,17 @@ fn canonical_mode_also_reports_parse_errors() {
     assert_eq!(code, Some(1));
     assert!(stdout.contains(&format!("{path}:2:13: error:")), "unexpected output:\n{stdout}");
 }
+
+/// The interpreter can't run these, so `run` builds them.
+#[test]
+fn run_builds_what_it_has_to() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/native");
+    for entry in std::fs::read_dir(folder).expect("the folder of programs") {
+        let path = entry.expect("a file").path();
+        if path.extension().is_some_and(|e| e == "nz") {
+            let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).arg("run").arg(&path).output().expect("run nozomi");
+            let expected = std::fs::read_to_string(path.with_extension("out")).expect("the output it should have");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{}", path.display());
+        }
+    }
+}
