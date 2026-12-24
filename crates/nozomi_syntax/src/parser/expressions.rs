@@ -773,7 +773,21 @@ impl Parser<'_> {
             return Ok(Expr { kind: ExprKind::OpRef(op), span: self.span_from(start) });
         }
         // Between the parentheses of `f(a, b)` each value is an argument.
-        let item = |p: &mut Self| if args { p.node(NodeKind::Arg, |p| p.expr()) } else { p.expr() };
+        let item = |p: &mut Self| {
+            if !args {
+                return p.expr();
+            }
+            p.node(NodeKind::Arg, |p| {
+                if p.at_p(Punct::Tilde) {
+                    let start = p.peek().span.start;
+                    p.bump();
+                    p.ident()?;
+                    p.expect_p(Punct::Colon)?;
+                    p.error(p.span_from(start), "write a call with a `~name:` without parentheses: `f ~name:value`");
+                }
+                p.expr()
+            })
+        };
         let first = item(self)?;
         let mut e = if self.at_p(Punct::Comma) {
             let mut items = vec![first];

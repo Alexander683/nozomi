@@ -44,7 +44,6 @@ enum Level deriving Copy, Eq, Hash
   | Info
 
 // non-canonical: the formatter writes `struct Point deriving Copy, Eq`
-#[derive(Copy, Eq)]
-struct Point
+struct Point deriving Copy, Eq
   x: i32
   y: i32

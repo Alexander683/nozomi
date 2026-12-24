@@ -10,20 +10,25 @@
 //! `toolchain.md`.
 
 mod calls;
+mod calls_with_parens;
 mod edits;
 mod lines;
+mod old_spellings;
 mod spacing;
 mod spelling;
 #[cfg(test)]
 mod tests;
 mod types;
+mod view;
 
 use crate::layout::{is_header, layout, EventKind};
 use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
 use crate::tree::NodeKind;
 use calls::*;
+use calls_with_parens::call_parens;
 use edits::*;
 use lines::*;
+use old_spellings::*;
 use spacing::*;
 use spelling::*;
 use types::*;
@@ -38,7 +43,7 @@ use types::*;
 /// values, definition bodies, `const` items, type aliases and
 /// labelled-parameter defaults, D44/D216), brace spacing (one space
 /// around `{`/`}` named-field groups, D198), path and dot spacing
-/// (`::` touching, a dot touching what follows, a lower-case chain's
+/// (a dot touching what follows, a lower-case chain's
 /// left side touching, D210), `in`/`else`/`then` keyword spacing (one space
 /// on both sides) and type-arrow `->` spacing (one space on both sides,
 /// D199/D215), statement-`if` line breaking (one line when it fits in 80
@@ -55,24 +60,29 @@ pub fn format(source: &str) -> String {
 /// `nozomi check --canonical`, which reports what is left with the symbolic
 /// code `non-canonical`).
 const PASSES: &[(&str, fn(&str) -> String)] = &[
-    ("call_spacing", call_spacing),
-    ("call_borrow_removal", call_borrow_removal),
-    ("box_new_removal", box_new_removal),
-    ("atom_paren_removal", atom_paren_removal),
     ("iter_removal", iter_removal),
     ("iter_mut_removal", iter_mut_removal),
     ("into_iter_removal", into_iter_removal),
+    ("mutable_loops", mutable_loops),
+    ("labelled_try_removal", labelled_try_removal),
+    ("into_removal", into_removal),
+    ("rc_clone_removal", rc_clone_removal),
+    ("call_parens", call_parens),
+    ("call_borrow_removal", call_borrow_removal),
+    ("box_new_removal", box_new_removal),
+    ("atom_paren_removal", atom_paren_removal),
     ("unless_removal", unless_removal),
     ("match_borrow_removal", match_borrow_removal),
     ("closure_canonicalization", closure_canonicalization),
-    ("labelled_try_removal", labelled_try_removal),
     ("wrapping_op_removal", wrapping_op_removal),
     ("deref_assign_removal", deref_assign_removal),
     ("literal_suffix_removal", literal_suffix_removal),
-    ("into_removal", into_removal),
     ("optional_type_removal", optional_type_removal),
     ("variant_path_removal", variant_path_removal),
-    ("rc_clone_removal", rc_clone_removal),
+    ("path_dots", path_dots),
+    ("fail_spelling", fail_spelling),
+    ("deriving_spelling", deriving_spelling),
+    ("needless_ok", needless_ok),
     ("where_clause_removal", where_clause_removal),
     ("let_in_canonicalization", let_in_canonicalization),
     ("operator_spacing", operator_spacing),

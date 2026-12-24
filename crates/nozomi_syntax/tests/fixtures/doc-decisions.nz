@@ -11,9 +11,9 @@ val cost : &[u8] -> usize
 
 // puzzle.nz
 let fits s p =
-  let mut seen = Vec::filled p '?'
+  let mut seen = Vec.filled p '?'
   let rec go i =
-    i >= s.len() || match (s[i], seen[i % p]) with
+    i >= s.len || match (s[i], seen[i % p]) with
       | ('?', _) -> go (i + 1)
       | (c, '?') ->
         seen[i % p] = c
@@ -26,9 +26,9 @@ let cost s =
   find 1
 
 let fits s p =
-  let mut seen = Vec::filled p '?'
+  let mut seen = Vec.filled p '?'
   let rec go i =
-    i >= s.len() || match (s[i], seen[i % p]) with
+    i >= s.len || match (s[i], seen[i % p]) with
       | ('?', _) -> go (i + 1)
       | (c, '?') ->
         seen[i % p] = c
@@ -41,10 +41,10 @@ let cost s =
   find 1
 
 let record_hit stats now =
-  let guard = stats.lock() in
+  let guard = stats.lock in
     guard.hits += 1
     guard.last_seen = now
-  log::info "hit recorded"         // the lock was released above
+  Log.info "hit recorded"         // the lock was released above
 
 // src/echo.nzi
 val echo : TcpStream -> &Wait -> async Result<(), EchoError>
@@ -52,35 +52,35 @@ val serve : &TcpListener -> &Wait -> async Result<(), EchoError>
 
 // src/echo.nz
 let async echo (mut socket) wait =
-  let mut buffer = Vec::with_capacity 4096
+  let mut buffer = Vec.with_capacity 4096
   while true
-    let (filled, result) = await socket.read(buffer, wait)
+    let (filled, result) = await socket.read buffer wait
     let count = try result else .Io
     break if count == 0
-    let (sent, written) = await socket.write_all(filled, wait)
+    let (sent, written) = await socket.write_all filled wait
     try written else .Io
     buffer = sent
-    buffer.clear()
+    buffer.clear
   Ok ()
 
 let async serve listener wait =
-  await task::scope (async fun scope ->
-    while !wait.is_cancelled()
-      let (socket, peer) = try await listener.accept(wait) else .Io
-      log::info "connection from #{peer}"
-      scope.spawn(echo socket wait)
+  await Task.scope (async fun scope ->
+    while !wait.is_cancelled
+      let (socket, peer) = try await listener.accept wait else .Io
+      Log.info "connection from #{peer}"
+      scope.spawn (echo socket wait)
     Ok ()
   )
 
 let main () =
-  let text = try fs::read (try args::get 1)
-  for (word, n) in text.lower().words().tally().top(10)
+  let text = try Fs.read (try Args.get 1)
+  for (word, n) in text.lower.words.tally.top 10
     print "#{n}  #{word}"
   Ok ()
 
 // nozomi/src/cli/wake.nz
 let run ~samurai ~twice =
-  return Err .UnknownCommand if !samurai
+  fail .UnknownCommand if !samurai
   print "Wake up, Samurai. We have a city to burn."
   if twice then print "Never fade away."
-  process::exit 77
+  Process.exit 77

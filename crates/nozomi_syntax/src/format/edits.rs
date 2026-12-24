@@ -8,7 +8,7 @@ pub(super) fn apply_edits(source: &str, mut edits: Vec<(usize, usize, impl AsRef
         return source.to_string();
     }
     // Sort by the range only: the replacement type need not be Ord.
-    edits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    edits.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut out = String::with_capacity(source.len() + 16);
     let mut cursor = 0;
     for (start, end, replacement) in edits {
