@@ -86,7 +86,7 @@ pub fn method<'a>(
     args: Vec<(Option<String>, Value<'a>)>,
     span: &Span,
 ) -> R<'a, Value<'a>> {
-    let one = if matches!(a.items[0], Value::Float(_)) { "float" } else { "int" };
+    let one = if a.items[0].as_float().is_some() { "float" } else { "int" };
     let other = |i: usize| lanes_of(&arg(&args, i, name, span)?, span);
     match name {
         "store" => {
@@ -99,8 +99,8 @@ pub fn method<'a>(
         "equal" | "less" | "greater" => {
             let b = other(0)?;
             let answer = |(x, y): (&Value, &Value)| {
-                let order = match (x, y) {
-                    (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
+                let order = match (x.as_float(), y.as_float()) {
+                    (Some(x), Some(y)) => x.partial_cmp(&y),
                     _ => x.as_whole().partial_cmp(&y.as_whole()),
                 };
                 match name {

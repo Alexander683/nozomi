@@ -1,0 +1,30 @@
+struct Point
+  x: f32
+  y: f32
+
+let mean (xs: &Vector<f32>) : f32 = xs.sum / f32.from xs.len
+
+let main () =
+  let x: f32 = 0.1
+  let y: f32 = 0.2
+  print "#{x + y} #{x * y} #{y - x} #{x / 0.3} #{1.0 % y} #{-x}"
+  print "#{x.sqrt} #{(x * 25.0).round} #{x.max y} #{x:.4} #{x + y:?}"
+  let d: f64 = f64.from x
+  print "#{d} #{f32.from 0.1 + 0.2} #{0.1 + 0.2}"
+  let mut p = Point { x: 0.7, y: 1.1 }
+  p.x += 0.1
+  p.y *= p.x
+  print "#{p:?}"
+  let xs = [0.1, 0.2, 0.3]
+  print "#{mean xs} #{xs.fold 0.0 (+)}"
+  let empty: Vector<f32> = []
+  let wide: Vector<f64> = []
+  print "#{empty.sum} #{wide.sum}"
+  let parsed: Result<f32, String> = "0.1".parse
+  print "#{parsed.unwrap + 0.2} #{f32.PI} #{f64.PI}"
+  let n: u32 = 16777217
+  print "#{f32.from n} #{f32.from 1e10} #{u32.truncate_from (x * 100.0)}"
+  let mut totals: Map<String, f32> = Map.new
+  totals["a"] += 0.1
+  totals["a"] += 0.2
+  print "#{(totals.get "a").unwrap} #{x < y} #{f32x4.all 0.1 + f32x4.all 0.2:?}"

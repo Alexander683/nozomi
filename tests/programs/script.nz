@@ -1,0 +1,13 @@
+let a: i32 = 5
+print "#{a}"
+let double (n: i32) : i32 = n * 2
+let xs = [1, 2, 3]
+let mut total = 0
+for x in xs
+  total += double x
+if total > 3 then
+  print "#{total + a}"
+let name = "script"
+let greet () = print "hi"
+greet
+print name

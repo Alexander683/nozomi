@@ -12,6 +12,7 @@ mod json;
 pub mod lanes;
 pub mod link;
 pub mod lower;
+pub mod must_build;
 pub mod print;
 pub mod rust;
 pub mod rust_crates;

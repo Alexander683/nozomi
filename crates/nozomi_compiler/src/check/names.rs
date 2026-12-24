@@ -86,7 +86,7 @@ pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<Str
     }
 }
 
-pub(super) fn refs_stmt(s: &Stmt, names: &mut Vec<String>, members: &mut Vec<String>) {
+pub(crate) fn refs_stmt(s: &Stmt, names: &mut Vec<String>, members: &mut Vec<String>) {
     match s {
         Stmt::Let { value, else_, .. } => {
             refs_expr(value, names, members);

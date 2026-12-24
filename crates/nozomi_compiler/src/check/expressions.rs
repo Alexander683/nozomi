@@ -19,7 +19,11 @@ impl<'a> Checker<'a> {
                 self.int_lits.push((span.clone(), *n, v.clone()));
                 v
             }
-            ExprKind::Float(_) => self.fresh(Kind::Float, span),
+            ExprKind::Float(_) => {
+                let t = self.fresh(Kind::Float, span);
+                self.int_ops.push((span.clone(), t.clone()));
+                t
+            }
             ExprKind::Char(_) => con("char"),
             ExprKind::Str(parts) => {
                 for p in parts {

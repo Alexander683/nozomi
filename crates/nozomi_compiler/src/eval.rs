@@ -12,7 +12,7 @@ use crate::check::INTS;
 use crate::value::*;
 use crate::Whole;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -54,6 +54,7 @@ pub struct Interp<'a> {
     /// The integer type of each arithmetic operation, from the checker:
     /// a `u8` traps at 256.
     pub int_ops: HashMap<Span, IntType>,
+    pub singles: HashSet<Span>,
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
     /// What the function that just returned left in its receiver and its
@@ -84,6 +85,7 @@ pub fn run_checked(
 ) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
+    it.singles = facts.singles;
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
     let result = it.run_file(file, args);
@@ -105,6 +107,7 @@ impl<'a> Interp<'a> {
             library: Vec::new(),
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
+            singles: HashSet::new(),
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
             lent: Lent::default(),
@@ -822,7 +825,7 @@ impl<'a> Interp<'a> {
             ExprKind::Unit => Ok(Value::Unit),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Int(n) => Ok(Value::whole(*n)),
-            ExprKind::Float(f) => Ok(Value::Float(*f)),
+            ExprKind::Float(f) => Ok(Value::float(*f, self.singles.contains(&e.span))),
             ExprKind::Char(c) => Ok(Value::Char(*c)),
             ExprKind::Str(parts) => Ok(Value::str(self.interpolate(parts, env)?)),
             ExprKind::Tagged { tag, .. } => err(
@@ -1098,6 +1101,7 @@ impl<'a> Interp<'a> {
                 }
             }
             (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
+            (UnOp::Neg, Value::Single(f)) => Ok(Value::Single(-f)),
             (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
             (UnOp::Deref, Value::Ptr(..)) => builtins::read_slot(v, span),
             (UnOp::Deref, _) => Ok(v.clone()),
@@ -1720,7 +1724,7 @@ fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
     Value::Func(Rc::new(Func::VariantCtor { ty: None, name: name.to_string(), arity }))
 }
 
-fn is_item(s: &Stmt) -> bool {
+pub fn is_item(s: &Stmt) -> bool {
     matches!(
         s,
         Stmt::Fns { .. }
@@ -1764,6 +1768,7 @@ fn is_place(e: &Expr) -> bool {
 enum ArgHint {
     Int,
     Float,
+    Single,
     Bool,
     Str,
 }
@@ -1783,7 +1788,8 @@ fn arg_hint(p: &Param) -> ArgHint {
 fn type_hint(t: Option<&Type>) -> ArgHint {
     match t.and_then(type_last_name).unwrap_or_default().as_str() {
         t if INTS.contains(&t) => ArgHint::Int,
-        "f32" | "f64" => ArgHint::Float,
+        "f64" => ArgHint::Float,
+        "f32" => ArgHint::Single,
         "bool" => ArgHint::Bool,
         _ => ArgHint::Str,
     }
@@ -1795,7 +1801,8 @@ fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
             let n = text.parse::<i128>().map(Whole::from).or_else(|_| text.parse::<u128>().map(Whole::from));
             n.map(Value::whole).map_err(|_| format!("`{text}` is not a whole number"))
         }
-        ArgHint::Float => text.parse::<f64>().map(Value::Float).map_err(|_| format!("`{text}` is not a number")),
+        ArgHint::Float => text.parse().map(Value::Float).map_err(|_| format!("`{text}` is not a number")),
+        ArgHint::Single => text.parse().map(Value::Single).map_err(|_| format!("`{text}` is not a number")),
         ArgHint::Bool => {
             text.parse::<bool>().map(Value::Bool).map_err(|_| format!("`{text}` is not `true` or `false`"))
         }

@@ -1,0 +1,53 @@
+//! Which programs `nozomi run` builds first, because the interpreter can't
+//! run them. It copies and shares values freely, so it can't tell when one
+//! dies, or point into the middle of one.
+
+use crate::ast::*;
+use crate::check::refs_stmt;
+use crate::eval::type_last_name;
+use std::collections::HashSet;
+
+const ONLY_BUILT: &[&str] = &["from_mut", "from_ref", "replace", "hash", "eight_bytes", "trailing_zeros"];
+
+pub fn must_build(file: &File) -> bool {
+    let is_library = |span: &Span| file.library.iter().any(|r| r.contains(&span.start));
+    // The types whose values the interpreter shares instead of copying.
+    let mut shared: HashSet<&str> = HashSet::from(["Vector", "Map", "String"]);
+    for item in &file.items {
+        if let Stmt::Struct(s) = item {
+            if !s.deriving.iter().any(|d| d == "Copy") {
+                shared.insert(&s.name);
+            }
+        }
+    }
+    file.items.iter().any(|item| match item {
+        Stmt::Impl(d) if !is_library(&d.span) => {
+            let is_destructor = d.trait_name.as_ref().and_then(type_last_name).is_some_and(|t| t == "Drop");
+            is_destructor || d.items.iter().any(|i| is_beyond(i, &shared))
+        }
+        Stmt::Fns { fns, .. } if fns.first().is_some_and(|f| is_library(&f.span)) => false,
+        item => is_beyond(item, &shared),
+    })
+}
+
+fn is_beyond(item: &Stmt, shared: &HashSet<&str>) -> bool {
+    let Stmt::Fns { fns, .. } = item else { return false };
+    let (mut names, mut members) = (Vec::new(), Vec::new());
+    refs_stmt(item, &mut names, &mut members);
+    let is_raw = names.iter().any(|n| n == "Ptr" || n == "Intrinsics");
+    is_raw && members.iter().any(|m| ONLY_BUILT.contains(&m.as_str()))
+        || fns.iter().any(|f| f.ret.as_ref().is_some_and(|t| lends_a_copy(t, shared)))
+}
+
+/// Is this a `&mut` to something that the interpreter copies?
+fn lends_a_copy(t: &Type, shared: &HashSet<&str>) -> bool {
+    match t {
+        Type::Option(t) => lends_a_copy(t, shared),
+        Type::Ref { mutable: true, inner } => match &**inner {
+            Type::Path { segments, .. } => !shared.contains(segments.join(".").as_str()),
+            Type::Slice(_) | Type::Array { .. } => false,
+            _ => true,
+        },
+        _ => false,
+    }
+}
