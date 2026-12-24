@@ -88,6 +88,10 @@ const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("indentation", indentation),
 ];
 
+/// More than any code has needed, so that two passes that undo each other
+/// can't go on for ever.
+const MAX_ROUNDS: usize = 20;
+
 /// A region the formatter rewrote: the pass that rewrote it, and the byte
 /// range it covers in the original source. `start` is the first byte that
 /// differs (the report's position points at the rewrite, not at the line's
@@ -111,12 +115,19 @@ pub fn format_report(source: &str) -> (String, Vec<CanonicalChange>) {
     // a later pass's region can be mapped back to the original source.
     let mut steps: Vec<Vec<Region>> = Vec::with_capacity(PASSES.len());
     let mut changes: Vec<(usize, usize, &'static str)> = Vec::new();
-    for (name, pass) in PASSES {
+    // The number of passes in a row that had nothing to do. A pass can make
+    // work for an earlier one, so all of them run until none has any.
+    let mut idle = 0;
+    for (name, pass) in PASSES.iter().cycle().take(PASSES.len() * MAX_ROUNDS) {
         let next = pass(&cur);
         if next == cur {
-            steps.push(Vec::new());
+            idle += 1;
+            if idle == PASSES.len() {
+                break;
+            }
             continue;
         }
+        idle = 0;
         let regions = diff_regions(&cur, &next);
         for &(os, oe, ns, ne) in &regions {
             // The first byte that differs inside the region.

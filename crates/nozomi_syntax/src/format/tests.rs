@@ -1562,3 +1562,12 @@ fn rc_clones_become_shares() {
     let comment = "let texture: Arc<Texture> = load ()\nlet r = texture.clone( # keep )\n";
     assert_eq!(format(comment), comment);
 }
+
+/// A pass can make work for an earlier one: one call does all of it.
+#[test]
+fn formatting_twice_changes_nothing() {
+    for source in ["( then f [ % else \n     val . \n", "f (&(&x))\n", "match && x with\n  | _ -> ()\n"] {
+        let once = format(source);
+        assert_eq!(format(&once), once);
+    }
+}
