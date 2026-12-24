@@ -1,0 +1,238 @@
+//! Statements, loops and local functions.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    /// An expression whose value is a branch's or a body's result.
+    pub(super) fn tail(&mut self, e: E<'a>, want: &Ty) -> Expr {
+        let x = match &e.kind {
+            ExprKind::Block(stmts) => return self.block(stmts, want, &e.span),
+            _ => self.expr(e, Some(want)),
+        };
+        if *want == Ty::Unit && x.ty != Ty::Unit {
+            return ex(Kind::Block(vec![Stmt::Expr(self.discard(x))], None), Ty::Unit, &e.span);
+        }
+        self.own_as(x, want)
+    }
+    pub(super) fn discard(&mut self, x: Expr) -> Expr {
+        if is_place(&x) {
+            self.borrow(x)
+        } else {
+            x
+        }
+    }
+
+    pub(super) fn block(&mut self, stmts: &'a [ast::Stmt], want: &Ty, span: &Span) -> Expr {
+        self.scoped(|l| {
+            let mut out = Vec::new();
+            let mut tail = None;
+            for (i, s) in stmts.iter().enumerate() {
+                match s {
+                    ast::Stmt::Expr(e) if i + 1 == stmts.len() => tail = Some(bx(l.tail(e, want))),
+                    _ => l.stmt(s, &mut out),
+                }
+            }
+            ex(Kind::Block(out, tail), want.clone(), span)
+        })
+    }
+
+    pub(super) fn guarded(&mut self, guard: &'a Option<ast::Expr>, body: Expr, out: &mut Vec<Stmt>) {
+        let span = body.span.clone();
+        out.push(Stmt::Expr(match guard {
+            Some(g) => {
+                let c = self.scalar(g);
+                ex(Kind::If(bx(c), bx(body), None), Ty::Unit, &span)
+            }
+            None => body,
+        }));
+    }
+
+    pub(super) fn stmt(&mut self, s: &'a ast::Stmt, out: &mut Vec<Stmt>) {
+        match s {
+            ast::Stmt::Let { pat, value, else_, .. } => {
+                let x = self.expr(value, None);
+                let simple = matches!(pat.kind, PatKind::Bind { .. });
+                let value = if simple {
+                    self.take(x)
+                } else {
+                    match &value.kind {
+                        ExprKind::Move(_) => self.take(x),
+                        _ => self.borrow_place(x),
+                    }
+                };
+                // The `else` can't see the names the pattern binds.
+                let else_ = else_.as_ref().map(|e| self.tail(e, &Ty::Unit));
+                let pat = self.pat(pat, &value.ty.clone());
+                out.push(Stmt::Let { pat, value, else_ });
+            }
+            ast::Stmt::Fns { fns, .. } => self.local_fns(fns),
+            ast::Stmt::Const { name, value, .. } => {
+                let x = self.expr(value, None);
+                let value = self.take(x);
+                let ty = value.ty.clone();
+                let core = self.declare(name, ty.clone(), false, None);
+                out.push(Stmt::Let { pat: Pat::Bind(core, ty, false), value, else_: None });
+            }
+            ast::Stmt::Struct(_) | ast::Stmt::Enum(_) | ast::Stmt::Impl(_) | ast::Stmt::Trait(_) => {
+                self.unsupported(&stmt_span(s), "a type or an impl inside a function");
+            }
+            ast::Stmt::Decl { .. } | ast::Stmt::Mod { .. } | ast::Stmt::Use { .. } | ast::Stmt::Val(_) => {}
+            ast::Stmt::Assign { target, op, value, span } => self.assign(target, *op, value, span, out),
+            ast::Stmt::For { par, pat, iter, body, .. } => self.for_loop(*par, pat, iter, body, out),
+            ast::Stmt::While { cond, body, .. } => {
+                let c = self.scalar(cond);
+                let b = self.tail(body, &Ty::Unit);
+                out.push(Stmt::While(c, b));
+            }
+            ast::Stmt::Return { value, guard, span } => {
+                let ret = self.cx.ret.last().cloned().unwrap_or(Ty::Unit);
+                let v = match value {
+                    Some(v) => self.tail(v, &ret),
+                    None => unit(span),
+                };
+                self.guarded(guard, ex(Kind::Return(bx(v)), Ty::Unit, span), out);
+            }
+            ast::Stmt::Fail { value, guard, span } => {
+                let ret = self.cx.ret.last().cloned().unwrap_or(Ty::Unit);
+                let Ty::Result(_, err) = &ret else { return self.unsupported(span, "this `fail`") };
+                let v = self.tail(value, err);
+                let r = ex(Kind::Variant("Err".into(), vec![v]), ret.clone(), span);
+                self.guarded(guard, ex(Kind::Return(bx(r)), Ty::Unit, span), out);
+            }
+            ast::Stmt::Next { guard, span } => self.guarded(guard, ex(Kind::Next, Ty::Unit, span), out),
+            ast::Stmt::Break { guard, span } => self.guarded(guard, ex(Kind::Break, Ty::Unit, span), out),
+            ast::Stmt::Expr(e) => {
+                let x = self.tail(e, &Ty::Unit);
+                out.push(Stmt::Expr(x));
+            }
+        }
+    }
+
+    pub(super) fn assign(&mut self, target: E<'a>, op: Option<BinOp>, value: E<'a>, span: &Span, out: &mut Vec<Stmt>) {
+        if let ExprKind::Index(base, idx) = &target.kind {
+            let m = self.expr(base, None);
+            if let Ty::Map(k, v) = m.ty.strip().clone() {
+                let x = self.tail(value, &v);
+                let key = self.expr(idx, None);
+                match op {
+                    // `m[k] += v`: the owned key is only made when it's new (D267).
+                    Some(op) => {
+                        let (m, key) = (self.borrow_mut(m), self.borrow(key));
+                        let entry = self.map_entry(m, key, &v, span);
+                        out.push(Stmt::Update(entry, op, x, span.clone()));
+                    }
+                    None => {
+                        let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));
+                        out.push(Stmt::Expr(self.core_map("insert", vec![m, key, x], option((*v).clone()), span)));
+                    }
+                }
+                return;
+            }
+        }
+        let t = self.expr(target, None);
+        let place = deref_all(t);
+        self.need_mut(&place);
+        let x = self.tail(value, &place.ty.clone());
+        out.push(match op {
+            Some(op) => Stmt::Update(place, op, x, span.clone()),
+            None => Stmt::Assign(place, x),
+        });
+    }
+
+    pub(super) fn for_loop(&mut self, par: bool, pat: &'a APat, iter: E<'a>, body: E<'a>, out: &mut Vec<Stmt>) {
+        if let ExprKind::Range { start, end, inclusive } = &iter.kind {
+            let (a, b) = (self.scalar(start), self.scalar(end));
+            let elem = a.ty.clone();
+            let iter = Iter::Range(a, b, *inclusive);
+            let stmt = self.for_body(par, pat, &elem, iter, body);
+            out.push(stmt);
+            return;
+        }
+        let x = self.expr(iter, None);
+        let in_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+        let x = match &iter.kind {
+            ExprKind::Move(_) => self.take(x),
+            _ if in_place && is_place(&x) => self.borrow_mut(x),
+            _ => self.borrow_place(x),
+        };
+        let wrap: fn(Ty) -> Ty = match &x.ty {
+            Ty::Ref(_) => |t| t.by_ref(),
+            Ty::RefMut(_) => |t| Ty::RefMut(Box::new(t)),
+            _ => |t| t,
+        };
+        let (iter, elem) = match x.ty.strip().clone() {
+            Ty::Vector(t) => (Iter::Items(x), wrap(*t)),
+            Ty::Range(t) => (Iter::Items(x), *t),
+            Ty::Map(k, v) => {
+                let k = if matches!(x.ty, Ty::Map(..)) { *k } else { k.by_ref() };
+                (Iter::Items(x), Ty::Tuple(vec![k, wrap(*v)]))
+            }
+            ref t @ Ty::Named(ref n, _) => {
+                if par {
+                    return self.unsupported(&iter.span, "a `par for` over your own iterator");
+                }
+                let Some((def, _)) =
+                    self.t.methods.get(n).and_then(|ms| ms.iter().find(|(f, _)| f.name == "next")).cloned()
+                else {
+                    return self.unsupported(&iter.span, "this loop");
+                };
+                let x = self.own_as(x, t);
+                let (name, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.clone()], None);
+                let Ty::Option(item) = ret else { return };
+                (Iter::User(x, name), *item)
+            }
+            _ => return self.unsupported(&iter.span, "this loop"),
+        };
+        let stmt = self.for_body(par, pat, &elem, iter, body);
+        out.push(stmt);
+    }
+    pub(super) fn for_body(&mut self, par: bool, pat: &'a APat, elem: &Ty, iter: Iter, body: E<'a>) -> Stmt {
+        let outside = if par {
+            Some(std::mem::replace(&mut self.cx.shared, self.cx.vars.keys().cloned().collect()))
+        } else {
+            None
+        };
+        let stmt = self.scoped(|l| {
+            let pat = l.pat(pat, elem);
+            Stmt::For { par, pat, iter, body: l.tail(body, &Ty::Unit) }
+        });
+        if let Some(outside) = outside {
+            self.cx.shared = outside;
+        }
+        stmt
+    }
+
+    /// Local functions: remember them with the variables they capture.
+    pub(super) fn local_fns(&mut self, fns: &'a [FnDef]) {
+        let mut names = Vec::new();
+        for f in fns {
+            check::names_in(&f.body, &mut names);
+            f.params.iter().filter_map(|p| p.default.as_ref()).for_each(|d| check::names_in(d, &mut names));
+        }
+        let mut captures: Vec<(String, String)> = Vec::new();
+        let mut siblings: Vec<(String, &'a FnDef)> = Vec::new();
+        for n in names {
+            match self.lookup(&n) {
+                Some(Entry::Var(core)) if !captures.iter().any(|c| c.1 == core) => captures.push((n, core)),
+                Some(Entry::Fn(f)) if !siblings.iter().any(|s| s.0 == n) => {
+                    // Calling it needs what it captured.
+                    for c in f.captures {
+                        if !captures.iter().any(|d| d.1 == c.1) {
+                            captures.push(c);
+                        }
+                    }
+                    siblings.push((n, f.def));
+                }
+                _ => {}
+            }
+        }
+        for f in fns {
+            siblings.retain(|s| s.0 != f.name);
+            siblings.push((f.name.clone(), f));
+        }
+        for f in fns {
+            let entry = Entry::Fn(LocalFn { def: f, captures: captures.clone(), fns: siblings.clone() });
+            self.cx.scopes.last_mut().unwrap().insert(f.name.clone(), entry);
+        }
+    }
+}
