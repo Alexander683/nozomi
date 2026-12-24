@@ -389,11 +389,11 @@ impl<'a> Lowerer<'a> {
             ("Vector" | "List", "filled") => {
                 let Ty::Vector(t) = &ty else { return unit(span) };
                 let (n, x) = (self.arg_as(&args[0].1, &usize_), self.arg_as(&args[1].1, t));
-                std(Kind::Std("vector.filled", vec![n, x]))
+                self.core_vector("filled", vec![n, x], ty, span)
             }
             ("Vector" | "List", "with_capacity") => {
                 let n = self.arg_as(&args[0].1, &usize_);
-                std(Kind::Std("vector.with_capacity", vec![n]))
+                self.core_vector("with_capacity", vec![n], ty, span)
             }
             ("String", "from") => {
                 let x = self.arg(&args[0].1, None);
@@ -455,6 +455,13 @@ impl<'a> Lowerer<'a> {
             .map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) })
             .collect();
         ex(Kind::Call(name, args), ty, span)
+    }
+    /// A call of a method in `std/core/vector.nz`, with its arguments passed as
+    /// it takes them.
+    pub(super) fn core_vector(&mut self, name: &str, args: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
+        let core = crate::link::CORE_VECTOR;
+        let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core Vector").0;
+        ex(Kind::Call(self.generic(core.into(), def), args), ty, span)
     }
     /// The place of `m[k]`, which starts out empty or 0 (D267).
     pub(super) fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {

@@ -1,11 +1,14 @@
 //! The typed core: what every backend compiles.
 //!
-//! `lower.rs` turns the AST and the checker's types into this small
-//! language. Nothing is implicit any more: every type is concrete (generic
-//! functions are copied once per set of types), every copy, move and borrow
-//! is written out, methods and pipes are plain calls, and local functions
-//! are top-level functions that take what they captured as parameters.
-//! `rust.rs` prints it as Rust; a native backend will read the same tree.
+//! `lower/` turns the AST and the checker's types into this small language.
+//! Nothing is implicit any more: every type is concrete (generic functions
+//! are copied once per set of types), every copy, move and borrow is written
+//! out, methods and pipes are plain calls, and local functions are top-level
+//! functions that take what they captured as parameters. `rust.rs` prints it
+//! as Rust; a native backend will read the same tree.
+//!
+//! The exception is `std/core/vector.nz`: its functions, and those of `Block`
+//! that they call, appear once and stay generic (`Function::generics`).
 
 use crate::ast::{BinOp, Span};
 
@@ -34,6 +37,8 @@ pub enum Ty {
     RefMut(Box<Ty>),
     /// `*mut T` when true, else `*const T`.
     Ptr(Box<Ty>, bool),
+    /// A type parameter of a generic function.
+    Param(String),
 }
 
 impl Ty {
@@ -46,6 +51,21 @@ impl Ty {
     }
     pub fn by_ref(self) -> Ty {
         Ty::Ref(Box::new(self))
+    }
+    /// The type parameters in it, each once.
+    pub fn params(&self, out: &mut Vec<String>) {
+        match self {
+            Ty::Param(p) if !out.contains(p) => out.push(p.clone()),
+            Ty::Vector(t) | Ty::Range(t) | Ty::Atomic(t) | Ty::Option(t) => t.params(out),
+            Ty::Ref(t) | Ty::RefMut(t) | Ty::Ptr(t, _) => t.params(out),
+            Ty::Map(a, b) | Ty::Result(a, b) => [a, b].iter().for_each(|t| t.params(out)),
+            Ty::Tuple(ts) | Ty::Named(_, ts) => ts.iter().for_each(|t| t.params(out)),
+            Ty::Fn(ps, r) => {
+                ps.iter().for_each(|t| t.params(out));
+                r.params(out);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -104,6 +124,8 @@ pub struct Variant {
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
+    /// Its type parameters, with the traits they must have.
+    pub generics: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
     pub body: Expr,

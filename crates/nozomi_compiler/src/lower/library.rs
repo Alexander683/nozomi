@@ -238,14 +238,14 @@ impl<'a> Lowerer<'a> {
             "iter" => return recv,
             "len" | "count" | "is_empty" if !range => {
                 let r = self.borrow(recv);
-                return std(if name == "is_empty" { "vector.is_empty" } else { "vector.len" }, vec![r], ty);
+                return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);
             }
             "push" | "insert" | "remove" | "pop" | "reverse" | "sort" | "extend" | "sort_by" => {
                 let v = self.borrow_mut(recv);
                 return match name {
                     "push" => {
                         let x = self.arg_as(&a(0), &t);
-                        std("vector.push", vec![v, x], Ty::Unit)
+                        self.core_vector("push", vec![v, x], Ty::Unit, span)
                     }
                     "insert" => {
                         let (i, x) = (self.arg_as(&a(0), &usize_), self.arg_as(&a(1), &t));
@@ -255,12 +255,13 @@ impl<'a> Lowerer<'a> {
                         let i = self.arg_as(&a(0), &usize_);
                         std("vector.remove", vec![v, i], t)
                     }
-                    "pop" => std("vector.pop", vec![v], option(t)),
-                    "reverse" => std("vector.reverse", vec![v], Ty::Unit),
+                    "pop" => self.core_vector("pop", vec![v], option(t), span),
+                    "reverse" => self.core_vector("reverse", vec![v], Ty::Unit, span),
                     "sort" => std("vector.sort", vec![v], Ty::Unit),
                     "extend" => {
                         let x = self.arg_as(&a(0), &vector(t));
-                        std("vector.extend", vec![v, x], Ty::Unit)
+                        let x = self.temp_mut(x);
+                        self.core_vector("extend", vec![v, x], Ty::Unit, span)
                     }
                     _ => {
                         let Ty::Fn(_, k) = self.arg_type(&a(0)) else { return self.no_std(name, span) };
@@ -272,7 +273,7 @@ impl<'a> Lowerer<'a> {
             "contains" => {
                 let v = self.borrow(recv);
                 let x = self.arg_as(&a(0), &t.by_ref());
-                return std("vector.contains", vec![v, x], Ty::Bool);
+                return self.core_vector("contains", vec![v, x], Ty::Bool, span);
             }
             _ => {}
         }

@@ -20,6 +20,10 @@ impl<'a> Lowerer<'a> {
             args.push(MainArg { name, ty: ty.clone(), flag: p.label.is_some(), default });
         }
         let (name, _, _) = self.instance(main, None, None, tys, None);
+        // All of the core Vector, since the runtime uses it too.
+        for (tn, def) in self.core_vector_methods() {
+            self.generic(tn, def);
+        }
         let mut p = Program { main: name, args, ..Program::default() };
         let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
         loop {
@@ -62,6 +66,37 @@ impl<'a> Lowerer<'a> {
         let Ty::Named(n, _) = ty else { return None };
         let def = self.t.methods.get(n)?.iter().find(|m| m.1.as_deref() == Some(tr))?.0;
         Some(self.instance(def, Some(n.clone()), None, vec![ty.clone()], None).0)
+    }
+
+    /// The methods of the types in `std/core/vector.nz`, with those types.
+    fn core_vector_methods(&self) -> Vec<(String, &'a FnDef)> {
+        let mut types: Vec<&String> =
+            self.t.methods.keys().filter(|n| n.starts_with(crate::link::CORE_VECTOR)).collect();
+        types.sort();
+        types.into_iter().flat_map(|n| self.t.methods[n].iter().map(|(def, _)| (n.clone(), *def))).collect()
+    }
+    /// The one instance of a method that works for every type: its name.
+    pub(super) fn generic(&mut self, tn: String, def: &'a FnDef) -> String {
+        let params = self.t.params.iter().enumerate();
+        let params = params.map(|(i, (name, _))| (i as u32, Ty::Param(name.clone()))).collect();
+        let any = Subst { params, ..Subst::default() };
+        let check::Ty::Fn(ps, r) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
+        let actual = ps.iter().map(|p| self.ty_with(&p.ty, &any)).collect();
+        let ret = self.ty_with(&r, &any);
+        self.instance(def, Some(tn), None, actual, Some(&ret)).0
+    }
+    /// The type parameters of an instance, with their bounds.
+    fn generics(&self, actual: &[Ty], ret: &Ty, subst: &Subst) -> Vec<(String, Vec<String>)> {
+        let mut names = Vec::new();
+        actual.iter().chain([ret]).for_each(|t| t.params(&mut names));
+        let bounds = |name: &String| {
+            let ids = subst.params.iter().filter(|(_, t)| matches!(t, Ty::Param(p) if p == name));
+            let mut all: Vec<String> = ids.flat_map(|(id, _)| self.t.params[*id as usize].1.clone()).collect();
+            all.sort();
+            all.dedup();
+            all
+        };
+        names.into_iter().map(|n| (n.clone(), bounds(&n))).collect()
     }
 
     /// The copy of `def` for these argument types: its name, the types its
@@ -157,7 +192,14 @@ impl<'a> Lowerer<'a> {
         if let Some(name) = self.names.get(&key) {
             return (name.clone(), params, ret);
         }
-        let name = self.fresh(&def.name);
+        let generics = self.generics(&key.1, &key.2, &subst);
+        let name = match &self_name {
+            // `vector_push`: there is only one, and the runtime calls it.
+            Some(tn) if !generics.is_empty() => {
+                format!("{}_{}", crate::link::short_name(tn).to_lowercase(), def.name)
+            }
+            _ => self.fresh(&def.name),
+        };
         self.names.insert(key.clone(), name.clone());
         self.jobs.push(Job {
             key,
@@ -166,6 +208,7 @@ impl<'a> Lowerer<'a> {
             params: params.clone(),
             ret: ret.clone(),
             subst,
+            generics,
             self_name,
             local: local.cloned(),
         });
@@ -253,7 +296,7 @@ impl<'a> Lowerer<'a> {
             .then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. }))))
             .flatten();
         let lends = holds_borrow(&ret).then_some(lent.unwrap_or(0));
-        Function { name: job.name, params, ret, body, span: def.span.clone(), lends }
+        Function { name: job.name, generics: job.generics, params, ret, body, span: def.span.clone(), lends }
     }
 
     pub(super) fn declare(&mut self, name: &str, ty: Ty, mutable: bool, param: Option<(usize, bool)>) -> String {

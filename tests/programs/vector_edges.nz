@@ -1,0 +1,68 @@
+struct Point deriving Clone, Eq
+  name: String
+  at: (i32, i32)
+
+let describe (xs: &Vector<String>) =
+  match xs with
+    | [] -> "nothing"
+    | [one] -> "only #{one}"
+    | [first, .., last] -> "#{first} to #{last}"
+
+/// Empty Vectors, items of every size, and items that aren't `Copy`.
+let main () =
+  let mut none: Vector<String> = []
+  print "#{none:?} #{none.len} #{none.pop:?} #{none.first:?} #{none.get 0:?}"
+  none.reverse
+  none.sort
+  none.extend []
+  for name in none
+    print "never #{name}"
+  for name in move none
+    print "never #{name}"
+  let empty: Vector<u32> = Vector.with_capacity 10
+  print "#{empty.len} #{empty.sum} #{empty.max:?} #{empty == []} #{empty[0..0]:?}"
+
+  let mut units = []
+  let five: u32 = 5
+  for _ in 0..five
+    units.push ()
+  print "#{units.len} #{units.pop:?} #{units:?}"
+
+  let mut points = [Point { name: "a", at: (1, -1) }]
+  points.insert 0 Point { name: "b", at: (2, 0) }
+  points.insert 2 Point { name: "c", at: (0, 0) }
+  for mut p in points
+    p.name.push '!'
+  points[1].at = (7, 7)
+  let copy = points.clone
+  points[0].name.push '?'
+  print "#{points:?}"
+  print "#{copy[0].name} #{copy == points} #{points.contains copy[1]}"
+
+  let mut grid: Vector<Vector<u8>> = Vector.filled 3 [0, 0]
+  grid[1][0] = 5
+  grid[2].push 9
+  print "#{grid:?} #{grid.map .len |> .sum}"
+
+  let names = ["ana", "ivo", "eva"]
+  let long = names.filter (fun n -> n != "ivo")
+  print "#{long:?} #{long.len} #{describe names} #{describe []} #{describe ["x"]}"
+  let [first, rest @ ..] = move names else return ()
+  print "#{first} #{rest:?}"
+
+  let letters = Atomic.new 0
+  let mut texts = names_up_to 100
+  par for mut text in texts
+    text.push '!'
+  par for text in move texts
+    letters.fetch_add text.len .Relaxed
+  let nobody: Vector<String> = []
+  par for text in nobody
+    letters.fetch_add text.len .Relaxed
+  print "#{letters.load .Relaxed}"
+
+let names_up_to (n: u32) =
+  let mut names = []
+  for i in 0..n
+    names.push "n#{i}"
+  names

@@ -253,6 +253,8 @@ pub struct Typed<'a> {
     pub trait_self: HashMap<String, Ty>,
     /// Type name -> the traits it implements.
     pub impls: HashMap<String, Vec<String>>,
+    /// The name and the bounds of each type parameter.
+    pub params: Vec<(String, Vec<String>)>,
 }
 
 pub struct Checker<'a> {
@@ -439,6 +441,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         for (e, ty) in std::mem::take(&mut self.expr_types) {
             t.exprs.insert(e, self.zonk(&ty));
         }

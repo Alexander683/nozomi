@@ -132,14 +132,22 @@ impl<'a> Checker<'a> {
                     }
                 }
                 for m in members {
-                    if let Some(ts) = methods_by_name.get(m.as_str()) {
-                        out.extend(ts.iter().map(|t| index_of[t]));
-                    }
+                    // Other files see the built-in `Vector`, not the one in
+                    // `std/core/vector.nz`.
+                    let ts = methods_by_name.get(m.as_str()).into_iter().flatten();
+                    let ts = ts.filter(|t| self.core_file(**t).is_none_or(|f| self.core_file(*n) == Some(f)));
+                    out.extend(ts.map(|t| index_of[t]));
                 }
                 out
             })
             .collect();
         tarjan(nodes.len(), &edges).into_iter().map(|g| g.into_iter().map(|i| nodes[i]).collect()).collect()
+    }
+
+    /// The file in `std/core` that a method is from.
+    fn core_file(&self, n: NodeId) -> Option<&'static str> {
+        let NodeId::Method(i) = n else { return None };
+        crate::link::core_files().find(|f| self.method_defs[i].0.starts_with(f))
     }
 
     pub(super) fn node_scheme_ty(&mut self, n: NodeId, span: &Span) -> Ty {

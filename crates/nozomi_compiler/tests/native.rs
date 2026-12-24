@@ -123,6 +123,32 @@ fn programs_only_the_backend_runs() {
     each_program("tests/native", prints_what_it_should);
 }
 
+/// `Vector` is `std/core/vector.nz`, never Rust's `Vec`.
+#[test]
+fn programs_have_their_own_vector() {
+    let mut found = Vec::new();
+    for folder in ["tests/programs", "tests/native", "examples"] {
+        for entry in std::fs::read_dir(root().join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "nz") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let rust = nozomi_compiler::build::to_rust(&path.to_string_lossy(), &source)
+                .unwrap_or_else(|e| panic!("{}: {}", path.display(), show(e)))
+                .source;
+            let program = rust.split("mod nz {").next().unwrap();
+            found.extend(
+                program
+                    .lines()
+                    .filter(|l| l.contains("Vec<") || l.contains("Vec::") || l.contains("vec!["))
+                    .map(|l| format!("{}: {l}", path.display())),
+            );
+        }
+    }
+    assert!(found.is_empty(), "{} lines use Rust's Vec, such as\n{}", found.len(), found[0]);
+}
+
 #[test]
 fn ownership_mistakes_get_the_right_errors() {
     each_program("tests/ownership-errors", |path, work| {

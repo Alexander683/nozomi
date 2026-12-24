@@ -48,10 +48,18 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
-        w.names.insert(t.ty.clone(), format!("{}_{i}", n.replace('.', "_")));
+        // The runtime knows the generic ones by name.
+        let name = if generics(&t.ty).is_empty() {
+            format!("{}_{i}", n.replace('.', "_"))
+        } else {
+            crate::link::short_name(n).to_string()
+        };
+        w.names.insert(t.ty.clone(), name);
         w.types.insert(t.ty.clone(), t);
     }
-    w.out.push_str("// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n\n");
+    w.out.push_str(
+        "// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n#![feature(dropck_eyepatch)]\n\n",
+    );
     for t in &p.types {
         w.type_def(t);
     }
@@ -86,14 +94,18 @@ impl<'a> Printer<'a> {
             Ty::Int(n) | Ty::Float(n) => n.to_string(),
             Ty::Str => "String".into(),
             Ty::Error => "nz::Error".into(),
-            Ty::Vector(t) => format!("Vec<{}>", self.ty(t)),
+            Ty::Vector(t) => format!("Vector<{}>", self.ty(t)),
+            Ty::Param(p) => p.clone(),
             Ty::Map(k, v) => self.ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
             Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
             Ty::Atomic(t) => format!("nz::Atomic<{}>", self.ty(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
-            Ty::Named(..) => self.names.get(t).cloned().unwrap_or("()".into()),
+            Ty::Named(..) => match self.names.get(t) {
+                Some(name) => format!("{name}{}", angled(&generics(t))),
+                None => "()".into(),
+            },
             Ty::Fn(ps, r) => format!(
                 "dyn Sync + Fn({}) -> {}",
                 ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "),
@@ -117,6 +129,9 @@ impl<'a> Printer<'a> {
         let name = self.names[&t.ty].clone();
         let Ty::Named(source, _) = &t.ty else { return };
         let source = crate::link::short_name(source);
+        let params = generics(&t.ty);
+        let args = angled(&params);
+        let bounded = |bound: &str| angled(&params.iter().map(|p| format!("{p}: {bound}")).collect::<Vec<_>>());
         // A type with a destructor is never copied field by field: that would
         // run it twice.
         let mut derives = vec![];
@@ -129,10 +144,17 @@ impl<'a> Printer<'a> {
                     format!("nz::trap(\"a `{source}` can't be copied: it has a destructor and no `impl Clone`\", \"\")")
                 }
             };
-            put!(self, "impl Clone for {name} {{ fn clone(&self) -> Self {{ {body} }} }}\n");
+            let bounds = bounded("Clone");
+            put!(self, "impl{bounds} Clone for {name}{args} {{ fn clone(&self) -> Self {{ {body} }} }}\n");
         }
         if let Some(f) = &t.drop {
-            put!(self, "impl Drop for {name} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
+            // As for Rust's own `Vec`, dropping a Vector of borrows doesn't use
+            // them, so what they borrow from may already be gone.
+            let (safety, args_here) = match params.as_slice() {
+                [] => ("", String::new()),
+                ps => ("unsafe ", angled(&ps.iter().map(|p| format!("#[may_dangle] {p}")).collect::<Vec<_>>())),
+            };
+            put!(self, "{safety}impl{args_here} Drop for {name}{args} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
         }
         if t.copy {
             derives.push("Copy");
@@ -152,17 +174,25 @@ impl<'a> Printer<'a> {
         match &t.kind {
             TypeKind::Struct(fields) => {
                 let is_map = matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_MAP);
-                put!(self, "struct {name} {{\n");
+                put!(self, "struct {name}{args} {{\n");
                 for f in fields {
                     let ty = self.field_ty(f);
                     put!(self, "    f_{}: {ty},\n", f.name);
+                }
+                if !params.is_empty() {
+                    put!(self, "    items: std::marker::PhantomData<({},)>,\n", params.join(", "));
                 }
                 if is_map {
                     let Ty::Named(_, kv) = &t.ty else { unreachable!() };
                     self.map_glue(&name, &kv[0], &kv[1]);
                     return;
                 }
-                put!(self, "}}\nimpl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
+                if matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_VECTOR) {
+                    put!(self, "}}\n\n");
+                    return;
+                }
+                let bounds = bounded("nz::Show");
+                put!(self, "}}\nimpl{bounds} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
                 self.show_fields(fields, |f| format!("self.f_{}", f.name));
                 put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
             }
@@ -220,7 +250,7 @@ impl {name} {{
     fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{ self.f_entries.into_iter().map(|e| (e.f_key, e.f_value)) }}
 }}
 impl Default for {name} {{
-    fn default() -> Self {{ {name} {{ f_seed: nz::entropy() as u64, f_entries: vec![], f_slots: vec![] }} }}
+    fn default() -> Self {{ {name} {{ f_seed: nz::entropy() as u64, f_entries: nz::vector([]), f_slots: nz::vector([]) }} }}
 }}
 impl nz::Show for {name} {{
     fn debug(&self, out: &mut String) {{ nz::show_map(self.iter(), out) }}
@@ -256,7 +286,12 @@ impl nz::Show for {name} {{
 
     fn function(&mut self, f: &Function) {
         let start = self.out.len();
-        put!(self, "fn {}{}(", f.name, if f.lends.is_some() { "<'a>" } else { "" });
+        let mut generics: Vec<String> = f.lends.iter().map(|_| "'a".to_string()).collect();
+        for (p, bounds) in &f.generics {
+            let bounds: Vec<&str> = bounds.iter().map(|b| rust_trait(b)).collect();
+            generics.push(if bounds.is_empty() { p.clone() } else { format!("{p}: {}", bounds.join(" + ")) });
+        }
+        put!(self, "fn {}{}(", f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
             let mut ty = self.ty(t);
             if f.lends == Some(i) {
@@ -427,14 +462,19 @@ impl nz::Show for {name} {{
                 a.ty.clone()
             }
             Iter::Items(x) => {
-                put!(self, "(");
+                let slice = match (&x.ty, x.ty.strip()) {
+                    (Ty::Ref(_), Ty::Vector(_)) => "&",
+                    (Ty::RefMut(_), Ty::Vector(_)) => "&mut ",
+                    _ => "",
+                };
+                put!(self, "{slice}(");
                 self.expr(x);
                 let (how, ty) = match (&x.ty, x.ty.strip()) {
-                    (Ty::Ref(_), Ty::Vector(t)) => (".as_slice()", (**t).clone().by_ref()),
-                    (Ty::RefMut(_), Ty::Vector(t)) => (".as_mut_slice()", Ty::RefMut(t.clone())),
-                    (Ty::Ref(_), Ty::Map(..)) => (".iter().collect::<Vec<_>>()", Ty::Unit),
-                    (Ty::RefMut(_), Ty::Map(..)) => (".iter_mut().collect::<Vec<_>>()", Ty::Unit),
-                    (_, Ty::Map(..)) => (".into_iter().collect::<Vec<_>>()", Ty::Unit),
+                    (Ty::Ref(_), Ty::Vector(t)) => ("[..]", (**t).clone().by_ref()),
+                    (Ty::RefMut(_), Ty::Vector(t)) => ("[..]", Ty::RefMut(t.clone())),
+                    (Ty::Ref(_), Ty::Map(..)) => (".iter().collect::<Vector<_>>()", Ty::Unit),
+                    (Ty::RefMut(_), Ty::Map(..)) => (".iter_mut().collect::<Vector<_>>()", Ty::Unit),
+                    (_, Ty::Map(..)) => (".into_iter().collect::<Vector<_>>()", Ty::Unit),
                     (_, Ty::Range(t)) => (".numbers()", (**t).clone()),
                     _ => ("", Ty::Unit),
                 };
@@ -575,7 +615,7 @@ impl nz::Show for {name} {{
                     }
                     if let Some(p) = rest {
                         let n = self.fresh("b");
-                        put!(self, "let {n} = {it}.collect::<Vec<_>>();\n");
+                        put!(self, "let {n} = {it}.collect::<Vector<_>>();\n");
                         self.binds(p, held, &n);
                     }
                     return;
@@ -833,11 +873,11 @@ impl nz::Show for {name} {{
                 let Ty::Vector(t) = &e.ty else { return put!(self, "()") };
                 if xs.is_empty() {
                     let ty = self.ty(t);
-                    put!(self, "Vec::<{ty}>::new()");
+                    put!(self, "nz::vector::<{ty}, 0>([])");
                 } else {
-                    put!(self, "vec![");
+                    put!(self, "nz::vector([");
                     self.list(xs);
-                    put!(self, "]");
+                    put!(self, "])");
                 }
             }
             Kind::Range(a, b, inclusive) => {
@@ -856,6 +896,9 @@ impl nz::Show for {name} {{
                     let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
                     self.field(x, f);
                     put!(self, ", ");
+                }
+                if !generics(&e.ty).is_empty() {
+                    put!(self, "items: std::marker::PhantomData ");
                 }
                 put!(self, "}}");
             }
@@ -1037,10 +1080,10 @@ impl nz::Show for {name} {{
                 self.expr(&xs[0]);
                 put!(self, ") as {ty})");
             }
-            "map.keys" => self.method(&xs[0], ".iter().map(|e| e.0).collect::<Vec<_>>()"),
-            "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vec<_>>()"),
-            "map.values" => self.method(&xs[0], ".iter().map(|e| e.1).collect::<Vec<_>>()"),
-            "map.values_copied" => self.method(&xs[0], ".iter().map(|e| *e.1).collect::<Vec<_>>()"),
+            "map.keys" => self.method(&xs[0], ".iter().map(|e| e.0).collect::<Vector<_>>()"),
+            "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vector<_>>()"),
+            "map.values" => self.method(&xs[0], ".iter().map(|e| e.1).collect::<Vector<_>>()"),
+            "map.values_copied" => self.method(&xs[0], ".iter().map(|e| *e.1).collect::<Vector<_>>()"),
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),
@@ -1085,6 +1128,28 @@ impl nz::Show for {name} {{
     }
 }
 
+/// The type parameters of a generic type.
+fn generics(t: &Ty) -> Vec<String> {
+    let mut out = Vec::new();
+    t.params(&mut out);
+    out
+}
+/// `<A, B>`, or nothing.
+fn angled(xs: &[String]) -> String {
+    if xs.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", xs.join(", "))
+    }
+}
+/// The Rust trait that has the operators of a Nozomi one, floats included.
+fn rust_trait(name: &str) -> &str {
+    match name {
+        "Eq" => "PartialEq",
+        "Ord" => "PartialOrd",
+        n => n,
+    }
+}
 fn held(ty: &Ty, v: &str) -> (Held, String) {
     match ty {
         Ty::Ref(_) => (Held::Ref, v.to_string()),

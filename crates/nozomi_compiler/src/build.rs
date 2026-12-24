@@ -6,6 +6,9 @@ use crate::rust::{print, translate_error};
 use std::path::Path;
 use std::process::Command;
 
+/// The name of the generated crate.
+const CRATE: &str = "nozomi_program";
+
 pub enum BuildError {
     /// Errors in the program.
     Program(Vec<CheckError>, Sources),
@@ -43,15 +46,10 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
     std::fs::write(&main, &rust.source).map_err(|e| tool("cannot write the generated Rust", e))?;
     let level = if optimize { "opt-level=3" } else { "opt-level=0" };
     let result = Command::new("rustc")
-        .args([
-            "--edition=2024",
-            "--error-format=json",
-            "--crate-name=nozomi_program",
-            "-Cpanic=abort",
-            "-C",
-            level,
-            "-o",
-        ])
+        // The generated code uses one unstable feature, `dropck_eyepatch`, for
+        // the reason `rust.rs` gives. This allows it for this crate only.
+        .env("RUSTC_BOOTSTRAP", CRATE)
+        .args(["--edition=2024", "--error-format=json", "--crate-name", CRATE, "-Cpanic=abort", "-C", level, "-o"])
         .arg(out)
         .arg(&main)
         .output()

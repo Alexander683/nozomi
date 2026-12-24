@@ -1,0 +1,49 @@
+/// Thousands of random changes to a Vector. After each one its length and a
+/// checksum go into the output, which must be the same in every backend.
+let main () =
+  let mut rng = Random.Rng.seeded 11
+  let mut words: Vector<String> = []
+  let mut numbers: Vector<u32> = []
+  let mut sum: u64 = 0
+  let steps: u32 = 3000
+  for step in 0..steps
+    let n = u32.from (rng.below 1000)
+    match rng.below 9 with
+      | 0 | 1 | 2 ->
+        words.push "w#{n}"
+        numbers.push n
+      | 3 ->
+        let at = rng.below (words.len + 1)
+        words.insert at "i#{n}"
+        numbers.insert at n
+      | 4 ->
+        if !words.is_empty then
+          let at = rng.below words.len
+          let word = words.remove at
+          let number = numbers.remove at
+          if !(word.ends_with "#{number}") then print "remove #{word} #{number}"
+      | 5 ->
+        let word = words.pop
+        let number = numbers.pop
+        if word.is_none != number.is_none then print "pop at #{step}"
+      | 6 ->
+        words.reverse
+        numbers.reverse
+      | 7 ->
+        words.extend ["e#{n}", "f#{n}"]
+        numbers.extend [n, n]
+      | _ ->
+        if words.len > 60 then
+          words = words.take 20 |> .map (fun w -> w.clone)
+          numbers = numbers[0..20]
+    sum = (sum *% 31) +% u64.from words.len
+    for (i, word) in words.enumerate
+      sum = (sum *% 31) +% u64.from (word.len + i)
+      if !(word.ends_with "#{numbers[i]}") then print "step #{step}: #{word} #{numbers[i]}"
+  print "#{words.len} #{sum}"
+  let copy = words.clone
+  words.sort
+  numbers.sort_by fun n -> 1000 - n
+  print "#{words.join " "}"
+  print "#{numbers:?}"
+  print "#{copy == words} #{copy.len == words.len}"

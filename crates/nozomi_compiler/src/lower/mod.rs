@@ -92,6 +92,7 @@ struct Job<'a> {
     params: Vec<Ty>,
     ret: Ty,
     subst: Subst,
+    generics: Vec<(String, Vec<String>)>,
     self_name: Option<String>,
     local: Option<LocalFn<'a>>,
 }
