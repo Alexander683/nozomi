@@ -1,0 +1,547 @@
+//! Calls of functions, methods and variants.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    pub(super) fn arg(&mut self, a: &Arg<'a>, want: Option<&Ty>) -> Expr {
+        let x = match a {
+            Arg::Ast(e) => self.expr(e, want),
+            Arg::Core(x) => x.clone(),
+        };
+        match want {
+            Some(w @ Ty::Fn(ps, ret)) if is_place(&x) => self.adapt_fn(x, w, ps, ret),
+            _ => x,
+        }
+    }
+    /// A function held in a variable, passed where `want` is needed: the
+    /// variable is only borrowed, and its parameters are converted.
+    pub(super) fn adapt_fn(&mut self, f: Expr, want: &Ty, ps: &[Ty], ret: &Ty) -> Expr {
+        if f.ty.strip() == want {
+            return self.borrow(f);
+        }
+        let span = f.span.clone();
+        let names: Vec<(String, Ty)> = ps.iter().map(|t| (self.fresh("arg"), t.clone())).collect();
+        let mut args = Vec::new();
+        for (n, t) in &names {
+            self.cx.vars.insert(n.clone(), Var { ty: t.clone(), mutable: false, param: None });
+            args.push((None, Arg::Core(self.local(n, &span))));
+        }
+        let b = self.call_value(f, args, &span);
+        let b = self.own_as(b, ret);
+        ex(Kind::Closure(names, bx(b)), want.clone(), &span)
+    }
+    pub(super) fn arg_as(&mut self, a: &Arg<'a>, want: &Ty) -> Expr {
+        match a {
+            Arg::Ast(e) => self.tail(e, want),
+            Arg::Core(x) => self.own_as(x.clone(), want),
+        }
+    }
+    /// An argument's type, with the borrows it holds.
+    pub(super) fn arg_type(&mut self, a: &Arg<'a>) -> Ty {
+        match a {
+            Arg::Core(x) => x.ty.clone(),
+            Arg::Ast(e) => {
+                let t = self.type_of(e);
+                if matches!(t, Ty::Vector(_) | Ty::Option(_) | Ty::Map(..) | Ty::Tuple(_))
+                    && matches!(e.kind, ExprKind::Name(_))
+                {
+                    return self.expr(e, None).ty;
+                }
+                t
+            }
+        }
+    }
+
+    /// `f args`, where `f` may be a function, a method, a variant or a
+    /// function value. With no arguments this is also how a plain name or
+    /// field is read (D310). `site` is the expression whose type the
+    /// checker recorded for the result; `hint` overrides it.
+    pub(super) fn apply(&mut self, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
+        let span = &site.span;
+        let result = |l: &mut Self| hint.clone().unwrap_or_else(|| l.type_of(site));
+        match &f.kind {
+            ExprKind::Name(n) => {
+                match self.lookup(n) {
+                    Some(Entry::Var(core)) => {
+                        let x = self.local(&core, &f.span);
+                        return if args.is_empty() { x } else { self.call_value(x, args, span) };
+                    }
+                    Some(Entry::Fn(lf)) => {
+                        if args.is_empty() && !lf.def.unit_param {
+                            return self.function_value(f, want);
+                        }
+                        let t = result(self);
+                        return self.call_fn(lf.def, None, Some(&lf), None, args, Some(t), span);
+                    }
+                    None => {}
+                }
+                if let Some(def) = self.t.free_fns.get(n).copied() {
+                    if args.is_empty() && !def.unit_param && !def.params.is_empty() {
+                        return self.function_value(f, want);
+                    }
+                    let t = result(self);
+                    return self.call_fn(def, None, None, None, args, Some(t), span);
+                }
+                if let Some(value) = self.consts.get(n).copied() {
+                    let scopes = std::mem::replace(&mut self.cx.scopes, vec![HashMap::new()]);
+                    let x = self.expr(value, None);
+                    let x = self.take(x);
+                    self.cx.scopes = scopes;
+                    return x;
+                }
+                match n.as_str() {
+                    "Some" | "None" | "Ok" | "Err" => {
+                        let t = result(self);
+                        self.variant(n, f, args, t, want, span)
+                    }
+                    "print" | "eprint" | "log" if !args.is_empty() => {
+                        let name = match n.as_str() {
+                            "print" => "print",
+                            "eprint" => "eprint",
+                            _ => "log",
+                        };
+                        let x = self.arg(&args[0].1, None);
+                        let x = self.displayed(x);
+                        ex(Kind::Std(name, vec![x]), Ty::Unit, span)
+                    }
+                    "drop" if !args.is_empty() => {
+                        let x = self.arg(&args[0].1, None);
+                        let x = self.take(x);
+                        ex(Kind::Std("drop", vec![x]), Ty::Unit, span)
+                    }
+                    _ => self.function_value(f, want),
+                }
+            }
+            ExprKind::Variant(n) => {
+                let t = result(self);
+                self.variant(n, f, args, t, want, span)
+            }
+            ExprKind::Field(base, name) => {
+                if let ExprKind::Name(tn) = &base.kind {
+                    let known = self.structs.contains_key(tn)
+                        || self.enums.contains_key(tn)
+                        || crate::builtins::is_builtin_type(tn)
+                        || tn == "Self";
+                    if self.lookup(tn).is_none() && known {
+                        let tn = if tn == "Self" { self.cx.self_name.clone().unwrap_or_default() } else { tn.clone() };
+                        let t = result(self);
+                        return self.associated(&tn, name, f, args, t, want, span);
+                    }
+                }
+                let recv = self.receiver(base, name);
+                self.member(recv, name, f, args, hint, site, want)
+            }
+            ExprKind::Closure { params, body, .. } if !args.is_empty() => {
+                // `x |> fun y -> …`: bind the arguments, then the body.
+                let t = result(self);
+                self.scoped(|l| {
+                    let mut stmts = Vec::new();
+                    for (p, (_, a)) in params.iter().zip(&args) {
+                        let x = l.arg(a, None);
+                        let value = l.borrow_place(x);
+                        let pat = l.pat(p, &value.ty.clone());
+                        stmts.push(Stmt::Let { pat, value, else_: None });
+                    }
+                    let b = l.expr(body, Some(&t));
+                    let b = l.take(b);
+                    let t = b.ty.clone();
+                    ex(Kind::Block(stmts, Some(bx(b))), t, span)
+                })
+            }
+            ExprKind::Function(arms) if !args.is_empty() => {
+                let t = result(self);
+                let x = self.arg(&args[0].1, None);
+                let x = self.borrow_place(x);
+                self.arms(x, arms, &t, span)
+            }
+            _ => {
+                let x = self.expr(f, None);
+                if args.is_empty() {
+                    x
+                } else {
+                    self.call_value(x, args, span)
+                }
+            }
+        }
+    }
+
+    pub(super) fn call_value(&mut self, f: Expr, args: Args<'a>, span: &Span) -> Expr {
+        let Ty::Fn(ps, ret) = f.ty.strip().clone() else {
+            self.unsupported(span, "this call");
+            return unit(span);
+        };
+        let xs = args.iter().zip(&ps).map(|((_, a), p)| self.arg_as(a, p)).collect();
+        ex(Kind::CallValue(bx(deref_all(f)), xs), *ret, span)
+    }
+
+    pub(super) fn variant(
+        &mut self,
+        name: &str,
+        f: E<'a>,
+        args: Args<'a>,
+        ty: Ty,
+        want: Option<&Ty>,
+        span: &Span,
+    ) -> Expr {
+        if let Ty::Fn(..) = ty {
+            return self.function_value(f, want);
+        }
+        // `Some x` where the context wants borrowed contents.
+        let ty = match want {
+            Some(w @ (Ty::Option(_) | Ty::Result(..))) if std::mem::discriminant(w) == std::mem::discriminant(&ty) => {
+                w.clone()
+            }
+            _ => ty,
+        };
+        let Some(v) = self.variants(&ty).into_iter().find(|v| v.name == name) else {
+            self.unsupported(span, "this variant");
+            return unit(span);
+        };
+        let xs = args.iter().zip(&v.fields).map(|((_, a), f)| self.arg_as(a, &f.ty)).collect();
+        ex(Kind::Variant(name.to_string(), xs), ty, span)
+    }
+
+    /// Call a function written in Nozomi.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn call_fn(
+        &mut self,
+        def: &'a FnDef,
+        self_name: Option<String>,
+        local: Option<&LocalFn<'a>>,
+        recv: Option<Expr>,
+        args: Args<'a>,
+        hint: Option<Ty>,
+        span: &Span,
+    ) -> Expr {
+        // Match arguments to parameters.
+        let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);
+        let given: Vec<Option<Arg<'a>>> = def
+            .params
+            .iter()
+            .map(|p| match &p.label {
+                None => positional.next().cloned(),
+                Some(l) => args.iter().find(|a| a.0.as_ref() == Some(l)).map(|a| a.1.clone()),
+            })
+            .collect();
+        let sig = self.t.fns[&(def as *const _)].clone();
+        let check::Ty::Fn(ps, _) = &sig else { unreachable!() };
+        let mut actual = Vec::new();
+        if let Some(r) = &recv {
+            actual.push(r.ty.strip().clone());
+        }
+        let first = actual.len();
+        for (i, g) in given.iter().enumerate() {
+            actual.push(match g {
+                Some(a) => self.arg_type(a),
+                None => {
+                    // A default: its type is the parameter's.
+                    self.ty_with(&ps[first + i].ty, &Subst::default())
+                }
+            });
+        }
+        let captures: Vec<String> = local.map(|l| l.captures.iter().map(|c| c.1.clone()).collect()).unwrap_or_default();
+        for c in &captures {
+            actual.push(self.cx.vars[c].ty.strip().clone());
+        }
+        let (name, params, ret) = self.instance(def, self_name, local, actual, hint.as_ref());
+        let mut tys = params.into_iter();
+        let mut out = Vec::new();
+        if let Some(r) = recv {
+            let t = tys.next().unwrap();
+            out.push(match t {
+                Ty::RefMut(_) => self.borrow_mut(r),
+                t => self.own_as(r, &t),
+            });
+        }
+        for (g, p) in given.iter().zip(&def.params) {
+            let t = tys.next().unwrap();
+            out.push(match g {
+                Some(a) if matches!(t, Ty::RefMut(_)) => {
+                    let x = self.arg(a, None);
+                    if !matches!(x.kind, Kind::RefMut(_)) {
+                        let e =
+                            self.error("missing-mut-borrow", &x.span, format!("`{}` changes this argument", def.name));
+                        e.help = Some("say so at the call: write `&mut` before it (D256)".into());
+                    }
+                    x
+                }
+                Some(a) => match &t {
+                    Ty::Ref(inner) => {
+                        let x = self.arg(a, Some(inner));
+                        self.borrow(x)
+                    }
+                    t => self.arg_as(a, t),
+                },
+                None => {
+                    let d = p.default.as_ref().expect("the checker requires it");
+                    let scopes = std::mem::replace(&mut self.cx.scopes, vec![HashMap::new()]);
+                    let x = self.expr(d, Some(t.strip()));
+                    let x = self.own_as(x, &t);
+                    self.cx.scopes = scopes;
+                    x
+                }
+            });
+        }
+        for c in &captures {
+            let x = self.local(c, span);
+            let t = tys.next().unwrap();
+            out.push(match t {
+                Ty::RefMut(_) => self.borrow_mut(x),
+                t => self.own_as(x, &t),
+            });
+        }
+        ex(Kind::Call(name, out), ret, span)
+    }
+
+    /// `Type.name args`
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn associated(
+        &mut self,
+        tn: &str,
+        name: &str,
+        f: E<'a>,
+        mut args: Args<'a>,
+        ty: Ty,
+        want: Option<&Ty>,
+        span: &Span,
+    ) -> Expr {
+        let method = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+        if let Some(def) = method {
+            if args.is_empty() && (!def.params.is_empty() || def.receiver.is_some()) {
+                return self.function_value(f, want);
+            }
+            let recv = if def.receiver.is_some() { Some(self.arg(&args.remove(0).1, None)) } else { None };
+            return self.call_fn(def, Some(tn.to_string()), None, recv, args, Some(ty), span);
+        }
+        if self.enums.get(tn).is_some_and(|e| e.variants.iter().any(|v| v.name == name)) {
+            return self.variant(name, f, args, ty, want, span);
+        }
+        let int = INTS.contains(&tn);
+        let float = matches!(tn, "f32" | "f64");
+        let std = |kind| ex(kind, ty.clone(), span);
+        match (tn, name) {
+            ("Vector" | "List", "new") => return std(Kind::Vector(vec![])),
+            ("Map", "new") => return self.core_map("new", vec![], ty, span),
+            ("String", "new") => return std(Kind::Str(String::new())),
+            ("Ptr", "null_mut") => return std(Kind::Std("ptr.null_mut", vec![])),
+            ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
+            ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
+            ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
+            (_, "MAX") if int => return std(Kind::Limit("MAX")),
+            (_, "MIN") if int => return std(Kind::Limit("MIN")),
+            (_, "PI") if float => return std(Kind::Limit("PI")),
+            _ => {}
+        }
+        if args.is_empty() {
+            return self.function_value(f, want);
+        }
+        let usize_ = Ty::Int("usize");
+        match (tn, name) {
+            ("Ptr", "from_mut" | "from_ref") => {
+                let x = self.arg(&args[0].1, None);
+                if name == "from_mut" {
+                    let x = self.borrow_mut(x);
+                    std(Kind::Std("ptr.from_mut", vec![x]))
+                } else {
+                    let x = self.borrow(x);
+                    std(Kind::Std("ptr.from_ref", vec![x]))
+                }
+            }
+            ("Intrinsics", "alloc") => {
+                let n = self.arg_as(&args[0].1, &usize_);
+                std(Kind::Std("alloc", vec![n]))
+            }
+            ("Intrinsics", "debug_check") => {
+                let ok = self.scalar(match &args[0].1 {
+                    Arg::Ast(e) => e,
+                    _ => return unit(span),
+                });
+                std(Kind::Std("debug_check", vec![ok]))
+            }
+            ("Intrinsics", "free") => {
+                let p = self.arg(&args[0].1, None);
+                let t = p.ty.strip().clone();
+                let (p, n) = (self.own_as(p, &t), self.arg_as(&args[1].1, &usize_));
+                std(Kind::Std("free", vec![p, n]))
+            }
+            ("Intrinsics", "replace") => {
+                let place = self.arg(&args[0].1, None);
+                let (place, x) = (self.borrow_mut(place), self.arg_as(&args[1].1, &ty));
+                std(Kind::Std("replace", vec![place, x]))
+            }
+            ("Intrinsics", "hash") => {
+                let key = self.arg(&args[0].1, None);
+                let (key, seed) = (self.borrow(key), self.arg_as(&args[1].1, &Ty::Int("u64")));
+                std(Kind::Std("hash", vec![key, seed]))
+            }
+            ("Vector" | "List", "from") => {
+                let x = self.arg(&args[0].1, Some(&ty));
+                self.own_as(x, &ty)
+            }
+            ("Atomic", "new") => {
+                let Ty::Atomic(t) = &ty else { return unit(span) };
+                if !matches!(**t, Ty::Int(_) | Ty::Bool) {
+                    self.unsupported(span, "an `Atomic` of anything but an integer or a `bool`");
+                }
+                let x = self.arg_as(&args[0].1, t);
+                std(Kind::Std("atomic.new", vec![x]))
+            }
+            ("Vector" | "List", "filled") => {
+                let Ty::Vector(t) = &ty else { return unit(span) };
+                let (n, x) = (self.arg_as(&args[0].1, &usize_), self.arg_as(&args[1].1, t));
+                std(Kind::Std("vector.filled", vec![n, x]))
+            }
+            ("Vector" | "List", "with_capacity") => {
+                let n = self.arg_as(&args[0].1, &usize_);
+                std(Kind::Std("vector.with_capacity", vec![n]))
+            }
+            ("String", "from") => {
+                let x = self.arg(&args[0].1, None);
+                let x = self.displayed(x);
+                std(Kind::Format(vec![Part::Hole(x, None)]))
+            }
+            ("Fs", "read") => {
+                let p = self.arg_as(&args[0].1, &Ty::Str.by_ref());
+                std(Kind::Std("fs.read", vec![p]))
+            }
+            ("Fs", "write") => {
+                let p = self.arg_as(&args[0].1, &Ty::Str.by_ref());
+                let x = self.arg(&args[1].1, None);
+                let x = self.displayed(x);
+                let text = ex(Kind::Format(vec![Part::Hole(x, None)]), Ty::Str, span);
+                std(Kind::Std("fs.write", vec![p, text]))
+            }
+            (_, "from" | "try_from") if int || float || tn == "char" => {
+                let x = self.arg(&args[0].1, None);
+                let t = x.ty.strip().clone();
+                let x = self.own_as(x, &t);
+                std(Kind::Std(
+                    match (tn, name) {
+                        ("char", "from") => "char.from",
+                        ("char", _) => "char.try_from",
+                        (_, "try_from") => "int.try_from",
+                        _ if float => "float.from",
+                        _ => "int.from",
+                    },
+                    vec![x],
+                ))
+            }
+            // `String.trim`: a method, with its receiver first.
+            _ => {
+                let recv = self.arg(&args.remove(0).1, None);
+                self.std_method(recv, name, args, ty, span)
+            }
+        }
+    }
+
+    /// A call of a method in `std/core/map.nz`.
+    pub(super) fn core_map(&mut self, name: &str, args: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
+        let core = crate::link::CORE_MAP;
+        let as_core = |t: &Ty| match t.strip() {
+            Ty::Map(k, v) => Ty::Named(core.into(), vec![(**k).clone(), (**v).clone()]),
+            t => t.clone(),
+        };
+        let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core Map").0;
+        let mut actual: Vec<Ty> = args.iter().map(|a| a.ty.strip().clone()).collect();
+        if let Some(map) = actual.first_mut() {
+            *map = as_core(map);
+        }
+        let hint = as_core(&ty);
+        let (name, params, _) = self.instance(def, Some(core.into()), None, actual, Some(&hint));
+        let args = args
+            .into_iter()
+            .zip(params)
+            .enumerate()
+            .map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) })
+            .collect();
+        ex(Kind::Call(name, args), ty, span)
+    }
+    /// The place of `m[k]`, which starts out empty or 0 (D267).
+    pub(super) fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {
+        let start = ex(Kind::Std("default", vec![]), v.clone(), span);
+        deref(self.core_map("entry", vec![m, key, start], Ty::RefMut(bx(v.clone())), span))
+    }
+
+    /// `m[k].push x` changes the entry of `k`, and makes one first when there
+    /// is none (D267).
+    pub(super) fn receiver(&mut self, e: E<'a>, name: &str) -> Expr {
+        if let ExprKind::Index(base, idx) = &e.kind {
+            if check::changes_in_place(name) && matches!(self.type_of(base), Ty::Map(..)) {
+                let m = self.expr(base, None);
+                let Ty::Map(_, v) = m.ty.strip().clone() else { return unit(&e.span) };
+                let key = self.expr(idx, None);
+                let (m, key) = (self.borrow_mut(m), self.borrow(key));
+                return self.map_entry(m, key, &v, &e.span);
+            }
+        }
+        self.expr(e, None)
+    }
+
+    /// `recv.name args`
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn member(
+        &mut self,
+        recv: Expr,
+        name: &str,
+        f: E<'a>,
+        args: Args<'a>,
+        hint: Option<Ty>,
+        site: E<'a>,
+        want: Option<&Ty>,
+    ) -> Expr {
+        let span = &site.span;
+        let base = recv.ty.strip().clone();
+        if let Ty::Tuple(ts) = &base {
+            if let Some(t) = name.parse::<usize>().ok().and_then(|i| ts.get(i)) {
+                return ex(Kind::Field(bx(deref_all(recv)), name.to_string(), false), t.clone(), &f.span);
+            }
+        }
+        if let Ty::Named(n, _) = &base {
+            if self.structs.contains_key(n) {
+                let field =
+                    self.variants(&base).into_iter().next().and_then(|v| v.fields.into_iter().find(|f| f.name == name));
+                if let Some(fd) = field {
+                    let x = ex(Kind::Field(bx(deref_all(recv)), name.to_string(), fd.boxed), fd.ty, &f.span);
+                    return if args.is_empty() { x } else { self.call_value(x, args, span) };
+                }
+            }
+            let mut def = self.t.methods.get(n).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+            if def.is_none() {
+                for tr in self.t.impls.get(n).into_iter().flatten() {
+                    def = def
+                        .or_else(|| self.t.defaults.get(tr).and_then(|ds| ds.iter().find(|d| d.name == name)).copied());
+                }
+            }
+            if let Some(def) = def {
+                if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
+                    return self.function_value(f, want);
+                }
+                let t = hint.unwrap_or_else(|| self.type_of(site));
+                return self.call_fn(def, Some(n.clone()), None, Some(recv), args, Some(t), span);
+            }
+        }
+        let t = hint.unwrap_or_else(|| self.type_of(site));
+        // Methods the standard library adds to a built-in type.
+        let builtin = match &base {
+            Ty::Vector(_) => Some("Vector"),
+            Ty::Map(..) => Some("Map"),
+            Ty::Str => Some("String"),
+            Ty::Option(_) => Some("Option"),
+            _ => None,
+        };
+        let def = builtin
+            .and_then(|n| self.t.methods.get(n))
+            .and_then(|ms| ms.iter().find(|(d, _)| d.name == name))
+            .map(|m| m.0);
+        if let Some(def) = def {
+            if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
+                return self.function_value(f, want);
+            }
+            return self.call_fn(def, builtin.map(String::from), None, Some(recv), args, Some(t), span);
+        }
+        if args.is_empty() && matches!(t, Ty::Fn(..)) {
+            return self.function_value(f, want);
+        }
+        self.std_method(recv, name, args, t, span)
+    }
+}

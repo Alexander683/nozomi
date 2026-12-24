@@ -1,0 +1,367 @@
+//! Methods of the built-in types.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    /// A method the Rust stand-ins provide. `ty` is the result type the
+    /// checker found.
+    pub(super) fn std_method(&mut self, recv: Expr, name: &str, args: Args<'a>, ty: Ty, span: &Span) -> Expr {
+        let base = recv.ty.strip().clone();
+        let a = |i: usize| args[i].1.clone();
+        let usize_ = Ty::Int("usize");
+        let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
+        if matches!(name, "clone" | "share") {
+            let r = self.borrow(recv);
+            return std("clone", vec![r], base);
+        }
+        match &base {
+            Ty::Str => {
+                // `r` reads, `m` changes, `c` is a char, `n` a usize.
+                let (n, modes) = match name {
+                    "len" => ("string.len", "r"),
+                    "is_empty" => ("string.is_empty", "r"),
+                    "lower" => ("string.lower", "r"),
+                    "upper" => ("string.upper", "r"),
+                    "trim" => ("string.trim", "r"),
+                    "lines" => ("string.lines", "r"),
+                    "words" => ("string.words", "r"),
+                    "chars" => ("string.chars", "r"),
+                    "bytes" => ("string.bytes", "r"),
+                    "parse" => ("string.parse", "r"),
+                    "push_str" => ("string.push_str", "mr"),
+                    "push" => ("string.push", "mc"),
+                    "contains" => ("string.contains", "rr"),
+                    "starts_with" => ("string.starts_with", "rr"),
+                    "ends_with" => ("string.ends_with", "rr"),
+                    "split" => ("string.split", "rr"),
+                    "replace" => ("string.replace", "rrr"),
+                    "repeat" => ("string.repeat", "rn"),
+                    "find" => ("string.find", "rr"),
+                    _ => return self.no_std(name, span),
+                };
+                let mut xs = vec![if modes.starts_with('m') { self.borrow_mut(recv) } else { self.borrow(recv) }];
+                for (i, m) in modes[1..].chars().enumerate() {
+                    let t = match m {
+                        'c' => Ty::Char,
+                        'n' => usize_.clone(),
+                        _ => Ty::Str.by_ref(),
+                    };
+                    xs.push(self.arg_as(&a(i), &t));
+                }
+                std(n, xs, ty)
+            }
+            Ty::Ptr(t, _) => {
+                let n = match name {
+                    "read" => "ptr.read",
+                    "write" => "ptr.write",
+                    "add" => "ptr.add",
+                    "copy_from" => "ptr.copy_from",
+                    "as_const" => "ptr.as_const",
+                    "is_null" => "ptr.is_null",
+                    _ => return self.no_std(name, span),
+                };
+                let mut xs = vec![self.own_as(recv, &base)];
+                match name {
+                    "write" => xs.push(self.arg_as(&a(0), t)),
+                    "add" => xs.push(self.arg_as(&a(0), &usize_)),
+                    "copy_from" => xs.extend([self.arg_as(&a(0), &base), self.arg_as(&a(1), &usize_)]),
+                    _ => {}
+                }
+                std(n, xs, ty)
+            }
+            Ty::Atomic(t) => {
+                let n = match name {
+                    "load" => "atomic.load",
+                    "store" => "atomic.store",
+                    "swap" => "atomic.swap",
+                    "fetch_add" => "atomic.fetch_add",
+                    "fetch_sub" => "atomic.fetch_sub",
+                    _ => return self.no_std(name, span),
+                };
+                let Some((_, Arg::Ast(ast::Expr { kind: ExprKind::Variant(order), .. }))) = args.last() else {
+                    self.unsupported(span, "an atomic operation without its memory ordering, such as `.Relaxed`,");
+                    return unit(span);
+                };
+                let mut xs = vec![self.borrow(recv)];
+                if args.len() == 2 {
+                    xs.push(self.arg_as(&a(0), t));
+                }
+                xs.push(ex(Kind::Ordering(order.clone()), Ty::Unit, span));
+                std(n, xs, ty)
+            }
+            Ty::Vector(t) | Ty::Range(t) => self.vector_method(recv, (**t).clone(), name, args, ty, span),
+            Ty::Map(k, v) => {
+                let (k, v) = ((**k).clone(), (**v).clone());
+                let seen = |l: &Self, t: &Ty| if l.is_copy(t) { t.clone() } else { t.clone().by_ref() };
+                match name {
+                    "len" | "is_empty" => {
+                        let r = self.borrow(recv);
+                        self.core_map(name, vec![r], ty, span)
+                    }
+                    "keys" | "values" => {
+                        let t = seen(self, if name == "keys" { &k } else { &v });
+                        let r = self.borrow(recv);
+                        let copied = !matches!(t, Ty::Ref(_));
+                        std(
+                            match (name, copied) {
+                                ("keys", true) => "map.keys_copied",
+                                ("keys", _) => "map.keys",
+                                (_, true) => "map.values_copied",
+                                _ => "map.values",
+                            },
+                            vec![r],
+                            vector(t),
+                        )
+                    }
+                    "get" => {
+                        let t = seen(self, &v);
+                        let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
+                        self.core_map("get", vec![r, key], option(t), span)
+                    }
+                    "contains_key" => {
+                        let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
+                        self.core_map("contains_key", vec![r, key], ty, span)
+                    }
+                    "remove" => {
+                        let (r, key) = (self.borrow_mut(recv), self.arg_as(&a(0), &k.by_ref()));
+                        self.core_map("remove", vec![r, key], option(v), span)
+                    }
+                    "insert" => {
+                        let r = self.borrow_mut(recv);
+                        let (key, x) = (self.arg_as(&a(0), &k), self.arg_as(&a(1), &v));
+                        self.core_map("insert", vec![r, key, x], option(v), span)
+                    }
+                    _ => self.no_std(name, span),
+                }
+            }
+            Ty::Int(_) | Ty::Float(_) | Ty::Char => {
+                let n = match (&base, name) {
+                    (Ty::Int(_), "abs") => "int.abs",
+                    (Ty::Int(_), "pow") => "int.pow",
+                    (Ty::Int(_), "min") => "int.min",
+                    (Ty::Int(_), "max") => "int.max",
+                    (Ty::Float(_), "sqrt") => "float.sqrt",
+                    (Ty::Float(_), "abs") => "float.abs",
+                    (Ty::Float(_), "floor") => "float.floor",
+                    (Ty::Float(_), "ceil") => "float.ceil",
+                    (Ty::Float(_), "round") => "float.round",
+                    (Ty::Float(_), "ieee_eq") => "float.ieee_eq",
+                    (Ty::Float(_), "min") => "float.min",
+                    (Ty::Float(_), "max") => "float.max",
+                    (Ty::Float(_), "total_cmp") => "float.total_cmp",
+                    (Ty::Char, "is_digit") => "char.is_digit",
+                    (Ty::Char, "is_alphabetic") => "char.is_alphabetic",
+                    (Ty::Char, "is_whitespace") => "char.is_whitespace",
+                    (Ty::Char, "is_uppercase") => "char.is_uppercase",
+                    (Ty::Char, "is_lowercase") => "char.is_lowercase",
+                    (Ty::Char, "to_digit") => "char.to_digit",
+                    (Ty::Char, "lower") => "char.lower",
+                    (Ty::Char, "upper") => "char.upper",
+                    _ => return self.no_std(name, span),
+                };
+                let mut xs = vec![self.own_as(recv, &base)];
+                let t = if n == "int.pow" { Ty::Int("u32") } else { base.clone() };
+                for (_, x) in &args {
+                    xs.push(self.arg_as(x, &t));
+                }
+                std(n, xs, ty)
+            }
+            Ty::Option(_) | Ty::Result(..) => {
+                let (t, is_option) = match &base {
+                    Ty::Option(t) | Ty::Result(t, _) => ((**t).clone(), matches!(base, Ty::Option(_))),
+                    _ => unreachable!(),
+                };
+                match name {
+                    "is_some" | "is_none" | "is_ok" | "is_err" => {
+                        let r = self.borrow(recv);
+                        let n = match name {
+                            "is_some" => "option.is_some",
+                            "is_none" => "option.is_none",
+                            "is_ok" => "result.is_ok",
+                            _ => "result.is_err",
+                        };
+                        std(n, vec![r], Ty::Bool)
+                    }
+                    "unwrap" => {
+                        let r = self.own_as(recv, &base);
+                        std(if is_option { "option.unwrap" } else { "result.unwrap" }, vec![r], t)
+                    }
+                    "expect" => {
+                        let r = self.own_as(recv, &base);
+                        let m = self.arg_as(&a(0), &Ty::Str.by_ref());
+                        std(if is_option { "option.expect" } else { "result.expect" }, vec![r, m], t)
+                    }
+                    "unwrap_or" => {
+                        let r = self.own_as(recv, &base);
+                        let d = self.arg_as(&a(0), &t);
+                        std(if is_option { "option.unwrap_or" } else { "result.unwrap_or" }, vec![r, d], t)
+                    }
+                    "unwrap_or_else" => {
+                        let r = self.own_as(recv, &base);
+                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![], bx(t.clone()))));
+                        std("option.unwrap_or_else", vec![r, f], t)
+                    }
+                    "map" | "map_err" => {
+                        let r = self.own_as(recv, &base);
+                        let (from, to) = match (&base, &ty) {
+                            (Ty::Option(t), Ty::Option(u)) => (t, u),
+                            (Ty::Result(_, t), Ty::Result(_, u)) if name == "map_err" => (t, u),
+                            (Ty::Result(t, _), Ty::Result(u, _)) => (t, u),
+                            _ => return self.no_std(name, span),
+                        };
+                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![(**from).clone()], to.clone())));
+                        let n = match name {
+                            "map" if is_option => "option.map",
+                            "map" => "result.map",
+                            _ => "result.map_err",
+                        };
+                        std(n, vec![r, f], ty)
+                    }
+                    _ => self.no_std(name, span),
+                }
+            }
+            _ => self.no_std(name, span),
+        }
+    }
+
+    pub(super) fn no_std(&mut self, name: &str, span: &Span) -> Expr {
+        self.unsupported(span, &format!("the method `{name}` on this type"));
+        unit(span)
+    }
+
+    pub(super) fn vector_method(&mut self, recv: Expr, t: Ty, name: &str, args: Args<'a>, ty: Ty, span: &Span) -> Expr {
+        let a = |i: usize| args[i].1.clone();
+        let usize_ = Ty::Int("usize");
+        let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
+        let range = matches!(recv.ty.strip(), Ty::Range(_));
+        match name {
+            "iter" => return recv,
+            "len" | "count" | "is_empty" if !range => {
+                let r = self.borrow(recv);
+                return std(if name == "is_empty" { "vector.is_empty" } else { "vector.len" }, vec![r], ty);
+            }
+            "push" | "insert" | "remove" | "pop" | "reverse" | "sort" | "extend" | "sort_by" => {
+                let v = self.borrow_mut(recv);
+                return match name {
+                    "push" => {
+                        let x = self.arg_as(&a(0), &t);
+                        std("vector.push", vec![v, x], Ty::Unit)
+                    }
+                    "insert" => {
+                        let (i, x) = (self.arg_as(&a(0), &usize_), self.arg_as(&a(1), &t));
+                        std("vector.insert", vec![v, i, x], Ty::Unit)
+                    }
+                    "remove" => {
+                        let i = self.arg_as(&a(0), &usize_);
+                        std("vector.remove", vec![v, i], t)
+                    }
+                    "pop" => std("vector.pop", vec![v], option(t)),
+                    "reverse" => std("vector.reverse", vec![v], Ty::Unit),
+                    "sort" => std("vector.sort", vec![v], Ty::Unit),
+                    "extend" => {
+                        let x = self.arg_as(&a(0), &vector(t));
+                        std("vector.extend", vec![v, x], Ty::Unit)
+                    }
+                    _ => {
+                        let Ty::Fn(_, k) = self.arg_type(&a(0)) else { return self.no_std(name, span) };
+                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![t.by_ref()], k)));
+                        std("vector.sort_by", vec![v, f], Ty::Unit)
+                    }
+                };
+            }
+            "contains" => {
+                let v = self.borrow(recv);
+                let x = self.arg_as(&a(0), &t.by_ref());
+                return std("vector.contains", vec![v, x], Ty::Bool);
+            }
+            _ => {}
+        }
+        // The rest walk over the elements: copies of `Copy` values, the
+        // elements of a temporary, or borrows. `take` and `skip` keep what
+        // they are called on when it's a variable of this function.
+        // DESIGN-Q: do `take` and `skip` consume a Vector variable? The docs
+        // have them on iterators only.
+        let keeps = matches!(name, "take" | "skip")
+            && !self.is_copy(&t)
+            && matches!(&recv.kind, Kind::Local(_))
+            && matches!(recv.ty, Ty::Vector(_));
+        let recv = if keeps { self.take(recv) } else { recv };
+        let (items, elem) = self.items(recv, &t);
+        let copy = self.is_copy(&elem);
+        // Functions that keep the element see it by reference.
+        let looked_at = if copy { elem.clone() } else { elem.clone().by_ref() };
+        match name {
+            "len" | "count" => std("items.count", vec![items], ty),
+            "sum" => std("items.sum", vec![items], elem.strip().clone()),
+            "max" | "min" => std(if name == "max" { "items.max" } else { "items.min" }, vec![items], option(elem)),
+            "first" | "last" => {
+                std(if name == "first" { "items.first" } else { "items.last" }, vec![items], option(elem))
+            }
+            "get" => {
+                let i = self.arg_as(&a(0), &usize_);
+                std("items.get", vec![items, i], option(elem))
+            }
+            "enumerate" => std("items.enumerate", vec![items], vector(Ty::Tuple(vec![usize_, elem]))),
+            "take" | "skip" => {
+                let n = self.arg_as(&a(0), &usize_);
+                std(if name == "take" { "items.take" } else { "items.skip" }, vec![items, n], vector(elem))
+            }
+            "zip" => {
+                let o = self.arg(&a(0), None);
+                let (Ty::Vector(u) | Ty::Range(u)) = o.ty.strip().clone() else { return self.no_std(name, span) };
+                let (other, oe) = self.items(o, &u);
+                std("items.zip", vec![items, other], vector(Ty::Tuple(vec![elem, oe])))
+            }
+            "join" => {
+                let sep = self.arg_as(&a(0), &Ty::Str.by_ref());
+                std("items.join", vec![items, sep], Ty::Str)
+            }
+            "map" => {
+                let Ty::Vector(u) = &ty else { return self.no_std(name, span) };
+                let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], u.clone())));
+                std("items.map", vec![items, f], ty)
+            }
+            "filter" | "find" => {
+                let f = self.arg(&a(0), Some(&Ty::Fn(vec![looked_at], bx(Ty::Bool))));
+                let n = match (name, copy) {
+                    ("filter", true) => "items.filter_copied",
+                    ("filter", false) => "items.filter",
+                    (_, true) => "items.find_copied",
+                    _ => "items.find",
+                };
+                std(n, vec![items, f], if name == "filter" { vector(elem) } else { option(elem) })
+            }
+            "any" | "all" => {
+                let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], bx(Ty::Bool))));
+                std(if name == "any" { "items.any" } else { "items.all" }, vec![items, f], Ty::Bool)
+            }
+            "fold" => {
+                let init = self.arg_as(&a(0), &ty);
+                let f = self.arg(&a(1), Some(&Ty::Fn(vec![ty.clone(), elem], bx(ty.clone()))));
+                std("items.fold", vec![items, init, f], ty)
+            }
+            _ => self.no_std(name, span),
+        }
+    }
+
+    /// An iterator over a Vector's or a Range's elements, and their type.
+    pub(super) fn items(&mut self, recv: Expr, t: &Ty) -> (Expr, Ty) {
+        let span = recv.span.clone();
+        if let Ty::Range(_) = recv.ty.strip() {
+            let ty = recv.ty.strip().clone();
+            let r = self.own_as(recv, &ty);
+            return (ex(Kind::Std("items.range", vec![r]), vector(t.clone()), &span), t.clone());
+        }
+        let owned = !is_place(&recv) && matches!(recv.ty, Ty::Vector(_));
+        if owned {
+            return (ex(Kind::Std("items.owned", vec![recv]), vector(t.clone()), &span), t.clone());
+        }
+        let r = self.borrow(recv);
+        if self.is_copy(t) {
+            (ex(Kind::Std("items.copied", vec![r]), vector(t.clone()), &span), t.clone())
+        } else {
+            let e = t.clone().by_ref();
+            (ex(Kind::Std("items.borrowed", vec![r]), vector(e.clone()), &span), e)
+        }
+    }
+}
