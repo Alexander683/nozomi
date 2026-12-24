@@ -51,6 +51,17 @@ pub struct Interp<'a> {
     /// The integer type of each arithmetic operation, from the checker:
     /// a `u8` traps at 256. Values are held as i64.
     pub int_ops: HashMap<Span, &'static str>,
+    variant_enums: HashMap<Span, String>,
+    map_entries: HashMap<Span, String>,
+    /// What the function that just returned left in its receiver and its
+    /// parameters, if it borrows any of them with `&mut`.
+    lent: Lent<'a>,
+}
+
+#[derive(Default)]
+struct Lent<'a> {
+    receiver: Option<Value<'a>>,
+    params: Vec<(Option<&'a str>, Value<'a>)>,
 }
 
 const MAX_DEPTH: usize = 100_000;
@@ -65,6 +76,8 @@ pub fn run(file: &File, args: Vec<String>, out: Output) -> (Result<i32, RtError>
 pub fn run_checked(file: &File, args: Vec<String>, out: Output, facts: crate::check::Facts) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops;
+    it.variant_enums = facts.variants;
+    it.map_entries = facts.map_entries;
     let result = it.run_file(file, args);
     it.flush();
     (result, it.out)
@@ -83,6 +96,9 @@ impl<'a> Interp<'a> {
             out,
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
+            variant_enums: HashMap::new(),
+            map_entries: HashMap::new(),
+            lent: Lent::default(),
         }
     }
 
@@ -209,6 +225,16 @@ impl<'a> Interp<'a> {
         for p in &def.params {
             let hint = arg_hint(p);
             match &p.label {
+                // DESIGN-Q: a Vector takes the arguments that are left (D317
+                // doesn't mention it).
+                None if matches!(&p.ty, Some(Type::Path { segments, .. }) if segments == &["Vector"]) => {
+                    let Some(Type::Path { args, .. }) = &p.ty else { unreachable!() };
+                    let mut items = Vec::new();
+                    for text in pos.by_ref() {
+                        items.push(parse_arg(text, type_hint(args.first())).map_err(|m| format!("{m}\n{}", usage()))?);
+                    }
+                    out.push((None, Value::list(items)));
+                }
                 None => {
                     let Some(text) = pos.next() else { return Err(usage()) };
                     out.push((None, parse_arg(text, hint).map_err(|m| format!("{m}\n{}", usage()))?));
@@ -372,7 +398,7 @@ impl<'a> Interp<'a> {
                 env.define(name, Slot::own(v));
                 Ok(())
             }
-            Stmt::Decl { .. } | Stmt::Val(_) => Ok(()),
+            Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => Ok(()),
             Stmt::Assign { target, op, value, span } => {
                 let rhs = self.eval(value, env)?.copied();
                 self.assign(target, *op, rhs, env, span)
@@ -589,6 +615,18 @@ impl<'a> Interp<'a> {
                     other => err(&target.span, format!("can't index into a {}", other.type_name())),
                 }
             }
+            ExprKind::Unary(UnOp::Deref, inner) if op.is_none() => {
+                // `*self = …`: whoever lent the value must see the new one.
+                let old = self.eval(inner, env)?;
+                match (&old, rhs.deep_clone()) {
+                    (Value::List(a), Value::List(b)) => *a.borrow_mut() = b.take(),
+                    (Value::Map(a), Value::Map(b)) => *a.borrow_mut() = b.take(),
+                    (Value::Str(a), Value::Str(b)) => *a.borrow_mut() = b.take(),
+                    (Value::Struct(a), Value::Struct(b)) => *a.fields.borrow_mut() = b.fields.take(),
+                    _ => return self.assign(inner, op, rhs, env, span),
+                }
+                Ok(())
+            }
             ExprKind::Unary(UnOp::Deref, inner) | ExprKind::Ref { expr: inner, .. } => self.assign(inner, op, rhs, env, span),
             _ => err(&target.span, "this can't be assigned to"),
         }
@@ -761,8 +799,11 @@ impl<'a> Interp<'a> {
             ExprKind::Name(n) => self.lookup_name(n, &e.span, env),
             ExprKind::Variant(name) => self.variant_value(name, &e.span),
             ExprKind::Field(base, name) => {
-                let b = self.eval(base, env)?;
-                self.member(&b, name, &e.span)
+                let b = if crate::check::changes_in_place(name) { self.entry(base, env)? } else { self.eval(base, env)? };
+                self.lent = Lent::default();
+                let r = self.member(&b, name, &e.span)?;
+                self.give_back(Some(base), &[], env)?;
+                Ok(r)
             }
             ExprKind::Call(f, args) => {
                 let callee = self.eval(f, env)?;
@@ -771,7 +812,10 @@ impl<'a> Interp<'a> {
                     let v = self.eval(&a.value, env)?.copied();
                     argv.push((a.label.clone(), v));
                 }
-                self.apply(&callee, argv, &e.span)
+                let r = self.apply(&callee, argv, &e.span)?;
+                let receiver = if let ExprKind::Field(base, _) = &f.kind { Some(&**base) } else { None };
+                self.give_back(receiver, args, env)?;
+                Ok(r)
             }
             ExprKind::Binary(op, a, b) => self.eval_binary(*op, a, b, env, &e.span),
             ExprKind::Unary(op, a) => {
@@ -1043,8 +1087,7 @@ impl<'a> Interp<'a> {
     fn eval_struct(&mut self, name: &'a [String], fields: &'a [(String, Expr)], env: &Env<'a>, span: &Span) -> R<'a, Value<'a>> {
         if let Some(vname) = name[0].strip_prefix('.') {
             // A record variant: `.Rect { x: 0.0, … }`.
-            let candidates = self.variants.get(vname).cloned().unwrap_or_default();
-            let Some((ty, idx)) = candidates.into_iter().next() else {
+            let Some((ty, idx)) = self.variant_named(vname, span) else {
                 return err(span, format!("no enum has a variant `{vname}`"));
             };
             let TypeKind::Enum { variants } = &ty.kind else { unreachable!() };
@@ -1150,9 +1193,65 @@ impl<'a> Interp<'a> {
         err(span, format!("`{n}` is not defined"))
     }
 
+    /// Numbers, variants and other values that aren't shared were copied into
+    /// the function: put what it made of them where they came from.
+    fn give_back(&mut self, receiver: Option<&'a Expr>, args: &'a [Arg], env: &Env<'a>) -> R<'a, ()> {
+        let lent = std::mem::take(&mut self.lent);
+        let shared = |v: &Value| match v {
+            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) => true,
+            Value::Struct(o) => !o.ty.copy,
+            _ => false,
+        };
+        if let (Some(place), Some(v)) = (receiver.filter(|e| is_place(e)), lent.receiver) {
+            if !shared(&v) {
+                self.assign(place, None, v, env, &place.span)?;
+            }
+        }
+        let mut positional = lent.params.iter().filter(|p| p.0.is_none());
+        for a in args {
+            let left = match &a.label {
+                Some(l) => lent.params.iter().find(|p| p.0 == Some(l.as_str())),
+                None => positional.next(),
+            };
+            if let (ExprKind::Ref { mutable: true, expr }, Some((_, v))) = (&a.value.kind, left) {
+                if !shared(v) {
+                    self.assign(expr, None, v.clone(), env, &expr.span)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The receiver of a method that changes it: `m[k].push x` adds an empty
+    /// Vector when `k` is new (D267).
+    fn entry(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, Value<'a>> {
+        let (ExprKind::Index(base, idx), Some(ty)) = (&e.kind, self.map_entries.get(&e.span).cloned()) else {
+            return self.eval(e, env);
+        };
+        let b = self.eval(base, env)?;
+        let i = self.eval(idx, env)?;
+        let (Value::Map(m), Some(key)) = (&b, i.key()) else { return err(&idx.span, "this value can't be a map key") };
+        if let Some(v) = m.borrow().get(&key) {
+            return Ok(v.clone());
+        }
+        let new = match ty.as_str() {
+            "Vector" => Value::list(vec![]),
+            "Map" => Value::Map(Rc::new(RefCell::new(MapData::default()))),
+            _ => Value::str(""),
+        };
+        m.borrow_mut().insert(key, i, new.clone());
+        Ok(new)
+    }
+
+    /// The enum the checker chose for this variant, and its place there.
+    fn variant_named(&self, name: &str, span: &Span) -> Option<(Rc<TypeInfo<'a>>, usize)> {
+        let found = self.variants.get(name)?;
+        let chosen = self.variant_enums.get(span);
+        found.iter().find(|(t, _)| Some(&t.name) == chosen).or(found.first()).cloned()
+    }
+
     pub fn variant_value(&mut self, name: &str, span: &Span) -> R<'a, Value<'a>> {
-        if let Some(cands) = self.variants.get(name) {
-            let (ty, idx) = cands[0].clone();
+        if let Some((ty, idx)) = self.variant_named(name, span) {
             let TypeKind::Enum { variants } = &ty.kind else { unreachable!() };
             let info = &variants[idx];
             if info.arity == 0 {
@@ -1209,7 +1308,12 @@ impl<'a> Interp<'a> {
         // User methods.
         let ty = match v {
             Value::Struct(o) => Some(o.ty.clone()),
-            Value::Variant(var) => var.ty.clone(),
+            Value::Variant(var) if var.ty.is_some() => var.ty.clone(),
+            // Methods the standard library adds.
+            Value::Variant(var) if matches!(var.name.as_str(), "Some" | "None") => Some(self.builtin_type("Option")),
+            Value::List(_) => Some(self.builtin_type("Vector")),
+            Value::Map(_) => Some(self.builtin_type("Map")),
+            Value::Str(_) => Some(self.builtin_type("String")),
             _ => None,
         };
         if let Some(ty) = &ty {
@@ -1264,6 +1368,9 @@ impl<'a> Interp<'a> {
             return err(span, "the call stack is too deep (more than 100,000 nested calls)");
         }
         let r = self.apply_inner(f.clone(), args, span);
+        if !matches!(&**f, Func::User { .. } | Func::Bound { .. }) {
+            self.lent = Lent::default();
+        }
         self.depth -= 1;
         r
     }
@@ -1416,6 +1523,22 @@ impl<'a> Interp<'a> {
         if pushed {
             self.self_ty.pop();
         }
+        self.lent = Lent::default();
+        let lends = |t: &Option<Type>| matches!(t, Some(Type::Ref { mutable: true, .. }));
+        if def.receiver == Some(Receiver::RefMut) || def.params.iter().any(|p| lends(&p.ty)) {
+            // The first binding of a name: the body may shadow it.
+            let left = |n: &str| scope.vars.borrow().iter().find(|(m, _)| m == n).map(|(_, s)| s.get());
+            if def.receiver == Some(Receiver::RefMut) {
+                self.lent.receiver = left("self");
+            }
+            for p in &def.params {
+                let v = match &p.pat.kind {
+                    PatKind::Bind { name, .. } if lends(&p.ty) => left(name),
+                    _ => None,
+                };
+                self.lent.params.push((p.label.as_deref(), v.unwrap_or(Value::Unit)));
+            }
+        }
         // D318: a fallible function whose body ends in a statement ends
         // with `Ok ()`. (The checker will decide this from the result type;
         // here a body that uses `try` or `fail` counts as fallible.)
@@ -1431,7 +1554,7 @@ fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
 }
 
 fn is_item(s: &Stmt) -> bool {
-    matches!(s, Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_))
+    matches!(s, Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_))
 }
 
 pub fn type_last_name(t: &Type) -> Option<String> {
@@ -1439,6 +1562,14 @@ pub fn type_last_name(t: &Type) -> Option<String> {
         Type::Path { segments, .. } => segments.last().cloned(),
         Type::Ref { inner, .. } => type_last_name(inner),
         _ => None,
+    }
+}
+
+fn is_place(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(_) => true,
+        ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Unary(UnOp::Deref, b) => is_place(b),
+        _ => false,
     }
 }
 
@@ -1450,20 +1581,23 @@ enum ArgHint {
 }
 
 fn arg_hint(p: &Param) -> ArgHint {
-    if let Some(Type::Path { segments, .. }) = &p.ty {
-        let n = segments.last().map(|s| s.as_str()).unwrap_or("");
-        return match n {
-            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => ArgHint::Int,
-            "f32" | "f64" => ArgHint::Float,
-            "bool" => ArgHint::Bool,
-            _ => ArgHint::Str,
-        };
+    if let Some(t @ Type::Path { .. }) = &p.ty {
+        return type_hint(Some(t));
     }
     match p.default.as_ref().map(|d| &d.kind) {
         Some(ExprKind::Int(_)) => ArgHint::Int,
         Some(ExprKind::Float(_)) => ArgHint::Float,
         Some(ExprKind::Bool(_)) => ArgHint::Bool,
         _ => ArgHint::Str,
+    }
+}
+
+fn type_hint(t: Option<&Type>) -> ArgHint {
+    match t.and_then(type_last_name).unwrap_or_default().as_str() {
+            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => ArgHint::Int,
+            "f32" | "f64" => ArgHint::Float,
+            "bool" => ArgHint::Bool,
+            _ => ArgHint::Str,
     }
 }
 

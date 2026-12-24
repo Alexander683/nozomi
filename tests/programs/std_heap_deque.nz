@@ -1,0 +1,15 @@
+use Nozomi.Heap
+use Nozomi.Deque
+let main () =
+  let mut h = Heap.new
+  for n in [5, 1, 9, 3, 9]
+    let n: u32 = n
+    h.push n
+  while !h.is_empty
+    print "#{h.pop:?}"
+  let mut d: Deque<u32> = Deque.new
+  d.push_back 1
+  d.push_back 2
+  d.push_back 3
+  d.push_front 0
+  print "#{d.pop_front:?} #{d.pop_back:?} #{d.pop_front:?} #{d.pop_front:?} #{d.pop_front:?}"

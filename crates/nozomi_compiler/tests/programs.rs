@@ -6,17 +6,18 @@
 
 use nozomi_compiler::check::check_file_facts;
 use nozomi_compiler::eval::{run_checked, Output};
-use nozomi_compiler::parse::parse_file;
+use nozomi_compiler::link::{link, Linked};
 
 fn run_program(path: &std::path::Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
-    let (file, errors) = parse_file(&source);
+    let Linked { file, sources, errors } = link(&path.to_string_lossy(), &source);
     if !errors.is_empty() {
-        return Err(format!("parse errors: {errors:?}"));
+        let lines: Vec<String> = errors.iter().map(|e| format!("  error[{}] at {}: {}", e.code, sources.place(&e.span), e.message)).collect();
+        return Err(lines.join("\n"));
     }
     let (type_errors, facts) = check_file_facts(&file);
     if !type_errors.is_empty() {
-        let lines: Vec<String> = type_errors.iter().map(|e| format!("  error[{}] at byte {}: {}", e.code, e.span.start, e.message)).collect();
+        let lines: Vec<String> = type_errors.iter().map(|e| format!("  error[{}] at {}: {}", e.code, sources.place(&e.span), e.message)).collect();
         return Err(format!("type errors:\n{}", lines.join("\n")));
     }
     let args: Vec<String> = std::fs::read_to_string(path.with_extension("args"))
@@ -46,7 +47,7 @@ fn run_program(path: &std::path::Path) -> Result<(), String> {
                 Err(format!("expected the error\n  {}\ngot\n  {}", expected.trim(), e.msg))
             }
         }
-        (Err(e), Err(_)) => Err(format!("run-time error: {} at byte {}\noutput so far:\n{out}", e.msg, e.span.start)),
+        (Err(e), Err(_)) => Err(format!("run-time error: {} at {}\noutput so far:\n{out}", e.msg, sources.place(&e.span))),
         (Ok(_), Ok(expected)) => Err(format!("expected the error `{}`, but the program finished:\n{out}", expected.trim())),
         (Ok(_), Err(_)) => {
             let expected = std::fs::read_to_string(path.with_extension("out")).unwrap_or_default();
@@ -67,12 +68,15 @@ fn programs_run_and_print_what_they_should() {
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "nz"))
         .collect();
+    // A program in several files is a folder with a `main.nz`.
+    let modules = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/modules");
+    paths.extend(std::fs::read_dir(modules).unwrap().map(|e| e.unwrap().path().join("main.nz")).filter(|p| p.exists()));
     paths.sort();
     assert!(!paths.is_empty());
     let mut failures = Vec::new();
     for p in &paths {
         if let Err(msg) = run_program(p) {
-            failures.push(format!("== {}\n{msg}", p.file_name().unwrap().to_string_lossy()));
+            failures.push(format!("== {}\n{msg}", p.display()));
         }
     }
     assert!(failures.is_empty(), "{} of {} programs failed:\n{}", failures.len(), paths.len(), failures.join("\n"));

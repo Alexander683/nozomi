@@ -151,22 +151,24 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::parse::debug_tokens(&source));
         return ExitCode::SUCCESS;
     }
-    let (file, errors) = nozomi_compiler::parse::parse_file(&source);
-    if !errors.is_empty() {
-        let mut errors = errors;
-        errors.sort_by_key(|e| e.span.start);
+    if args[0] == "ast" {
+        let (file, errors) = nozomi_compiler::parse::parse_file(&source);
         for e in &errors {
             print_diagnostic(path, &source, e.span.clone(), &e.message);
         }
-        return ExitCode::FAILURE;
-    }
-    if args[0] == "ast" {
         println!("{}", nozomi_compiler::print::file(&file));
-        return ExitCode::SUCCESS;
+        return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
+    let nozomi_compiler::link::Linked { file, sources, errors } = nozomi_compiler::link::link(path, &source);
+    if !errors.is_empty() {
+        for e in &errors {
+            print_check_error(&sources, e);
+        }
+        return ExitCode::FAILURE;
     }
     let (type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
     for e in &type_errors {
-        print_check_error(path, &source, e);
+        print_check_error(&sources, e);
     }
     if args[0] == "types" || !type_errors.is_empty() {
         if !type_errors.is_empty() {
@@ -179,7 +181,6 @@ fn compiler_command(args: &[String]) -> ExitCode {
     let program_args: Vec<String> = args[2..].to_vec();
     // Deep recursion in the program is deep recursion in the interpreter:
     // run it on a thread with a large stack.
-    let path = path.clone();
     let handle = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
@@ -187,7 +188,8 @@ fn compiler_command(args: &[String]) -> ExitCode {
             match result {
                 Ok(code) => code,
                 Err(e) => {
-                    print_diagnostic(&path, &source, e.span, &e.msg);
+                    let (path, source, span) = sources.locate(&e.span);
+                    print_diagnostic(path, source, span, &e.msg);
                     1
                 }
             }
@@ -242,9 +244,9 @@ fn build_command(args: &[String]) -> ExitCode {
             eprintln!("error: {m}");
             ExitCode::FAILURE
         }
-        Err(BuildError::Program(errors)) => {
+        Err(BuildError::Program(errors, sources)) => {
             for e in &errors {
-                print_check_error(path, &source, e);
+                print_check_error(&sources, e);
             }
             let n = errors.len();
             eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
@@ -274,7 +276,20 @@ fn print_diagnostic(path: &str, source: &str, span: std::ops::Range<usize>, mess
 /// A type error as `toolchain.md` shows them: `error[code]`, the line with
 /// its label, notes that point at other lines, a help line, and the
 /// `nozomi explain` pointer.
-fn print_check_error(path: &str, source: &str, e: &nozomi_compiler::check::CheckError) {
+fn print_check_error(sources: &nozomi_compiler::link::Sources, e: &nozomi_compiler::check::CheckError) {
+    let (path, source, span) = sources.locate(&e.span);
+    let mut e = nozomi_compiler::check::CheckError { span, ..e.clone() };
+    // A note about another file can't be drawn under this one's lines.
+    let mut elsewhere = Vec::new();
+    e.notes.retain_mut(|(s, note)| {
+        let (other, _, at) = sources.locate(s);
+        if other != path {
+            elsewhere.push(format!("{}: {note}", sources.place(s)));
+            return false;
+        }
+        *s = at;
+        true
+    });
     let (line, column) = line_and_column(source, e.span.start);
     let mut lines: Vec<usize> = vec![line];
     for (s, _) in &e.notes {
@@ -311,6 +326,9 @@ fn print_check_error(path: &str, source: &str, e: &nozomi_compiler::check::Check
         eprintln!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
     }
     eprintln!("{:gutter$} |", "");
+    for n in &elsewhere {
+        eprintln!("{:gutter$} = note: {n}", "");
+    }
     if let Some(h) = &e.help {
         eprintln!("{:gutter$} = help: {h}", "");
     }

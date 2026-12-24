@@ -1,0 +1,13 @@
+/// `m[k].push x` starts a new entry when `k` is new.
+let main () =
+  let mut groups: Map<char, Vector<String>> = Map.new
+  for word in "apple bean avocado beet".words
+    groups[word.chars[0]].push word.clone
+  print "#{groups:?}"
+  let mut nested: Map<String, Map<String, u32>> = Map.new
+  drop (nested["a"].insert "x" 1)
+  drop (nested["a"].insert "y" 2)
+  print "#{nested:?}"
+  let mut text: Map<u8, String> = Map.new
+  text[1].push_str "one"
+  print "#{text:?}"

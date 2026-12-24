@@ -30,19 +30,18 @@ enum Held {
 struct Printer<'a> {
     out: String,
     map: Vec<(Span, Span)>,
-    path: &'a str,
-    source: &'a str,
+    sources: &'a crate::link::Sources,
     /// Rust names of the program's types.
     names: HashMap<Ty, String>,
     types: HashMap<Ty, &'a TypeDef>,
     counter: usize,
 }
 
-pub fn print<'a>(p: &'a Program, path: &'a str, source: &'a str) -> Output {
-    let mut w = Printer { out: String::new(), map: Vec::new(), path, source, names: HashMap::new(), types: HashMap::new(), counter: 0 };
+pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
+    let mut w = Printer { out: String::new(), map: Vec::new(), sources, names: HashMap::new(), types: HashMap::new(), counter: 0 };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
-        w.names.insert(t.ty.clone(), format!("{n}_{i}"));
+        w.names.insert(t.ty.clone(), format!("{}_{i}", n.replace('.', "_")));
         w.types.insert(t.ty.clone(), t);
     }
     w.out.push_str("// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n\n");
@@ -67,8 +66,7 @@ impl<'a> Printer<'a> {
         format!("{base}{}", self.counter)
     }
     fn at(&self, span: &Span) -> String {
-        let (line, col) = crate::line_col(self.source, span.start);
-        format!("{:?}", format!("{}:{line}:{col}", self.path))
+        format!("{:?}", self.sources.place(span))
     }
 
     // ------------------------------------------------------------- types
@@ -102,6 +100,7 @@ impl<'a> Printer<'a> {
     fn type_def(&mut self, t: &TypeDef) {
         let name = self.names[&t.ty].clone();
         let Ty::Named(source, _) = &t.ty else { return };
+        let source = crate::link::short_name(source);
         let mut derives = vec!["Clone"];
         if t.copy {
             derives.push("Copy");
@@ -215,6 +214,7 @@ impl<'a> Printer<'a> {
                     put!(self, " }};\n");
                 }
                 None if a.flag => put!(self, "args.required({:?});\n", a.name),
+                None if matches!(a.ty, Ty::Vector(_)) => put!(self, "args.rest();\n"),
                 None => put!(self, "args.positional();\n"),
             }
         }

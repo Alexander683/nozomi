@@ -136,7 +136,7 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>) -> Result<Program, Vec<C
                 l.consts.insert(name.clone(), value);
             }
             ast::Stmt::Fns { fns, .. } => main = fns.iter().find(|f| f.name == "main").or(main),
-            ast::Stmt::Impl(_) | ast::Stmt::Trait(_) | ast::Stmt::Decl { .. } | ast::Stmt::Val(_) => {}
+            ast::Stmt::Impl(_) | ast::Stmt::Trait(_) | ast::Stmt::Decl { .. } | ast::Stmt::Mod { .. } | ast::Stmt::Use { .. } | ast::Stmt::Val(_) => {}
             other => top_level = top_level.or(Some(stmt_span(other))),
         }
     }
@@ -232,7 +232,7 @@ impl<'a> Lowerer<'a> {
     }
     fn fresh(&mut self, base: &str) -> String {
         self.counter += 1;
-        format!("{base}_{}", self.counter)
+        format!("{}_{}", base.replace('.', "_"), self.counter)
     }
 
     // ------------------------------------------------------------- types
@@ -440,10 +440,10 @@ impl<'a> Lowerer<'a> {
     fn learn(&self, scheme: &check::Ty, actual: &Ty, s: &mut Subst) {
         match (scheme, actual) {
             (check::Ty::Var(v), a) => {
-                s.vars.entry(*v).or_insert_with(|| a.clone());
+                s.vars.entry(*v).or_insert_with(|| a.strip().clone());
             }
             (check::Ty::Param(p), a) => {
-                s.params.entry(*p).or_insert_with(|| a.clone());
+                s.params.entry(*p).or_insert_with(|| a.strip().clone());
             }
             (_, Ty::Ref(a) | Ty::RefMut(a)) => self.learn(scheme, a, s),
             (check::Ty::Con(_, args), a) => {
@@ -672,7 +672,18 @@ impl<'a> Lowerer<'a> {
         let check::Ty::Fn(ps, r) = &sig else { unreachable!() };
         // A local function shares the type arguments of the function around it.
         let mut subst = if local.is_some() { self.cx.subst.clone() } else { Subst::default() };
-        let actual: Vec<Ty> = actual.iter().map(|t| t.strip().clone()).collect();
+        let mut actual: Vec<Ty> = actual.iter().map(|t| t.strip().clone()).collect();
+        // `(key: &T -> K)`: the function is lent its arguments.
+        let first = def.receiver.is_some() as usize;
+        for (p, a) in def.params.iter().zip(actual.iter_mut().skip(first)) {
+            if let (Some(Type::Fn { params, .. }), Ty::Fn(ps, _)) = (&p.ty, a) {
+                for (t, p) in params.iter().zip(ps) {
+                    if matches!(t, Type::Ref { mutable: false, .. }) && !matches!(p, Ty::Ref(_)) && !self.is_copy(p) {
+                        *p = p.clone().by_ref();
+                    }
+                }
+            }
+        }
         for (p, a) in ps.iter().zip(&actual) {
             self.learn(&p.ty, a, &mut subst);
         }
@@ -875,7 +886,7 @@ impl<'a> Lowerer<'a> {
             ast::Stmt::Struct(_) | ast::Stmt::Enum(_) | ast::Stmt::Impl(_) | ast::Stmt::Trait(_) => {
                 self.unsupported(&stmt_span(s), "a type or an impl inside a function");
             }
-            ast::Stmt::Decl { .. } | ast::Stmt::Val(_) => {}
+            ast::Stmt::Decl { .. } | ast::Stmt::Mod { .. } | ast::Stmt::Use { .. } | ast::Stmt::Val(_) => {}
             ast::Stmt::Assign { target, op, value, span } => self.assign(target, *op, value, span, out),
             ast::Stmt::For { par, pat, iter, body, .. } => self.for_loop(*par, pat, iter, body, out),
             ast::Stmt::While { cond, body, .. } => {
@@ -1772,7 +1783,7 @@ impl<'a> Lowerer<'a> {
                         return self.associated(&tn, name, f, args, t, want, span);
                     }
                 }
-                let recv = self.expr(base, None);
+                let recv = self.receiver(base, name);
                 self.member(recv, name, f, args, hint, site, want)
             }
             ExprKind::Closure { params, body, .. } if !args.is_empty() => {
@@ -1934,6 +1945,7 @@ impl<'a> Lowerer<'a> {
             ("Vector" | "List", "new") => return std(Kind::Vector(vec![])),
             ("Map", "new") => return std(Kind::Std("map.new", vec![])),
             ("String", "new") => return std(Kind::Str(String::new())),
+            ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
             (_, "MAX") if int => return std(Kind::Limit("MAX")),
             (_, "MIN") if int => return std(Kind::Limit("MIN")),
@@ -2005,6 +2017,21 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// `m[k].push x` changes the entry of `k`, and makes one first when there
+    /// is none (D267).
+    fn receiver(&mut self, e: E<'a>, name: &str) -> Expr {
+        if let ExprKind::Index(base, idx) = &e.kind {
+            if check::changes_in_place(name) && matches!(self.type_of(base), Ty::Map(..)) {
+                let m = self.expr(base, None);
+                let Ty::Map(_, v) = m.ty.strip().clone() else { return unit(&e.span) };
+                let key = self.expr(idx, None);
+                let (m, key) = (self.borrow_mut(m), self.borrow(key));
+                return deref(ex(Kind::Std("map.entry", vec![m, key]), Ty::RefMut(v), &e.span));
+            }
+        }
+        self.expr(e, None)
+    }
+
     /// `recv.name args`
     #[allow(clippy::too_many_arguments)]
     fn member(&mut self, recv: Expr, name: &str, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
@@ -2038,6 +2065,21 @@ impl<'a> Lowerer<'a> {
             }
         }
         let t = hint.unwrap_or_else(|| self.type_of(site));
+        // Methods the standard library adds to a built-in type.
+        let builtin = match &base {
+            Ty::Vector(_) => Some("Vector"),
+            Ty::Map(..) => Some("Map"),
+            Ty::Str => Some("String"),
+            Ty::Option(_) => Some("Option"),
+            _ => None,
+        };
+        let def = builtin.and_then(|n| self.t.methods.get(n)).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+        if let Some(def) = def {
+            if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
+                return self.function_value(f, want);
+            }
+            return self.call_fn(def, builtin.map(String::from), None, Some(recv), args, Some(t), span);
+        }
         if args.is_empty() && matches!(t, Ty::Fn(..)) {
             return self.function_value(f, want);
         }

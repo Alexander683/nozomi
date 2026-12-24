@@ -1,0 +1,47 @@
+//! A heap: the largest item is always at hand.
+
+/// `items[0]` is the largest. The children of the item at `i` are at
+/// `2 * i + 1` and `2 * i + 2`, and are never larger than it.
+struct Heap<T>
+  items: Vector<T>
+
+impl<T: Ord> Heap<T>
+  let new () = Self { items: [] }
+
+  let len &self = self.items.len
+  let is_empty &self = self.items.is_empty
+
+  let push &mut self (item: T) =
+    self.items.push item
+    let mut i = self.items.len - 1
+    while i > 0
+      let parent = (i - 1) / 2
+      break if self.items[i] <= self.items[parent]
+      swap (&mut self.items) i parent
+      i = parent
+
+  let pop &mut self =
+    return None if self.items.is_empty
+    let last = self.items.len - 1
+    swap (&mut self.items) 0 last
+    let largest = self.items.pop
+    self.sink
+    largest
+
+  /// Moves the first item down to where it belongs.
+  let sink &mut self =
+    let mut i = 0
+    while 2 * i + 1 < self.items.len
+      let left = 2 * i + 1
+      let right = left + 1
+      let mut child = left
+      if right < self.items.len && self.items[right] > self.items[left] then
+        child = right
+      break if self.items[child] <= self.items[i]
+      swap (&mut self.items) i child
+      i = child
+
+let swap<T> (items: &mut Vector<T>) (i: usize) (j: usize) =
+  let item = items[i].clone
+  items[i] = items[j].clone
+  items[j] = item

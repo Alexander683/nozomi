@@ -1,0 +1,2 @@
+let main (first: String) (numbers: Vector<u32>) ~(loud = false) =
+  print "#{first} #{numbers:?} #{numbers.sum} #{loud}"

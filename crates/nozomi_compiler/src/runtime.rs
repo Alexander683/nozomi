@@ -136,6 +136,11 @@ impl Args {
             None => self.stop(""),
         }
     }
+    /// Every argument that is left, for a `Vector` parameter.
+    pub fn rest<T: FromArg>(&mut self) -> Vec<T> {
+        let texts: Vec<String> = self.positional.by_ref().collect();
+        texts.iter().map(|x| self.parse(x)).collect()
+    }
     pub fn flag<T: FromArg>(&mut self, name: &str) -> Option<T> {
         let (_, v) = self.flags.iter().rev().find(|f| f.0 == name)?;
         Some(self.parse(v.as_deref().unwrap_or("true")))
@@ -624,6 +629,9 @@ impl<K: Hash + Eq, V> Map<K, V> {
         }
     }
 }
+impl<K, V> Default for Map<K, V> {
+    fn default() -> Self { map_new() }
+}
 pub fn map_new<K, V>() -> Map<K, V> { Map { entries: vec![], table: vec![], hasher: RandomState::new() } }
 pub fn map_len<K, V>(m: &Map<K, V>) -> usize { m.entries.len() }
 pub fn map_is_empty<K, V>(m: &Map<K, V>) -> bool { m.entries.is_empty() }
@@ -814,4 +822,10 @@ pub fn atomic_fetch_sub<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -
     let old = T::sub_from(&a.0, x, o);
     old.sub(x, at);
     old
+}
+
+/// 32 bits nobody can predict, for seeding `Random`.
+pub fn entropy() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
 }

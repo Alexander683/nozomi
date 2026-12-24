@@ -1,0 +1,49 @@
+//! A set of values that keeps the order they were added in.
+
+struct Set<T>
+  items: Map<T, ()>
+
+impl<T: Eq + Hash> Set<T>
+  let new () = Self { items: Map.new }
+
+  let from (values: &Vector<T>) =
+    let mut items = Map.new
+    for value in values
+      items[value.clone] = ()
+    Self { items }
+
+  let len &self = self.items.len
+  let is_empty &self = self.items.is_empty
+  let contains &self (value: &T) = self.items.contains_key value
+
+  /// `false` if it was already there.
+  let insert &mut self (value: T) = (self.items.insert value ()).is_none
+
+  /// `false` if it wasn't there.
+  let remove &mut self (value: &T) = (self.items.remove value).is_some
+
+  let to_vector &self =
+    let mut values = []
+    for (value, _) in self.items
+      values.push value.clone
+    values
+
+  let union &self (other: &Set<T>) =
+    let mut items = self.items.clone
+    for (value, _) in other.items
+      items[value.clone] = ()
+    Self { items }
+
+  let intersection &self (other: &Set<T>) =
+    let mut items = Map.new
+    for (value, _) in self.items
+      if other.contains value then
+        items[value.clone] = ()
+    Self { items }
+
+  let difference &self (other: &Set<T>) =
+    let mut items = Map.new
+    for (value, _) in self.items
+      if !(other.contains value) then
+        items[value.clone] = ()
+    Self { items }

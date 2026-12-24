@@ -3,7 +3,7 @@
 //! `error[code]: message` per line, in source order.
 
 use nozomi_compiler::check::check_file;
-use nozomi_compiler::parse::parse_file;
+use nozomi_compiler::link::link;
 
 #[test]
 fn bad_programs_get_the_right_errors() {
@@ -18,13 +18,11 @@ fn bad_programs_get_the_right_errors() {
     let mut failures = Vec::new();
     for p in &paths {
         let source = std::fs::read_to_string(p).unwrap();
-        let (file, parse_errors) = parse_file(&source);
+        let linked = link(&p.to_string_lossy(), &source);
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        if !parse_errors.is_empty() {
-            failures.push(format!("== {name}: parse errors: {parse_errors:?}"));
-            continue;
-        }
-        let got: Vec<String> = check_file(&file).iter().map(|e| format!("error[{}]: {}", e.code, e.message)).collect();
+        // Names that aren't found while joining the files stop it there.
+        let errors = if linked.errors.is_empty() { check_file(&linked.file) } else { linked.errors };
+        let got: Vec<String> = errors.iter().map(|e| format!("error[{}]: {}", e.code, e.message)).collect();
         let expected: Vec<String> = std::fs::read_to_string(p.with_extension("expect"))
             .unwrap_or_default()
             .lines()

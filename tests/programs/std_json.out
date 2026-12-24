@@ -1,0 +1,8 @@
+{"name":"Ana \"A\" é","ages":[1,2.5,-300],"ok":true,"none":null,"in":{}}
+3 ages
+line 1: expected `]`
+line 1: expected `:`
+line 3: expected a value
+line 1: this text has no closing `"`
+line 1: there is more text after the value
+line 1: `1.2.3` is not a number

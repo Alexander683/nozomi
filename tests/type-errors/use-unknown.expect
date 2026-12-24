@@ -1,0 +1,3 @@
+error[unknown-name]: the standard library has no `Telepathy` yet
+error[unknown-name]: `Order` isn't a place `use` can start from
+error[unknown-name]: this program has no `Order`

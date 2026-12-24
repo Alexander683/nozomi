@@ -1,36 +1,42 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
 use crate::check::{check_file_typed, CheckError};
+use crate::link::{link, Sources};
 use crate::rust::{print, translate_error};
 use std::path::Path;
 use std::process::Command;
 
 pub enum BuildError {
     /// Errors in the program.
-    Program(Vec<CheckError>),
+    Program(Vec<CheckError>, Sources),
     /// Something outside it: no `rustc`, an unwritable file.
     Tool(String),
 }
 
 /// The Rust source for a program, without compiling it.
 pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildError> {
-    let (file, errors) = crate::parse::parse_file(source);
+    translate(path, source).map(|r| r.0)
+}
+
+fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources), BuildError> {
+    let crate::link::Linked { file, sources, errors } = link(path, source);
     if !errors.is_empty() {
-        let errors = errors.into_iter().map(|e| CheckError { code: "syntax", message: e.message, span: e.span, label: None, notes: vec![], help: None });
-        return Err(BuildError::Program(errors.collect()));
+        return Err(BuildError::Program(errors, sources));
     }
     let (errors, _, typed) = check_file_typed(&file);
     if !errors.is_empty() {
-        return Err(BuildError::Program(errors));
+        return Err(BuildError::Program(errors, sources));
     }
-    let program = crate::lower::lower(&file, typed).map_err(BuildError::Program)?;
-    Ok(print(&program, path, source))
+    match crate::lower::lower(&file, typed) {
+        Ok(program) => Ok((print(&program, &sources), sources)),
+        Err(errors) => Err(BuildError::Program(errors, sources)),
+    }
 }
 
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    let rust = to_rust(path, source)?;
+    let (rust, sources) = translate(path, source)?;
     let main = work.join("main.rs");
     let tool = |what: &str, e: std::io::Error| BuildError::Tool(format!("{what}: {e}"));
     std::fs::create_dir_all(work).map_err(|e| tool("cannot make the build folder", e))?;
@@ -67,5 +73,5 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
         return Err(BuildError::Tool(format!("`rustc` failed:\n{text}")));
     }
     errors.sort_by_key(|e| e.span.start);
-    Err(BuildError::Program(errors))
+    Err(BuildError::Program(errors, sources))
 }

@@ -1,0 +1,14 @@
+let main () =
+  print "#{"key=a=b".split_once "=":?} #{"none".split_once "=":?}"
+  print "#{"--top".strip_prefix "--":?} #{"a.nz".strip_suffix ".nz":?} #{"a".strip_prefix "b":?}"
+  let some: u32? = Some 4
+  let none: u32? = None
+  let a: Result<u32, String> = none.ok_or "missing"
+  print "#{a:?} #{some.and_then (fun n -> if n > 3 then Some "big" else None):?} #{none.or (Some 7):?}"
+  let mut m: Map<String, u32> = Map.new
+  m["a"] = 1
+  m["b"] = 5
+  m.retain (fun _ v -> v > 1)
+  print "#{m:?} #{m.to_vector:?}"
+  m.clear
+  print "#{m.len}"

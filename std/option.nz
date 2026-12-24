@@ -1,0 +1,17 @@
+//! Methods on `Option` that need nothing but `match`.
+
+impl Option<T>
+  let ok_or<E> self (error: E) =
+    match move self with
+      | Some value -> Ok value
+      | None -> Err error
+
+  let and_then<U> self (then_do: T -> U?) =
+    match move self with
+      | Some value -> then_do value
+      | None -> None
+
+  let or self (other: T?) =
+    match move self with
+      | Some value -> Some value
+      | None -> other

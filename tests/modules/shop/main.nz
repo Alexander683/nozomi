@@ -1,0 +1,31 @@
+/// A program in four files. Two enums have a variant called `Open`, and a
+/// local variable hides a module's function.
+mod Order
+mod Customer
+
+use Crate.Order.Item
+use Crate.Order.Pricing.with_tax
+use Crate.Customer
+
+struct Receipt
+  text: String
+
+let total () = "main's own total"
+
+let main () =
+  let ana = Customer.new "Ana"
+  let items = [Item { name: "tea", cents: 350 }, Item { name: "cup", cents: 1200 }]
+  let mut order = Order.Order.new ana
+  for item in items
+    order.add item.clone
+  print "#{order.total} #{with_tax order.total}"
+  print "#{Order.Pricing.RATE}% #{total}"
+  print "#{order.status:?} #{order.customer.status:?} #{order.status.label}"
+  order.close
+  match order.status with
+    | .Open -> print "open"
+    | .Closed at -> print "closed at #{at}"
+  let with_tax = fun (n: u32) -> n
+  print "#{with_tax 5}"
+  let receipt = Receipt { text: "#{order.items[0]:?}" }
+  print receipt.text

@@ -244,8 +244,13 @@ fn virt(kind: K, at: usize) -> Tok {
 // ------------------------------------------------------------- parser
 
 pub fn parse_file(source: &str) -> (File, Vec<ParseError>) {
+    parse_part(source, 0)
+}
+
+/// Parse the part of `source` from `start` on. Spans are in the whole.
+pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
     let mut errors = Vec::new();
-    let toks = layout(source, 0, &mut errors);
+    let toks = layout(&source[start..], start, &mut errors);
     let mut p = Parser { src: source, toks, pos: 0, errors, base: 0, else_taken: false };
     let items = p.statements_until_end();
     (File { items }, p.errors)
@@ -507,8 +512,16 @@ impl<'s> Parser<'s> {
                 Ok(Stmt::Decl { kind: "attribute", span: self.span_from(start) })
             }
             K::Kw(Keyword::Use) => {
-                self.skip_line();
-                Ok(Stmt::Decl { kind: "use", span: self.span_from(start) })
+                self.bump();
+                let mut path = vec![self.ident()?];
+                while self.eat_p(Punct::Dot) {
+                    path.push(self.ident()?);
+                }
+                Ok(Stmt::Use { path, span: self.span_from(start) })
+            }
+            K::Ident if self.text() == "mod" && self.peek_at(1).kind == K::Ident && !self.peek_at(1).first_on_line => {
+                self.bump();
+                Ok(Stmt::Mod { name: self.ident()?, span: self.span_from(start) })
             }
             K::Kw(Keyword::Val) => Ok(self.val_or_skip(start, false)),
             K::Ident if matches!(self.text(), "package" | "default") && self.peek_at(1).kind == K::Kw(Keyword::Val) => {

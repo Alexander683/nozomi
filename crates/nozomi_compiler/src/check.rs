@@ -145,6 +145,8 @@ enum Deferred {
     Member { recv: Ty, name: String, result: Ty, span: Span },
     Index { base: Ty, idx: Ty, result: Ty, span: Span },
     Iter { coll: Ty, elem: Ty, span: Span },
+    /// A variant that several enums have: where it is used decides.
+    Variant { name: String, ty: Ty, payload: Vec<Ty>, span: Span },
     /// `try` without a label: the error converts into the function's error
     /// type, directly or through a `from` variant (D259).
     Convert { from: Ty, to: Ty, span: Span },
@@ -179,6 +181,11 @@ struct RetCtx {
 #[derive(Debug, Default, Clone)]
 pub struct Facts {
     pub int_ops: HashMap<Span, &'static str>,
+    /// The enum of each `.Variant`, by its span: two enums can have
+    /// variants of the same name.
+    pub variants: HashMap<Span, String>,
+    /// The type each `m[k].push x` starts an entry with.
+    pub map_entries: HashMap<Span, String>,
 }
 
 /// Every type the checker found, for the backends (`lower.rs`). Nodes are
@@ -214,6 +221,7 @@ pub struct Checker<'a> {
     trait_self: HashMap<String, Ty>,
     impl_defs: Vec<&'a ImplDef>,
     int_ops: Vec<(Span, Ty)>,
+    variant_enums: HashMap<Span, String>,
     int_lits: Vec<(Span, i128, Ty)>,
     vars: Vec<VarInfo>,
     scopes: Vec<HashMap<String, Binding>>,
@@ -224,6 +232,10 @@ pub struct Checker<'a> {
     free_fns: Vec<&'a FnDef>,
     /// Methods in impls: (type name, def, the impl's trait).
     method_defs: Vec<(String, &'a FnDef, Option<String>)>,
+    /// The impl each of them is in.
+    method_impls: Vec<&'a ImplDef>,
+    /// The impl's type parameters, as each method sees them.
+    impl_params: HashMap<usize, HashMap<String, Ty>>,
     node_ty: HashMap<NodeId, Scheme>,
     checked: HashSet<NodeId>,
     deferred: Vec<Deferred>,
@@ -233,6 +245,14 @@ pub struct Checker<'a> {
     /// How many scopes were open where the `par for` around this code
     /// began: names from those scopes are shared between its threads.
     par_depth: usize,
+    /// The type parameters each function's annotations can name.
+    fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
+    /// Those of the functions around the code being checked.
+    generics: Vec<HashMap<String, Ty>>,
+    /// `m[k].push x`: the type an entry starts as (D267).
+    map_entries: Vec<(Span, Ty)>,
+    /// How many values the variant about to be checked is given.
+    variant_args: usize,
     jumps: Jumps,
     self_ty: Vec<Ty>,
     expr_types: Vec<(*const Expr, Ty)>,
@@ -256,11 +276,22 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
     let mut c = Checker::new();
     c.check(file);
     let typed = c.typed();
-    let mut facts = Facts::default();
+    let mut facts = Facts { variants: std::mem::take(&mut c.variant_enums), ..Facts::default() };
     for (span, t) in std::mem::take(&mut c.int_ops) {
         if let Ty::Con(n, _) = c.resolve(&t) {
             if let Some(name) = INTS.iter().find(|i| **i == n) {
                 facts.int_ops.insert(span, *name);
+            }
+        }
+    }
+    for (span, t) in std::mem::take(&mut c.map_entries) {
+        match c.resolve(&t) {
+            Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => drop(facts.map_entries.insert(span, n)),
+            Ty::Error | Ty::Var(_) => {}
+            t => {
+                let s = c.show(&t);
+                let e = c.error("type-mismatch", &span, format!("a new entry can't start as an empty `{s}`"));
+                e.help = Some("put a value in with `m[k] = …` first, or look it up with `m.get k`".into());
             }
         }
     }
@@ -294,7 +325,12 @@ impl<'a> Checker<'a> {
             trait_self: HashMap::new(),
             impl_defs: Vec::new(),
             int_ops: Vec::new(),
+            variant_enums: HashMap::new(),
             par_depth: 0,
+            fn_generics: HashMap::new(),
+            generics: Vec::new(),
+            map_entries: Vec::new(),
+            variant_args: 0,
             jumps: Jumps::Free,
             int_lits: Vec::new(),
             vars: Vec::new(),
@@ -304,6 +340,8 @@ impl<'a> Checker<'a> {
             methods: HashMap::new(),
             free_fns: Vec::new(),
             method_defs: Vec::new(),
+            method_impls: Vec::new(),
+            impl_params: HashMap::new(),
             node_ty: HashMap::new(),
             checked: HashSet::new(),
             deferred: Vec::new(),
@@ -703,6 +741,10 @@ impl<'a> Checker<'a> {
                     self.free_vars(to, &mut locked);
                 }
                 Deferred::Impl { ty, .. } => self.free_vars(ty, &mut locked),
+                Deferred::Variant { ty, payload, .. } => {
+                    self.free_vars(ty, &mut locked);
+                    payload.iter().for_each(|t| self.free_vars(t, &mut locked));
+                }
             }
         }
         let vars = fv.into_iter().filter(|v| self.vars[*v as usize].kind == Kind::Any && !locked.contains(v)).collect();
@@ -717,7 +759,7 @@ impl<'a> Checker<'a> {
         match t {
             Type::Path { segments, args } => {
                 let name = segments.join(".");
-                if let Some(p) = params.get(&name) {
+                if let Some(p) = params.get(&name).or_else(|| self.generics.iter().rev().find_map(|g| g.get(&name))) {
                     return p.clone();
                 }
                 let args: Vec<Ty> = args.iter().map(|a| self.conv_type(a, params, span)).collect();
@@ -795,7 +837,8 @@ impl<'a> Checker<'a> {
             let def = self.node_def(n);
             let st = self.node_self_ty(n, &def.span);
             self.self_ty.push(st.clone());
-            let t = self.def_mono_type(def);
+            let outer = if let NodeId::Method(i) = n { self.impl_params(i, &def.span) } else { HashMap::new() };
+            let t = self.def_mono_type(def, outer);
             // A `val` line fixes the type: a top-level one for a
             // function, the trait's for a method of a trait impl or a
             // default method.
@@ -831,7 +874,7 @@ impl<'a> Checker<'a> {
         // Top-level statements, in order.
         for item in &file.items {
             match item {
-                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) | Stmt::Const { .. } => {}
+                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) | Stmt::Const { .. } => {}
                 other => {
                     self.ret.push(RetCtx { ret: Ty::Error });
                     self.stmt(other);
@@ -910,6 +953,7 @@ impl<'a> Checker<'a> {
                             for f in fns {
                                 let id = NodeId::Method(self.method_defs.len());
                                 self.method_defs.push((tname.clone(), f, tr.clone()));
+                                self.method_impls.push(imp);
                                 self.methods.entry(tname.clone()).or_default().push((f.name.clone(), id));
                             }
                         }
@@ -1162,18 +1206,53 @@ impl<'a> Checker<'a> {
             NodeId::Default(i) => self.trait_self[&self.default_defs[i].0].clone(),
             NodeId::Method(i) => {
                 let tname = self.method_defs[i].0.clone();
-                let nparams = self.structs.get(&tname).map(|s| s.params.len()).or_else(|| self.enums.get(&tname).map(|e| e.params.len())).unwrap_or(0);
-                let args = (0..nparams).map(|_| self.fresh(Kind::Any, span)).collect();
+                let nparams = self.structs.get(&tname).map(|s| s.params.len()).or_else(|| self.enums.get(&tname).map(|e| e.params.len())).unwrap_or(match tname.as_str() {
+                    "Vector" | "Option" => 1,
+                    "Map" | "Result" => 2,
+                    _ => 0,
+                });
+                let names = self.impl_params(i, span);
+                let imp = self.method_impls[i];
+                let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
+                let mut args: Vec<Ty> = written.iter().map(|t| self.conv_type(t, &names, span)).collect();
+                args.truncate(nparams);
+                while args.len() < nparams {
+                    args.push(self.fresh(Kind::Any, span));
+                }
                 Ty::Con(builtin_alias(&tname), args)
             }
         }
     }
 
+    /// `impl<T: Eq> Set<T>`: the parameters are rigid in the methods, which
+    /// know only what the bounds say.
+    fn impl_params(&mut self, method: usize, span: &Span) -> HashMap<String, Ty> {
+        if let Some(m) = self.impl_params.get(&method) {
+            return m.clone();
+        }
+        let imp = self.method_impls[method];
+        let mut map = HashMap::new();
+        for b in &imp.bounds {
+            let p = self.new_param(&b.param, b.traits.clone());
+            map.insert(b.param.clone(), p);
+        }
+        let mut letters = Vec::new();
+        collect_letters(&imp.ty, &mut |l| letters.push(l.to_string()));
+        for l in letters {
+            if !map.contains_key(&l) {
+                let t = self.new_param(&l, Vec::new());
+                map.insert(l, t);
+            }
+        }
+        self.impl_params.insert(method, map.clone());
+        map
+    }
+
     /// A function's type before its body is read: annotations where they
     /// are written, fresh variables elsewhere. A receiver is the first
     /// parameter.
-    fn def_mono_type(&mut self, def: &'a FnDef) -> Ty {
-        let mut generics = HashMap::new();
+    fn def_mono_type(&mut self, def: &'a FnDef, outer: HashMap<String, Ty>) -> Ty {
+        let mut generics = outer;
         for g in &def.generics {
             let bounds = def.bounds.iter().find(|b| &b.param == g).map(|b| b.traits.clone()).unwrap_or_default();
             let p = self.new_param(g, bounds);
@@ -1195,6 +1274,7 @@ impl<'a> Checker<'a> {
             Some(t) => self.conv_type(t, &generics, &def.span),
             None => self.fresh(Kind::Any, &def.span),
         };
+        self.fn_generics.insert(def, generics);
         Ty::Fn(params, Box::new(ret))
     }
 
@@ -1218,6 +1298,7 @@ impl<'a> Checker<'a> {
     fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
         self.scopes.push(HashMap::new());
         let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
+        self.generics.push(self.fn_generics.get(&(def as *const _)).cloned().unwrap_or_default());
         let mut i = 0;
         if def.receiver.is_some() {
             let t = params[0].ty.clone();
@@ -1248,6 +1329,7 @@ impl<'a> Checker<'a> {
             self.expect(ret, &body, &span);
         }
         self.jumps = jumps;
+        self.generics.pop();
         self.ret.pop();
         self.scopes.pop();
     }
@@ -1435,6 +1517,8 @@ impl<'a> Checker<'a> {
                     let (f, t) = (self.show(&from), self.show(&to));
                     self.error("type-mismatch", &span, format!("`try` can't turn a `{f}` error into `{t}`"));
                 }
+                // Still unknown: this reports it.
+                Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
                 // Still unknown: another error already covers the type.
                 Deferred::Impl { .. } => {}
             }
@@ -1445,6 +1529,21 @@ impl<'a> Checker<'a> {
     /// still unknown.
     fn try_deferred(&mut self, d: Deferred) -> Option<Deferred> {
         match d {
+            Deferred::Variant { name, ty, payload, span } => {
+                if matches!(self.resolve(&ty), Ty::Var(_)) {
+                    return Some(Deferred::Variant { name, ty, payload, span });
+                }
+                if let Some((found, _)) = self.variant_payload(&name, &ty, &span) {
+                    if found.len() == payload.len() {
+                        for (a, b) in found.iter().zip(&payload) {
+                            self.expect(a, b, &span);
+                        }
+                    } else {
+                        self.error("type-mismatch", &span, format!("`.{name}` holds {} value(s), but {} were given", found.len(), payload.len()));
+                    }
+                }
+                None
+            }
             Deferred::Member { recv, name, result, span } => {
                 if matches!(self.resolve(&recv), Ty::Var(_)) {
                     return Some(Deferred::Member { recv, name, result, span });
@@ -1529,7 +1628,7 @@ impl<'a> Checker<'a> {
                 // Local functions are monomorphic: one type per scope.
                 let mut types = Vec::new();
                 for f in fns {
-                    let t = self.def_mono_type(f);
+                    let t = self.def_mono_type(f, HashMap::new());
                     self.scopes.last_mut().unwrap().insert(f.name.clone(), Binding { scheme: Scheme::mono(t.clone()), auto_call: f.unit_param && f.params.is_empty() });
                     self.local_fns.push((f, t.clone()));
                     types.push(t);
@@ -1544,7 +1643,7 @@ impl<'a> Checker<'a> {
                 let vt = self.infer(value);
                 self.bind(name, vt);
             }
-            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) => {}
+            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => {}
             Stmt::Assign { target, op, value, span } => {
                 self.check_race(target, &target.span);
                 let tt = self.place(target);
@@ -1641,6 +1740,32 @@ impl<'a> Checker<'a> {
             }
         }
         self.infer(target)
+    }
+
+    /// The receiver of a method that changes it: `m[k].push x` starts with
+    /// an empty Vector when `k` is new (D267).
+    fn entry(&mut self, e: &'a Expr) -> Ty {
+        if let ExprKind::Index(base, idx) = &e.kind {
+            let bt = self.infer(base);
+            let it = self.infer(idx);
+            let t = match self.resolve(&bt) {
+                Ty::Con(n, args) if n == "Map" => {
+                    self.expect(&args[0], &it, &idx.span);
+                    self.check_race(base, &base.span);
+                    self.map_entries.push((e.span.clone(), args[1].clone()));
+                    args[1].clone()
+                }
+                Ty::Var(_) => {
+                    let r = self.fresh(Kind::Any, &e.span);
+                    self.deferred.push(Deferred::Index { base: bt, idx: it, result: r.clone(), span: e.span.clone() });
+                    r
+                }
+                known => self.index_type(&known, &it, &e.span),
+            };
+            self.expr_types.push((e, t.clone()));
+            return t;
+        }
+        self.infer(e)
     }
 
     // ------------------------------------------------------------- patterns
@@ -1785,6 +1910,7 @@ impl<'a> Checker<'a> {
                 }
             }
         };
+        self.variant_enums.insert(span.clone(), enum_name.clone());
         let info = &self.enums[&enum_name];
         let params = info.params.clone();
         let v = info.variants.iter().find(|v| v.name == name).unwrap();
@@ -1862,7 +1988,13 @@ impl<'a> Checker<'a> {
             ExprKind::Name(n) => self.name(n, span),
             ExprKind::Variant(name) if is_ordering(name) && !self.enums.values().any(|e| e.variants.iter().any(|v| v.name == *name)) => con("Ordering"),
             ExprKind::Variant(name) => {
+                let given = std::mem::take(&mut self.variant_args);
                 let t = self.fresh(Kind::Any, span);
+                if self.enums.values().filter(|e| e.variants.iter().any(|v| v.name == *name)).count() > 1 {
+                    let payload: Vec<Ty> = (0..given).map(|_| self.fresh(Kind::Any, span)).collect();
+                    self.deferred.push(Deferred::Variant { name: name.clone(), ty: t.clone(), payload: payload.clone(), span: span.clone() });
+                    return if payload.is_empty() { t } else { fn_ty(payload, t) };
+                }
                 match self.variant_payload(name, &t, span) {
                     None => Ty::Error,
                     Some((payload, _)) if payload.is_empty() => t,
@@ -1875,7 +2007,7 @@ impl<'a> Checker<'a> {
                         return self.associated(tn, name, span);
                     }
                 }
-                let bt = self.infer(base);
+                let bt = if changes_in_place(name) { self.entry(base) } else { self.infer(base) };
                 let known = self.resolve(&bt);
                 if self.par_depth > 0 && self.changes(&known, name) {
                     self.check_race(base, &base.span);
@@ -1883,6 +2015,7 @@ impl<'a> Checker<'a> {
                 self.member(&bt, name, span)
             }
             ExprKind::Call(f, args) => {
+                self.variant_args = if matches!(f.kind, ExprKind::Variant(_)) { args.len() } else { 0 };
                 let ft = self.infer(f);
                 let argv: Vec<(Option<String>, Ty, Span)> = args.iter().map(|a| (a.label.clone(), self.infer(&a.value), a.value.span.clone())).collect();
                 self.atomic_call(f, args, span);
@@ -2690,6 +2823,12 @@ fn kind_name(k: Kind) -> &'static str {
     }
 }
 
+/// Built-in methods that change a collection, and so may start a new entry
+/// of a Map.
+pub fn changes_in_place(name: &str) -> bool {
+    matches!(name, "push" | "push_str" | "insert" | "extend")
+}
+
 /// The memory orderings an atomic operation can name (D131).
 pub fn is_ordering(name: &str) -> bool {
     matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
@@ -2808,6 +2947,7 @@ fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Fs", "read") => "String -> Result<String, Io.Error>",
         ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
         ("Io", "read_line") => "String?",
+        ("Intrinsics", "entropy") => "u32",
         (t, "from") if INTS.contains(&t) || FLOATS.contains(&t) || t == "char" => "A -> Self",
         (t, "try_from") if INTS.contains(&t) || t == "char" => "A -> Result<Self, String>",
         (t, "MAX" | "MIN") if INTS.contains(&t) => "Self",

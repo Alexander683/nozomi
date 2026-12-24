@@ -1,0 +1,36 @@
+//! Orders.
+mod Pricing
+
+use Crate.Customer.Customer
+
+struct Item deriving Clone
+  name: String
+  cents: u32
+
+enum Status
+  | Open
+  | Closed u32
+
+impl Status
+  let label &self =
+    match self with
+      | .Open -> "still open"
+      | .Closed _ -> "done"
+
+struct Order
+  customer: Customer
+  items: Vector<Item>
+  status: Status
+
+impl Order
+  let new customer = Self { customer, items: [], status: .Open }
+  let add &mut self item = self.items.push item
+  let total &self = sum_of self.items
+  let close &mut self =
+    self.status = .Closed 17
+
+let sum_of (items: &Vector<Item>) =
+  let mut sum = 0
+  for item in items
+    sum += item.cents
+  sum

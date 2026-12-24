@@ -1,0 +1,3 @@
+impl Vector<T>
+  let second &self = self.get 1
+let main () = print "x"

@@ -1,0 +1,8 @@
+let main () =
+  let mut s = Set.new
+  let first = s.insert "a"
+  let again = s.insert "a"
+  print "#{first} #{again} #{s.len} #{s.contains "a"}"
+  let t = Set.from ["b", "a", "b"]
+  print "#{(s.union t).to_vector:?} #{(t.difference s).to_vector:?} #{(t.intersection s).to_vector:?}"
+  print "#{Math.gcd 12 18} #{Math.lcm 4 6} #{Math.lerp 0.0 10.0 0.25}"

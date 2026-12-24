@@ -2,6 +2,28 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
+State on 2026-12-24, night (by Claude, at the owner's request): programs can
+have several files, and the standard library has begun, in Nozomi, in `std/`.
+The owner said on this day that Claude may write the library too, which
+relaxes rule 12 of AGENTS.md for work they ask for.
+`link.rs` reads the files of `mod` lines, gives items their full names, and
+joins everything into one `File`; `Sources::locate` turns a span back into a
+file. `std/*.nz` is built into the compiler and read only when a program uses
+it. `Set`, `Json`, `Math` and `Random` need no `use`; `Heap` and `Deque` do;
+`vector.nz`, `string.nz`, `map.nz` and `option.nz` add methods to the built-in
+types. Comments in `std/` say only what the name and the code don't.
+Also new: bounds on an `impl`; `m[k].push x` starts a new entry (D267);
+`.Variant` waits for its type when several enums have it; `main` takes a
+`Vector` of arguments; `nozomi run` keeps what a function did to a number or an
+enum through `&mut` (it was lost before). A program in several files is tested
+by a folder in `tests/modules/`.
+Gaps: `.nzi` files are refused, so a module can't hide anything; `use Rust.…`
+is refused; what `Vector`, `String` and `Map` do at the bottom is still Rust
+(`builtins.rs`, `runtime.rs`), because Nozomi has no raw memory yet.
+**The formatter's parser (`nozomi_syntax`) rejects valid code in `std/`**, such
+as `return 0 if a == 0 || b == 0`; run `nozomi check std/*.nz` to see it, and
+don't run `nozomi fmt` on `std/` until it is fixed.
+
 State on 2026-12-24, last (by Claude, at the owner's request): `par for`
 runs on real threads in `nozomi build` (D68, D100) and `Atomic<T>` exists
 (D131, D343: integers and `bool` only, checked by the checker).
@@ -12,8 +34,7 @@ isn't there yet. `break`, `next`, `return`, `fail` and `try` that would leave
 the loop are `jump-in-par-for`; changing a shared variable is `data-race`, found
 by the checker, or while lowering when it goes through a function. Gaps:
 `nozomi run` runs the items one at a time and doesn't see a race that goes
-through a function; `build` has no `par for` over a user's own iterator; `main (paths: Vector<String>)` doesn't
-build (`FromArg`), and `run` passes only the first argument to it.
+through a function; `build` has no `par for` over a user's own iterator; The rest is above.
 
 State on 2026-12-24, later (by Claude, at the owner's request): `try`
 replaces `?` (D342) in both parsers, the formatter, the checker's messages,
@@ -1577,6 +1598,11 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **`main` with a list.** `let main (paths: Vector<String>) = …` takes every
+  argument that is left. D317 doesn't mention it. `// DESIGN-Q` in `eval.rs`.
+- **A module named like its type.** `Set` means the type `Nozomi.Set.Set`. The
+  library does this for `Set`, `Heap` and `Deque`; a program's own modules
+  don't. `// DESIGN-Q` in `link.rs`.
 - **`take` and `skip` on a Vector variable.** The docs have them on
   iterators only. For elements that aren't `Copy`, `nozomi build` lets them
   consume the Vector. `// DESIGN-Q` in `lower.rs`.

@@ -1,0 +1,27 @@
+struct Person deriving Clone
+  name: String
+  city: String
+  age: u32
+
+let main () =
+  let xs: Vector<u32> = [3, 1, 3, 2, 5, 3, 2]
+  print "#{xs.sorted:?} #{xs.top 2:?} #{xs.chunks 3:?} #{xs.windows 6:?}"
+  print "#{xs.position (fun x -> x == 2):?} #{xs.take_while (fun x -> x != 2):?} #{xs.skip_while (fun x -> x != 2):?}"
+  let (odd, even) = xs.partition (fun x -> x % 2 == 1)
+  print "#{odd:?} #{even:?}"
+  let mut ys = xs.clone
+  ys.retain (fun y -> y > 1)
+  ys.dedup
+  print "#{ys:?}"
+  ys.truncate 1
+  print "#{ys:?} #{xs.to_set.len}"
+  let people = [Person { name: "ana", city: "Zagreb", age: 30 }, Person { name: "ivo", city: "Split", age: 41 }, Person { name: "eva", city: "Zagreb", age: 12 }]
+  for (city, group) in people.group_by (fun p -> p.city.clone)
+    print "#{city}: #{group.map (fun p -> p.name.clone) |> .join ", "}"
+  print "#{(people.max_by (fun p -> p.age)).unwrap.name} #{(people.min_by (fun p -> p.age)).unwrap.name}"
+  for p in people.top_by 2 (fun p -> p.age)
+    print p.name
+  for (word, n) in "b a c a b a".words.tally.top 2
+    print "#{word} #{n}"
+  print "#{["1", "x", "3"].filter_map (fun s -> s.split_once "x"):?}"
+  print "#{["a b", "c"].flat_map (fun s -> s.words):?}"

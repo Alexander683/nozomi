@@ -1,0 +1,5 @@
+struct Bag<T>
+  items: Vector<T>
+impl Bag<T>
+  let has &self (item: &T) = self.items.contains item
+let main () = print "x"

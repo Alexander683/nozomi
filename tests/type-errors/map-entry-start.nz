@@ -1,0 +1,10 @@
+struct P
+  n: u32
+
+impl P
+  let push &mut self (n: u32) =
+    self.n += n
+
+let main () =
+  let mut m: Map<u32, P> = Map.new
+  m[1].push 2

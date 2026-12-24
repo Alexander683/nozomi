@@ -162,7 +162,11 @@ pub enum Stmt {
     Const { name: String, ty: Option<Type>, value: Expr, span: Span },
     /// A `val` line the parser understands.
     Val(ValDef),
-    /// `use`, `type`, `extern`, attributes on their own, and `val` lines
+    /// `mod Order`: the file `order.nz` is part of the program.
+    Mod { name: String, span: Span },
+    /// `use Crate.Order.ship`
+    Use { path: Vec<String>, span: Span },
+    /// `type`, `extern`, attributes on their own, and `val` lines
     /// in forms not parsed yet (`async`, views): ignored.
     Decl { kind: &'static str, span: Span },
     Assign { target: Expr, op: Option<BinOp>, value: Expr, span: Span },

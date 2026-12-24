@@ -1,0 +1,9 @@
+enum Status
+  | New
+  | Open
+
+struct Customer
+  name: String
+  status: Status
+
+let new (name: String) = Customer { name, status: .Open }

@@ -1,0 +1,38 @@
+//! A queue that is open at both ends.
+
+/// Two Vectors, floor to floor: the first item is the last one of `front`,
+/// so both ends grow and shrink at the end of a Vector.
+struct Deque<T>
+  front: Vector<T>
+  back: Vector<T>
+
+impl Deque<T>
+  let new () = Self { front: [], back: [] }
+
+  let len &self = self.front.len + self.back.len
+  let is_empty &self = self.len == 0
+
+  let push_front &mut self (item: T) = self.front.push item
+  let push_back &mut self (item: T) = self.back.push item
+
+  let pop_front &mut self =
+    if self.front.is_empty then
+      move_half (&mut self.back) (&mut self.front)
+    self.front.pop
+
+  let pop_back &mut self =
+    if self.back.is_empty then
+      move_half (&mut self.front) (&mut self.back)
+    self.back.pop
+
+/// Moves the bottom half of the full side to the empty side, so taking from
+/// either end stays cheap.
+let move_half<T> (full: &mut Vector<T>) (empty: &mut Vector<T>) =
+  let count = (full.len + 1) / 2
+  let mut top = []
+  while full.len > count
+    top.push full.pop.unwrap
+  while !full.is_empty
+    empty.push full.pop.unwrap
+  while !top.is_empty
+    full.push top.pop.unwrap

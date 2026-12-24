@@ -34,7 +34,7 @@ pub fn is_prelude_fn(n: &str) -> bool {
 pub fn is_builtin_type(n: &str) -> bool {
     matches!(
         n,
-        "Vector" | "Map" | "String" | "List" | "Atomic" | "Fs" | "Io" | "Option" | "Result"
+        "Vector" | "Map" | "String" | "List" | "Atomic" | "Intrinsics" | "Fs" | "Io" | "Option" | "Result"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize"
             | "f32" | "f64" | "char" | "bool"
     )
@@ -92,7 +92,7 @@ pub fn debug(v: &Value) -> String {
             let TypeKind::Struct { fields } = &o.ty.kind else { return o.ty.name.clone() };
             let vals = o.fields.borrow();
             let inner: Vec<String> = fields.iter().zip(vals.iter()).map(|(n, v)| format!("{n}: {}", debug(v))).collect();
-            format!("{} {{ {} }}", o.ty.name, inner.join(", "))
+            format!("{} {{ {} }}", crate::link::short_name(&o.ty.name), inner.join(", "))
         }
         Value::Variant(var) => {
             let vals = var.fields.borrow();
@@ -446,7 +446,7 @@ fn kind_prefix(v: &Value) -> &'static str {
 /// `v.name` for a built-in value.
 pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
     let mut full = format!("{}.{name}", kind_prefix(v));
-    if matches!(name, "clone" | "share") && kind_prefix(v) == "any" {
+    if matches!(name, "clone" | "share") && !matches!(kind_prefix(v), "str" | "list" | "map") {
         full = format!("any.{name}");
     }
     let known = ZERO_ARG.contains(&full.as_str()) || WITH_ARGS.contains(&full.as_str());
@@ -472,6 +472,12 @@ const WITH_ARGS: &[&str] = &[
     "atomic.load", "atomic.store", "atomic.swap", "atomic.fetch_add", "atomic.fetch_sub",
 ];
 
+/// 32 bits nobody can predict, for seeding `Random`.
+fn entropy() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
+}
+
 /// `Type.name` for a built-in type.
 pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) -> R<'a, Value<'a>> {
     if let Some((lo, hi)) = int_bounds(ty) {
@@ -488,6 +494,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Vector" | "List", "new") => return Ok(Value::list(vec![])),
         ("Map", "new") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
         ("String", "new") => return Ok(Value::str("")),
+        ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
         ("Vector" | "List", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from") => "String.from".to_string(),
