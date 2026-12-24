@@ -704,8 +704,7 @@ impl<'a> Lowerer<'a> {
             (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
             (_, t) => t,
         };
-        let lends = matches!(&ret, Ty::Ref(_) | Ty::RefMut(_)) || matches!(&ret, Ty::Option(t) if matches!(**t, Ty::Ref(_)));
-        if lends && def.receiver.is_none() && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1 {
+        if holds_borrow(&ret) && def.receiver.is_none() && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1 {
             self.unsupported(&def.span, "a function that returns a borrow of one of several parameters");
         }
         // How each parameter is passed: as written, or as inferred.
@@ -809,7 +808,9 @@ impl<'a> Lowerer<'a> {
             let b = self.tail(&def.body, &ret);
             if stmts.is_empty() { b } else { ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span) }
         };
-        Function { name: job.name, params, ret, body, span: def.span.clone() }
+        let lent = def.receiver.is_none().then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. })))).flatten();
+        let lends = holds_borrow(&ret).then_some(lent.unwrap_or(0));
+        Function { name: job.name, params, ret, body, span: def.span.clone(), lends }
     }
 
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool, param: Option<(usize, bool)>) -> String {
@@ -1973,6 +1974,11 @@ impl<'a> Lowerer<'a> {
         }
         let usize_ = Ty::Int("usize");
         match (tn, name) {
+            ("Intrinsics", "hash") => {
+                let key = self.arg(&args[0].1, None);
+                let (key, seed) = (self.borrow(key), self.arg_as(&args[1].1, &Ty::Int("u64")));
+                std(Kind::Std("hash", vec![key, seed]))
+            }
             ("Vector" | "List", "from") => {
                 let x = self.arg(&args[0].1, Some(&ty));
                 self.own_as(x, &ty)
@@ -2528,4 +2534,13 @@ pub fn parse_spec(spec: &str) -> Option<Spec> {
     };
     let width = if width.is_empty() { 0 } else { width.parse().ok()? };
     Some(Spec { fill, align, width, precision, kind })
+}
+
+/// `&T`, `&mut T` and `&T?`
+fn holds_borrow(t: &Ty) -> bool {
+    match t {
+        Ty::Ref(_) | Ty::RefMut(_) => true,
+        Ty::Option(t) => holds_borrow(t),
+        _ => false,
+    }
 }

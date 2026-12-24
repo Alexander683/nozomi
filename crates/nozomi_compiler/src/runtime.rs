@@ -825,6 +825,35 @@ pub fn atomic_fetch_sub<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -
 }
 
 /// 32 bits nobody can predict, for seeding `Random`.
+/// The hash of a map's key: each word is folded into a 128-bit product, as
+/// foldhash and wyhash do (D270).
+pub fn hash<K: Hash>(key: &K, seed: u64) -> u64 {
+    let mut h = Folded(seed);
+    key.hash(&mut h);
+    h.0
+}
+struct Folded(u64);
+impl Folded {
+    fn word(&mut self, x: u64) {
+        let product = (self.0 ^ x) as u128 * 0x9E37_79B9_7F4A_7C15;
+        self.0 = product as u64 ^ (product >> 64) as u64;
+    }
+}
+impl std::hash::Hasher for Folded {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.word(u64::from_le_bytes(word));
+        }
+        self.word(bytes.len() as u64);
+    }
+    fn write_u8(&mut self, x: u8) { self.word(x as u64) }
+    fn write_u32(&mut self, x: u32) { self.word(x as u64) }
+    fn write_u64(&mut self, x: u64) { self.word(x) }
+    fn write_usize(&mut self, x: usize) { self.word(x as u64) }
+    fn finish(&self) -> u64 { self.0 }
+}
 pub fn entropy() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new().build_hasher().finish() as u32

@@ -103,6 +103,8 @@ pub struct Function {
     pub ret: Ty,
     pub body: Expr,
     pub span: Span,
+    /// The parameter that a returned borrow is a part of.
+    pub lends: Option<usize>,
 }
 
 #[derive(Debug, Clone)]

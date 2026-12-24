@@ -6,6 +6,10 @@ impl Shelf
   let all &self : &Vector<String> = &self.books
   let top &self : &String? = self.books.get self.best
   let size &self : &usize = &self.best
+  let find &self (start: &String) : &String? =
+    for i in 0..self.books.len
+      return Some &self.books[i] if self.books[i].starts_with start
+    None
 
 let longest (xs: &Vector<String>) : &String =
   let mut best = 0
@@ -16,4 +20,4 @@ let longest (xs: &Vector<String>) : &String =
 
 let main () =
   let s = Shelf { books: ["ab", "abc", "a"], best: 1 }
-  print "#{s.all.len} #{s.top:?} #{longest s.all} #{s.size}"
+  print "#{s.all.len} #{s.top:?} #{longest s.all} #{s.size} #{s.find "a":?} #{s.find "x":?}"

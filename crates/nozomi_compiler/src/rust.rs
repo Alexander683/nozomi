@@ -188,12 +188,18 @@ impl<'a> Printer<'a> {
 
     fn function(&mut self, f: &Function) {
         let start = self.out.len();
-        put!(self, "fn {}(", f.name);
-        for (n, t) in &f.params {
-            let ty = self.ty(t);
+        put!(self, "fn {}{}(", f.name, if f.lends.is_some() { "<'a>" } else { "" });
+        for (i, (n, t)) in f.params.iter().enumerate() {
+            let mut ty = self.ty(t);
+            if f.lends == Some(i) {
+                ty = ty.replacen('&', "&'a ", 1);
+            }
             put!(self, "mut {n}: {ty}, ");
         }
-        let ret = self.ty(&f.ret);
+        let mut ret = self.ty(&f.ret);
+        if f.lends.is_some() {
+            ret = ret.replacen('&', "&'a ", 1);
+        }
         put!(self, ") -> {ret} {{\n");
         self.expr(&f.body);
         put!(self, "\n}}\n\n");

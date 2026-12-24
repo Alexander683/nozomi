@@ -891,7 +891,8 @@ fn call_spacing(source: &str) -> String {
 /// written `&mut` — so every `&` inside an argument goes. A `&` that is not
 /// inside an argument keeps its spelling: a binding's value (`let y = &x`),
 /// a `&self` receiver (a `Receiver` node, not a `Prefix`), a `for`
-/// collection, and a `match` scrutinee outside an argument.
+/// collection, a `match` scrutinee outside an argument, and what a variant
+/// stores (`Some &x`).
 fn call_borrow_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -903,10 +904,21 @@ fn call_borrow_removal(source: &str) -> String {
     // inside a call's argument is found, however deep the expression nests.
     let mut stack: Vec<(u32, bool)> = vec![(tree.root, false)];
     while let Some((id, in_arg)) = stack.pop() {
-        let in_arg = in_arg || tree.node(id).kind == NodeKind::Arg;
         let children = tree.child_ids(id).to_vec();
+        // `Some &x` stores the borrow, so there it means something: only a
+        // function's argument is borrowed by itself.
+        let mut stores = false;
         for &c in &children {
-            stack.push((c, in_arg));
+            match tree.node(c).kind {
+                NodeKind::Arg => stack.push((c, !stores)),
+                NodeKind::Trivia(_) => {}
+                _ => {
+                    let head = text(&tree.node(c).range);
+                    let name = head.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
+                    stores = name.starts_with(char::is_uppercase);
+                    stack.push((c, in_arg));
+                }
+            }
         }
         if !in_arg || tree.node(id).kind != NodeKind::Prefix {
             continue;
@@ -5519,6 +5531,15 @@ val open : u32 ->
         let comment = "let f x where T : Shape = // why\n  x\n";
         assert_eq!(format(comment), "let f<T: Shape> x = // why\n  x\n");
         assert_eq!(format("let f<T: Shape> x = // why\n  x\n"), "let f<T: Shape> x = // why\n  x\n");
+    }
+
+    /// What a variant stores is written as it is: `Some &x` holds a borrow.
+    #[test]
+    fn a_borrow_in_a_variant_stays() {
+        for source in ["let f x = Some &x\n", "let f x = Ok &x.name\n", "let f x = g (Some &x)\n", "let f x = Job.Queued &x\n"] {
+            assert_eq!(format(source), source);
+        }
+        assert_eq!(format("let f x = Some (g &x)\n"), "let f x = Some (g x)\n");
     }
 
     /// A read-only borrow is not written at the call (D256): a written `&`
