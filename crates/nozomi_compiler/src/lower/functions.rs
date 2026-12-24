@@ -2,34 +2,40 @@
 
 use super::*;
 
+/// A function, and the type it is a method of.
+pub(super) type Root<'a> = (Option<String>, &'a FnDef);
+
+fn is_concrete(t: &check::Ty) -> bool {
+    match t {
+        check::Ty::Var(_) | check::Ty::Param(_) | check::Ty::Error => false,
+        check::Ty::Con(_, ts) | check::Ty::Tuple(ts) => ts.iter().all(is_concrete),
+        check::Ty::Fn(ps, r) => ps.iter().all(|p| is_concrete(&p.ty)) && is_concrete(r),
+    }
+}
+
 impl<'a> Lowerer<'a> {
-    pub(super) fn program(&mut self, main: &'a FnDef) -> Program {
-        let sig = self.t.fns[&(main as *const _)].clone();
-        let check::Ty::Fn(ps, _) = &sig else { unreachable!() };
+    pub(super) fn program(&mut self, main: Option<&'a FnDef>, roots: &[Root<'a>]) -> Program {
+        let mut p = Program { crates: self.crates.clone(), ..Program::default() };
         self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
-        let mut args = Vec::new();
-        // An argument whose type nothing fixes is text, as in `nozomi run`.
-        let text = |t: Ty| if t == Ty::Unit { Ty::Str } else { t };
-        let tys: Vec<Ty> = ps.iter().map(|p| text(self.ty(&p.ty))).collect();
-        for (p, ty) in main.params.iter().zip(&tys) {
-            let default = p.default.as_ref().map(|d| {
-                let e = self.expr(d, Some(ty));
-                self.own_as(e, ty)
-            });
-            let name = p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat));
-            args.push(MainArg { name, ty: ty.clone(), flag: p.label.is_some(), default });
+        if let Some(main) = main {
+            (p.main, p.args) = self.main(main);
         }
-        let (name, _, _) = self.instance(main, None, None, tys, None);
         // All of the core Vector and String, since the runtime uses them too.
         for (tn, def) in self.core_methods() {
             self.generic(tn, def);
         }
-        let mut p = Program { main: name, args, crates: self.crates.clone(), ..Program::default() };
         let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
+        let mut roots = roots.iter();
         loop {
             while let Some(job) = self.jobs.pop() {
                 let f = self.function(job);
                 p.fns.push(f);
+            }
+            // After everything `main` needs.
+            if let Some((self_name, def)) = roots.next() {
+                self.is_used = false;
+                self.root(self_name.clone(), def);
+                continue;
             }
             for ty in self.types.clone().into_iter().skip(glue.len()) {
                 let of = ["Drop", "Clone"].map(|tr| self.trait_fn(&ty, tr));
@@ -65,6 +71,49 @@ impl<'a> Lowerer<'a> {
         }
         p.filled_maps = std::mem::take(&mut self.filled);
         p
+    }
+
+    fn main(&mut self, main: &'a FnDef) -> (String, Vec<MainArg>) {
+        let check::Ty::Fn(ps, _) = self.t.fns[&(main as *const _)].clone() else { unreachable!() };
+        let mut args = Vec::new();
+        // An argument whose type nothing fixes is text, as in `nozomi run`.
+        let text = |t: Ty| if t == Ty::Unit { Ty::Str } else { t };
+        let tys: Vec<Ty> = ps.iter().map(|p| text(self.ty(&p.ty))).collect();
+        for (p, ty) in main.params.iter().zip(&tys) {
+            let default = p.default.as_ref().map(|d| {
+                let e = self.expr(d, Some(ty));
+                self.own_as(e, ty)
+            });
+            let name = p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat));
+            args.push(MainArg { name, ty: ty.clone(), flag: p.label.is_some(), default });
+        }
+        (self.instance(main, None, None, tys, None).0, args)
+    }
+
+    /// The functions of the program that have no type parameters.
+    pub(super) fn roots(&self, file: &'a ast::File) -> Vec<Root<'a>> {
+        let is_library = |def: &FnDef| file.library.iter().any(|l| l.contains(&def.span.start));
+        let is_rust = |name: &str| name.starts_with("Rust.");
+        let is_concrete = |def: &FnDef| self.t.fns.get(&(def as *const _)).is_some_and(is_concrete);
+        let mut roots = Vec::new();
+        for item in &file.items {
+            if let ast::Stmt::Fns { fns, .. } = item {
+                roots.extend(fns.iter().map(|def| (None, def)));
+            }
+        }
+        for (name, methods) in &self.t.methods {
+            roots.extend(methods.iter().map(|(def, _)| (Some(name.clone()), *def)));
+        }
+        roots.retain(|(of, def)| !is_library(def) && is_concrete(def) && !is_rust(of.as_ref().unwrap_or(&def.name)));
+        roots.sort_by_key(|(_, def)| def.span.start);
+        roots
+    }
+
+    fn root(&mut self, self_name: Option<String>, def: &'a FnDef) {
+        let check::Ty::Fn(ps, _) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
+        self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
+        let tys = ps.iter().map(|p| self.ty(&p.ty)).collect();
+        self.instance(def, self_name, None, tys, None);
     }
 
     /// The one method of `impl Drop for …` or `impl Clone for …`.

@@ -1,6 +1,5 @@
 //! `nozomi check <file.nz>`: exit 0 and no output for a good file, exit 1
-//! and one `file:line:column: error: message` line per parse error for a
-//! broken file.
+//! and every error for a broken one.
 
 use std::process::Command;
 
@@ -29,9 +28,9 @@ fn broken_file_exits_one_and_reports_position() {
     let path = fixture("check-broken.nz");
     let (code, stdout, stderr) = check(&[&path]);
     assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
-    // The `)` sits on line 2, column 13 (after `let label = `); errors
-    // print as file:line:column: error: message.
-    assert!(stdout.contains(&format!("{path}:2:13: error:")), "unexpected output:\n{stdout}");
+    // The `)` sits on line 2, column 13 (after `let label = `).
+    assert!(stderr.starts_with("error[syntax]"), "unexpected output:\n{stderr}");
+    assert!(stderr.contains(&format!("{path}:2:13")), "unexpected output:\n{stderr}");
 }
 
 #[test]
@@ -90,9 +89,24 @@ fn canonical_mode_also_reports_parse_errors() {
     // The formatter formats broken code too, and CI wants both: a broken
     // file still reports its parse error alongside the regions.
     let path = fixture("check-broken.nz");
-    let (code, stdout, _stderr) = check(&["check", "--canonical", &path]);
+    let (code, _stdout, stderr) = check(&["check", "--canonical", &path]);
     assert_eq!(code, Some(1));
-    assert!(stdout.contains(&format!("{path}:2:13: error:")), "unexpected output:\n{stdout}");
+    assert!(stderr.contains(&format!("{path}:2:13")), "unexpected output:\n{stderr}");
+}
+
+/// Also in functions that nothing calls, and in a file without `main`.
+#[test]
+fn errors_are_found_everywhere() {
+    for (file, errors) in [
+        ("check-types.nz", &["error[type-mismatch]", "error[unknown-name]", "2 errors"][..]),
+        ("check-ownership.nz", &["error[not-mutable]", "1 error"]),
+    ] {
+        let (code, _stdout, stderr) = check(&["check", &fixture(file)]);
+        assert_eq!(code, Some(1));
+        for error in errors {
+            assert!(stderr.contains(error), "no {error}:\n{stderr}");
+        }
+    }
 }
 
 /// The interpreter can't run these, so `run` builds them.

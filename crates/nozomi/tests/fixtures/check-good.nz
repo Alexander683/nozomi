@@ -1,2 +1,5 @@
-let shipping_fee order carrier =
-  if order.is_express then order.express_fee else carrier.standard_fee order.weight
+struct Order
+  weight: u32
+  is_express: bool
+
+let shipping_fee (order: &Order) = if order.is_express then 900 else order.weight * 3
