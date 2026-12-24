@@ -1,0 +1,20 @@
+/// Errors are values, and `try` shows where a function can stop.
+enum ConfigError
+  | Missing String
+  | NotANumber String
+
+let setting name =
+  if name == "port" then Some "8080" else None
+
+let port name : Result<u32, ConfigError> =
+  let text = try setting name else .Missing name
+  let Ok n = text.parse else fail .NotANumber text
+  fail .NotANumber text if n > 65535
+  Ok n
+
+let main () =
+  for name in ["port", "host"]
+    match port name.clone with
+      | Ok n -> print "#{name} is #{n}"
+      | Err (.Missing what) -> print "no #{what}"
+      | Err (.NotANumber text) -> print "#{text} isn't a port"

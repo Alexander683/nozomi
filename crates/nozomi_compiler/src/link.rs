@@ -206,7 +206,7 @@ impl Linker {
         let mut declared = HashMap::new();
         for item in &items {
             match item {
-                Stmt::Fns { fns, .. } => fns.iter().for_each(|f| drop(declared.insert(f.name.clone(), Item::Value))),
+                Stmt::Fns { fns, .. } => declared.extend(fns.iter().map(|f| (f.name.clone(), Item::Value))),
                 Stmt::Const { name, .. } => drop(declared.insert(name.clone(), Item::Value)),
                 Stmt::Struct(s) => drop(declared.insert(s.name.clone(), Item::Struct)),
                 Stmt::Enum(e) => drop(declared.insert(e.name.clone(), Item::Type)),
@@ -936,7 +936,7 @@ impl Linker {
                     let name = self.modules[m].name.clone();
                     self.error("type-mismatch", &e.span, format!("`{name}` is a module, not a value"), Some(format!("name something in it, as in `{name}.…`")));
                 }
-                None => names[1..].iter().for_each(|n| drop(self.members.insert(n.to_string()))),
+                None => self.members.extend(names[1..].iter().map(|n| n.to_string())),
             }
             return;
         }

@@ -1,2 +1,171 @@
-# nozomi
-lang
+# Nozomi
+
+A programming language that aims to run like Rust and read like OCaml and
+Ruby.
+
+```nozomi
+/// Prints the most common words in a file.
+let main path ~(top = 3) =
+  let text = try Fs.read path else "reading #{path}"
+  let mut counts: Map<String, u32> = Map.new
+  for word in text.lower.words
+    counts[word] += 1
+  let mut pairs = Vector.new
+  for (word, n) in move counts
+    pairs.push (word, n)
+  pairs.sort_by fun (_, n) -> u32.MAX - n
+  for (word, n) in pairs.take top
+    print "#{n:>5}  #{word}"
+```
+
+```sh
+nozomi run wordcount.nz notes.txt               # run it like a script
+nozomi build wordcount.nz && ./wordcount notes.txt   # or compile it
+```
+
+Nozomi (望み) is Japanese for "hope" or "wish".
+
+> **Nozomi is young.** It is a personal project, the language still changes,
+> and a lot is missing. See [what doesn't work yet](#what-doesnt-work-yet).
+
+## What Makes It Special
+
+### Loops and functions are equals
+
+Write a loop when a loop is clearer, and a chain when a chain is. Neither is
+the "proper" way.
+
+```nozomi
+let total_with_a_loop (orders: &[Order]) =
+  let mut total = 0
+  for order in orders
+    next if !(is_open order)
+    total += order.total
+  total
+
+let total_with_a_chain (orders: &[Order]) =
+  orders
+    .filter is_open
+    .map .total
+    .sum
+```
+
+### No garbage collector, and little ceremony
+
+Memory works as it does in Rust: every value has one owner, and is freed when
+its owner goes away. Types are inferred, also for most parameters, and there
+are no braces, semicolons or empty `()` after a call. When something is wrong,
+the compiler points at both ends of the problem:
+
+```text
+error[use-after-move]: `name` was moved, so it can't be used here
+  --> errors.nz:18:26
+   |
+17 |     match port name with
+   |                ---- it was moved here
+18 |       | Ok n -> print "#{name} is #{n}"
+   |                          ^^^^
+   |
+   = help: copy it with `.clone` where it is moved, or borrow it instead
+```
+
+### Errors are values you can see
+
+There are no exceptions. A function that can fail returns a `Result`, and
+`try` marks every place where it can stop early.
+
+```nozomi
+let port name : Result<u32, ConfigError> =
+  let text = try setting name else .Missing name
+  let Ok n = text.parse else fail .NotANumber text
+  fail .NotANumber text if n > 65535
+  Ok n
+```
+
+### Threads without data races
+
+Put `par` in front of a loop and it runs on every core.
+
+```nozomi
+let found: Atomic<u32> = Atomic.new 0
+par for n in 0..limit
+  if is_prime n then found.fetch_add 1 .Relaxed
+```
+
+Forget the `Atomic`, and the program doesn't compile:
+
+```text
+error[data-race]: `found` is shared by every thread of this `par for`, so it can't be changed here
+  |
+4 |     found += n
+  |     ^^^^^
+  |
+  = help: count in an `Atomic`, or change the item itself with `par for mut`
+```
+
+### `match` never forgets a case
+
+Add a variant to an enum, and every `match` that doesn't handle it is an error:
+
+```text
+error[non-exhaustive]: this `match` doesn't cover every `Status`
+  |
+7 |   match status with
+  |   ^^^^^^^^^^^^ not matched: `.Cancelled`
+  |
+  = help: add the missing arm, with a typed hole for its result: `| .Cancelled -> ???`
+```
+
+### Nothing happens behind your back
+
+- Whole numbers that overflow stop the program, in every build. To wrap
+  around, write `+%`.
+- Number types never convert silently.
+- There is one way to write each thing, and `nozomi fmt` knows it.
+- Raw memory needs `unsafe`, and `nozomi run` checks even that: it stops when a
+  program reads memory nobody wrote to.
+
+### The library is written in Nozomi
+
+Even the hash map: [`std/core/map.nz`](std/core/map.nz) is under 100 lines, and
+meant to be read.
+
+## Try It
+
+You need [Rust](https://rustup.rs), which also compiles the programs you build:
+`nozomi build` translates Nozomi to Rust.
+
+```sh
+cargo build --release
+target/release/nozomi run examples/orders.nz
+```
+
+| Command | What it does |
+| --- | --- |
+| `nozomi run file.nz` | Checks and runs a program, without compiling it |
+| `nozomi build file.nz` | Makes a native program |
+| `nozomi fmt file.nz` | Formats a file |
+| `nozomi check file.nz` | Reports syntax errors |
+
+More programs are in [`examples/`](examples).
+
+## What Doesn't Work Yet
+
+- **Libraries.** There is no package manager, and Rust crates can't be used
+  yet. They come next.
+- **Async, networking and C interop** are designed, but not built.
+- **`Vector` and `String`** are still Rust inside compiled programs.
+- **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.
+- **Editors** have no Nozomi plugin yet.
+
+## Inside the Repo
+
+| Folder | What it holds |
+| --- | --- |
+| `crates/nozomi_syntax` | Tokens, indentation, the syntax tree and the formatter |
+| `crates/nozomi_compiler` | The parser, type checker, interpreter and Rust backend |
+| `crates/nozomi` | The `nozomi` command |
+| `std` | The standard library: `.nz` is the code, `.nzi` its public types and docs |
+| `tests` | Nozomi programs with the output or errors they must give |
+
+`cargo test` runs every test.

@@ -14,9 +14,10 @@
 //!   per line, indented (task 12, session 2).
 //! * Any other deeper line continues the line above, so a long juxtaposed
 //!   call can be broken across lines.
-//! * A line starting with `(` or `.Variant` never attaches to the line above.
 //! * A line at the same indentation starts a new statement — except a line
 //!   starting with `.method`, which continues the chain above.
+//! * After the DEDENTs that close blocks, another NEWLINE means a new
+//!   statement; without one, the statement the blocks were in goes on.
 //! * Inside brackets, newlines never end a line.
 
 use crate::lexer::{Keyword, Lexed, Punct, Token, TokenKind};
@@ -76,12 +77,6 @@ struct Line {
     end: u32,
     /// Indentation column of the first token.
     indent: u32,
-}
-
-impl Line {
-    fn last(&self) -> u32 {
-        self.end - 1
-    }
 }
 
 struct Layout<'a> {
@@ -159,7 +154,7 @@ impl<'a> Layout<'a> {
     fn boundary(&mut self, prev: &Line, line: &Line) {
         let prev_tokens = &self.lexed.tokens[prev.first as usize..prev.end as usize];
         let head = &self.lexed.tokens[self.head as usize];
-        let (top, top_depth) = *self.blocks.last().unwrap();
+        let (top, _) = *self.blocks.last().unwrap();
         let deeper = line.indent > top;
         let opens = deeper && self.opens_block(head, prev_tokens);
 
@@ -171,12 +166,7 @@ impl<'a> Layout<'a> {
             return;
         }
         if deeper {
-            // `(` and `.Variant` never attach to the line above.
-            if self.depth == top_depth && line.indent > prev.indent && self.starts_standalone(line) {
-                self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-                self.head = line.first;
-            }
-            return; // the line above continues
+            return; // the line above continues (D204)
         }
         let blocks = self.blocks.len();
         self.close_blocks(prev, |column, depth, open| line.indent < column && depth >= open);
@@ -203,9 +193,10 @@ impl<'a> Layout<'a> {
             }
             return;
         }
-        if self.events.last().is_some_and(|e| e.kind == EventKind::Token) {
-            self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
+        if closed && self.lexed.tokens[line.first as usize].kind == TokenKind::Keyword(Keyword::In) {
+            return; // the `in` of a `let` whose value was a block
         }
+        self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
         self.head = line.first;
     }
 
@@ -271,22 +262,6 @@ impl<'a> Layout<'a> {
     /// it is a header for layout (and for the formatter's indentation).
     fn is_header(&self, prev_first: &Token) -> bool {
         is_header(prev_first, &self.lexed.source)
-    }
-
-    /// A line starting with `(` or `.Variant` never attaches to the line above.
-    fn starts_standalone(&self, line: &Line) -> bool {
-        let first = &self.lexed.tokens[line.first as usize];
-        if first.kind == TokenKind::Punct(Punct::LParen) {
-            return true;
-        }
-        if first.kind == TokenKind::Punct(Punct::Dot) {
-            return self.next_on_line(line).is_some_and(|t| {
-                t.kind == TokenKind::Ident
-                    && t.range.start == first.range.end
-                    && self.lexed.source.as_bytes()[t.range.start].is_ascii_uppercase()
-            });
-        }
-        false
     }
 
     /// The token after a line's first token, if any.
@@ -441,9 +416,10 @@ mod tests {
     }
 
     #[test]
-    fn parens_never_attach() {
+    fn a_deeper_paren_is_one_more_argument() {
+        // D204: every deeper line that opens no block continues the line above.
         let (events, _) = layout_of("let x = f a\n  (g b)\n");
-        assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "T", "NL", "T", "T", "T", "T", "NL"]);
+        assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "T", "T", "T", "T", "T", "NL"]);
     }
 
     #[test]
@@ -461,7 +437,7 @@ mod tests {
         let (events, _) = layout_of("if x then\n  a\nelse\n  b\n");
         assert_eq!(
             shapes(&events),
-            vec!["T", "T", "T", "NL", "IND", "T", "NL", "DED", "T", "NL", "IND", "T", "DED"]
+            vec!["T", "T", "T", "NL", "IND", "T", "NL", "DED", "NL", "T", "NL", "IND", "T", "DED"]
         );
     }
 
@@ -486,7 +462,7 @@ mod tests {
             shapes(&events),
             vec![
                 "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "NL", "IND", "T", "NL",
-                "DED", "T", "DED",
+                "DED", "NL", "T", "DED",
             ]
         );
     }

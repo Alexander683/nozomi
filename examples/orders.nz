@@ -1,0 +1,44 @@
+/// One problem, solved with a loop and with a chain.
+enum Status
+  | Pending
+  | Shipped String
+  | Cancelled
+
+struct Order
+  id: u32
+  total: u32
+  status: Status
+
+let describe order =
+  match order.status with
+    | .Pending -> "waiting"
+    | .Shipped carrier -> "sent with #{carrier}"
+    | .Cancelled -> "cancelled"
+
+let is_open order =
+  match order.status with
+    | .Cancelled -> false
+    | _ -> true
+
+let total_with_a_loop (orders: &[Order]) =
+  let mut total = 0
+  for order in orders
+    next if !(is_open order)
+    total += order.total
+  total
+
+let total_with_a_chain (orders: &[Order]) =
+  orders
+    .filter is_open
+    .map .total
+    .sum
+
+let main () =
+  let orders = [
+    Order { id: 1, total: 120, status: .Shipped "DHL" },
+    Order { id: 2, total: 80, status: .Pending },
+    Order { id: 3, total: 50, status: .Cancelled },
+  ]
+  for order in orders
+    print "#{order.id}: #{describe order}"
+  print "#{total_with_a_loop orders} #{total_with_a_chain orders}"

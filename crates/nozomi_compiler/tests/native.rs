@@ -33,7 +33,7 @@ fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String>
             s.spawn(|| {
                 while let Some(p) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let name = if p.ends_with("main.nz") { p.parent().unwrap() } else { p.as_path() }.file_stem().unwrap().to_string_lossy().into_owned();
-                    let work = std::env::temp_dir().join(format!("nozomi-test-{}-{name}", std::process::id()));
+                    let work = std::env::temp_dir().join(format!("nozomi-test-{}-{}-{name}", std::process::id(), folder.replace('/', "-")));
                     let result = check(p, &work);
                     let _ = std::fs::remove_dir_all(&work);
                     if let Err(e) = result {
@@ -80,6 +80,12 @@ fn prints_what_it_should(path: &Path, work: &Path) -> Result<(), String> {
 #[test]
 fn native_programs_print_what_the_interpreter_does() {
     each_program("tests/programs", prints_what_it_should);
+}
+
+/// The README's programs.
+#[test]
+fn the_examples_work() {
+    each_program("examples", prints_what_it_should);
 }
 
 /// What `nozomi run` can't do yet.

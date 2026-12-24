@@ -5740,12 +5740,10 @@ val open : u32 ->
         );
         let block_canonical = format!("{decl}\nlet c = (* keep * ) (.Num 1)\n");
         assert_eq!(format(&block_canonical), block_canonical); // stable
-        // A line comment in the gap: `(.Num 1)` on the deeper line is a
-        // separate statement (layout), so the `Box::new` has no argument
-        // and keeps its spelling; the indent rewrite is the indentation
-        // pass's own work.
+        // A line comment in the gap: the deeper line is still the argument
+        // (D204), and the comment stays.
         let line_commented = format!("{decl}\nlet c = Box::new // why\n  (.Num 1)\n");
-        let line_canonical = format!("{decl}\nlet c = Box::new // why\n(.Num 1)\n");
+        let line_canonical = format!("{decl}\nlet c = // why\n  (.Num 1)\n");
         assert_eq!(format(&line_commented), line_canonical);
         assert_eq!(format(&line_canonical), line_canonical); // stable
     }

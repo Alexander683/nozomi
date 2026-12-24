@@ -1,12 +1,10 @@
 //! Source text to the AST.
 //!
-//! The tokens come from `nozomi_syntax`'s lexer. The layout pass here is
-//! the compiler's own: it turns physical lines into NEWLINE, INDENT and
-//! DEDENT the way the syntax sketch's "The Layout Rule" says, including a
-//! leading `.method` line after a closed block (D311, D335).
+//! The tokens, and the lines and blocks they form, come from `nozomi_syntax`.
 
 use crate::ast::*;
-use nozomi_syntax::lexer::{self, Keyword, Punct, TokenKind};
+use nozomi_syntax::layout::{self, EventKind};
+use nozomi_syntax::lexer::{self, Keyword, Punct, Token, TokenKind};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseError {
@@ -37,56 +35,6 @@ struct Tok {
     touches: bool,
 }
 
-// ------------------------------------------------------------- layout
-
-fn opens_block_at_end(kind: K, text: &str) -> bool {
-    matches!(
-        kind,
-        K::P(Punct::Assign)
-            | K::P(Punct::Arrow)
-            | K::Kw(Keyword::Then)
-            | K::Kw(Keyword::Else)
-            | K::Kw(Keyword::With)
-            | K::Kw(Keyword::In)
-            | K::Kw(Keyword::Unsafe)
-            | K::Kw(Keyword::Function)
-    ) || (kind == K::Ident && text == "do")
-}
-
-fn is_header_start(kind: K, text: &str) -> bool {
-    matches!(
-        kind,
-        K::Kw(Keyword::For)
-            | K::Kw(Keyword::Par)
-            | K::Kw(Keyword::While)
-            | K::Kw(Keyword::Impl)
-            | K::Kw(Keyword::Trait)
-            | K::Kw(Keyword::Struct)
-            | K::Kw(Keyword::Enum)
-    ) || (kind == K::Ident && text == "select")
-        || (kind == K::P(Punct::Hash))
-}
-
-fn is_binop_end(kind: K) -> bool {
-    matches!(
-        kind,
-        K::P(
-            Punct::Plus
-                | Punct::Minus
-                | Punct::Star
-                | Punct::Slash
-                | Punct::Percent
-                | Punct::DoubleAmp
-                | Punct::PipeArrow
-                | Punct::EqEq
-                | Punct::NotEq
-                | Punct::LtEq
-                | Punct::GtEq
-                | Punct::Comma
-        )
-    ) || kind == K::P(Punct::Pipe)
-}
-
 fn token_kind(kind: TokenKind) -> K {
     match kind {
         TokenKind::Ident => K::Ident,
@@ -100,142 +48,35 @@ fn token_kind(kind: TokenKind) -> K {
 /// Lex and lay out `source`, starting byte offsets at `base`.
 fn layout(source: &str, base: usize, errors: &mut Vec<ParseError>) -> Vec<Tok> {
     let lexed = lexer::lex(source);
-    for e in &lexed.errors {
-        errors.push(ParseError {
-            span: e.range.start + base..e.range.end + base,
-            message: e.message.clone(),
-        });
-    }
-    let toks = &lexed.tokens;
-    let mut out: Vec<Tok> = Vec::new();
-    // Blocks: (indent column, bracket depth when opened).
-    let mut blocks: Vec<(u32, usize)> = vec![(0, 0)];
-    let mut brackets = 0usize;
-    let mut line_head: Option<(K, String)> = None; // first token of the logical line
-    let mut prev_last: Option<(K, String)> = None; // last token of the previous physical line
-    let mut i = 0;
-    let mut first_line = true;
-    while i < toks.len() {
-        // One physical line: tokens i..j.
-        let line = toks[i].line;
-        let mut j = i;
-        while j < toks.len() && toks[j].line == line {
-            j += 1;
-        }
-        let first = &toks[i];
-        let col = lexed.line_indent(first);
-        let fk = token_kind(first.kind);
-        let ftext = first.text(source).to_string();
-        if !first_line {
-            let (top_col, top_depth) = *blocks.last().unwrap();
-            let (pk, ptext) = prev_last.clone().unwrap();
-            let head = line_head.clone().unwrap();
-            let opener = (opens_block_at_end(pk, &ptext)
-                || (is_header_start(head.0, &head.1) && !is_binop_end(pk) && pk != K::P(Punct::Assign)))
-                && !(head.0 == K::P(Punct::Hash) && pk == K::P(Punct::RBracket) && false);
-            let leading_method = fk == K::P(Punct::Dot)
-                && j > i + 1
-                && toks[i + 1].kind == TokenKind::Ident
-                && toks[i + 1]
-                    .text(source)
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_lowercase() || c == '_');
-            let closing = matches!(fk, K::P(Punct::RParen | Punct::RBracket | Punct::RBrace));
-            if brackets > top_depth && !(opener && col > top_col) {
-                // Inside a bracket opened after the current block: closing
-                // blocks opened inside it happens below; otherwise continue.
-                if col < top_col {
-                    unreachable_dedent(&mut out, &mut blocks, col, brackets, first.range.start + base);
-                }
-            } else if opener && col > top_col && head.0 != K::P(Punct::Hash) {
-                blocks.push((col, brackets));
-                out.push(virt(K::Indent, first.range.start + base));
-                line_head = Some((fk, ftext.clone()));
-            } else if head.0 == K::P(Punct::Hash) && opener && col > top_col {
-                // `#[attr]` lines never open a block.
-                out.push(virt(K::Newline, first.range.start + base));
-                line_head = Some((fk, ftext.clone()));
-            } else if col > top_col {
-                // A deeper line continues the line above.
-            } else {
-                // Same or shallower: close blocks first.
-                let mut closed = false;
-                while blocks.len() > 1 && col < blocks.last().unwrap().0 && blocks.last().unwrap().1 >= brackets {
-                    if !closed {
-                        out.push(virt(K::Newline, first.range.start + base));
-                    }
-                    blocks.pop();
-                    out.push(virt(K::Dedent, first.range.start + base));
-                    closed = true;
-                }
-                let (top_col, top_depth) = *blocks.last().unwrap();
-                if brackets > top_depth || closing {
-                    // inside a bracket, or a closing bracket line: continues
-                } else if col > top_col {
-                    // between levels: continues the enclosing line
-                } else if leading_method {
-                    // `.method` at the block's level continues the chain (D311)
-                } else {
-                    out.push(virt(K::Newline, first.range.start + base));
-                    line_head = Some((fk, ftext.clone()));
-                }
-            }
-        } else {
-            line_head = Some((fk, ftext.clone()));
-        }
-        first_line = false;
-        for (n, t) in toks[i..j].iter().enumerate() {
-            let k = token_kind(t.kind);
-            match k {
-                K::P(Punct::LParen | Punct::LBracket | Punct::LBrace) => brackets += 1,
-                K::P(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
-                    // Close blocks opened inside this bracket.
-                    while blocks.len() > 1 && blocks.last().unwrap().1 >= brackets {
-                        out.push(virt(K::Newline, t.range.start + base));
-                        blocks.pop();
-                        out.push(virt(K::Dedent, t.range.start + base));
-                    }
-                    brackets = brackets.saturating_sub(1);
-                }
-                _ => {}
-            }
-            let prev_end = out
-                .iter()
-                .rev()
-                .find(|p| !matches!(p.kind, K::Newline | K::Indent | K::Dedent))
-                .map(|p| p.span.end);
-            out.push(Tok {
-                kind: k,
-                span: t.range.start + base..t.range.end + base,
-                first_on_line: n == 0,
-                touches: prev_end == Some(t.range.start + base) && !t.multiline,
-            });
-        }
-        let last = &toks[j - 1];
-        prev_last = Some((token_kind(last.kind), last.text(source).to_string()));
-        i = j;
-    }
+    let layouted = layout::layout(&lexed);
+    let found = lexed.errors.iter().map(|e| (&e.range, &e.message)).chain(layouted.errors.iter().map(|e| (&e.range, &e.message)));
+    errors.extend(found.map(|(range, message)| ParseError { span: range.start + base..range.end + base, message: message.clone() }));
     let end = source.len() + base;
-    out.push(virt(K::Newline, end));
-    while blocks.len() > 1 {
-        blocks.pop();
-        out.push(virt(K::Dedent, end));
+    let events = &layouted.events;
+    let mut out: Vec<Tok> = Vec::with_capacity(events.len() + 1);
+    let mut prev: Option<&Token> = None;
+    for (i, event) in events.iter().enumerate() {
+        let at = || events[i..].iter().find(|e| e.kind == EventKind::Token).map_or(end, |e| lexed.tokens[e.token as usize].range.start + base);
+        match event.kind {
+            EventKind::Token => {
+                let t = &lexed.tokens[event.token as usize];
+                out.push(Tok {
+                    kind: token_kind(t.kind),
+                    span: t.range.start + base..t.range.end + base,
+                    first_on_line: prev.is_none_or(|p| p.line != t.line),
+                    touches: prev.is_some_and(|p| t.touches(p)),
+                });
+                prev = Some(t);
+            }
+            // The INDENT says it all.
+            EventKind::Newline if events.get(i + 1).is_some_and(|e| e.kind == EventKind::Indent) => {}
+            EventKind::Newline => out.push(virt(K::Newline, at())),
+            EventKind::Indent => out.push(virt(K::Indent, at())),
+            EventKind::Dedent => out.push(virt(K::Dedent, at())),
+        }
     }
     out.push(virt(K::Eof, end));
     out
-}
-
-fn unreachable_dedent(out: &mut Vec<Tok>, blocks: &mut Vec<(u32, usize)>, col: u32, brackets: usize, at: usize) {
-    let mut closed = false;
-    while blocks.len() > 1 && col < blocks.last().unwrap().0 && blocks.last().unwrap().1 >= brackets {
-        if !closed {
-            out.push(virt(K::Newline, at));
-        }
-        blocks.pop();
-        out.push(virt(K::Dedent, at));
-        closed = true;
-    }
 }
 
 fn virt(kind: K, at: usize) -> Tok {
