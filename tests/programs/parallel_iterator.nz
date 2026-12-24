@@ -1,0 +1,32 @@
+struct Countdown
+  left: u32
+  name: String
+
+impl Countdown
+  let next &mut self : (u32, String)? =
+    return None if self.left == 0
+    self.left -= 1
+    Some (self.left, "#{self.name}#{self.left}")
+
+let main () =
+  let sum: Atomic<u64> = Atomic.new 0
+  let letters: Atomic<usize> = Atomic.new 0
+  par for (n, text) in Countdown { left: 10000, name: "no" }
+    sum.fetch_add (u64.from n) .Relaxed
+    letters.fetch_add text.len .Relaxed
+  print "#{sum.load .Relaxed} #{letters.load .Relaxed}"
+
+  // Many short loops share the same threads.
+  let rounds: u32 = 2000
+  let mut cells: Vector<u32> = Vector.filled 100 0
+  for _ in 0..rounds
+    par for mut cell in cells
+      cell += 1
+  print "#{cells.sum}"
+
+  // The inner loops run in place, and one of them has nothing to do.
+  let pairs: Atomic<u32> = Atomic.new 0
+  par for y in 0..20
+    par for _ in Countdown { left: y, name: "" }
+      pairs.fetch_add 1 .Relaxed
+  print "#{pairs.load .Relaxed}"

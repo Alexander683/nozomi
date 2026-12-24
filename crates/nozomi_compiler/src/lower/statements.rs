@@ -271,9 +271,6 @@ impl<'a> Lowerer<'a> {
                 (Iter::Items(x), Ty::Tuple(vec![k, wrap(*v)]))
             }
             ref t @ Ty::Named(ref n, _) => {
-                if par {
-                    return self.unsupported(&iter.span, "a `par for` over your own iterator");
-                }
                 let Some((def, _)) =
                     self.t.methods.get(n).and_then(|ms| ms.iter().find(|(f, _)| f.name == "next")).cloned()
                 else {
