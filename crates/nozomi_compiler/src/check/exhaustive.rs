@@ -203,7 +203,11 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 if args.is_empty() {
-                    format!(".{name}")
+                    if name == "_" {
+                        name.to_string()
+                    } else {
+                        format!(".{name}")
+                    }
                 } else {
                     format!(".{name} {}", args.iter().map(wrap).collect::<Vec<_>>().join(" "))
                 }

@@ -8,8 +8,13 @@
 use crate::ast::{BinOp, Span};
 use crate::core::*;
 use crate::lower::{parse_spec, source_name};
+use crate::rust_crates::RustTy;
 use std::collections::HashMap;
 use std::fmt::Write;
+
+macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
+
+mod convert;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 
@@ -17,6 +22,7 @@ pub struct Output {
     pub source: String,
     /// Ranges of `source` and the Nozomi code they came from, inner first.
     map: Vec<(Span, Span)>,
+    uses_crates: bool,
 }
 
 /// How a matched value is held while it is taken apart.
@@ -34,6 +40,7 @@ struct Printer<'a> {
     /// Rust names of the program's types.
     names: HashMap<Ty, String>,
     types: HashMap<Ty, &'a TypeDef>,
+    crates: &'a crate::rust_crates::Crates,
     counter: usize,
 }
 
@@ -44,6 +51,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
         sources,
         names: HashMap::new(),
         types: HashMap::new(),
+        crates: &p.crates,
         counter: 0,
     };
     for (i, t) in p.types.iter().enumerate() {
@@ -60,6 +68,9 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     for t in &p.types {
         w.type_def(t);
     }
+    for t in &p.rust_types {
+        w.show_rust(t);
+    }
     for f in &p.fns {
         w.function(f);
     }
@@ -67,10 +78,8 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     w.out.push_str("mod nz {\n");
     w.out.push_str(RUNTIME);
     w.out.push_str("}\n");
-    Output { source: w.out, map: w.map }
+    Output { source: w.out, map: w.map, uses_crates: !p.crates.fns.is_empty() || !p.crates.types.is_empty() }
 }
-
-macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 
 impl<'a> Printer<'a> {
     fn fresh(&mut self, base: &str) -> String {
@@ -99,6 +108,7 @@ impl<'a> Printer<'a> {
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
+            Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&RustTy::inside(t)),
             Ty::Named(..) => match self.names.get(t) {
                 Some(name) => format!("{name}{}", angled(&generics(t))),
                 None => "()".into(),
@@ -132,11 +142,14 @@ impl<'a> Printer<'a> {
         // A type with a destructor is never copied field by field: that would
         // run it twice.
         let mut derives = vec![];
-        if t.clone.is_none() && t.drop.is_none() {
+        if t.clone.is_none() && t.drop.is_none() && t.cloneable {
             derives.push("Clone");
         } else {
             let body = match &t.clone {
                 Some(f) => format!("{f}(self)"),
+                None if !t.cloneable => {
+                    format!("nz::trap(\"a `{source}` can't be copied: it holds a Rust value without `Clone`\", \"\")")
+                }
                 None => {
                     format!("nz::trap(\"a `{source}` can't be copied: it has a destructor and no `impl Clone`\", \"\")")
                 }
@@ -283,7 +296,20 @@ impl nz::Show for {name} {{
 
     fn function(&mut self, f: &Function) {
         let start = self.out.len();
+        // A Rust value that borrows may borrow from any parameter.
+        let borrows = f.lends.is_none() && self.borrows(&f.ret);
+        let lent = |t: &Ty, ty: String| {
+            let held = borrows && !matches!(t.strip(), Ty::Fn(..));
+            if held {
+                ty.replace('&', "&'a ").replace("'_", "'a")
+            } else {
+                ty
+            }
+        };
         let mut generics: Vec<String> = f.lends.iter().map(|_| "'a".to_string()).collect();
+        if borrows {
+            generics.push("'a".into());
+        }
         for (p, bounds) in &f.generics {
             let bounds: Vec<&str> = bounds.iter().map(|b| rust_trait(b)).collect();
             generics.push(if bounds.is_empty() { p.clone() } else { format!("{p}: {}", bounds.join(" + ")) });
@@ -295,13 +321,13 @@ impl nz::Show for {name} {{
         }
         put!(self, "fn {}{}(", f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
-            let mut ty = self.ty(t);
+            let mut ty = lent(t, self.ty(t));
             if f.lends == Some(i) {
                 ty = ty.replacen('&', "&'a ", 1);
             }
             put!(self, "mut {n}: {ty}, ");
         }
-        let mut ret = self.ty(&f.ret);
+        let mut ret = lent(&f.ret, self.ty(&f.ret));
         if f.lends.is_some() {
             ret = ret.replacen('&', "&'a ", 1);
         }
@@ -422,6 +448,13 @@ impl nz::Show for {name} {{
                         put!(self, " {{\n");
                         ty
                     }
+                    Iter::Rust(x, item) => {
+                        put!(self, "for {v} in ");
+                        self.expr(x);
+                        let converted = self.take(&v, item);
+                        put!(self, " {{\nlet {v} = {converted};\n");
+                        Ty::Unit
+                    }
                     Iter::User(x, next) => {
                         let it = self.fresh("iter_");
                         put!(self, "let mut {it} = ");
@@ -484,7 +517,7 @@ impl nz::Show for {name} {{
                 self.map.push((start..self.out.len(), x.span.clone()));
                 ty
             }
-            Iter::User(..) => unreachable!("reported while lowering"),
+            Iter::User(..) | Iter::Rust(..) => unreachable!("reported while lowering"),
         };
         put!(self, ", |{v}| {{\n");
         let (held, _) = held(&ty, &v);
@@ -505,11 +538,21 @@ impl nz::Show for {name} {{
             Pat::Str(s) => format!("({r}).as_str() == {s:?}"),
             Pat::Deref(_, p) => self.test(p, &format!("&**({r})")),
             Pat::As(p, _) => self.test(p, r),
+            Pat::Rust(t, p) => {
+                let v = self.fresh("r");
+                let test = self.test(p, &v);
+                if test == "true" {
+                    return test;
+                }
+                let x = self.take(&format!("({r})"), t);
+                format!("{{ let {v} = &{x}; {test} }}")
+            }
             Pat::Tuple(ps) => self.all(ps.iter().enumerate().map(|(i, p)| (p, format!("&({r}).{i}"))).collect()),
-            Pat::Struct(_, fs) => self.all(
+            Pat::Struct(ty, fs) => self.all(
                 fs.iter()
                     .map(|(f, p)| {
-                        (p, if f.boxed { format!("&*({r}).f_{}", f.name) } else { format!("&({r}).f_{}", f.name) })
+                        let unboxed = if f.boxed { "*" } else { "" };
+                        (p, format!("&{unboxed}({r}).{}", field_name(ty, &f.name)))
                     })
                     .collect(),
             ),
@@ -555,6 +598,13 @@ impl nz::Show for {name} {{
     fn binds(&mut self, p: &Pat, held: Held, v: &str) {
         match p {
             Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
+            Pat::Rust(t, p) => {
+                let by_ref = if held == Held::Own && matches!(t, RustTy::Ref(..)) { "&" } else { "" };
+                let x = self.take(&format!("({by_ref}{v})"), t);
+                let n = self.fresh("r");
+                put!(self, "let {n} = {x};\n");
+                self.binds(p, Held::Own, &n);
+            }
             Pat::Bind(n, _, copy) => put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" }),
             Pat::Deref(mutable, p) => match (held, mutable) {
                 (Held::Own, true) => self.binds(p, Held::Mut, v),
@@ -574,10 +624,10 @@ impl nz::Show for {name} {{
                 }
             }
             Pat::Struct(ty, fs) => {
-                let name = self.names[ty].clone();
+                let name = self.type_path(ty);
                 let names: Vec<String> = fs.iter().map(|_| self.fresh("b")).collect();
                 let fields: Vec<String> =
-                    fs.iter().zip(&names).map(|((f, _), n)| format!("f_{}: {n}", f.name)).collect();
+                    fs.iter().zip(&names).map(|((f, _), n)| format!("{}: {n}", field_name(ty, &f.name))).collect();
                 put!(
                     self,
                     "let {name} {{ {} .. }} = {v};\n",
@@ -634,6 +684,7 @@ impl nz::Show for {name} {{
 
     fn variant_path(&self, ty: &Ty, v: &str) -> String {
         match ty {
+            Ty::Named(n, _) if n.starts_with("Rust.") => format!("{}::{v}", self.type_path(ty)),
             Ty::Named(..) => format!("{}::V_{v}", self.names[ty]),
             _ => v.to_string(),
         }
@@ -723,7 +774,7 @@ impl nz::Show for {name} {{
                 put!(self, ", {n}, {at}) }})");
             }
             Kind::Field(b, n, boxed) => {
-                let f = if matches!(b.ty, Ty::Tuple(_)) { n.clone() } else { format!("f_{n}") };
+                let f = field_name(&b.ty, n);
                 put!(self, "({}", if *boxed { "*" } else { "" });
                 self.place_mut(b);
                 put!(self, ".{f})");
@@ -758,7 +809,7 @@ impl nz::Show for {name} {{
             Kind::Str(s) => put!(self, "nz::text({s:?})"),
             Kind::Local(n) => put!(self, "{n}"),
             Kind::Field(b, n, boxed) => {
-                let f = if matches!(b.ty, Ty::Tuple(_)) { n.clone() } else { format!("f_{n}") };
+                let f = field_name(&b.ty, n);
                 put!(self, "({}", if *boxed { "*" } else { "" });
                 self.expr(b);
                 put!(self, ".{f})");
@@ -1005,6 +1056,25 @@ impl nz::Show for {name} {{
             }
             Kind::Break => put!(self, "break"),
             Kind::Next => put!(self, "continue"),
+            Kind::Rust(f, xs) => self.rust_call(f, xs, &e.span),
+            Kind::FromRust(t, x) => {
+                let v = self.fresh("r");
+                put!(self, "{{ let {v} = ");
+                self.expr(x);
+                let x = self.take(&v, t);
+                put!(self, "; {x} }}");
+            }
+            Kind::Collect(item, x, limit) => {
+                self.expr(x);
+                if let Some(n) = limit {
+                    put!(self, ".take(");
+                    self.expr(n);
+                    put!(self, ")");
+                }
+                let v = self.fresh("r");
+                let x = self.take(&v, item);
+                put!(self, ".map(|{v}| {x}).collect::<Vector<_>>()");
+            }
             Kind::Todo => {
                 let at = self.at(&e.span);
                 put!(self, "nz::trap(\"this isn't written yet\", {at})");
@@ -1133,6 +1203,14 @@ impl nz::Show for {name} {{
     }
 }
 
+/// How Rust names a field of this type.
+fn field_name(of: &Ty, name: &str) -> String {
+    match of.strip() {
+        Ty::Tuple(_) => name.to_string(),
+        Ty::Named(n, _) if n.starts_with("Rust.") => name.to_string(),
+        _ => format!("f_{name}"),
+    }
+}
 /// The type parameters of a generic type.
 fn generics(t: &Ty) -> Vec<String> {
     let mut out = Vec::new();
@@ -1174,7 +1252,7 @@ fn unbox(f: &Field, held: Held, n: String) -> String {
 fn binds_any(p: &Pat) -> bool {
     match p {
         Pat::Bind(..) | Pat::As(..) => true,
-        Pat::Deref(_, p) => binds_any(p),
+        Pat::Deref(_, p) | Pat::Rust(_, p) => binds_any(p),
         Pat::Tuple(ps) | Pat::Variant(_, _, ps) => ps.iter().any(binds_any),
         Pat::Struct(_, fs) => fs.iter().any(|f| binds_any(&f.1)),
         Pat::Slice { before, rest, after, .. } => rest.is_some() || before.iter().chain(after).any(binds_any),
@@ -1196,7 +1274,10 @@ pub fn translate_error(
     let place = |s: &Span| out.nozomi_span(s);
     let span = place(primary).unwrap_or(0..0);
     // rustc names the variable: "borrow of moved value: `cart_12`".
-    let name = message.split('`').nth(1).map(|n| source_name(n.trim_start_matches('*')).to_string());
+    let name = message.split('`').nth(1).map(|n| n.trim_start_matches('*'));
+    // Names the compiler made up have no number after a `_`.
+    let name = name.filter(|n| n.rsplit_once('_').is_some_and(|(_, i)| i.parse::<u32>().is_ok()));
+    let name = name.map(|n| source_name(n).to_string());
     let named =
         |fallback: &str| name.as_ref().filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
     let note = |needle: &str, text: &str| -> Vec<(Span, String)> {
@@ -1227,6 +1308,13 @@ pub fn translate_error(
             vec![],
             None,
         ),
+        // The checker doesn't know the bounds of a Rust function.
+        "E0277" if out.uses_crates => {
+            ("missing-impl", format!("this Rust call needs something its types don't have: {message}"), vec![], None)
+        }
+        _ if out.uses_crates => {
+            ("rust-crate", format!("`rustc` refused this use of a Rust crate: {message}"), vec![], None)
+        }
         _ => (
             "backend",
             format!("`nozomi build` made Rust code that doesn't compile: {message}"),

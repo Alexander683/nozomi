@@ -24,7 +24,7 @@ impl<'a> Lowerer<'a> {
         for (tn, def) in self.core_methods() {
             self.generic(tn, def);
         }
-        let mut p = Program { main: name, args, ..Program::default() };
+        let mut p = Program { main: name, args, crates: self.crates.clone(), ..Program::default() };
         let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
         loop {
             while let Some(job) = self.jobs.pop() {
@@ -45,6 +45,10 @@ impl<'a> Lowerer<'a> {
             let ty = self.types[i].clone();
             i += 1;
             let Ty::Named(n, _) = &ty else { continue };
+            if is_rust(&ty) {
+                p.rust_types.push(ty);
+                continue;
+            }
             let vs = self.variants(&ty);
             let kind = if self.structs.contains_key(n) {
                 TypeKind::Struct(vs.into_iter().next().unwrap().fields)
@@ -56,7 +60,8 @@ impl<'a> Lowerer<'a> {
             };
             let (copy, deriving) = (self.derives(n, "Copy"), self.deriving(n).to_vec());
             let [drop, clone] = glue.remove(&ty).unwrap_or_default();
-            p.types.push(TypeDef { ty, copy, deriving, kind, drop, clone });
+            let cloneable = self.cloneable(&ty, &mut HashSet::new());
+            p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone });
         }
         p
     }

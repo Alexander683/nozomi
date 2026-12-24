@@ -132,6 +132,9 @@ impl<'a> Lowerer<'a> {
             Ty::Result(x, y) => return vec![one("Ok", x), one("Err", y)],
             _ => {}
         }
+        if is_rust(t) {
+            return self.rust_variants(t);
+        }
         let Ty::Named(n, args) = t else { return vec![] };
         let raw: Vec<(String, bool, Vec<(String, &'a Type)>)>;
         let generics: Vec<String>;

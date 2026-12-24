@@ -1,0 +1,1 @@
+6: error[use-after-move]: `xs` was moved, so it can't be used here

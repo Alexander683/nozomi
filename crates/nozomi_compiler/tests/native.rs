@@ -2,7 +2,8 @@
 //! program must print exactly what the interpreter does (D244). And the
 //! programs in `tests/ownership-errors/`, which the interpreter accepts,
 //! must fail to build with the errors in `x.expect`, one
-//! `line: error[code]: message` per line.
+//! `line: error[code]: message` per line. `tests/rust-crates/` has the same
+//! for programs that use Rust crates.
 //!
 //! These need `rustc`. Builds aren't optimized here, to keep them fast.
 
@@ -160,17 +161,44 @@ fn programs_have_their_own_string() {
 
 #[test]
 fn ownership_mistakes_get_the_right_errors() {
-    each_program("tests/ownership-errors", |path, work| {
-        let source = std::fs::read_to_string(path).unwrap();
-        let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
-            Ok(()) => "no error".to_string(),
-            Err(e) => show(e),
-        };
-        let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
-        if got == expected.trim() {
-            Ok(())
-        } else {
-            Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim()))
+    each_program("tests/ownership-errors", fails_as_it_should);
+}
+
+/// Build a program and compare its errors with its `.expect`.
+fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {
+    let source = std::fs::read_to_string(path).unwrap();
+    let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
+        Ok(()) => "no error".to_string(),
+        Err(e) => show(e),
+    };
+    let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
+    if got == expected.trim() {
+        Ok(())
+    } else {
+        Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim()))
+    }
+}
+
+/// Copy the files of a folder that differ, so Cargo doesn't rebuild the rest.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let copy = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_folder(&path, &copy);
+        } else if std::fs::read(&path).ok() != std::fs::read(&copy).ok() {
+            std::fs::copy(&path, &copy).unwrap();
         }
-    });
+    }
+}
+
+/// A package's crates are built in its own `target/`, so this works on a copy
+/// in ours.
+#[test]
+fn programs_can_use_rust_crates() {
+    let copy = root().join("target/rust-crates");
+    copy_folder(&root().join("tests/rust-crates"), &copy);
+    each_program("target/rust-crates", prints_what_it_should);
+    each_program("target/rust-crates/errors", fails_as_it_should);
 }

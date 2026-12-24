@@ -17,6 +17,7 @@ mod functions;
 mod library;
 mod ownership;
 mod patterns;
+mod rust_calls;
 mod statements;
 mod types;
 
@@ -26,7 +27,9 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
+use crate::rust_crates::{Crates, RustTy};
 use patterns::alternatives;
+use rust_calls::is_rust;
 use std::collections::{HashMap, HashSet};
 
 type E<'a> = &'a ast::Expr;
@@ -119,10 +122,11 @@ struct Lowerer<'a> {
     types: Vec<Ty>,
     counter: usize,
     cx: Ctx<'a>,
+    crates: &'a Crates,
 }
 
 /// Lower a checked file. The checker must have found no errors.
-pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>) -> Result<Program, Vec<CheckError>> {
+pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
     let mut l = Lowerer {
         t: typed,
         structs: HashMap::new(),
@@ -136,6 +140,7 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>) -> Result<Program, Vec<C
         types: Vec::new(),
         counter: 0,
         cx: Ctx::default(),
+        crates,
     };
     let mut main = None;
     let mut top_level = None;

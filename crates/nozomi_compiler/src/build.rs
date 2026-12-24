@@ -3,6 +3,7 @@
 use crate::check::{check_file_typed, CheckError};
 use crate::link::{link_for_build, Sources};
 use crate::rust::{print, translate_error};
+use crate::rust_crates::Libraries;
 use std::path::Path;
 use std::process::Command;
 
@@ -21,8 +22,8 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
     translate(path, source).map(|r| r.0)
 }
 
-fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources), BuildError> {
-    let crate::link::Linked { file, sources, errors } = link_for_build(path, source);
+fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources, Libraries), BuildError> {
+    let crate::link::Linked { file, sources, errors, crates } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
@@ -30,8 +31,8 @@ fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources),
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
-    match crate::lower::lower(&file, typed) {
-        Ok(program) => Ok((print(&program, &sources), sources)),
+    match crate::lower::lower(&file, typed, &crates) {
+        Ok(program) => Ok((print(&program, &sources), sources, crates.libraries)),
         Err(errors) => Err(BuildError::Program(errors, sources)),
     }
 }
@@ -39,17 +40,25 @@ fn translate(path: &str, source: &str) -> Result<(crate::rust::Output, Sources),
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    let (rust, sources) = translate(path, source)?;
+    let (rust, sources, libraries) = translate(path, source)?;
     let main = work.join("main.rs");
     let tool = |what: &str, e: std::io::Error| BuildError::Tool(format!("{what}: {e}"));
     std::fs::create_dir_all(work).map_err(|e| tool("cannot make the build folder", e))?;
     std::fs::write(&main, &rust.source).map_err(|e| tool("cannot write the generated Rust", e))?;
     let level = if optimize { "opt-level=3" } else { "opt-level=0" };
+    let mut found = Vec::new();
+    for (name, file) in &libraries.crates {
+        found.extend(["--extern".to_string(), format!("{name}={}", file.display())]);
+    }
+    found.extend(libraries.folders.iter().map(|f| format!("-Ldependency={}", f.display())));
+    found.extend(libraries.native);
     let result = Command::new("rustc")
         // The generated code uses one unstable feature, `dropck_eyepatch`, for
         // the reason `rust.rs` gives. This allows it for this crate only.
         .env("RUSTC_BOOTSTRAP", CRATE)
-        .args(["--edition=2024", "--error-format=json", "--crate-name", CRATE, "-Cpanic=abort", "-C", level, "-o"])
+        .args(["--edition=2024", "--error-format=json", "--crate-name", CRATE, "-Cpanic=abort", "-C", level])
+        .args(found)
+        .arg("-o")
         .arg(out)
         .arg(&main)
         .output()

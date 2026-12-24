@@ -11,6 +11,7 @@
 //! that they call, appear once and stay generic (`Function::generics`).
 
 use crate::ast::{BinOp, Span};
+use crate::rust_crates::{Crates, RustFn, RustTy};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -30,7 +31,7 @@ pub enum Ty {
     Result(Box<Ty>, Box<Ty>),
     Tuple(Vec<Ty>),
     /// A struct or an enum: its name and type arguments. `Program::types`
-    /// has its definition.
+    /// has its definition. A type of a Rust crate is `Rust.regex.Regex`.
     Named(String, Vec<Ty>),
     Fn(Vec<Ty>, Box<Ty>),
     Ref(Box<Ty>),
@@ -77,6 +78,9 @@ pub struct Program {
     /// command line.
     pub main: String,
     pub args: Vec<MainArg>,
+    /// The types of Rust crates it uses, and those crates.
+    pub rust_types: Vec<Ty>,
+    pub crates: Crates,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +96,8 @@ pub struct TypeDef {
     /// `Ty::Named(..)`
     pub ty: Ty,
     pub copy: bool,
+    /// Can all its fields be copied? Some Rust types can't.
+    pub cloneable: bool,
     pub deriving: Vec<String>,
     pub kind: TypeKind,
     /// The functions of its `impl Drop` and `impl Clone`.
@@ -204,6 +210,15 @@ pub enum Kind {
     Next,
     /// `...`
     Todo,
+
+    /// A call of a Rust function. Each argument is of the Nozomi type for the
+    /// parameter, and is converted to Rust's; so is the result.
+    Rust(Box<RustFn>, Vec<Expr>),
+    /// A value of this Rust type as the Nozomi value `Expr::ty` says.
+    FromRust(RustTy, Box<Expr>),
+    /// What a Rust iterator over items of this type still has, as a Vector:
+    /// all of it, or at most so many.
+    Collect(RustTy, Box<Expr>, Option<Box<Expr>>),
 }
 
 #[derive(Debug, Clone)]
@@ -245,6 +260,8 @@ pub enum Pat {
     /// The value here is itself a reference (`true`: a mutable one).
     Deref(bool, Box<Pat>),
     As(Box<Pat>, Box<Pat>),
+    /// A part of a Rust value, converted from this type first.
+    Rust(RustTy, Box<Pat>),
 }
 
 #[derive(Debug, Clone)]
@@ -279,4 +296,6 @@ pub enum Iter {
     Items(Expr),
     /// A user iterator, by value, and its `next`.
     User(Expr, String),
+    /// A Rust iterator, and the type of its items.
+    Rust(Expr, RustTy),
 }

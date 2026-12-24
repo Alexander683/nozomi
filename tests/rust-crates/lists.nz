@@ -1,0 +1,35 @@
+use Rust.shapes.apply
+use Rust.shapes.corners
+use Rust.shapes.doubled
+use Rust.shapes.grow
+use Rust.shapes.join
+use Rust.shapes.largest
+use Rust.shapes.lengths
+use Rust.shapes.rename
+use Rust.shapes.sort
+use Rust.shapes.split
+use Rust.shapes.sum
+use Rust.shapes.unchecked
+
+let main () =
+  let small: Vector<u32> = [1, 2, 3]
+  print "#{sum small}"
+  let parts = split "a,b,c"
+  print "#{parts:?} #{join parts '-'}"
+  print "#{doubled [4, 5]:?}"
+  let mut bytes: Vector<u8> = [1]
+  grow &mut bytes 3
+  bytes.push 9
+  print "#{bytes:?}"
+  let mut numbers: Vector<i32> = [3, 1, 2]
+  sort &mut numbers
+  print "#{numbers:?}"
+  print "#{lengths parts:?}"
+  print "#{corners [2.0, 3.0]:?}"
+  print "#{apply small (fun n -> n * 10):?}"
+  let mark = "#"
+  let renamed = rename ["x", "y"] (fun name i -> "#{mark}#{name}#{i}")
+  print "#{renamed:?}"
+  print "#{largest numbers:?} #{largest [1.5, 0.5]:?}"
+  // SAFETY: there are three items.
+  print "#{unsafe unchecked small 2}"

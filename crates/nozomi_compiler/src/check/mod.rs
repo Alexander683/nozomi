@@ -297,6 +297,8 @@ pub struct Checker<'a> {
     /// Inside an `unsafe`.
     trusted: bool,
     interfaces: &'a [Interface],
+    /// Methods of Rust types that can't be used, and why.
+    refused: Option<&'a HashMap<String, String>>,
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
@@ -383,6 +385,7 @@ impl<'a> Checker<'a> {
             par_depth: 0,
             trusted: false,
             interfaces: &[],
+            refused: None,
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),

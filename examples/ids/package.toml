@@ -1,0 +1,5 @@
+[package]
+name = "ids"
+
+[rust]
+regex = "1"

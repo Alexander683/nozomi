@@ -1,4 +1,4 @@
-//! Just enough JSON to read `rustc`'s error messages.
+//! Just enough JSON to read what `rustc`, `rustdoc` and Cargo say.
 
 pub enum Json {
     Null,
@@ -14,6 +14,23 @@ impl Json {
         match self {
             Json::Object(fs) => fs.iter().find(|f| f.0 == key).map(|f| &f.1),
             _ => None,
+        }
+    }
+    /// A field that is there and not `null`.
+    pub fn has(&self, key: &str) -> Option<&Json> {
+        self.get(key).filter(|x| !matches!(x, Json::Null))
+    }
+    /// The one field of `{"struct": …}`: its name and its value.
+    pub fn only(&self) -> Option<(&str, &Json)> {
+        match self {
+            Json::Object(fs) => fs.first().map(|f| (f.0.as_str(), &f.1)),
+            _ => None,
+        }
+    }
+    pub fn fields(self) -> Vec<(String, Json)> {
+        match self {
+            Json::Object(fs) => fs,
+            _ => vec![],
         }
     }
     pub fn str(&self) -> Option<&str> {

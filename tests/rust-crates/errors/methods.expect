@@ -1,0 +1,3 @@
+6: error[type-mismatch]: a `Rust.shapes.Shape` has no field or method `spin`
+7: error[type-mismatch]: expected `Vector<u32>`, found `Vector<String>`
+8: error[rust-crate]: `*` can't be used on a Rust type yet

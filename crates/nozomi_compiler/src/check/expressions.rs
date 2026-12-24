@@ -442,6 +442,20 @@ impl<'a> Checker<'a> {
         }
         let lt = self.infer(a);
         let rt = self.infer(b);
+        if matches!(self.resolve(&lt), Ty::Var(..)) {
+            self.solve(false);
+        }
+        if !matches!(op, And | Or | Eq | Ne | Lt | Le | Gt | Ge) {
+            let is_rust = |t: &Ty| matches!(self.resolve(t), Ty::Con(ref n, _) if n.starts_with("Rust."));
+            let is_foreign = is_rust(&lt);
+            if is_foreign || is_rust(&rt) {
+                self.error("rust-crate", span, format!("`{}` can't be used on a Rust type yet", op.text()));
+                // Nothing will say which number the other side is.
+                let other = if is_foreign { &rt } else { &lt };
+                self.expect(&Ty::Error, other, span);
+                return Ty::Error;
+            }
+        }
         match op {
             Add | Sub | Mul | Div | Rem => {
                 if matches!(self.resolve(&lt), Ty::Con(ref n, _) if n == "String") && op == Add {

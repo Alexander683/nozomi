@@ -1,0 +1,100 @@
+use Rust.shapes.Countdown
+use Rust.shapes.Hidden
+use Rust.shapes.Id
+use Rust.shapes.Shape
+use Rust.shapes.ShapeError
+use Rust.shapes.Table
+use Rust.shapes.Word
+use Rust.shapes.Words
+use Rust.shapes.double
+use Rust.shapes.dynamic
+use Rust.shapes.numbers
+use Rust.shapes.whole
+
+enum Problem
+  | Shape ShapeError from
+  | Number String
+
+struct Drawing
+  title: String
+  shapes: Vector<Shape>
+
+let describe (s: &Shape) : String =
+  match s with
+    | .Dot -> "a dot"
+    | .Circle r -> "a circle of #{r}"
+    | .Group parts -> "#{parts.len} shapes: #{parts |> .map describe |> .join ", "}"
+    | _ -> "something else"
+
+let read (texts: &Vector<String>) : Result<Drawing, Problem> =
+  let mut shapes = Vector.new
+  for t in texts
+    shapes.push (try Shape.parse t)
+  Ok (Drawing { title: "drawing", shapes })
+
+let explain (e: &ShapeError) : String =
+  match e with
+    | .Empty -> "nothing there"
+    | .Unknown name -> "unknown: #{name}"
+    | .TooBig size limit -> "#{size} > #{limit}"
+    | _ -> "other: #{e}"
+
+let longest (text: &String) : Word? =
+  let mut best = None
+  let mut size = 0
+  for w in Words.of text
+    if w.text.len > size then
+      size = w.text.len
+      best = Some w
+  best
+
+let total (text: &String) : Result<i32, Error> =
+  try dynamic (text != "")
+  let n = try whole text
+  Ok (double n)
+
+let main () =
+  match read ["dot", "circle 2"] with
+    | .Ok d ->
+      print "#{d.title}: #{d.shapes |> .map describe |> .join " and "}"
+      let first = d.shapes[1].clone
+      print "#{first.area} #{first.is_flat} #{first.bigger_than d.shapes[0]}"
+      let group = Shape.Group d.shapes
+      print "#{describe group} #{group.parts.len} #{group:?}"
+    | .Err e -> print "#{e:?}"
+  for t in ["", "square", "circle 500"]
+    match Shape.from_str t with
+      | .Ok s -> print (describe s)
+      | .Err e -> print "#{explain e} / #{e}"
+
+  let mut c = Countdown.new 3
+  print "#{c.left} #{c.label}"
+  c.left += 1
+  c.skip_to 3 |> .skip_to 4
+  for n in move c
+    print "#{n}"
+  print "#{Countdown.new 4 |> .map (fun n -> n * n) |> .collect:?}"
+  print "#{numbers |> .take 3:?}"
+  print (Countdown.new 1 |> .into_label)
+
+  let seven: u32 = 7
+  let (a, b) = (Id.from seven, Id.from "four")
+  print "#{a.number} #{b.number} #{a == b} #{a > b} #{Id.default:?}"
+
+  let text = "a longer word"
+  match longest text with
+    | .Some w -> print w.text
+    | .None -> print "no words"
+
+  let mut table: Table<String, u32> = Table.new
+  table.put "one" 1
+  table.put "two" 2
+  print "#{table.put "one" 10:?} #{table.find "one":?} #{table.find "six":?}"
+  for (k, v) in table.rows
+    print "#{k}=#{v}"
+
+  for t in ["21", "x", ""]
+    match total t with
+      | .Ok n -> print "#{n}"
+      | .Err e -> print "#{e}"
+  print "#{(Hidden.make 5).count}"

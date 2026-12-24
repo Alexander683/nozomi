@@ -1,0 +1,8 @@
+use Rust.shapes.Shape
+use Rust.shapes.sum
+
+let main () =
+  let dot = Shape.parse "dot" |> .unwrap
+  dot.spin
+  print (sum ["one"])
+  let twice = dot * 2

@@ -49,6 +49,14 @@ impl<'a> Lowerer<'a> {
                     return self.struct_pat(fields, base, through);
                 }
                 let Some(v) = vs.into_iter().find(|v| &v.name == name) else { return Pat::Wild };
+                if is_rust(base) {
+                    let subs = args.iter().zip(&v.fields).map(|(a, f)| {
+                        let key = format!("{name}.{}", f.name);
+                        self.rust_part(a, base, &key, f, ty, through)
+                    });
+                    let subs = subs.collect();
+                    return Pat::Variant(base.clone(), v, subs);
+                }
                 let subs = match record {
                     Some((fields, _)) => v
                         .fields
@@ -113,7 +121,12 @@ impl<'a> Lowerer<'a> {
         let mut out = Vec::new();
         for (n, fp) in fields {
             if let Some(f) = def.fields.iter().find(|f| f.name == *n) {
-                let sub = self.part(fp, f.ty.clone(), through);
+                let sub = if is_rust(base) {
+                    let seen = through(base.clone());
+                    self.rust_part(fp, base, n, f, &seen, through)
+                } else {
+                    self.part(fp, f.ty.clone(), through)
+                };
                 out.push((f.clone(), sub));
             }
         }

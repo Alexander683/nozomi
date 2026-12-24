@@ -70,6 +70,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check(&mut self, file: &'a File) {
         self.interfaces = &file.interfaces;
+        self.refused = Some(&file.refused);
         self.collect(&file.items);
         // Constants first: functions may read them.
         for item in &file.items {
@@ -581,6 +582,9 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_node(&mut self, n: NodeId) {
         let def = self.node_def(n);
+        if crate::rust_crates::is_foreign(def) {
+            return;
+        }
         let Ty::Fn(params, ret) = self.node_ty[&n].ty.clone() else { return };
         let self_ty = match (&n, def.receiver.is_some()) {
             (NodeId::Method(_) | NodeId::Default(_), true) => params[0].ty.clone(),

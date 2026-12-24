@@ -15,7 +15,8 @@
 //! (`nozomi_compiler::eval`); the arguments after the file go to `main`
 //! (D317). `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
 //! the compiler's laid-out tokens. `run` type-checks first and refuses a
-//! program with type errors.
+//! program with type errors. A program that uses Rust crates is built and
+//! run instead: the interpreter can't call Rust.
 //!
 //! `nozomi types <file.nz>` — type-check a file and print the errors
 //! (`nozomi_compiler::check`). This becomes part of `check` once `check`
@@ -166,7 +167,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::print::file(&file));
         return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    let nozomi_compiler::link::Linked { file, sources, errors } = nozomi_compiler::link::link(path, &source);
+    let nozomi_compiler::link::Linked { file, sources, errors, crates } = nozomi_compiler::link::link(path, &source);
     if !errors.is_empty() {
         for e in &errors {
             print_check_error(&sources, e);
@@ -184,6 +185,9 @@ fn compiler_command(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;
+    }
+    if !crates.libraries.crates.is_empty() {
+        return run_built(path, &source, &args[2..]);
     }
     let program_args: Vec<String> = args[2..].to_vec();
     // Deep recursion in the program is deep recursion in the interpreter:
@@ -210,8 +214,27 @@ fn compiler_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// The interpreter can't call Rust, so a program that uses a crate is built
+/// first.
+fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
+    let work = std::env::temp_dir().join(format!("nozomi-run-{}", std::process::id()));
+    let program = work.join("program");
+    let code = match nozomi_compiler::build::build(path, source, &work, &program, false) {
+        Ok(()) => match std::process::Command::new(&program).args(args).status() {
+            Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
+            Err(e) => {
+                eprintln!("cannot run the program: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => build_failed(e),
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    code
+}
+
 fn build_command(args: &[String]) -> ExitCode {
-    use nozomi_compiler::build::{build, to_rust, BuildError};
+    use nozomi_compiler::build::{build, to_rust};
     let (mut path, mut out, mut debug, mut rust) = (None, None, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -248,19 +271,23 @@ fn build_command(args: &[String]) -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(BuildError::Tool(m)) => {
-            eprintln!("error: {m}");
-            ExitCode::FAILURE
-        }
-        Err(BuildError::Program(errors, sources)) => {
+        Err(e) => build_failed(e),
+    }
+}
+
+fn build_failed(e: nozomi_compiler::build::BuildError) -> ExitCode {
+    use nozomi_compiler::build::BuildError;
+    match e {
+        BuildError::Tool(m) => eprintln!("error: {m}"),
+        BuildError::Program(errors, sources) => {
             for e in &errors {
                 print_check_error(&sources, e);
             }
             let n = errors.len();
             eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
-            ExitCode::FAILURE
         }
     }
+    ExitCode::FAILURE
 }
 
 /// `error: message`, then the line with the span underlined.

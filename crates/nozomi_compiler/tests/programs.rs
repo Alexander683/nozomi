@@ -10,7 +10,7 @@ use nozomi_compiler::link::{link, Linked};
 
 fn run_program(path: &std::path::Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
-    let Linked { file, sources, errors } = link(&path.to_string_lossy(), &source);
+    let Linked { file, sources, errors, .. } = link(&path.to_string_lossy(), &source);
     if !errors.is_empty() {
         let lines: Vec<String> = errors
             .iter()

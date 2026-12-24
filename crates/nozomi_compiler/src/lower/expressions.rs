@@ -138,6 +138,10 @@ impl<'a> Lowerer<'a> {
                 let xs = items.iter().map(|i| self.tail(i, &elem)).collect();
                 ex(Kind::Vector(xs), vector(elem), span)
             }
+            ExprKind::Struct { .. } | ExprKind::RecordUpdate { .. } if is_rust(&self.type_of(e)) => {
+                self.unsupported(&e.span, "a Rust type made from its fields");
+                unit(&e.span)
+            }
             ExprKind::Struct { name, fields } => {
                 let ty = self.type_of(e);
                 let vs = self.variants(&ty);
