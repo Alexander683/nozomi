@@ -5,7 +5,7 @@
 //! prints the conversions.
 
 use super::*;
-use crate::rust_crates::{Path, RustFn, Text, TextAs};
+use crate::rust_crates::{Path, RustFn, Text, TextAs, INDEX, INDEX_MUT};
 
 pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
@@ -23,7 +23,7 @@ impl<'a> Lowerer<'a> {
             RustTy::Result(a, b) => Ty::Result(bx(self.plain(a, span)), bx(self.plain(b, span))),
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.plain(t, span)).collect()),
             RustTy::Box(t) | RustTy::Ref(_, t) => self.plain(t, span),
-            RustTy::Range(t) => Ty::Range(bx(self.plain(t, span))),
+            RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(bx(self.plain(t, span))),
             RustTy::Fn(ps, r) => {
                 let ps = ps.iter().map(|p| self.taken(p, span)).collect();
                 Ty::Fn(ps, bx(self.plain(r, span)))
@@ -197,6 +197,132 @@ impl<'a> Lowerer<'a> {
         let ty = self.taken(&ret, span);
         let call = RustFn { path, params, ret, generics: f.generics.clone(), is_unsafe: f.is_unsafe };
         ex(Kind::Rust(bx(call), xs), ty, span)
+    }
+
+    // ------------------------------------------------------------- operators
+
+    /// Is there an impl of this operator for these values?
+    pub(super) fn has_operator(&mut self, key: &str, args: &[&Expr], span: &Span) -> bool {
+        self.rust_impl(key, args, span).is_some()
+    }
+
+    /// The impl that takes these values. Rust often has four: `a * b`,
+    /// `&a * b`, `a * &b` and `&a * &b`. A variable is lent if one allows it.
+    fn rust_impl(&mut self, key: &str, args: &[&Expr], span: &Span) -> Option<&'a FnDef> {
+        let mut best: Option<(usize, &'a FnDef)> = None;
+        for i in 0.. {
+            let Some(def) = self.t.free_fns.get(&format!("Rust.{key}.{i}")).copied() else { break };
+            let f = &self.crates.fns[&def.name][0];
+            let check::Ty::Fn(ps, _) = self.t.fns[&(def as *const _)].clone() else { continue };
+            let mut subst = Subst::default();
+            for (p, a) in ps.iter().zip(args) {
+                self.learn(&p.ty, &a.ty, &mut subst);
+            }
+            let types = subst.params.iter();
+            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), RustTy::inside(t))).collect();
+            let params: Vec<RustTy> = f.params.iter().map(|p| p.with(&types)).collect();
+            let known = |t: &RustTy| !t.any(&|t| matches!(t, RustTy::Param(_)));
+            let fits = params.iter().zip(args).all(|(p, a)| known(p) && self.plain(p, span) == *a.ty.strip());
+            if !fits || params.len() != args.len() {
+                continue;
+            }
+            let wrong = params.iter().zip(args).filter(|(p, a)| {
+                let lent = !self.is_copy(a.ty.strip()) && (matches!(a.ty, Ty::Ref(_) | Ty::RefMut(_)) || is_place(a));
+                lent != matches!(p, RustTy::Ref(..))
+            });
+            let wrong = wrong.count();
+            if best.is_none_or(|b| wrong < b.0) {
+                best = Some((wrong, def));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    pub(super) fn rust_operator(&mut self, key: &str, args: Vec<Expr>, span: &Span) -> Expr {
+        let Some(def) = self.rust_impl(key, &args.iter().collect::<Vec<_>>(), span) else {
+            self.unsupported(span, "this operator on a Rust type");
+            return unit(span);
+        };
+        let args = args.into_iter().map(|a| (None, Arg::Core(a))).collect();
+        self.call_rust(def, None, None, args, None, span)
+    }
+
+    /// `x[i]` on a Rust value, or the place it names when it will change.
+    pub(super) fn rust_index(&mut self, x: Expr, i: Expr, changes: bool, span: &Span) -> Expr {
+        if changes {
+            let x = self.borrow_mut(x);
+            if !self.has_operator(INDEX_MUT, &[&x, &i], span) {
+                self.unsupported(span, "a change through this index");
+                return unit(span);
+            }
+            let place = self.rust_operator(INDEX_MUT, vec![x, i], span);
+            if !matches!(place.ty, Ty::RefMut(_)) {
+                self.unsupported(span, "a change of text or a list inside a Rust value");
+            }
+            return deref_all(place);
+        }
+        if !self.has_operator(INDEX, &[&x, &i], span) {
+            // The list a `Deref` leads to.
+            if let Some(list) = self.rust_target(&x, false, span) {
+                if let Ty::Vector(t) = list.ty.clone() {
+                    let i = self.own_as(i, &Ty::Int("usize"));
+                    return ex(Kind::Std("vector.remove", vec![self.temp_mut(list), i]), *t, span);
+                }
+            }
+        }
+        self.rust_operator(INDEX, vec![x, i], span)
+    }
+
+    /// An expression whose value will change: `v["a"]` is then a place in `v`.
+    pub(super) fn changing(&mut self, e: E<'a>) -> Expr {
+        match &e.kind {
+            ExprKind::Index(base, i) if is_rust(self.type_of(base).strip()) => {
+                let (x, i) = (self.changing(base), self.expr(i, None));
+                self.rust_index(x, i, true, &e.span)
+            }
+            ExprKind::Field(base, name) if matches!(self.type_of(base).strip(), Ty::Named(..)) => {
+                let mut x = self.changing(base);
+                let own = self.variants(&x.ty.strip().clone()).iter().any(|v| v.fields.iter().any(|f| f.name == *name));
+                if !own {
+                    x = self.rust_target(&x, true, &e.span).unwrap_or(x);
+                }
+                self.member(x, name, e, vec![], None, e, None)
+            }
+            _ => self.expr(e, None),
+        }
+    }
+
+    /// What `Deref` makes of a Rust value.
+    pub(super) fn rust_target(&mut self, x: &Expr, changes: bool, span: &Span) -> Option<Expr> {
+        let Ty::Named(n, _) = x.ty.strip().clone() else { return None };
+        let name = if changes { "deref_mut" } else { "deref" };
+        let def = self.t.methods.get(&n)?.iter().find(|(d, _)| is_rust(x.ty.strip()) && d.name == name)?.0;
+        Some(self.call_rust(def, Some(n), Some(x.clone()), vec![], None, span))
+    }
+
+    pub(super) fn rust_method_changes(&self, t: &Ty, name: &str) -> bool {
+        let Ty::Named(n, _) = t.strip() else { return false };
+        let ms = self.t.methods.get(n).filter(|_| is_rust(t.strip()));
+        ms.is_some_and(|ms| ms.iter().any(|(d, _)| d.name == name && matches!(d.receiver, Some(Receiver::RefMut))))
+    }
+
+    /// `x.name` where `name` belongs to the type that `x` derefs to.
+    pub(super) fn rust_deref(&mut self, x: &Expr, name: &str, span: &Span) -> Option<Expr> {
+        let target = self.rust_target(x, false, span)?;
+        let changes = match target.ty.strip() {
+            t @ Ty::Named(..) => self.rust_method_changes(t, name),
+            _ => {
+                if check::changes_in_place(name) {
+                    self.unsupported(span, "a change of text or a list inside a Rust value");
+                }
+                false
+            }
+        };
+        if changes {
+            self.rust_target(x, true, span)
+        } else {
+            Some(target)
+        }
     }
 
     // ------------------------------------------------------------- types

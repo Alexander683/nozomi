@@ -17,10 +17,12 @@ mod module;
 mod names;
 mod par_for;
 mod patterns;
+mod rust_types;
 mod statements;
 mod unify;
 
 use crate::ast::*;
+use crate::rust_crates::{operator_key, INDEX, NEG, NOT};
 use exhaustive::*;
 use expressions::*;
 use members::*;
@@ -279,6 +281,8 @@ pub struct Checker<'a> {
     /// Methods by type name: (method name, its node).
     methods: HashMap<String, Vec<(String, NodeId)>>,
     free_fns: Vec<&'a FnDef>,
+    /// The impls of Rust's operators, by operator.
+    operators: HashMap<&'static str, Vec<NodeId>>,
     /// Methods in impls: (type name, def, the impl's trait).
     method_defs: Vec<(String, &'a FnDef, Option<String>)>,
     /// The impl each of them is in.
@@ -398,6 +402,7 @@ impl<'a> Checker<'a> {
             enums: HashMap::new(),
             methods: HashMap::new(),
             free_fns: Vec::new(),
+            operators: HashMap::new(),
             method_defs: Vec::new(),
             method_impls: Vec::new(),
             impl_params: HashMap::new(),

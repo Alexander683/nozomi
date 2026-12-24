@@ -520,7 +520,12 @@ impl Default for String { fn default() -> Self { String::new() } }
 /// A String that points at text it doesn't own (D268). It has no room, so it
 /// never writes to the text or frees it.
 #[inline(always)]
-pub fn text(text: &str) -> String { with_room(text.as_ptr().cast_mut(), text.len(), 0) }
+pub const fn text(text: &str) -> String { with_room(text.as_ptr().cast_mut(), text.len(), 0) }
+/// The text of a literal that the program only borrows.
+pub struct Literal(pub String);
+// SAFETY: nothing changes it.
+unsafe impl Sync for Literal {}
+pub const fn literal(text: &'static str) -> Literal { Literal(self::text(text)) }
 /// Takes over the memory of Rust's String.
 impl From<std::string::String> for String {
     fn from(text: std::string::String) -> Self {
@@ -529,7 +534,7 @@ impl From<std::string::String> for String {
     }
 }
 #[inline(always)]
-fn with_room(start: *mut u8, len: usize, room: usize) -> String {
+const fn with_room(start: *mut u8, len: usize, room: usize) -> String {
     use std::marker::PhantomData as P;
     let block = super::Block { f_start: start, f_size: room, items: P };
     String { f_bytes: Vector { f_block: block, f_count: len, items: P } }

@@ -828,6 +828,11 @@ impl nz::Show for {name} {{
                 put!(self, ")");
             }
             Kind::Copy(p) | Kind::Move(p) => self.expr(p),
+            // The text of a literal is never freed, so a borrow of it can last.
+            Kind::Ref(p) if matches!(p.kind, Kind::Str(_)) => {
+                let Kind::Str(s) = &p.kind else { unreachable!() };
+                put!(self, "{{ static TEXT: nz::Literal = nz::literal({s:?}); &TEXT.0 }}");
+            }
             Kind::Ref(p) => {
                 put!(self, "(&");
                 self.expr(p);

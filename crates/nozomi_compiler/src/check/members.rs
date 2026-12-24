@@ -124,6 +124,11 @@ impl<'a> Checker<'a> {
             }
             return rt;
         }
+        // What `Deref` leads to.
+        let refused = self.refused.is_some_and(|r| r.contains_key(&format!("{tn}.{name}")));
+        if let Some(target) = Some(&rt).filter(|_| foreign && !refused).and_then(|t| self.rust_target(t, span)) {
+            return self.member(&target, name, span);
+        }
         // A Rust iterator has the methods of the Vector of its items.
         if foreign && self.has_method(tn, "next") {
             let items = Ty::Con("Vector".into(), vec![self.elem_type(&rt, span)]);
@@ -212,6 +217,19 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
             Ty::Error => Ty::Error,
+            other if self.is_rust(other) => {
+                let one = matches!(self.resolve(idx), Ty::Var(v) if self.vars[v as usize].kind != Kind::Any);
+                if one {
+                    self.expect(&con("usize"), idx, span);
+                }
+                let given = [other.clone(), idx.clone()];
+                if self.rust_impls(INDEX, &given, span).is_empty() {
+                    if let Some(target) = self.rust_target(other, span) {
+                        return self.index_type(&target, idx, span);
+                    }
+                }
+                self.rust_operator(INDEX, &given, span)
+            }
             other => {
                 let s = self.show(other);
                 self.error("type-mismatch", span, format!("a `{s}` can't be indexed"));

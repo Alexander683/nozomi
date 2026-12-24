@@ -1,0 +1,38 @@
+use Rust.shapes.Big
+use Rust.shapes.Grid
+use Rust.shapes.Guard
+use Rust.shapes.Point
+use Rust.shapes.Title
+
+let area (a: &Big) (b: &Big) = a * b
+
+let main () =
+  let (a, b) = (Big.of 3, Big.of 4)
+  print "#{a + b:?} #{a * b * a:?} #{area a b:?} #{a:?} #{2 * a.clone:?} #{b.clone + 1:?}"
+  let mut c = Big.of 1
+  c += 5
+  c *= b
+  print "#{c:?} #{-c:?}"
+
+  let p = Point.new 1.0 2.0
+  let mut q = 3.0 * p * 2.0
+  print "#{q.x} #{q.y} #{p * q}"
+  q.x = 0.5
+  q.y += 1.0
+  q *= 2.0
+  print "#{q.x} #{q.y} #{p.x}"
+
+  let mut grid = Grid.new ["first", "second"] 3
+  grid[(1, 2)] = 5
+  grid[(1, 2)] += 1
+  grid["first"][0] = 7
+  grid["second"][0] -= 1
+  let name = "second"
+  print "#{grid[(0, 0)]} #{grid[name].items:?} #{grid[name][2]}"
+
+  let mut guard = Guard.over 5
+  guard.skip_to 9
+  guard.left -= 1
+  print "#{guard.left} #{guard.label}"
+  let title = Title.of "north wind"
+  print "#{title.len} #{title.upper} #{title.starts_with "north"}"

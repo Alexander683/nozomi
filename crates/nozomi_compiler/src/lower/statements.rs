@@ -129,12 +129,24 @@ impl<'a> Lowerer<'a> {
                 return;
             }
         }
-        let t = self.expr(target, None);
+        let t = self.changing(target);
         let place = deref_all(t);
         if let Kind::FromRust(..) = place.kind {
             self.unsupported(span, "a change of this field of a Rust type");
         }
         self.need_mut(&place);
+        if let Some(op) = op.filter(|_| is_rust(&place.ty)) {
+            let x = self.expr(value, None);
+            let changes = format!("{}=", op.text());
+            let there = self.borrow_mut(place.clone());
+            if self.has_operator(&changes, &[&there, &x], span) {
+                let call = self.rust_operator(&changes, vec![there, x], span);
+                return out.push(Stmt::Expr(call));
+            }
+            let x = self.rust_operator(op.text(), vec![place.clone(), x], span);
+            let x = self.own_as(x, &place.ty.clone());
+            return out.push(Stmt::Assign(place, x));
+        }
         let x = self.tail(value, &place.ty.clone());
         out.push(match op {
             Some(op) => Stmt::Update(place, op, x, span.clone()),

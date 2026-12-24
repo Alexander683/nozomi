@@ -41,7 +41,7 @@ impl Printer<'_> {
             RustTy::Box(t) => format!("Box<{}>", one(t)),
             RustTy::Ref(true, t) => format!("&mut {}", one(t)),
             RustTy::Ref(false, t) => format!("&{}", one(t)),
-            RustTy::Range(t) => format!("::std::ops::Range<{}>", one(t)),
+            RustTy::Range(t) | RustTy::AnyRange(t) => format!("::std::ops::Range<{}>", one(t)),
             RustTy::Named(n, args) => {
                 let Some(t) = self.crates.types.get(n) else { return "_".into() };
                 let mut inside = vec!["'_".to_string(); t.lifetimes];
@@ -207,6 +207,14 @@ impl Printer<'_> {
                 return put!(self, "{s:?}");
             }
         }
+        // `0..=255` has no end that fits a `u8`, so it stays as it is.
+        if let (Kind::Range(a, b, true), RustTy::AnyRange(_)) = (&x.kind, t) {
+            put!(self, "(");
+            self.expr(a);
+            put!(self, "..=");
+            self.expr(b);
+            return put!(self, ")");
+        }
         if let RustTy::Fn(ps, ret) = t {
             let names: Vec<String> = ps.iter().map(|_| self.fresh("a")).collect();
             put!(self, "|{}| {{ let r = (", names.join(", "));
@@ -258,7 +266,7 @@ impl Printer<'_> {
             RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.give(x, t)),
             RustTy::Box(t) => format!("Box::new({})", self.give(x, t)),
-            RustTy::Range(_) => format!("nz::rust_range({x})"),
+            RustTy::Range(_) | RustTy::AnyRange(_) => format!("nz::rust_range({x})"),
             RustTy::Error => format!("nz::rust_error({x})"),
             _ => x.to_string(),
         }

@@ -72,6 +72,11 @@ impl<'a> Checker<'a> {
         self.interfaces = &file.interfaces;
         self.refused = Some(&file.refused);
         self.collect(&file.items);
+        for (i, f) in self.free_fns.iter().enumerate() {
+            if let Some(key) = operator_key(&f.name) {
+                self.operators.entry(key).or_default().push(NodeId::Free(i));
+            }
+        }
         // Constants first: functions may read them.
         for item in &file.items {
             if let Stmt::Const { name, ty, value, span } = item {

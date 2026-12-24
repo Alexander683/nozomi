@@ -50,13 +50,21 @@ impl<'a> Lowerer<'a> {
                     if let ExprKind::Int(n) = &a.kind {
                         return ex(Kind::Int(-*n), self.type_of(a), span);
                     }
-                    let x = self.scalar(a);
-                    let t = x.ty.clone();
+                    let x = self.expr(a, None);
+                    if is_rust(x.ty.strip()) {
+                        return self.rust_operator(NEG, vec![x], span);
+                    }
+                    let t = x.ty.strip().clone();
+                    let x = self.own_as(x, &t);
                     ex(Kind::Neg(bx(x)), t, span)
                 }
                 UnOp::Not => {
-                    let x = self.scalar(a);
-                    let t = x.ty.clone();
+                    let x = self.expr(a, None);
+                    if is_rust(x.ty.strip()) {
+                        return self.rust_operator(NOT, vec![x], span);
+                    }
+                    let t = x.ty.strip().clone();
+                    let x = self.own_as(x, &t);
                     ex(Kind::Not(bx(x)), t, span)
                 }
                 UnOp::Deref => {
@@ -74,7 +82,7 @@ impl<'a> Lowerer<'a> {
                 }
             },
             ExprKind::Ref { mutable, expr } => {
-                let x = self.expr(expr, None);
+                let x = if *mutable { self.changing(expr) } else { self.expr(expr, None) };
                 if *mutable {
                     self.borrow_mut(x)
                 } else {
@@ -89,6 +97,10 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let b = self.expr(base, None);
+                if is_rust(b.ty.strip()) {
+                    let i = self.expr(idx, None);
+                    return self.rust_index(b, i, false, span);
+                }
                 let b = deref_all(b);
                 let i = self.scalar(idx);
                 let Ty::Vector(t) = b.ty.clone() else {
@@ -340,6 +352,7 @@ impl<'a> Lowerer<'a> {
                 let (a, b) = (self.borrow(a), self.borrow(b));
                 ex(Kind::Compare(op, bx(a), bx(b)), Ty::Bool, span)
             }
+            _ if is_rust(a.ty.strip()) || is_rust(b.ty.strip()) => self.rust_operator(op.text(), vec![a, b], span),
             _ => {
                 let t = a.ty.strip().clone();
                 let (a, b) = (self.own_as(a, &t), self.own_as(b, &t));
