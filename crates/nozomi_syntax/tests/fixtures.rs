@@ -8,18 +8,7 @@ use nozomi_syntax::{parse, tree};
 /// M0; this list is the owner's decision, not a weakened test). The test
 /// fails if a listed fixture starts passing, so the list only shrinks.
 /// `cargo run --example fixture_status` shows the current state.
-const KNOWN_FAILING: &[&str] = &[
-    "a-first-look.nz",                    // `for mut` (D312), task 23
-    "compile-time.nz",                    // `deriving` (D314), task 23
-    "doc-performance.nz",                 // `for mut` (D312), task 23
-    "doc-ponko.nz",                       // `query<(…)>` generic args after `.`, task 24
-    "doc-principles.nz",                  // `for mut` (D312), task 23
-    "doc-toolchain.nz",                   // `for mut` (D312), task 23
-    "loops-recursion-and-closures.nz",    // `for mut`; leading-dot line after `)` (D335), tasks 23–24
-    "operators-and-equality.nz",          // `deriving` (D314), task 23
-    "ownership-and-borrowing.nz",         // `for mut` (D312), task 23
-    "traits-and-generics.nz",             // `deriving` (D314), task 23
-];
+const KNOWN_FAILING: &[&str] = &[];
 
 /// Parse every fixture file and check it is error-free and lossless.
 /// The assertion names the failing file so a new fixture points straight at

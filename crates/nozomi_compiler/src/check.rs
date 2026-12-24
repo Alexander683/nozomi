@@ -837,7 +837,7 @@ impl<'a> Checker<'a> {
             let def = self.node_def(n);
             let st = self.node_self_ty(n, &def.span);
             self.self_ty.push(st.clone());
-            let outer = if let NodeId::Method(i) = n { self.impl_params(i, &def.span) } else { HashMap::new() };
+            let outer = if let NodeId::Method(i) = n { self.impl_params(i) } else { HashMap::new() };
             let t = self.def_mono_type(def, outer);
             // A `val` line fixes the type: a top-level one for a
             // function, the trait's for a method of a trait impl or a
@@ -1211,7 +1211,7 @@ impl<'a> Checker<'a> {
                     "Map" | "Result" => 2,
                     _ => 0,
                 });
-                let names = self.impl_params(i, span);
+                let names = self.impl_params(i);
                 let imp = self.method_impls[i];
                 let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
                 let mut args: Vec<Ty> = written.iter().map(|t| self.conv_type(t, &names, span)).collect();
@@ -1226,7 +1226,7 @@ impl<'a> Checker<'a> {
 
     /// `impl<T: Eq> Set<T>`: the parameters are rigid in the methods, which
     /// know only what the bounds say.
-    fn impl_params(&mut self, method: usize, span: &Span) -> HashMap<String, Ty> {
+    fn impl_params(&mut self, method: usize) -> HashMap<String, Ty> {
         if let Some(m) = self.impl_params.get(&method) {
             return m.clone();
         }

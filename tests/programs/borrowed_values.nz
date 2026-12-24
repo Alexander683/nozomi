@@ -1,0 +1,23 @@
+/// A name bound through `&mut` stands for the place itself (D276).
+struct Barrel
+  size: u32
+
+let refill (xs: &mut Vector<u32>) =
+  let fresh = [7, 8]
+  xs = fresh
+
+let rename (s: &mut String) =
+  s = "new"
+
+let grow (b: &mut Barrel) =
+  b = Barrel { size: b.size + 1 }
+
+let main () =
+  let mut xs: Vector<u32> = [1]
+  let before = xs.clone
+  refill &mut xs
+  let mut s = "old"
+  rename &mut s
+  let mut b = Barrel { size: 1 }
+  grow &mut b
+  print "#{before:?} #{xs:?} #{s} #{b.size}"

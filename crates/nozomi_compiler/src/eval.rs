@@ -618,12 +618,8 @@ impl<'a> Interp<'a> {
             ExprKind::Unary(UnOp::Deref, inner) if op.is_none() => {
                 // `*self = …`: whoever lent the value must see the new one.
                 let old = self.eval(inner, env)?;
-                match (&old, rhs.deep_clone()) {
-                    (Value::List(a), Value::List(b)) => *a.borrow_mut() = b.take(),
-                    (Value::Map(a), Value::Map(b)) => *a.borrow_mut() = b.take(),
-                    (Value::Str(a), Value::Str(b)) => *a.borrow_mut() = b.take(),
-                    (Value::Struct(a), Value::Struct(b)) => *a.fields.borrow_mut() = b.fields.take(),
-                    _ => return self.assign(inner, op, rhs, env, span),
+                if !old.replace(&rhs) {
+                    return self.assign(inner, op, rhs, env, span);
                 }
                 Ok(())
             }
@@ -1457,7 +1453,8 @@ impl<'a> Interp<'a> {
     ) -> R<'a, Value<'a>> {
         let scope = Scope::new(Some(env.clone()));
         if let Some(r) = recv {
-            scope.define("self", Slot::own(r));
+            let slot = Slot::own(r);
+            scope.define("self", if def.receiver == Some(Receiver::RefMut) { slot.lent() } else { slot });
         } else if def.receiver.is_some() {
             return err(span, format!("`{}` is a method: call it on a value", def.name));
         }
@@ -1488,6 +1485,7 @@ impl<'a> Interp<'a> {
             );
         }
         let mut pos = positional.into_iter();
+        let lends = |t: &Option<Type>| matches!(t, Some(Type::Ref { mutable: true, .. }));
         for p in &def.params {
             let v = match &p.label {
                 None => pos.next().unwrap(),
@@ -1504,7 +1502,7 @@ impl<'a> Interp<'a> {
                 return err(&p.pat.span, format!("the argument {} doesn't match this pattern", builtins::debug(&v)));
             }
             for (n, s) in binds {
-                scope.define(&n, s);
+                scope.define(&n, if lends(&p.ty) { s.lent() } else { s });
             }
         }
         if let Some((l, _)) = labelled.first() {
@@ -1524,7 +1522,6 @@ impl<'a> Interp<'a> {
             self.self_ty.pop();
         }
         self.lent = Lent::default();
-        let lends = |t: &Option<Type>| matches!(t, Some(Type::Ref { mutable: true, .. }));
         if def.receiver == Some(Receiver::RefMut) || def.params.iter().any(|p| lends(&p.ty)) {
             // The first binding of a name: the body may shadow it.
             let left = |n: &str| scope.vars.borrow().iter().find(|(m, _)| m == n).map(|(_, s)| s.get());

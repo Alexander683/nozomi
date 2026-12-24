@@ -44,30 +44,18 @@ pub struct Parser<'a, 'b> {
     else_taken: bool,
 }
 
-/// Operator precedence. `expression` recurses with `prec + 1`, so a larger
-/// number binds tighter (D147). D149: `|>` binds looser than arithmetic and
-/// tighter than comparisons and `&&`/`||`.
+/// Operator precedence (D147, D149), the same table as the compiler's. A
+/// larger number binds tighter.
 mod prec {
-    /// Juxtaposed call and `.await` suffix.
-    pub const CALL: u8 = 1;
-    /// Prefix `-`, `!` and `*`.
-    pub const PREFIX: u8 = 2;
-    /// `==`, `!=`, `<`, `<=`, `>`, `>=` — non-associating (D175).
+    pub const OR: u8 = 1;
+    pub const AND: u8 = 2;
+    /// `==`, `<` and the like, which don't chain (D175).
     pub const COMPARE: u8 = 3;
-    /// `&&`.
-    pub const AND: u8 = 4;
-    /// `||`.
-    pub const OR: u8 = 5;
-    /// `|>` (D149).
-    pub const PIPE: u8 = 6;
-    /// `*`, `/`, `%`, `*%`.
-    pub const MUL: u8 = 7;
-    /// `+`, `-`, `+%`, `-%`.
-    pub const ADD: u8 = 8;
-    /// `<<`, `>>`.
-    pub const SHIFT: u8 = 9;
-    /// `^`.
-    pub const CARET: u8 = 10;
+    pub const CARET: u8 = 4;
+    pub const PIPE: u8 = 5;
+    pub const SHIFT: u8 = 6;
+    pub const ADD: u8 = 7;
+    pub const MUL: u8 = 8;
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
@@ -316,7 +304,10 @@ impl<'a, 'b> Parser<'a, 'b> {
         }
         self.bump();
         self.open(NodeKind::Block);
+        // A `match` in an arm has arms of its own.
+        let arms = std::mem::take(&mut self.arm_depth);
         self.with_else_taken(false, |p| p.statements());
+        self.arm_depth = arms;
         self.close();
         true
     }
@@ -356,6 +347,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.arm();
         } else {
             match self.next_kind() {
+                Some(TokenKind::Keyword(Keyword::Next)) if self.field_ahead() => self.field(),
                 Some(TokenKind::Keyword(Keyword::Use)) => self.use_item(),
                 Some(TokenKind::Keyword(Keyword::Struct)) => self.struct_item(),
                 Some(TokenKind::Keyword(Keyword::Enum)) => self.enum_item(),
@@ -512,6 +504,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.open(NodeKind::StructItem);
         self.take(); // `struct`
         self.name_and_generics();
+        self.deriving();
         self.block();
         self.close();
     }
@@ -521,6 +514,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.open(NodeKind::EnumItem);
         self.take(); // `enum`
         self.name_and_generics();
+        self.deriving();
         // A `|` line under an `enum` names a variant, not a match arm.
         self.enum_body = true;
         self.block();
@@ -528,9 +522,19 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.close();
     }
 
-    /// Is an identifier followed by `:`? Then the line is a field.
+    /// `deriving Copy, Json.Encode` after a type's name (D314, D330).
+    fn deriving(&mut self) {
+        if self.at_ident() && self.next_text() == "deriving" {
+            while self.at_token() {
+                self.take();
+            }
+        }
+    }
+
+    /// Is an identifier followed by `:`? Then the line is a field. A field
+    /// may be called `next`.
     fn field_ahead(&self) -> bool {
-        if !self.at_ident() {
+        if !self.at_ident() && !self.at_kw(Keyword::Next) {
             return false;
         }
         self.at_next_punct(Punct::Colon)
@@ -539,7 +543,7 @@ impl<'a, 'b> Parser<'a, 'b> {
     /// `id: u64` in a struct, or `name: value` in a struct literal.
     fn field(&mut self) {
         self.open(NodeKind::Field);
-        if self.at_ident() {
+        if self.at_ident() || self.at_kw(Keyword::Next) {
             self.take();
         }
         if self.take_punct(Punct::Colon) {
@@ -1070,88 +1074,15 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     // -------------------------------------------------------- statements
 
-    /// A pattern: names, `.Variant`, tuples, records, `|` alternatives.
+    /// `A | B as name`. A `|` that starts a line opens the next arm.
     fn pattern(&mut self) {
-        match self.next_punct() {
-            Some(Punct::LParen) => {
-                self.open(NodeKind::TuplePattern);
-                self.take();
-                while self.at_token() && !self.at_punct(Punct::RParen) {
-                    if self.at_punct(Punct::Comma) {
-                        self.take();
-                        continue;
-                    }
-                    let before = self.pos;
-                    self.pattern();
-                    if self.pos == before {
-                        // A sub-pattern that consumes nothing would loop
-                        // forever; leave the token to the recovery.
-                        break;
-                    }
-                }
-                self.take_punct(Punct::RParen);
-                self.close();
-            }
-            Some(Punct::LBracket) => {
-                self.open(NodeKind::RecordPattern);
-                self.take();
-                while self.at_token() && !self.at_punct(Punct::RBracket) {
-                    self.take();
-                }
-                self.take_punct(Punct::RBracket);
-                self.close();
-            }
-            Some(Punct::LBrace) => {
-                self.open(NodeKind::RecordPattern);
-                self.take();
-                while self.at_token() && !self.at_punct(Punct::RBrace) {
-                    self.take();
-                }
-                self.take_punct(Punct::RBrace);
-                self.close();
-            }
-            _ => {
-                if self.at_punct(Punct::Dot) {
-                    self.take(); // `.Variant`
-                    if self.at_ident() {
-                        self.take();
-                    }
-                    // `.Rect { width, height, .. }`: a record pattern after
-                    // the variant name (D182: named fields).
-                    if self.at_punct(Punct::LBrace) {
-                        self.open(NodeKind::RecordPattern);
-                        self.take();
-                        while self.at_token() && !self.at_punct(Punct::RBrace) {
-                            self.take();
-                        }
-                        self.take_punct(Punct::RBrace);
-                        self.close();
-                    }
-                    // Bound names after a variant.
-                    while self.at_ident() || self.at_literal() {
-                        self.take();
-                    }
-                    // `Ok ()` / `.Ok ()`: a payload pattern after the
-                    // constructor name (D182).
-                    if self.at_punct(Punct::LParen) {
-                        self.pattern();
-                    }
-                } else {
-                    while self.at_token()
-                        && (self.at_ident() || self.at_literal() || self.at_lifetime())
-                    {
-                        self.take();
-                    }
-                    if self.at_punct(Punct::ColonColon) {
-                        self.path();
-                    }
-                    if self.at_punct(Punct::LParen) {
-                        self.pattern();
-                    }
-                }
-            }
+        self.pattern_variant();
+        while self.at_punct(Punct::Pipe) && !self.first_on_line() {
+            self.open(NodeKind::OrPattern);
+            self.take();
+            self.pattern_variant();
+            self.close();
         }
-        // `(_, []) as all`, `A | B`.
         if self.at_ident() && self.next_text() == "as" {
             self.open(NodeKind::AsPattern);
             self.take();
@@ -1159,12 +1090,112 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.take();
             }
             self.close();
-        } else if self.at_punct(Punct::Pipe) && self.depth > 0 {
-            self.open(NodeKind::OrPattern);
-            self.take();
-            self.pattern();
-            self.close();
         }
+    }
+
+    /// `.Variant a b`, `Order.Shipped at`, `.Rect { width, .. }`, or one atom.
+    fn pattern_variant(&mut self) {
+        let named = self.at_ident() && self.next_text().starts_with(char::is_uppercase);
+        if !named && !self.at_punct(Punct::Dot) {
+            return self.pattern_atom();
+        }
+        if named {
+            self.take();
+        }
+        while self.at_punct(Punct::Dot) || self.at_punct(Punct::ColonColon) {
+            // `Some .None`: a dot after a space is the next pattern.
+            if named && !self.touches_prev() {
+                break;
+            }
+            self.take();
+            if self.at_ident() {
+                self.take();
+            }
+            if !named {
+                break;
+            }
+        }
+        if self.at_punct(Punct::LBrace) {
+            return self.pattern_atom();
+        }
+        while self.at_literal()
+            || self.at_kw(Keyword::True)
+            || self.at_kw(Keyword::False)
+            || self.at_kw(Keyword::Mut)
+            || (self.at_ident() && self.next_text() != "as")
+            || matches!(self.next_punct(), Some(Punct::LParen | Punct::LBracket | Punct::Dot | Punct::Minus))
+        {
+            let before = self.pos;
+            self.pattern_atom();
+            if self.pos == before {
+                break;
+            }
+        }
+    }
+
+    /// A name, a literal, `.Variant` without a payload, or a group.
+    fn pattern_atom(&mut self) {
+        match self.next_punct() {
+            Some(Punct::LParen) => self.pattern_group(NodeKind::TuplePattern, Punct::RParen),
+            Some(Punct::LBracket) => self.pattern_group(NodeKind::RecordPattern, Punct::RBracket),
+            Some(Punct::LBrace) => self.pattern_group(NodeKind::RecordPattern, Punct::RBrace),
+            Some(Punct::Dot) => {
+                self.take();
+                if self.at_ident() {
+                    self.take();
+                }
+            }
+            Some(Punct::Amp) => {
+                self.take();
+                self.take_kw(Keyword::Mut);
+                self.pattern_atom();
+            }
+            Some(Punct::Minus) => {
+                // `-1`, and not the `<-` of a `select` arm.
+                self.take();
+                if self.at_literal() {
+                    self.take();
+                }
+            }
+            _ => {
+                self.take_kw(Keyword::Mut);
+                if self.at_ident()
+                    || self.at_kw(Keyword::Next)
+                    || self.at_literal()
+                    || self.at_lifetime()
+                    || self.at_kw(Keyword::True)
+                    || self.at_kw(Keyword::False)
+                {
+                    self.take();
+                }
+            }
+        }
+    }
+
+    /// `(a, b)`, `[first, .., last]`, `{ id, status: .Paid, .. }`.
+    fn pattern_group(&mut self, kind: NodeKind, close: Punct) {
+        self.open(kind);
+        self.take();
+        while self.at_token() && !self.at_punct(close) {
+            // `rest @ ..` and `status: .Paid` have their own punctuation.
+            if matches!(self.next_punct(), Some(Punct::Comma | Punct::Colon | Punct::At))
+                || (self.at_punct(Punct::Dot) && self.at_next_punct(Punct::Dot))
+            {
+                if self.take_punct(Punct::Dot) {
+                    self.take();
+                } else {
+                    self.take();
+                }
+                continue;
+            }
+            let before = self.pos;
+            self.pattern();
+            if self.pos == before {
+                break;
+            }
+        }
+        self.take_punct(close);
+        self.close();
     }
 
     /// `for [par] [move] pattern in expr` and its body.
@@ -1211,10 +1242,22 @@ impl<'a, 'b> Parser<'a, 'b> {
         // Either branch is an indented block or one expression on the line
         // (D200: `if c then a else b` needs no closing word).
         self.with_else_taken(true, |p| p.block_or_body());
+        if self.newline_then_else() {
+            self.bump();
+        }
         if self.take_kw(Keyword::Else) {
             self.block_or_body();
         }
         self.close();
+    }
+
+    /// An `else` on its own line, under its `if`.
+    fn newline_then_else(&self) -> bool {
+        let next = |n: usize| self.layouted.events.get(self.pos + n);
+        next(0).is_some_and(|e| e.kind == EventKind::Newline)
+            && next(1).is_some_and(|e| {
+                e.kind == EventKind::Token && self.lexed.tokens[e.token as usize].kind == TokenKind::Keyword(Keyword::Else)
+            })
     }
 
     /// `select` with its arms.
@@ -1366,8 +1409,9 @@ impl<'a, 'b> Parser<'a, 'b> {
             | Some(Punct::Gt)
             | Some(Punct::GtEq) => Some(prec::COMPARE),
             Some(Punct::DoubleAmp) => Some(prec::AND),
-            // Inside an arm body the `|` opens the next arm (D141).
-            Some(Punct::Pipe) if self.arm_depth == 0 => Some(prec::OR),
+            // The lexer reads `||` and `|` as one kind; a single `|` opens
+            // an arm.
+            Some(Punct::Pipe) if self.next_text() == "||" => Some(prec::OR),
             _ => None,
         }
     }
@@ -1550,10 +1594,17 @@ impl<'a, 'b> Parser<'a, 'b> {
         loop {
             match self.next_punct() {
                 Some(Punct::Dot) => {
+                    // `f .name`: a new argument (D320).
+                    if !self.touches_prev() && !self.first_on_line() {
+                        break;
+                    }
                     self.open(NodeKind::Member);
                     self.take(); // `.`
-                    if self.at_ident() {
+                    if self.at_ident() || (self.at_token() && self.touches_prev() && matches!(self.next_kind(), Some(TokenKind::Keyword(_)))) {
                         self.take();
+                    }
+                    if self.generics_ahead() {
+                        self.generics();
                     }
                     if self.at_punct(Punct::LParen) && self.touches_prev() {
                         self.open(NodeKind::Arg);
@@ -1595,6 +1646,38 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
         }
         self.close();
+    }
+
+    /// `query<(&mut Transform, &Velocity)>`: a touching `<` that closes
+    /// before anything a type can't hold.
+    fn generics_ahead(&self) -> bool {
+        if !self.at_punct(Punct::Lt) || !self.touches_prev() {
+            return false;
+        }
+        let mut level = 0;
+        for event in &self.layouted.events[self.pos..] {
+            if event.kind != EventKind::Token {
+                return false;
+            }
+            match self.lexed.tokens[event.token as usize].kind {
+                TokenKind::Punct(Punct::Lt) => level += 1,
+                TokenKind::Punct(Punct::Gt) => {
+                    level -= 1;
+                    if level == 0 {
+                        return true;
+                    }
+                }
+                TokenKind::Ident
+                | TokenKind::Lifetime
+                | TokenKind::Keyword(Keyword::Mut)
+                | TokenKind::Punct(
+                    Punct::Comma | Punct::Amp | Punct::Dot | Punct::Question | Punct::Arrow | Punct::LParen | Punct::RParen
+                    | Punct::LBracket | Punct::RBracket,
+                ) => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// One atom: a literal, a name, a parenthesised group, an array, a
@@ -1755,10 +1838,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.closure();
             }
             Some(TokenKind::Keyword(Keyword::Move)) => {
-                // `move fun …`
-                self.open(NodeKind::Closure);
+                // `move fun …`, or `move order`.
+                let next = self.layouted.events.get(self.pos + 1).filter(|e| e.kind == EventKind::Token);
+                let closure = next.is_some_and(|e| {
+                    matches!(self.lexed.tokens[e.token as usize].kind, TokenKind::Keyword(Keyword::Fun | Keyword::Function))
+                });
+                self.open(if closure { NodeKind::Closure } else { NodeKind::Prefix });
                 self.take();
-                self.closure();
+                if closure {
+                    self.closure();
+                } else {
+                    self.postfix();
+                }
                 self.close();
             }
             Some(TokenKind::Keyword(Keyword::Async))
@@ -1778,15 +1869,34 @@ impl<'a, 'b> Parser<'a, 'b> {
                 self.closure();
                 self.close();
             }
+            // `???`: a typed hole (D336).
+            Some(TokenKind::Punct(Punct::Question)) => {
+                self.take();
+                while self.at_punct(Punct::Question) && self.touches_prev() {
+                    self.take();
+                }
+            }
             Some(TokenKind::Ident) if self.next_text() == "dyn" => {
                 self.open(NodeKind::Type);
                 self.take();
-                self.name_and_generics();
+                if self.at_punct(Punct::Amp) {
+                    self.open(NodeKind::Prefix); // `dyn &circle`
+                    self.take();
+                    self.postfix();
+                    self.close();
+                } else {
+                    self.name_and_generics();
+                }
                 self.close();
             }
             _ => {
-                // A name, a path, or a struct literal.
-                self.name_and_generics();
+                // A name, a path, or a struct literal. `a < b` compares.
+                if self.at_ident() || self.at_kw(Keyword::Next) {
+                    self.take();
+                }
+                if self.generics_ahead() {
+                    self.generics();
+                }
                 // `a::b::c` is one path, so the segments stay in this node.
                 // A turbofish `::<T>` (D14, D64) is a generic list.
                 while self.at_punct(Punct::ColonColon) {
@@ -1815,7 +1925,11 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             let before = self.pos;
             if self.field_ahead() {
-                self.field();
+                self.open(NodeKind::Field);
+                self.take();
+                self.take(); // `:`
+                self.expression(0);
+                self.close();
             } else {
                 self.expression(0);
             }
@@ -1946,6 +2060,13 @@ impl<'a, 'b> Parser<'a, 'b> {
         self.expect_punct(Punct::Arrow);
         self.block_or_body();
         self.close();
+    }
+
+    /// Is the next token the first one on its physical line?
+    fn first_on_line(&self) -> bool {
+        let Some(event) = self.peek().filter(|e| e.kind == EventKind::Token) else { return true };
+        let line = self.lexed.tokens[event.token as usize].line;
+        self.previous_token().is_none_or(|prev| prev.line != line)
     }
 
     /// Does the token before the cursor touch it?

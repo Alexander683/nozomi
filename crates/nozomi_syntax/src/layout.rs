@@ -88,60 +88,43 @@ struct Layout<'a> {
     lexed: &'a Lexed,
     events: Vec<Event>,
     errors: Vec<LayoutError>,
-    /// Open block indentations; the first entry is always 0.
-    stack: Vec<u32>,
-    /// Bracket depth at the end of the line being processed.
+    /// Open blocks: their column, and how many brackets were open where
+    /// they started. The first entry is the file.
+    blocks: Vec<(u32, u32)>,
+    /// Open brackets.
     depth: u32,
-    /// True when the line above is a header that ended with a binary
-    /// operator and was continued by a deeper line. The next line starts
-    /// the body, so it opens a block.
-    header_pending: bool,
+    /// The first token of the logical line.
+    head: u32,
 }
 
 impl<'a> Layout<'a> {
     fn new(lexed: &'a Lexed) -> Layout<'a> {
-        Layout {
-            lexed,
-            events: Vec::new(),
-            errors: Vec::new(),
-            stack: vec![0],
-            depth: 0,
-            header_pending: false,
-        }
+        Layout { lexed, events: Vec::new(), errors: Vec::new(), blocks: vec![(0, 0)], depth: 0, head: 0 }
     }
 
     fn run(mut self) -> Layouted {
         let lines = self.group_lines();
         for (index, line) in lines.iter().enumerate() {
             if index == 0 {
+                self.head = line.first;
                 self.open_first(line);
             } else {
                 self.boundary(&lines[index - 1], line);
             }
             self.emit_tokens(line);
-            self.depth = self.bracket_depth(line);
         }
         // Close every open block at end of file. The DEDENTs are the last
         // events; a file that ends inside a block gets no trailing NEWLINE.
-        let mut had_blocks = false;
-        while self.stack.len() > 1 {
-            had_blocks = true;
-            let column = self.stack.pop().unwrap();
+        let had_blocks = self.blocks.len() > 1;
+        while self.blocks.len() > 1 {
+            let (column, _) = self.blocks.pop().unwrap();
             self.push_event(EventKind::Dedent, NO_TOKEN, column);
         }
-        if !had_blocks
-            && self
-                .events
-                .last()
-                .is_some_and(|e| e.kind != EventKind::Newline)
-        {
+        if !had_blocks && self.events.last().is_some_and(|e| e.kind != EventKind::Newline) {
             let column = lines.last().map(|l| l.indent).unwrap_or(0);
             self.push_event(EventKind::Newline, NO_TOKEN, column);
         }
-        Layouted {
-            events: self.events,
-            errors: self.errors,
-        }
+        Layouted { events: self.events, errors: self.errors }
     }
 
     /// Group tokens into physical lines. Comment-only lines have no tokens
@@ -166,142 +149,97 @@ impl<'a> Layout<'a> {
 
     fn open_first(&mut self, line: &Line) {
         if line.indent > 0 {
-            self.stack.push(line.indent);
+            self.blocks.push((line.indent, 0));
             self.push_event(EventKind::Indent, NO_TOKEN, line.indent);
         }
     }
 
-    /// Decide what happens between two consecutive lines, then emit events.
+    /// Decide what happens between two consecutive lines. The compiler's
+    /// parser has the same rules (`layout` in its `parse.rs`).
     fn boundary(&mut self, prev: &Line, line: &Line) {
         let prev_tokens = &self.lexed.tokens[prev.first as usize..prev.end as usize];
-        let prev_last = &self.lexed.tokens[prev.last() as usize];
+        let head = &self.lexed.tokens[self.head as usize];
+        let (top, top_depth) = *self.blocks.last().unwrap();
+        let deeper = line.indent > top;
+        let opens = deeper && self.opens_block(head, prev_tokens);
 
-        // Inside brackets, or after a multi-line token: the line continues.
-        // Two exceptions (D204):
-        // - a line that opens a block (`=`, `->`, `then`, `else`, `with`,
-        //   `in`, or a loop/item header) still opens one when the next line
-        //   is deeper — that is how an indented closure body (`await
-        //   task::scope (fun tasks ->`) and a loop body inside a call's
-        //   parens stay blocks;
-        // - a line that dedents and closes every open bracket ends the
-        //   logical line, so NEWLINE and DEDENTs fire as usual (the `)`
-        //   of `db.transaction(fun tx -> …\n)?`).
-        if self.depth > 0 || prev_last.multiline {
-            if !prev_last.multiline && line.indent > prev.indent
-                && self.opens_block(prev_tokens)
-            {
-                self.reindent(prev, line, true);
-            } else if line.indent < prev.indent && self.closes_brackets(line) {
-                // A closer line that dedents ends the logical line: emit
-                // NEWLINE and the DEDENTs. When no block is open (the
-                // brackets suppressed every INDENT), the `)` simply belongs
-                // to the logical line above and no event fires; its NEWLINE
-                // comes at the end, from the next boundary or end of file.
-                if self.stack.len() > 1 && line.indent < *self.stack.last().unwrap() {
-                    self.reindent(prev, line, false);
-                }
-            } else if line.indent == prev.indent && !self.starts_chain(line) {
-                // A line at the same depth starts a new statement (the
-                // layout rule), even inside brackets: without this, the
-                // `move fun …` after `let mut crab = Crab { … }` in the
-                // Ponko example became a juxtaposed argument of the let.
-                self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-            }
-            return;
-        }
-
-        if self.header_pending {
-            // The header ended with a binary operator and its deeper line
-            // continued it; this line starts the body, so it opens a block.
-            self.header_pending = false;
-            self.reindent(prev, line, true);
-            return;
-        }
-        if line.indent > prev.indent {
-            // A deeper line opens a block, stands alone, or continues.
-            if self.opens_block(prev_tokens) {
-                self.reindent(prev, line, true);
-            } else if self.is_header(&prev_tokens[0]) && ends_with_binop(prev_tokens) {
-                // A header that ends with a binary operator: this deeper
-                // line continues the header; the line after it starts the
-                // body (D204: the loop header is one logical line).
-                self.header_pending = true;
-            } else if self.starts_standalone(line) {
-                // A new statement, never a block and never an attachment.
-                self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-            }
-            // Otherwise it continues the line above: no event at all.
-        } else if line.indent == prev.indent {
-            if self.starts_chain(line) {
-                // `.method` at the start of a line continues the chain above.
-                return;
-            }
+        if opens {
             self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-        } else {
-            self.reindent(prev, line, false);
+            self.blocks.push((line.indent, self.depth));
+            self.push_event(EventKind::Indent, NO_TOKEN, line.indent);
+            self.head = line.first;
+            return;
         }
-    }
-
-    /// Emit NEWLINE, then DEDENTs down to the line's indentation, then INDENT
-    /// if the line opens a new block. A line that does not open a block must
-    /// dedent onto an open block's indentation; anything else is an error.
-    ///
-    /// Every logical line ends with NEWLINE, then any DEDENTs (Python's
-    /// tokenizer rule, decided by the owner — see task 7b in `TODO.md`),
-    /// also when only an inner block closes.
-    fn reindent(&mut self, prev: &Line, line: &Line, opens: bool) {
-        let mut closed: Vec<u32> = Vec::new();
-        while self.stack.len() > 1 && line.indent < *self.stack.last().unwrap() {
-            closed.push(self.stack.pop().unwrap());
+        if deeper {
+            // `(` and `.Variant` never attach to the line above.
+            if self.depth == top_depth && line.indent > prev.indent && self.starts_standalone(line) {
+                self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
+                self.head = line.first;
+            }
+            return; // the line above continues
         }
-        self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
-        for column in closed {
-            self.push_event(EventKind::Dedent, NO_TOKEN, column);
+        let blocks = self.blocks.len();
+        self.close_blocks(prev, |column, depth, open| line.indent < column && depth >= open);
+        let closed = self.blocks.len() < blocks;
+        let (top, top_depth) = *self.blocks.last().unwrap();
+        let closing = matches!(
+            self.lexed.tokens[line.first as usize].kind,
+            TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace)
+        );
+        if self.depth > top_depth || closing || self.starts_chain(line) {
+            return; // inside a bracket, or a chain that goes on
         }
-        let top = *self.stack.last().unwrap();
         if line.indent > top {
-            if opens {
-                self.stack.push(line.indent);
-                self.push_event(EventKind::Indent, NO_TOKEN, line.indent);
-            } else {
-                let token = &self.lexed.tokens[line.first as usize];
+            // Between two blocks: only a line that can't start a statement
+            // goes on with the line that opened the inner block.
+            let first = &self.lexed.tokens[line.first as usize];
+            let continues = ends_with_binop(std::slice::from_ref(first))
+                || matches!(first.kind, TokenKind::Keyword(Keyword::Else | Keyword::Then | Keyword::In | Keyword::With));
+            if closed && !continues {
                 self.errors.push(LayoutError {
-                    range: token.range.clone(),
-                    message: format!(
-                        "inconsistent indentation: {} does not match any open block",
-                        line.indent
-                    ),
+                    range: first.range.clone(),
+                    message: format!("inconsistent indentation: {} does not match any open block", line.indent),
                 });
             }
+            return;
+        }
+        if self.events.last().is_some_and(|e| e.kind == EventKind::Token) {
+            self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
+        }
+        self.head = line.first;
+    }
+
+    /// Close blocks from the innermost out while `close(column, depth,
+    /// brackets)` holds: one NEWLINE, then the DEDENTs.
+    fn close_blocks(&mut self, line: &Line, close: impl Fn(u32, u32, u32) -> bool) {
+        let mut first = true;
+        while self.blocks.len() > 1 {
+            let (column, depth) = *self.blocks.last().unwrap();
+            if !close(column, depth, self.depth) {
+                break;
+            }
+            if first {
+                self.push_event(EventKind::Newline, NO_TOKEN, line.indent);
+                first = false;
+            }
+            self.blocks.pop();
+            self.push_event(EventKind::Dedent, NO_TOKEN, column);
         }
     }
 
     fn emit_tokens(&mut self, line: &Line) {
         for index in line.first..line.end {
-            self.push_event(EventKind::Token, index, line.indent);
-        }
-    }
-
-    /// Bracket depth after a line's tokens.
-    fn bracket_depth(&self, line: &Line) -> u32 {
-        let mut depth = self.depth;
-        for index in line.first..line.end {
             match self.lexed.tokens[index as usize].kind {
-                TokenKind::Punct(Punct::LParen)
-                | TokenKind::Punct(Punct::LBracket)
-                | TokenKind::Punct(Punct::LBrace) => depth += 1,
-                TokenKind::Punct(Punct::RParen)
-                | TokenKind::Punct(Punct::RBracket)
-                | TokenKind::Punct(Punct::RBrace) => depth = depth.saturating_sub(1),
+                TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => self.depth += 1,
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
+                    // The blocks inside a bracket end with it.
+                    self.close_blocks(line, |_, depth, open| depth >= open && open > 0);
+                    self.depth = self.depth.saturating_sub(1);
+                }
                 _ => {}
             }
+            self.push_event(EventKind::Token, index, line.indent);
         }
-        depth
-    }
-
-    /// Does this line close every bracket the previous line left open?
-    fn closes_brackets(&self, line: &Line) -> bool {
-        self.bracket_depth(line) == 0
     }
 
     fn push_event(&mut self, kind: EventKind, token: u32, column: u32) {
@@ -313,7 +251,7 @@ impl<'a> Layout<'a> {
     /// Does the previous line open a block? A line ending with `=`, `->`,
     /// `then`, `else`, `with` or `in`, or a header line that does not end
     /// with a binary operator.
-    fn opens_block(&self, tokens: &[Token]) -> bool {
+    fn opens_block(&self, head: &Token, tokens: &[Token]) -> bool {
         let prev_last = tokens.last().unwrap();
         match prev_last.kind {
             TokenKind::Punct(Punct::Assign) | TokenKind::Punct(Punct::Arrow) => true,
@@ -323,7 +261,7 @@ impl<'a> Layout<'a> {
             TokenKind::Keyword(
                 Keyword::Then | Keyword::Else | Keyword::With | Keyword::In,
             ) => true,
-            _ => self.is_header(&tokens[0]) && !ends_with_binop(tokens),
+            _ => self.is_header(head) && !ends_with_binop(tokens),
         }
     }
 
@@ -332,19 +270,7 @@ impl<'a> Layout<'a> {
     /// keyword, but its arms are indented below it like a loop's body, so
     /// it is a header for layout (and for the formatter's indentation).
     fn is_header(&self, prev_first: &Token) -> bool {
-        matches!(
-            prev_first.kind,
-            TokenKind::Keyword(
-                Keyword::For
-                    | Keyword::While
-                    | Keyword::Par
-                    | Keyword::Impl
-                    | Keyword::Trait
-                    | Keyword::Struct
-                    | Keyword::Enum
-            )
-        ) || (prev_first.kind == TokenKind::Ident
-            && prev_first.text(&self.lexed.source) == "select")
+        is_header(prev_first, &self.lexed.source)
     }
 
     /// A line starting with `(` or `.Variant` never attaches to the line above.
@@ -381,6 +307,16 @@ impl<'a> Layout<'a> {
                 && self.lexed.source.as_bytes()[t.range.start].is_ascii_lowercase()
         })
     }
+}
+
+/// See `Layout::is_header`.
+pub(crate) fn is_header(first: &Token, source: &str) -> bool {
+    matches!(
+        first.kind,
+        TokenKind::Keyword(
+            Keyword::For | Keyword::While | Keyword::Par | Keyword::Impl | Keyword::Trait | Keyword::Struct | Keyword::Enum
+        )
+    ) || (first.kind == TokenKind::Ident && first.text(source) == "select")
 }
 
 /// Does the line end with a binary operator? Such a line continues when the

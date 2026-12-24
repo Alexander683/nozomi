@@ -13,7 +13,7 @@ impl Vector<T>
     for item in self
       if test item then
         kept.push item.clone
-    *self = kept
+    self = kept
 
   let position &self (test: &T -> bool) =
     for i in 0..self.len
@@ -150,7 +150,7 @@ impl<T: Eq> Vector<T>
     for item in self
       if kept.is_empty || kept[kept.len - 1] != item then
         kept.push item.clone
-    *self = kept
+    self = kept
 
 impl<T: Eq + Hash> Vector<T>
   let tally &self =

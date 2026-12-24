@@ -42,6 +42,8 @@ impl<'a> Scope<'a> {
 #[derive(Clone)]
 pub enum Slot<'a> {
     Own(Rc<RefCell<Value<'a>>>),
+    /// A `&mut` parameter: a new value goes into the one that was lent (D276).
+    Lent(Rc<RefCell<Value<'a>>>),
     Place(Container<'a>, usize),
 }
 
@@ -52,19 +54,45 @@ pub enum Container<'a> {
     Variant(Rc<VariantVal<'a>>),
 }
 
+impl<'a> Value<'a> {
+    /// Put `new` where everyone who shares this value sees it. False for a
+    /// value that isn't shared, such as a number.
+    pub fn replace(&self, new: &Value<'a>) -> bool {
+        match (self, new.deep_clone()) {
+            (Value::List(a), Value::List(b)) => *a.borrow_mut() = b.take(),
+            (Value::Map(a), Value::Map(b)) => *a.borrow_mut() = b.take(),
+            (Value::Str(a), Value::Str(b)) => *a.borrow_mut() = b.take(),
+            (Value::Struct(a), Value::Struct(b)) => *a.fields.borrow_mut() = b.fields.take(),
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl<'a> Slot<'a> {
+    pub fn lent(self) -> Self {
+        match self {
+            Slot::Own(c) => Slot::Lent(c),
+            other => other,
+        }
+    }
     pub fn own(v: Value<'a>) -> Self {
         Slot::Own(Rc::new(RefCell::new(v)))
     }
     pub fn get(&self) -> Value<'a> {
         match self {
-            Slot::Own(c) => c.borrow().clone(),
+            Slot::Own(c) | Slot::Lent(c) => c.borrow().clone(),
             Slot::Place(c, i) => c.get(*i),
         }
     }
     pub fn set(&self, v: Value<'a>) {
         match self {
             Slot::Own(c) => *c.borrow_mut() = v,
+            Slot::Lent(c) => {
+                if !c.borrow().replace(&v) {
+                    *c.borrow_mut() = v;
+                }
+            }
             Slot::Place(c, i) => c.set(*i, v),
         }
     }

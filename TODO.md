@@ -17,12 +17,14 @@ Also new: bounds on an `impl`; `m[k].push x` starts a new entry (D267);
 `Vector` of arguments; `nozomi run` keeps what a function did to a number or an
 enum through `&mut` (it was lost before). A program in several files is tested
 by a folder in `tests/modules/`.
-Gaps: `.nzi` files are refused, so a module can't hide anything; `use Rust.…`
+Gaps: a program's own `struct Box` runs but doesn't build, with a message that
+doesn't say the name is taken; `.nzi` files are refused, so a module can't hide anything; `use Rust.…`
 is refused; what `Vector`, `String` and `Map` do at the bottom is still Rust
 (`builtins.rs`, `runtime.rs`), because Nozomi has no raw memory yet.
-**The formatter's parser (`nozomi_syntax`) rejects valid code in `std/`**, such
-as `return 0 if a == 0 || b == 0`; run `nozomi check std/*.nz` to see it, and
-don't run `nozomi fmt` on `std/` until it is fixed.
+The formatter was brought up to the current syntax: its layout pass follows the
+compiler's, its operator table is right, D322 ended the pipe rewrite, and
+`tests/format.rs` checks that it accepts, keeps the meaning of, and settles on
+every file in `std/` and `tests/`. `std/` is formatted.
 
 State on 2026-12-24, last (by Claude, at the owner's request): `par for`
 runs on real threads in `nozomi build` (D68, D100) and `Atomic<T>` exists

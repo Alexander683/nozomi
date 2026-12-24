@@ -107,6 +107,11 @@ fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
 /// exits 0 whatever the parse said.
 fn fmt(path: &str, source: &str) -> ExitCode {
     let formatted = nozomi_syntax::format::format(source);
+    let parses = |text: &str| nozomi_compiler::parse::parse_file(text).1.is_empty();
+    if parses(source) && !parses(&formatted) {
+        eprintln!("{path}: not formatted: the result wouldn't parse, which is a bug in `nozomi fmt`");
+        return ExitCode::FAILURE;
+    }
     match std::fs::write(path, &formatted) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

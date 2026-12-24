@@ -8,14 +8,14 @@ impl<K: Eq + Hash> Map<K, V>
     pairs
 
   let clear &mut self =
-    *self = Map.new
+    self = Map.new
 
   let retain &mut self (test: &K -> &V -> bool) =
     let mut kept = Map.new
     for (key, value) in self
       if test key value then
         kept[key.clone] = value.clone
-    *self = kept
+    self = kept
 
 impl<K: Eq + Hash, V: Ord> Map<K, V>
   /// The `count` entries with the largest values, largest first. Entries

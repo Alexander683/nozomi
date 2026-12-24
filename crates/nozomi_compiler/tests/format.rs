@@ -1,0 +1,125 @@
+//! `nozomi fmt` on real programs: it must accept everything the compiler
+//! does, settle after one run, and never change what a program does.
+
+use std::path::{Path, PathBuf};
+
+use nozomi_compiler::link::link;
+use nozomi_syntax::format::format;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(root().join(dir)).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "nz") {
+            out.push(path);
+        }
+    }
+}
+
+fn sources() -> Vec<(String, String)> {
+    let mut paths = Vec::new();
+    for dir in ["std", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order"] {
+        files_in(dir, &mut paths);
+    }
+    paths.sort();
+    paths.into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap())).collect()
+}
+
+/// `(= (* n) 1)` as `(= n 1)`.
+fn without_deref(tree: &str) -> String {
+    let mut out = String::new();
+    let mut rest = tree;
+    while let Some(at) = rest.find("= (* ") {
+        let (before, after) = rest.split_at(at + 2);
+        out.push_str(before);
+        let end = after.find(')').unwrap();
+        let target = &after[3..end];
+        if target.contains(' ') {
+            out.push_str(&after[..3]); // `(* d d)`: a product
+            rest = &after[3..];
+        } else {
+            out.push_str(target);
+            rest = &after[end + 1..];
+        }
+    }
+    out + rest
+}
+
+fn report(failures: Vec<String>) {
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn the_formatter_parses_what_the_compiler_does() {
+    let mut failures = Vec::new();
+    for (name, source) in sources() {
+        if !nozomi_compiler::parse::parse_file(&source).1.is_empty() {
+            continue;
+        }
+        for e in nozomi_syntax::parse(&source).errors {
+            let line = source[..e.range.start].matches('\n').count();
+            failures.push(format!("{name}:{}: {}: {}", line + 1, e.message, source.lines().nth(line).unwrap_or("")));
+        }
+    }
+    report(failures);
+}
+
+#[test]
+fn formatting_twice_changes_nothing_more() {
+    let mut failures = Vec::new();
+    for (name, source) in sources() {
+        let once = format(&source);
+        let twice = format(&once);
+        if once != twice {
+            let (a, b) = once.lines().zip(twice.lines()).find(|(a, b)| a != b).unwrap_or(("", ""));
+            failures.push(format!("{name}:\n  once:  {a}\n  twice: {b}"));
+        }
+    }
+    report(failures);
+}
+
+/// Formatted programs are checked and compared as the compiler reads them.
+/// Only `*n = 1`, which becomes `n = 1` (D276), may differ.
+#[test]
+fn formatting_keeps_the_meaning() {
+    let mut failures = Vec::new();
+    for (name, source) in sources() {
+        let (before, errors) = nozomi_compiler::parse::parse_file(&source);
+        if !errors.is_empty() {
+            continue;
+        }
+        let formatted = format(&source);
+        let (after, errors) = nozomi_compiler::parse::parse_file(&formatted);
+        if let Some(e) = errors.first() {
+            let line = formatted[..e.span.start].lines().count();
+            failures.push(format!("{name}: doesn't parse any more: {}: {}", e.message, formatted.lines().nth(line.saturating_sub(1)).unwrap_or("")));
+            continue;
+        }
+        let (before, after) = (without_deref(&nozomi_compiler::print::file(&before)), without_deref(&nozomi_compiler::print::file(&after)));
+        if before != after {
+            let (a, b) = before.lines().zip(after.lines()).find(|(a, b)| a != b).unwrap_or(("", ""));
+            failures.push(format!("{name}: means something else:\n  before: {a}\n  after:  {b}"));
+        }
+    }
+    report(failures);
+}
+
+/// The library is an example of how Nozomi looks.
+#[test]
+fn the_library_is_formatted() {
+    let mut paths = Vec::new();
+    files_in("std", &mut paths);
+    let failures = paths
+        .iter()
+        .filter(|p| {
+            let source = std::fs::read_to_string(p).unwrap();
+            assert!(link(&p.to_string_lossy(), &source).file.items.len() > 0);
+            format(&source) != source
+        })
+        .map(|p| format!("{} (run `nozomi fmt`)", p.display()))
+        .collect();
+    report(failures);
+}
