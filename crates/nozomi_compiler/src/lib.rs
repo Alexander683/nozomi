@@ -15,6 +15,7 @@ pub mod lower;
 pub mod must_build;
 pub mod ownership;
 pub mod print;
+pub mod program;
 pub mod rust;
 pub mod rust_crates;
 pub mod value;

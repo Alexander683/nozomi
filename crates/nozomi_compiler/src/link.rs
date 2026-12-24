@@ -1371,7 +1371,7 @@ fn stmt_span(s: &Stmt) -> Span {
 }
 
 /// `OrderItem` is in `order_item.nz`.
-fn snake(name: &str) -> String {
+pub(crate) fn snake(name: &str) -> String {
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_uppercase() && i > 0 {
