@@ -114,7 +114,6 @@ impl<T: Clone> Clone for Vector<T>
   let clone &self = unsafe self.slice 0 self.count
 
 impl Drop for Vector<T>
-  // DESIGN-Q: are items dropped first to last? D90 covers locals and fields.
   let drop &mut self =
     for i in 0..self.count
       // SAFETY: every slot below `count` is filled, and none is used again.

@@ -87,8 +87,6 @@ The language:
 - **`take` and `skip` on a Vector variable.** The docs have them on iterators
   only. For elements that aren't `Copy`, `build` lets them consume the Vector
   (`lower/library.rs`).
-- **Drop order in a Vector.** D90 covers locals and fields. Items are dropped
-  first to last (`std/core/vector.nz`).
 - **Ranges.** The docs use `a..b` and `a..=b` but don't define them (`ast.rs`).
 - **Format specs.** `#{n:05}` and `#{n:x}` work, but D315 doesn't list them, and
   `#{-5:05}` prints `000-5`.
