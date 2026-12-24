@@ -1,4 +1,4 @@
-//! Fuzz harness (task 17). Every input must survive the whole front end:
+//! Fuzz harness. Every input must survive the whole front end:
 //! `lex` → `layout` → `parse` without panicking and reconstructing its bytes
 //! byte-for-byte, and `format` must not panic and must be idempotent
 //! (`format(format(x)) == format(x)` — the formatter formats broken code
@@ -84,7 +84,7 @@ fn mutate(rng: &mut Rng, source: &str) -> String {
     if bounds.len() < 2 {
         // A chained mutation can delete the whole fixture, leaving "":
         // its boundaries are `[0]`, so the range mutations would index
-        // `bounds[1]` and panic (task 18's first crash found). Only the
+        // `bounds[1]` and panic. Only the
         // insertion applies to an empty source.
         let ch = INSERT_CHARS[rng.below(INSERT_CHARS.len())];
         return ch.to_string();

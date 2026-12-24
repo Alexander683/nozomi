@@ -1,0 +1,166 @@
+//! Statements.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    pub(super) fn stmt(&mut self, s: &'a Stmt) {
+        match s {
+            Stmt::Let { pat, ty, value, else_, .. } => {
+                let vt = self.infer(value);
+                if let Some(t) = ty {
+                    let at = self.conv_type(t, &HashMap::new(), &pat.span);
+                    self.expect(&at, &vt, &value.span);
+                }
+                let mut binds = Vec::new();
+                self.pat(pat, &vt, &mut binds);
+                if let Some(e) = else_ {
+                    self.infer(e);
+                }
+                for (n, t) in binds {
+                    self.bind(&n, t);
+                }
+            }
+            Stmt::Fns { fns, .. } => {
+                // Local functions are monomorphic: one type per scope.
+                let mut types = Vec::new();
+                for f in fns {
+                    let t = self.def_mono_type(f, HashMap::new());
+                    self.scopes.last_mut().unwrap().insert(f.name.clone(), Binding { scheme: Scheme::mono(t.clone()), auto_call: f.unit_param && f.params.is_empty() });
+                    self.local_fns.push((f, t.clone()));
+                    types.push(t);
+                }
+                for (f, t) in fns.iter().zip(types) {
+                    if let Ty::Fn(ps, r) = t {
+                        self.check_fn_body(f, &ps, &r);
+                    }
+                }
+            }
+            Stmt::Const { name, value, .. } => {
+                let vt = self.infer(value);
+                self.bind(name, vt);
+            }
+            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => {}
+            Stmt::Assign { target, op, value, span } => {
+                self.check_race(target, &target.span);
+                let tt = self.place(target);
+                let vt = self.infer(value);
+                if let Some(op) = op {
+                    self.require_kind(&tt, Kind::Num, span, &format!("`{}=`", op.text()));
+                    self.int_ops.push((span.clone(), tt.clone()));
+                }
+                self.expect(&tt, &vt, &value.span);
+            }
+            Stmt::For { par, pat, iter, body, .. } => {
+                let ct = self.infer(iter);
+                let elem = self.fresh(Kind::Any, &iter.span);
+                self.deferred.push(Deferred::Iter { coll: ct, elem: elem.clone(), span: iter.span.clone() });
+                self.solve(false);
+                let outside = (self.par_depth, self.jumps);
+                if *par {
+                    (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
+                } else if self.jumps == Jumps::InPar {
+                    self.jumps = Jumps::InInnerLoop;
+                }
+                self.scopes.push(HashMap::new());
+                let mut binds = Vec::new();
+                self.pat(pat, &elem, &mut binds);
+                for (n, t) in binds {
+                    self.bind(&n, t);
+                }
+                self.infer(body);
+                self.scopes.pop();
+                (self.par_depth, self.jumps) = outside;
+            }
+            Stmt::While { cond, body, .. } => {
+                let c = self.infer(cond);
+                self.expect(&con("bool"), &c, &cond.span);
+                let jumps = self.jumps;
+                if jumps == Jumps::InPar {
+                    self.jumps = Jumps::InInnerLoop;
+                }
+                self.infer(body);
+                self.jumps = jumps;
+            }
+            Stmt::Return { value, guard, span } => {
+                self.check_jump("return", span);
+                self.guard(guard);
+                let vt = match value {
+                    Some(v) => self.infer(v),
+                    None => unit(),
+                };
+                let r = self.ret.last().map(|r| r.ret.clone()).unwrap_or(Ty::Error);
+                let at = value.as_ref().map(|v| v.span.clone()).unwrap_or(span.clone());
+                self.expect(&r, &vt, &at);
+            }
+            Stmt::Next { guard, span } => {
+                self.check_jump("next", span);
+                self.guard(guard);
+            }
+            Stmt::Break { guard, span } => {
+                self.check_jump("break", span);
+                self.guard(guard);
+            }
+            Stmt::Fail { value, guard, span } => {
+                self.check_jump("fail", span);
+                self.guard(guard);
+                let vt = self.infer(value);
+                let r = self.ret.last().map(|r| r.ret.clone()).unwrap_or(Ty::Error);
+                let ok = self.fresh(Kind::Any, &value.span);
+                let res = Ty::Con("Result".into(), vec![ok, vt]);
+                self.expect(&r, &res, &value.span);
+            }
+            Stmt::Expr(e) => {
+                self.infer(e);
+            }
+        }
+    }
+
+    pub(super) fn guard(&mut self, g: &'a Option<Expr>) {
+        if let Some(g) = g {
+            let t = self.infer(g);
+            self.expect(&con("bool"), &t, &g.span);
+        }
+    }
+
+    /// The type of an assignment target. `m[k]` is a place on a map
+    /// (D267), unlike a read.
+    pub(super) fn place(&mut self, target: &'a Expr) -> Ty {
+        if let ExprKind::Index(base, idx) = &target.kind {
+            let bt = self.infer(base);
+            if let Ty::Con(n, args) = self.resolve(&bt) {
+                if n == "Map" {
+                    let it = self.infer(idx);
+                    self.expect(&args[0], &it, &idx.span);
+                    return args[1].clone();
+                }
+            }
+        }
+        self.infer(target)
+    }
+
+    /// The receiver of a method that changes it: `m[k].push x` starts with
+    /// an empty Vector when `k` is new (D267).
+    pub(super) fn entry(&mut self, e: &'a Expr) -> Ty {
+        if let ExprKind::Index(base, idx) = &e.kind {
+            let bt = self.infer(base);
+            let it = self.infer(idx);
+            let t = match self.resolve(&bt) {
+                Ty::Con(n, args) if n == "Map" => {
+                    self.expect(&args[0], &it, &idx.span);
+                    self.check_race(base, &base.span);
+                    self.map_entries.push((e.span.clone(), args[1].clone()));
+                    args[1].clone()
+                }
+                Ty::Var(_) => {
+                    let r = self.fresh(Kind::Any, &e.span);
+                    self.deferred.push(Deferred::Index { base: bt, idx: it, result: r.clone(), span: e.span.clone() });
+                    r
+                }
+                known => self.index_type(&known, &it, &e.span),
+            };
+            self.expr_types.push((e, t.clone()));
+            return t;
+        }
+        self.infer(e)
+    }
+}

@@ -1,0 +1,145 @@
+//! What a `par for` may do: no jumps out, no shared changes.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    /// The name a place starts at, if threads share it.
+    pub(super) fn shared_root<'e>(&self, mut e: &'e Expr) -> Option<&'e str> {
+        loop {
+            match &e.kind {
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Unary(UnOp::Deref, b) => e = b,
+                ExprKind::Name(n) => {
+                    let depth = self.scopes.iter().rposition(|s| s.contains_key(n))?;
+                    return (0 < depth && depth < self.par_depth).then_some(n);
+                }
+                _ => return None,
+            }
+        }
+    }
+    pub(super) fn check_race(&mut self, place: &Expr, span: &Span) {
+        let Some(name) = self.shared_root(place).map(str::to_string) else { return };
+        let e = self.error("data-race", span, format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"));
+        e.help = Some(RACE_HELP.into());
+    }
+    pub(super) fn check_jump(&mut self, what: &str, span: &Span) {
+        let forbidden = match self.jumps {
+            Jumps::Free => false,
+            Jumps::InPar => true,
+            Jumps::InInnerLoop => !matches!(what, "break" | "next"),
+        };
+        if forbidden {
+            let e = self.error("jump-in-par-for", span, format!("`{what}` can't leave a `par for`: its items run at the same time"));
+            e.help = Some(if what == "next" { "put the rest of the body in an `if`".into() } else { "use a plain `for`, or keep the result in an `Atomic`".into() });
+        }
+    }
+    /// A type that is already known.
+    pub(super) fn known(&self, e: &Expr) -> Option<Ty> {
+        let (_, t) = self.expr_types.iter().rev().find(|(p, _)| std::ptr::eq(*p, e))?;
+        Some(self.resolve(t))
+    }
+    /// Does this method change its receiver?
+    pub(super) fn changes(&self, t: &Ty, name: &str) -> bool {
+        let Ty::Con(n, _) = t else { return false };
+        if let Some((_, id)) = self.methods.get(n).and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
+            return matches!(self.node_def(*id).receiver, Some(crate::ast::Receiver::RefMut));
+        }
+        match n.as_str() {
+            "Vector" => matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend"),
+            "Map" => matches!(name, "insert" | "remove"),
+            "String" => matches!(name, "push" | "push_str"),
+            _ => false,
+        }
+    }
+    /// `counter.fetch_add 1 .Relaxed`: note the integer type, so it traps
+    /// at its limit, and check that the ordering fits.
+    pub(super) fn atomic_call(&mut self, f: &Expr, args: &[crate::ast::Arg], span: &Span) {
+        let ExprKind::Field(recv, op) = &f.kind else { return };
+        let Some(Ty::Con(n, of)) = self.known(recv) else { return };
+        if n != "Atomic" {
+            return;
+        }
+        if matches!(op.as_str(), "fetch_add" | "fetch_sub") {
+            self.int_ops.push((span.clone(), of[0].clone()));
+        }
+        let Some(last) = args.last() else { return };
+        let ExprKind::Variant(order) = &last.value.kind else {
+            if matches!(self.known(&last.value), Some(Ty::Con(n, _)) if n == "Ordering") {
+                self.error("atomic-ordering", &last.value.span, "write the memory ordering here, as in `.Relaxed`");
+            }
+            return;
+        };
+        let fits = match op.as_str() {
+            "load" => !matches!(order.as_str(), "Release" | "AcqRel"),
+            "store" => !matches!(order.as_str(), "Acquire" | "AcqRel"),
+            _ => true,
+        };
+        if !fits {
+            let e = self.error("atomic-ordering", &last.value.span, format!("a `{op}` can't be `.{order}`"));
+            e.help = Some(if op == "load" { "use `.Relaxed`, `.Acquire` or `.SeqCst`".into() } else { "use `.Relaxed`, `.Release` or `.SeqCst`".into() });
+        }
+    }
+
+    pub(super) fn bind(&mut self, name: &str, t: Ty) {
+        self.scopes.last_mut().unwrap().insert(name.to_string(), Binding { scheme: Scheme::mono(t), auto_call: false });
+    }
+
+    pub(super) fn lookup(&self, name: &str) -> Option<Binding> {
+        for s in self.scopes.iter().rev() {
+            if let Some(b) = s.get(name) {
+                return Some(b.clone());
+            }
+        }
+        None
+    }
+
+    /// Strongly connected components of the call graph, callees first.
+    pub(super) fn sccs(&self, nodes: &[NodeId]) -> Vec<Vec<NodeId>> {
+        let index_of: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+        let free_by_name: HashMap<&str, NodeId> = self.free_fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), NodeId::Free(i))).collect();
+        let mut methods_by_name: HashMap<&str, Vec<NodeId>> = HashMap::new();
+        for (i, (_, f, _)) in self.method_defs.iter().enumerate() {
+            methods_by_name.entry(f.name.as_str()).or_default().push(NodeId::Method(i));
+        }
+        let edges: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|n| {
+                let mut names = Vec::new();
+                let mut members = Vec::new();
+                refs_expr(&self.node_def(*n).body, &mut names, &mut members);
+                let mut out = Vec::new();
+                for nm in names {
+                    if let Some(t) = free_by_name.get(nm.as_str()) {
+                        out.push(index_of[t]);
+                    }
+                }
+                for m in members {
+                    if let Some(ts) = methods_by_name.get(m.as_str()) {
+                        out.extend(ts.iter().map(|t| index_of[t]));
+                    }
+                }
+                out
+            })
+            .collect();
+        tarjan(nodes.len(), &edges).into_iter().map(|g| g.into_iter().map(|i| nodes[i]).collect()).collect()
+    }
+
+    pub(super) fn node_scheme_ty(&mut self, n: NodeId, span: &Span) -> Ty {
+        let s = self.node_ty[&n].clone();
+        if self.checked.contains(&n) {
+            return self.instantiate(&s, span);
+        }
+        // With every type written there is nothing to work out first, so a
+        // call may pick its own type arguments, as after the check.
+        let def = self.node_def(n);
+        if def.ret.is_some() && def.params.iter().all(|p| p.ty.is_some()) {
+            let s = self.generalize(&s.ty);
+            return self.instantiate(&s, span);
+        }
+        s.ty
+    }
+}
+
+/// Not a trait: the constraint on the `T` of an `Atomic<T>` (D343).
+pub(super) const ATOMIC: &str = "atomic";
+
+pub const RACE_HELP: &str = "count in an `Atomic`, or change the item itself with `par for mut`";

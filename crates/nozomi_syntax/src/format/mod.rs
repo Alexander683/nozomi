@@ -1,0 +1,247 @@
+//! The formatter. There is one way to write each thing, and this knows it.
+//!
+//! It is a list of small passes over the text ([`PASSES`]). Each one parses
+//! what the last one left, finds what it cares about in the tree, and edits
+//! the text there. It never changes what a program does, or which lines are
+//! nested (D204). Broken code is formatted too, as far as the parser
+//! understands it.
+//!
+//! The rules are in "## `nozomi fmt`" and "## Canonical Form" of the design's
+//! `toolchain.md`.
+
+mod calls;
+mod edits;
+mod lines;
+mod spacing;
+mod spelling;
+#[cfg(test)]
+mod tests;
+mod types;
+
+use crate::layout::{is_header, layout, EventKind};
+use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
+use crate::tree::NodeKind;
+use calls::*;
+use edits::*;
+use lines::*;
+use spacing::*;
+use spelling::*;
+use types::*;
+
+/// Format `source` canonically.
+///
+/// Owns indentation (two spaces per block level, D198/D204), the spacing
+/// around operators (one space on both sides, D210), the canonical call
+/// spellings (D169/D210), match-arm head and or-pattern `|` spacing, comma
+/// spacing (no space before, one space after, D145), colon spacing
+/// (D44/D158/D199/D212) and `=` spacing (one space on both sides: binding
+/// values, definition bodies, `const` items, type aliases and
+/// labelled-parameter defaults, D44/D216), brace spacing (one space
+/// around `{`/`}` named-field groups, D198), path and dot spacing
+/// (`::` touching, a dot touching what follows, a lower-case chain's
+/// left side touching, D210), `in`/`else`/`then` keyword spacing (one space
+/// on both sides) and type-arrow `->` spacing (one space on both sides,
+/// D199/D215), statement-`if` line breaking (one line when it fits in 80
+/// columns, two otherwise, D263/D307) and blank lines (a run of empty
+/// lines collapses to one). Everything else — continuation-line breaks and
+/// other spacing inside a line — is left as the author wrote it until a
+/// later session.
+pub fn format(source: &str) -> String {
+    format_report(source).0
+}
+
+/// The formatter's passes, in order, with the name each rewritten region
+/// is reported under ("## Canonical Form" in `toolchain.md`: CI runs
+/// `nozomi check --canonical`, which reports what is left with the symbolic
+/// code `non-canonical`).
+const PASSES: &[(&str, fn(&str) -> String)] = &[
+    ("call_spacing", call_spacing),
+    ("call_borrow_removal", call_borrow_removal),
+    ("box_new_removal", box_new_removal),
+    ("atom_paren_removal", atom_paren_removal),
+    ("iter_removal", iter_removal),
+    ("iter_mut_removal", iter_mut_removal),
+    ("into_iter_removal", into_iter_removal),
+    ("unless_removal", unless_removal),
+    ("match_borrow_removal", match_borrow_removal),
+    ("closure_canonicalization", closure_canonicalization),
+    ("labelled_try_removal", labelled_try_removal),
+    ("wrapping_op_removal", wrapping_op_removal),
+    ("deref_assign_removal", deref_assign_removal),
+    ("literal_suffix_removal", literal_suffix_removal),
+    ("into_removal", into_removal),
+    ("optional_type_removal", optional_type_removal),
+    ("variant_path_removal", variant_path_removal),
+    ("rc_clone_removal", rc_clone_removal),
+    ("where_clause_removal", where_clause_removal),
+    ("let_in_canonicalization", let_in_canonicalization),
+    ("operator_spacing", operator_spacing),
+    ("arm_spacing", arm_spacing),
+    ("comma_spacing", comma_spacing),
+    ("colon_spacing", colon_spacing),
+    ("equals_spacing", equals_spacing),
+    ("brace_spacing", brace_spacing),
+    ("dot_colon_spacing", dot_colon_spacing),
+    ("keyword_spacing", keyword_spacing),
+    ("statement_if_lines", statement_if_lines),
+    ("blank_lines", blank_lines),
+    ("indentation", indentation),
+];
+
+/// A region the formatter rewrote: the pass that rewrote it, and the byte
+/// range it covers in the original source. `start` is the first byte that
+/// differs (the report's position points at the rewrite, not at the line's
+/// start), `end` the end of the changed region.
+#[derive(Debug)]
+pub struct CanonicalChange {
+    pub pass: &'static str,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Format `source` and report every rewritten region, in source order,
+/// naming the pass that rewrote it. The parser has no symbolic codes and
+/// the formatter's edits are whitespace ranges, so one `non-canonical`
+/// code naming the pass is the simplest report ("## Canonical Form":
+/// `nozomi check --canonical`). Regions from different passes that overlap
+/// are merged into one, keeping the first pass's name.
+pub fn format_report(source: &str) -> (String, Vec<CanonicalChange>) {
+    let mut cur = source.to_string();
+    // Every pass's line-diff regions, in that pass's input coordinates, so
+    // a later pass's region can be mapped back to the original source.
+    let mut steps: Vec<Vec<Region>> = Vec::with_capacity(PASSES.len());
+    let mut changes: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (name, pass) in PASSES {
+        let next = pass(&cur);
+        if next == cur {
+            steps.push(Vec::new());
+            continue;
+        }
+            let regions = diff_regions(&cur, &next);
+        for &(os, oe, ns, ne) in &regions {
+            // The first byte that differs inside the region.
+            let prefix = cur[os..oe]
+                .bytes()
+                .zip(next[ns..ne].bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            // Map the boundary back to the original source through every
+            // earlier pass's diff (each maps its input to its output).
+            let mut start = os + prefix;
+            let mut end = oe;
+            for step in steps.iter().rev() {
+                start = invert_point(start, step);
+                end = invert_point(end, step);
+            }
+            if end < start {
+                end = start;
+            }
+            changes.push((start, end, name));
+        }
+        steps.push(regions);
+        cur = next;
+    }
+    changes.sort_by_key(|(start, _, _)| *start);
+    let mut merged: Vec<CanonicalChange> = Vec::new();
+    for (start, end, pass) in changes {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.end {
+                last.end = last.end.max(end);
+                continue;
+            }
+        }
+        merged.push(CanonicalChange { pass, start, end });
+    }
+    (cur, merged)
+}
+
+/// One changed region between two versions of the text: the old byte range
+/// `[os, oe)` corresponds to the new byte range `[ns, ne)`.
+type Region = (usize, usize, usize, usize);
+
+/// Split the difference between `old` and `new` into changed regions, one
+/// per run of differing lines (an LCS on lines). Lines keep their trailing
+/// newline (`split_inclusive`), so every region covers whole lines.
+fn diff_regions(old: &str, new: &str) -> Vec<Region> {
+    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
+    let n = old_lines.len();
+    let m = new_lines.len();
+    let mut old_starts = Vec::with_capacity(n + 1);
+    let mut acc = 0usize;
+    for line in &old_lines {
+        old_starts.push(acc);
+        acc += line.len();
+    }
+    old_starts.push(acc);
+    let mut new_starts = Vec::with_capacity(m + 1);
+    let mut acc = 0usize;
+    for line in &new_lines {
+        new_starts.push(acc);
+        acc += line.len();
+    }
+    new_starts.push(acc);
+
+    // LCS length table, then a backtrack that pairs equal lines.
+    let mut dp = vec![0u32; (n + 1) * (m + 1)];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i * (m + 1) + j] = if old_lines[i] == new_lines[j] {
+                dp[(i + 1) * (m + 1) + j + 1] + 1
+            } else {
+                dp[(i + 1) * (m + 1) + j].max(dp[i * (m + 1) + j + 1])
+            };
+        }
+    }
+    let mut regions = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut open: Option<(usize, usize)> = None;
+    while i < n && j < m {
+        if old_lines[i] == new_lines[j] {
+            if let Some((oi, nj)) = open.take() {
+                regions.push((old_starts[oi], old_starts[i], new_starts[nj], new_starts[j]));
+            }
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * (m + 1) + j] >= dp[i * (m + 1) + j + 1] {
+            if open.is_none() {
+                open = Some((i, j));
+            }
+            i += 1;
+        } else {
+            if open.is_none() {
+                open = Some((i, j));
+            }
+            j += 1;
+        }
+    }
+    // Whatever is left is one changed region: a deletion when only old
+    // lines remain, an insertion when only new lines remain. The region
+    // runs to the end of both texts, so its ends are the last offsets.
+    if let Some((oi, nj)) = open {
+        regions.push((old_starts[oi], old_starts[n], new_starts[nj], new_starts[m]));
+    } else if i < n || j < m {
+        regions.push((old_starts[i], old_starts[n], new_starts[j], new_starts[m]));
+    }
+    regions
+}
+
+/// Map an offset in the newer version of a diff back to the older one: a
+/// point inside a changed region lands inside the region's old range (the
+/// region's bytes are not one-to-one), and a point outside shifts by the
+/// region's length delta.
+fn invert_point(q: usize, regions: &[Region]) -> usize {
+    let mut p = q as isize;
+    for &(os, oe, ns, ne) in regions {
+        if q < ns {
+            return p.max(0) as usize;
+        } else if q < ne {
+            return (os as isize + (q - ns) as isize).min(oe as isize).max(0) as usize;
+        } else {
+            // The point is past the region: shift by its length delta, which
+            // is negative when the region grew (an insertion).
+            p += oe as isize - ne as isize;
+        }
+    }
+    p.max(0) as usize
+}

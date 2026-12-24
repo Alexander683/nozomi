@@ -1,0 +1,346 @@
+//! Type variables: what they stand for so far, and making two types equal.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    pub(super) fn fresh(&mut self, kind: Kind, span: &Span) -> Ty {
+        self.vars.push(VarInfo { link: None, kind, fixed_at: None, born_at: span.clone() });
+        Ty::Var(self.vars.len() as u32 - 1)
+    }
+
+    pub(super) fn resolve(&self, t: &Ty) -> Ty {
+        match t {
+            Ty::Var(v) => match &self.vars[*v as usize].link {
+                Some(l) => self.resolve(l),
+                None => t.clone(),
+            },
+            _ => t.clone(),
+        }
+    }
+
+    pub(super) fn zonk(&self, t: &Ty) -> Ty {
+        match self.resolve(t) {
+            Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.zonk(a)).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.zonk(&p.ty), ..p.clone() }).collect(), Box::new(self.zonk(&r))),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.zonk(a)).collect()),
+            other => other,
+        }
+    }
+
+    pub(super) fn occurs(&self, v: u32, t: &Ty) -> bool {
+        match self.resolve(t) {
+            Ty::Var(w) => v == w,
+            Ty::Con(_, args) => args.iter().any(|a| self.occurs(v, a)),
+            Ty::Fn(ps, r) => ps.iter().any(|p| self.occurs(v, &p.ty)) || self.occurs(v, &r),
+            Ty::Tuple(items) => items.iter().any(|a| self.occurs(v, a)),
+            Ty::Param(_) | Ty::Error => false,
+        }
+    }
+
+    pub(super) fn kind_accepts(kind: Kind, t: &Ty) -> bool {
+        match (kind, t) {
+            (Kind::Any, _) | (_, Ty::Error) => true,
+            (Kind::Int, Ty::Con(n, _)) => INTS.contains(&n.as_str()),
+            (Kind::Float, Ty::Con(n, _)) => FLOATS.contains(&n.as_str()),
+            (Kind::Num, Ty::Con(n, _)) => INTS.contains(&n.as_str()) || FLOATS.contains(&n.as_str()),
+            _ => false,
+        }
+    }
+
+    pub(super) fn join_kinds(a: Kind, b: Kind) -> Option<Kind> {
+        use Kind::*;
+        Some(match (a, b) {
+            (Any, k) | (k, Any) => k,
+            (Num, k) | (k, Num) => k,
+            (Int, Int) => Int,
+            (Float, Float) => Float,
+            _ => return None,
+        })
+    }
+
+    /// Unify; on failure return the two clashing types, fully resolved.
+    pub(super) fn unify(&mut self, a: &Ty, b: &Ty, at: &Span) -> Result<(), (Ty, Ty)> {
+        let a = self.resolve(a);
+        let b = self.resolve(b);
+        match (&a, &b) {
+            (Ty::Var(x), Ty::Error) | (Ty::Error, Ty::Var(x)) => {
+                // A value that meets an error is an error: one mistake,
+                // one message.
+                self.vars[*x as usize].link = Some(Ty::Error);
+                Ok(())
+            }
+            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
+            (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
+            (Ty::Param(a2), Ty::Param(b2)) if a2 == b2 => Ok(()),
+            (Ty::Var(x), Ty::Var(y)) => {
+                let (kx, ky) = (self.vars[*x as usize].kind, self.vars[*y as usize].kind);
+                let Some(k) = Self::join_kinds(kx, ky) else { return Err((self.zonk(&a), self.zonk(&b))) };
+                self.vars[*y as usize].kind = k;
+                if self.vars[*y as usize].fixed_at.is_none() {
+                    self.vars[*y as usize].fixed_at = self.vars[*x as usize].fixed_at.clone();
+                }
+                self.vars[*x as usize].link = Some(b.clone());
+                Ok(())
+            }
+            (Ty::Var(x), t) | (t, Ty::Var(x)) => {
+                let x = *x;
+                if self.occurs(x, t) {
+                    return Err((self.zonk(&a), self.zonk(&b)));
+                }
+                if !Self::kind_accepts(self.vars[x as usize].kind, t) {
+                    return Err((self.zonk(&a), self.zonk(&b)));
+                }
+                self.vars[x as usize].link = Some(t.clone());
+                self.vars[x as usize].fixed_at = Some(at.clone());
+                Ok(())
+            }
+            (Ty::Con(n, xs), Ty::Con(m, ys)) => {
+                if n != m || xs.len() != ys.len() {
+                    return Err((self.zonk(&a), self.zonk(&b)));
+                }
+                for (x, y) in xs.clone().iter().zip(ys.clone().iter()) {
+                    if self.unify(x, y, at).is_err() {
+                        return Err((self.zonk(&a), self.zonk(&b)));
+                    }
+                }
+                Ok(())
+            }
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+                if xs.len() != ys.len() {
+                    return Err((self.zonk(&a), self.zonk(&b)));
+                }
+                for (x, y) in xs.clone().iter().zip(ys.clone().iter()) {
+                    if self.unify(x, y, at).is_err() {
+                        return Err((self.zonk(&a), self.zonk(&b)));
+                    }
+                }
+                Ok(())
+            }
+            (Ty::Fn(px, rx), Ty::Fn(py, ry)) => {
+                if px.len() != py.len() {
+                    return Err((self.zonk(&a), self.zonk(&b)));
+                }
+                for (x, y) in px.clone().iter().zip(py.clone().iter()) {
+                    if self.unify(&x.ty, &y.ty, at).is_err() {
+                        return Err((self.zonk(&a), self.zonk(&b)));
+                    }
+                }
+                let (rx, ry) = (rx.clone(), ry.clone());
+                self.unify(&rx, &ry, at).map_err(|_| (self.zonk(&a), self.zonk(&b)))
+            }
+            _ => Err((self.zonk(&a), self.zonk(&b))),
+        }
+    }
+
+    /// Unify `found` (the type of the code at `span`) with `expected`,
+    /// reporting a `type-mismatch` that names the line that fixed the
+    /// expected type.
+    pub(super) fn expect(&mut self, expected: &Ty, found: &Ty, span: &Span) {
+        let origin = match expected {
+            Ty::Var(v) => self.var_origin(*v),
+            _ => None,
+        };
+        if let Err((e, f)) = self.unify(expected, found, span) {
+            let (es, fs) = (self.show(&e), self.show(&f));
+            let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
+            err.label = Some(format!("this is a `{fs}`"));
+            if let Some(o) = origin {
+                if o != *span {
+                    err.notes.push((o, format!("this makes it a `{es}`")));
+                }
+            }
+        }
+    }
+
+    pub(super) fn var_origin(&self, v: u32) -> Option<Span> {
+        let mut v = v;
+        loop {
+            let info = &self.vars[v as usize];
+            if let Some(s) = &info.fixed_at {
+                return Some(s.clone());
+            }
+            match &info.link {
+                Some(Ty::Var(w)) => v = *w,
+                _ => return None,
+            }
+        }
+    }
+
+    pub(super) fn require_kind(&mut self, t: &Ty, kind: Kind, span: &Span, what: &str) {
+        match self.resolve(t) {
+            Ty::Var(v) => match Self::join_kinds(self.vars[v as usize].kind, kind) {
+                Some(k) => self.vars[v as usize].kind = k,
+                None => {
+                    let s = self.show(t);
+                    self.error("type-mismatch", span, format!("{what} needs {}, found `{s}`", kind_name(kind)));
+                }
+            },
+            ref r => {
+                if !Self::kind_accepts(kind, r) {
+                    let s = self.show(r);
+                    self.error("type-mismatch", span, format!("{what} needs {}, found `{s}`", kind_name(kind)));
+                }
+            }
+        }
+    }
+
+    pub fn show(&self, t: &Ty) -> String {
+        match self.resolve(t) {
+            Ty::Var(v) => match self.vars[v as usize].kind {
+                Kind::Int => "{integer}".into(),
+                Kind::Float => "{float}".into(),
+                Kind::Num => "{number}".into(),
+                Kind::Any => "_".into(),
+            },
+            Ty::Con(n, args) if n == "Option" && args.len() == 1 => format!("{}?", self.show(&args[0])),
+            Ty::Con(n, args) if n == "MutPtr" => format!("*mut {}", self.show(&args[0])),
+            Ty::Con(n, args) if n == "ConstPtr" => format!("*const {}", self.show(&args[0])),
+            Ty::Con(n, args) if args.is_empty() => n,
+            Ty::Con(n, args) => format!("{n}<{}>", args.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", ")),
+            Ty::Tuple(items) if items.is_empty() => "()".into(),
+            Ty::Tuple(items) => format!("({})", items.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", ")),
+            Ty::Fn(ps, r) => {
+                let mut parts: Vec<String> = ps
+                    .iter()
+                    .map(|p| {
+                        let s = match self.resolve(&p.ty) {
+                            Ty::Fn(..) => format!("({})", self.show(&p.ty)),
+                            _ => self.show(&p.ty),
+                        };
+                        match &p.label {
+                            Some(l) => format!("~{l}:{s}"),
+                            None => s,
+                        }
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    parts.push("()".into());
+                }
+                parts.push(self.show(&r));
+                parts.join(" -> ")
+            }
+            Ty::Param(p) => self.params[p as usize].name.clone(),
+            Ty::Error => "{error}".into(),
+        }
+    }
+
+
+    pub(super) fn instantiate(&mut self, s: &Scheme, span: &Span) -> Ty {
+        if s.vars.is_empty() && s.params.is_empty() {
+            return s.ty.clone();
+        }
+        let mut map = HashMap::new();
+        for v in &s.vars {
+            let kind = self.vars[*v as usize].kind;
+            map.insert(*v, self.fresh(kind, span));
+        }
+        let mut pmap = HashMap::new();
+        for p in &s.params {
+            let t = self.fresh(Kind::Any, span);
+            for b in self.params[*p as usize].bounds.clone() {
+                self.deferred.push(Deferred::Impl { ty: t.clone(), tr: b, span: span.clone(), param: Some(*p) });
+            }
+            pmap.insert(*p, t);
+        }
+        let t = self.subst_vars(&s.ty, &map);
+        self.subst_params(&t, &pmap)
+    }
+
+    pub(super) fn subst_params(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
+        match self.resolve(t) {
+            Ty::Param(p) => map.get(&p).cloned().unwrap_or(Ty::Param(p)),
+            Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_params(a, map)).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_params(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_params(&r, map))),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_params(a, map)).collect()),
+            other => other,
+        }
+    }
+
+    pub(super) fn free_params(&self, t: &Ty, out: &mut Vec<u32>) {
+        match self.resolve(t) {
+            Ty::Param(p) => {
+                if !out.contains(&p) {
+                    out.push(p)
+                }
+            }
+            Ty::Con(_, args) => args.iter().for_each(|a| self.free_params(a, out)),
+            Ty::Fn(ps, r) => {
+                ps.iter().for_each(|p| self.free_params(&p.ty, out));
+                self.free_params(&r, out);
+            }
+            Ty::Tuple(items) => items.iter().for_each(|a| self.free_params(a, out)),
+            _ => {}
+        }
+    }
+
+    pub(super) fn new_param(&mut self, name: &str, bounds: Vec<String>) -> Ty {
+        self.params.push(ParamInfo { name: name.to_string(), bounds });
+        Ty::Param(self.params.len() as u32 - 1)
+    }
+
+    pub(super) fn subst_vars(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
+        match self.resolve(t) {
+            Ty::Var(v) => map.get(&v).cloned().unwrap_or(Ty::Var(v)),
+            Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_vars(a, map)).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_vars(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_vars(&r, map))),
+            Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_vars(a, map)).collect()),
+            other => other,
+        }
+    }
+
+    pub(super) fn free_vars(&self, t: &Ty, out: &mut Vec<u32>) {
+        match self.resolve(t) {
+            Ty::Var(v) => {
+                if !out.contains(&v) {
+                    out.push(v)
+                }
+            }
+            Ty::Con(_, args) => args.iter().for_each(|a| self.free_vars(a, out)),
+            Ty::Fn(ps, r) => {
+                ps.iter().for_each(|p| self.free_vars(&p.ty, out));
+                self.free_vars(&r, out);
+            }
+            Ty::Tuple(items) => items.iter().for_each(|a| self.free_vars(a, out)),
+            Ty::Param(_) | Ty::Error => {}
+        }
+    }
+
+    /// Generalise what the body left open (D211): plain type variables
+    /// become type parameters. Number types and values still waiting on a
+    /// method call stay open, for the module's call sites to fix (D261).
+    pub(super) fn generalize(&self, t: &Ty) -> Scheme {
+        let mut fv = Vec::new();
+        self.free_vars(t, &mut fv);
+        let mut locked = Vec::new();
+        for d in &self.deferred {
+            match d {
+                Deferred::Member { recv, result, .. } => {
+                    self.free_vars(recv, &mut locked);
+                    self.free_vars(result, &mut locked);
+                }
+                Deferred::Index { base, idx, result, .. } => {
+                    self.free_vars(base, &mut locked);
+                    self.free_vars(idx, &mut locked);
+                    self.free_vars(result, &mut locked);
+                }
+                Deferred::Iter { coll, elem, .. } => {
+                    self.free_vars(coll, &mut locked);
+                    self.free_vars(elem, &mut locked);
+                }
+                Deferred::Convert { from, to, .. } => {
+                    self.free_vars(from, &mut locked);
+                    self.free_vars(to, &mut locked);
+                }
+                Deferred::Impl { ty, .. } => self.free_vars(ty, &mut locked),
+                Deferred::Variant { ty, payload, .. } => {
+                    self.free_vars(ty, &mut locked);
+                    payload.iter().for_each(|t| self.free_vars(t, &mut locked));
+                }
+            }
+        }
+        let vars = fv.into_iter().filter(|v| self.vars[*v as usize].kind == Kind::Any && !locked.contains(v)).collect();
+        let mut params = Vec::new();
+        self.free_params(t, &mut params);
+        Scheme { vars, params, ty: t.clone() }
+    }
+}

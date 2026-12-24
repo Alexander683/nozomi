@@ -1,0 +1,221 @@
+//! Patterns.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    pub(super) fn pat(&mut self, p: &'a Pat, t: &Ty, binds: &mut Vec<(String, Ty)>) {
+        match &p.kind {
+            PatKind::Wild => {}
+            PatKind::Bind { name, .. } => binds.push((name.clone(), t.clone())),
+            PatKind::Unit => self.expect(t, &unit(), &p.span),
+            PatKind::Lit(e) => {
+                let lt = self.infer(e);
+                self.expect(t, &lt, &p.span);
+            }
+            PatKind::Tuple(items) => {
+                let ts: Vec<Ty> = items.iter().map(|i| self.fresh(Kind::Any, &i.span)).collect();
+                self.expect(t, &Ty::Tuple(ts.clone()), &p.span);
+                for (i, it) in items.iter().zip(ts) {
+                    self.pat(i, &it, binds);
+                }
+            }
+            PatKind::Variant { name, args, record } => {
+                // A struct pattern written with its name: `Point { x, .. }`.
+                if self.structs.contains_key(name) && !self.enum_with_variant(name, t).is_some() {
+                    let st = self.struct_type(name, &p.span);
+                    self.expect(t, &st, &p.span);
+                    if let Some((fields, _)) = record {
+                        for (f, fp) in fields {
+                            let ft = self.field_type(&st, f, &fp.span);
+                            self.pat(fp, &ft, binds);
+                        }
+                    }
+                    return;
+                }
+                let Some((payload, names)) = self.variant_payload(name, t, &p.span) else {
+                    for a in args {
+                        let e = Ty::Error;
+                        self.pat(a, &e, binds);
+                    }
+                    return;
+                };
+                if let Some((fields, _)) = record {
+                    let names = names.unwrap_or_default();
+                    for (f, fp) in fields {
+                        match names.iter().position(|n| n == f) {
+                            Some(i) => self.pat(fp, &payload[i].clone(), binds),
+                            None => {
+                                self.error("type-mismatch", &fp.span, format!("`.{name}` has no field `{f}`"));
+                            }
+                        }
+                    }
+                    return;
+                }
+                if args.len() != payload.len() {
+                    self.error("type-mismatch", &p.span, format!("`.{name}` holds {} value(s), but the pattern names {}", payload.len(), args.len()));
+                    return;
+                }
+                for (a, at) in args.iter().zip(payload) {
+                    self.pat(a, &at, binds);
+                }
+            }
+            PatKind::Struct { fields, .. } => match self.resolve(t) {
+                Ty::Con(n, _) if self.structs.contains_key(&n) => {
+                    for (f, fp) in fields {
+                        let ft = self.field_type(t, f, &fp.span);
+                        self.pat(fp, &ft, binds);
+                    }
+                }
+                Ty::Var(_) => {
+                    self.error("annotation-needed", &p.span, "the type of this value isn't known here, so its fields can't be matched");
+                }
+                other => {
+                    let s = self.show(&other);
+                    self.error("type-mismatch", &p.span, format!("a field pattern needs a struct, found `{s}`"));
+                }
+            },
+            PatKind::Slice { before, rest, after } => {
+                let elem = self.fresh(Kind::Any, &p.span);
+                let vt = Ty::Con("Vector".into(), vec![elem.clone()]);
+                self.expect(t, &vt, &p.span);
+                for i in before.iter().chain(after.iter()) {
+                    self.pat(i, &elem, binds);
+                }
+                if let Some(Some(name)) = rest {
+                    binds.push((name.clone(), vt));
+                }
+            }
+            PatKind::Or(alts) => {
+                let mut first: Option<Vec<(String, Ty)>> = None;
+                for a in alts {
+                    let mut b = Vec::new();
+                    self.pat(a, t, &mut b);
+                    match &first {
+                        None => first = Some(b),
+                        Some(f) => {
+                            for (n, ty) in &b {
+                                if let Some((_, ft)) = f.iter().find(|(m, _)| m == n) {
+                                    let ft = ft.clone();
+                                    self.expect(&ft, ty, &a.span);
+                                }
+                            }
+                        }
+                    }
+                }
+                binds.extend(first.unwrap_or_default());
+            }
+            PatKind::As(inner, name) => {
+                self.pat(inner, t, binds);
+                binds.push((name.clone(), t.clone()));
+            }
+        }
+    }
+
+    pub(super) fn enum_with_variant(&self, name: &str, t: &Ty) -> Option<String> {
+        if let Ty::Con(n, _) = self.resolve(t) {
+            if self.enums.get(&n).is_some_and(|e| e.variants.iter().any(|v| v.name == name)) {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    /// The payload types of variant `name` of the enum `t` is (or, if `t`
+    /// is unknown, the one enum that has such a variant, D257).
+    pub(super) fn variant_payload(&mut self, name: &str, t: &Ty, span: &Span) -> Option<(Vec<Ty>, Option<Vec<String>>)> {
+        let enum_name = match self.enum_with_variant(name, t) {
+            Some(n) => n,
+            None => {
+                let cands: Vec<String> = self.enums.iter().filter(|(_, e)| e.variants.iter().any(|v| v.name == name)).map(|(n, _)| n.clone()).collect();
+                match cands.len() {
+                    0 => {
+                        self.error("unknown-name", span, format!("no enum in scope has a variant `{name}`"));
+                        return None;
+                    }
+                    1 => cands[0].clone(),
+                    _ => {
+                        let mut c = cands;
+                        c.sort();
+                        let e = self.error("annotation-needed", span, format!("more than one enum has a variant `{name}`: {}", c.join(", ")));
+                        e.help = Some(format!("write the path, as in `{}.{name}`", c[0]));
+                        return None;
+                    }
+                }
+            }
+        };
+        self.variant_enums.insert(span.clone(), enum_name.clone());
+        let info = &self.enums[&enum_name];
+        let params = info.params.clone();
+        let v = info.variants.iter().find(|v| v.name == name).unwrap();
+        let (payload_ast, names) = (v.payload.clone(), v.record.clone());
+        let args: Vec<Ty> = params.iter().map(|_| self.fresh(Kind::Any, span)).collect();
+        let et = Ty::Con(enum_name, args.clone());
+        self.expect(t, &et, span);
+        let map: HashMap<String, Ty> = params.into_iter().zip(args).collect();
+        let payload = payload_ast.iter().map(|p| self.conv_type(p, &map, span)).collect();
+        Some((payload, names))
+    }
+
+    /// The interface that hides something of the type `tn` from the code at
+    /// `span`.
+    pub(super) fn interface(&self, tn: &str, span: &Span) -> Option<(&'a Interface, &'a Listed)> {
+        let i = self.interfaces.iter().find(|i| i.types.contains_key(tn))?;
+        if i.inside.iter().any(|r| r.contains(&span.start)) {
+            return None;
+        }
+        Some((i, &i.types[tn]))
+    }
+
+    /// Only its own module sees inside an abstract struct (D55, D157).
+    pub(super) fn private_field(&mut self, tn: &str, field: &str, span: &Span) -> bool {
+        let Some((i, listed)) = self.interface(tn, span) else { return false };
+        if listed.fields || !self.structs.contains_key(tn) {
+            return false;
+        }
+        let e = self.error("private", span, format!("the field `{field}` of `{tn}` is private: `{}` lists the type without its fields", i.file));
+        e.help = Some("use one of its methods, or list the fields there".into());
+        true
+    }
+
+    pub(super) fn need_unsafe(&mut self, span: &Span, what: &str) {
+        if !self.trusted {
+            let e = self.error("needs-unsafe", span, format!("{what} needs `unsafe`"));
+            e.help = Some("write `unsafe` before it, with a `// SAFETY:` comment that says why it is sound".into());
+        }
+    }
+
+    pub(super) fn private_method(&mut self, tn: &str, id: NodeId, name: &str, span: &Span) {
+        if self.node_def(id).is_unsafe {
+            self.need_unsafe(span, &format!("calling `{name}`"));
+        }
+        let NodeId::Method(n) = id else { return };
+        if self.method_defs[n].2.is_some() {
+            return; // a trait's method
+        }
+        let Some((i, listed)) = self.interface(tn, span) else { return };
+        if !listed.methods.contains(name) {
+            let e = self.error("private", span, format!("the method `{name}` of `{tn}` is private: `{}` doesn't list it", i.file));
+            e.help = Some(format!("add a `val {name} : …` line there to make it public"));
+        }
+    }
+
+    pub(super) fn struct_type(&mut self, name: &str, span: &Span) -> Ty {
+        let n = self.structs[name].params.len();
+        let args = (0..n).map(|_| self.fresh(Kind::Any, span)).collect();
+        Ty::Con(name.to_string(), args)
+    }
+
+    pub(super) fn field_type(&mut self, st: &Ty, field: &str, span: &Span) -> Ty {
+        let Ty::Con(n, args) = self.resolve(st) else { return Ty::Error };
+        self.private_field(&n, field, span);
+        let Some(info) = self.structs.get(&n) else { return Ty::Error };
+        let params = info.params.clone();
+        let Some((_, ft)) = info.fields.iter().find(|(f, _)| f == field) else {
+            self.error("type-mismatch", span, format!("`{n}` has no field `{field}`"));
+            return Ty::Error;
+        };
+        let ft: &Type = ft;
+        let map: HashMap<String, Ty> = params.into_iter().zip(args).collect();
+        self.conv_type(ft, &map, span)
+    }
+}

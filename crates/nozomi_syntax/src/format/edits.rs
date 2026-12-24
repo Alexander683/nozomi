@@ -1,0 +1,44 @@
+//! What the passes share.
+
+/// Apply `(start, end, replacement)` edits left to right; an edit that
+/// starts before the previous replacement ended is skipped so the pass
+/// never panics.
+pub(super) fn apply_edits(source: &str, mut edits: Vec<(usize, usize, impl AsRef<str>)>) -> String {
+    if edits.is_empty() {
+        return source.to_string();
+    }
+    // Sort by the range only: the replacement type need not be Ord.
+    edits.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut cursor = 0;
+    for (start, end, replacement) in edits {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&source[cursor..start]);
+        out.push_str(replacement.as_ref());
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    out
+}
+
+/// The parent node id of `node` (a fresh walk; both removal passes use it).
+pub(super) fn parent_of_node(tree: &crate::tree::Tree, node: u32) -> u32 {
+    let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+    while let Some((id, parent)) = stack.pop() {
+        if id == node && parent != u32::MAX {
+            return parent;
+        }
+        for &c in tree.child_ids(id) {
+            stack.push((c, id));
+        }
+    }
+    u32::MAX
+}
+
+/// Keep one edit per (start, end) range.
+pub(super) fn dedupe_by_range<T>(mut edits: Vec<(usize, usize, T)>) -> Vec<(usize, usize, T)> {
+    edits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    edits
+}

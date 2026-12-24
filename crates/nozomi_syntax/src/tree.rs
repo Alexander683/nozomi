@@ -286,7 +286,7 @@ struct Frame {
 
 impl<'a> Builder<'a> {
     pub fn new(source: &'a str, lexed: &'a Lexed) -> Builder<'a> {
-        // Task 13: pre-reserve the flat vectors. The leaves (tokens + trivia)
+        // Pre-reserve the flat vectors. The leaves (tokens + trivia)
         // are known after lexing; every token typically gains at least one
         // wrapper node (a `Path` around it, its statement node, …), so the
         // token count is a fair estimate for the internal nodes. Without this
@@ -310,7 +310,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Open a node of `kind`. The node itself is only written when it
-    /// closes (task 13: one write per node instead of a placeholder at open
+    /// closes (one write per node instead of a placeholder at open
     /// and a rewrite at close), so `open` returns nothing.
     pub fn open(&mut self, kind: NodeKind) {
         let root = self.stack.is_empty();

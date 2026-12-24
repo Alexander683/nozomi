@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/nozomi_syntax", "crates/nozomi_compiler", "crates/nozomi"]
 
-# Task 13: a single codegen unit lets inlining cross module boundaries.
+# A single codegen unit lets inlining cross module boundaries.
 [profile.release]
 codegen-units = 1
 

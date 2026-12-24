@@ -1,5 +1,5 @@
 //! Doc fixtures: every `.nz` file in `tests/fixtures/` must parse with no
-//! errors and reconstruct its source byte-for-byte. Task 7; task 8 adds one
+//! errors and reconstruct its source byte-for-byte. There is one
 //! fixture per section of `syntax-sketch.md`.
 
 use nozomi_syntax::{parse, tree};

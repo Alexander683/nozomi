@@ -1,0 +1,354 @@
+//! `x.name`: fields and methods, and those of the built-in types.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    /// `t.name`: a field, a method (called when it takes no arguments,
+    /// D310), or a tuple element.
+    pub(super) fn member(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {
+        let rt = self.resolve(t);
+        match &rt {
+            Ty::Error => return Ty::Error,
+            Ty::Var(_) => {
+                let r = self.fresh(Kind::Any, span);
+                self.deferred.push(Deferred::Member { recv: t.clone(), name: name.to_string(), result: r.clone(), span: span.clone(), trusted: self.trusted });
+                return r;
+            }
+            Ty::Tuple(items) => {
+                if let Ok(i) = name.parse::<usize>() {
+                    if let Some(x) = items.get(i) {
+                        return x.clone();
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Ty::Param(p) = &rt {
+            let bounds = self.params[*p as usize].bounds.clone();
+            for b in &bounds {
+                if let Some(v) = self.trait_val(b, name) {
+                    return self.val_member(v, &rt, span);
+                }
+            }
+            if name == "clone" {
+                return rt;
+            }
+            let pn = self.params[*p as usize].name.clone();
+            let e = self.error("missing-impl", span, format!("`{pn}` has no method `{name}`"));
+            e.help = Some(if bounds.is_empty() {
+                format!("`{pn}` has no bounds, so nothing is known about it: add one, as in `<{pn}: Shape>`")
+            } else {
+                format!("its bounds ({}) don't have `{name}`", bounds.join(", "))
+            });
+            return Ty::Error;
+        }
+        let Ty::Con(tn, _) = &rt else {
+            let s = self.show(&rt);
+            self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`"));
+            return Ty::Error;
+        };
+        if self.structs.get(tn).is_some_and(|s| s.fields.iter().any(|(f, _)| f == name)) {
+            return self.field_type(&rt, name, span);
+        }
+        if let Some(id) = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+            self.private_method(tn, id, name, span);
+            let def = self.node_def(id);
+            let ft = self.node_scheme_ty(id, span);
+            let Ty::Fn(params, ret) = ft else { return Ty::Error };
+            if def.receiver.is_none() {
+                self.error("type-mismatch", span, format!("`{name}` has no `self`: call it as `{tn}.{name}`"));
+                return Ty::Error;
+            }
+            let recv_ty = params[0].ty.clone();
+            self.expect(&recv_ty, &rt, span);
+            let rest: Vec<FnParam> = params[1..].to_vec();
+            if rest.is_empty() && !def.unit_param {
+                return *ret;
+            }
+            return Ty::Fn(rest, ret);
+        }
+        // A trait method the impl doesn't override: the trait's `val` line.
+        for tr in self.impls.get(tn).cloned().unwrap_or_default() {
+            if let Some(v) = self.trait_val(&tr, name) {
+                return self.val_member(v, &rt, span);
+            }
+        }
+        let key = builtin_key(tn);
+        if let Some(sig) = builtin_method(key, name) {
+            if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
+                self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
+            }
+            if let (Ty::Con(_, args), "Vector") = (&rt, key) {
+                match name {
+                    "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
+                    "contains" => self.need(&args[0], "Eq", span),
+                    _ => {}
+                }
+            }
+            let st = self.sig(sig, span);
+            let Ty::Fn(params, ret) = st else { return st };
+            // The receiver: a Range works as a Vector of its items.
+            let recv = match (&rt, key) {
+                (Ty::Con(n, args), "Vector") if n == "Range" => Ty::Con("Vector".into(), args.clone()),
+                _ => rt.clone(),
+            };
+            let p0 = params[0].ty.clone();
+            self.expect(&p0, &recv, span);
+            if name == "sum" {
+                self.require_kind(&ret, Kind::Num, span, "`sum`");
+            }
+            if key == "Atomic" && name.starts_with("fetch_") {
+                self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
+            }
+            let rest: Vec<FnParam> = params[1..].to_vec();
+            if rest.is_empty() {
+                return *ret;
+            }
+            return Ty::Fn(rest, ret);
+        }
+        if (name == "clone" || name == "share") && tn != "Atomic" {
+            return rt;
+        }
+        let s = self.show(&rt);
+        self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`"));
+        Ty::Error
+    }
+
+    /// `Type.name`: a function without `self`, a variant, or a built-in.
+    pub(super) fn associated(&mut self, tn: &str, name: &str, span: &Span) -> Ty {
+        let tn = if tn == "Self" {
+            match self.self_ty.last().map(|t| self.resolve(t)) {
+                Some(Ty::Con(n, _)) => n,
+                _ => return Ty::Error,
+            }
+        } else {
+            tn.to_string()
+        };
+        if let Some(id) = self.methods.get(&tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+            self.private_method(&tn, id, name, span);
+            let def = self.node_def(id);
+            let ft = self.node_scheme_ty(id, span);
+            if def.params.is_empty() && def.receiver.is_none() {
+                return self.call(&ft, vec![], span);
+            }
+            return ft;
+        }
+        if self.enums.get(&tn).is_some_and(|e| e.variants.iter().any(|v| v.name == name)) {
+            let t = self.fresh(Kind::Any, span);
+            let et = {
+                let n = self.enums[&tn].params.len();
+                let args = (0..n).map(|_| self.fresh(Kind::Any, span)).collect();
+                Ty::Con(tn.clone(), args)
+            };
+            self.expect(&t, &et, span);
+            return match self.variant_payload(name, &t, span) {
+                Some((p, _)) if p.is_empty() => t,
+                Some((p, _)) => fn_ty(p, t),
+                None => Ty::Error,
+            };
+        }
+        if let Some(sig) = builtin_static(&tn, name) {
+            if (tn.as_str(), name) == ("Intrinsics", "free") {
+                self.need_unsafe(span, "freeing memory");
+            }
+            let s = sig.replace("Self", &tn);
+            let t = self.sig(&s, span);
+            if let (Ty::Fn(ps, _), "Atomic") = (&t, tn.as_str()) {
+                self.need(&ps[0].ty, ATOMIC, span);
+            }
+            return t;
+        }
+        // `String.trim`, `Vector.len`: a method as a function value.
+        let key = builtin_key(&tn);
+        if let Some(sig) = builtin_method(key, name) {
+            return self.sig(sig, span);
+        }
+        self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined"));
+        Ty::Error
+    }
+
+    pub(super) fn index_type(&mut self, b: &Ty, idx: &Ty, span: &Span) -> Ty {
+        match b {
+            Ty::Con(n, args) if n == "Vector" => {
+                if let Ty::Con(r, ra) = self.resolve(idx) {
+                    if r == "Range" {
+                        self.expect(&con("usize"), &ra[0], span);
+                        return b.clone();
+                    }
+                }
+                self.expect(&con("usize"), idx, span);
+                args[0].clone()
+            }
+            Ty::Con(n, _) if n == "Map" => {
+                let e = self.error("type-mismatch", span, "reading `m[k]` isn't allowed");
+                e.help = Some("write `m.get k`, which returns an Option (D267)".into());
+                Ty::Error
+            }
+            Ty::Error => Ty::Error,
+            other => {
+                let s = self.show(other);
+                self.error("type-mismatch", span, format!("a `{s}` can't be indexed"));
+                Ty::Error
+            }
+        }
+    }
+
+    pub(super) fn elem_type(&mut self, c: &Ty, span: &Span) -> Ty {
+        match c {
+            Ty::Con(n, args) if n == "Vector" || n == "Range" => args[0].clone(),
+            Ty::Con(n, args) if n == "Map" => Ty::Tuple(vec![args[0].clone(), args[1].clone()]),
+            Ty::Con(n, _) if n == "String" => {
+                let e = self.error("type-mismatch", span, "a String can't be looped over directly");
+                e.help = Some("loop over `.chars`, `.bytes`, `.lines` or `.words`".into());
+                Ty::Error
+            }
+            Ty::Con(n, _) if self.methods.get(n).is_some_and(|ms| ms.iter().any(|(m, _)| m == "next")) => {
+                let nt = self.member(c, "next", span);
+                let item = self.fresh(Kind::Any, span);
+                self.expect(&Ty::Con("Option".into(), vec![item.clone()]), &nt, span);
+                item
+            }
+            Ty::Error => Ty::Error,
+            other => {
+                let s = self.show(other);
+                self.error("type-mismatch", span, format!("a `{s}` can't be looped over"));
+                Ty::Error
+            }
+        }
+    }
+}
+
+pub(super) fn builtin_alias(n: &str) -> String {
+    match n {
+        "Vec" | "List" => "Vector".into(),
+        other => other.to_string(),
+    }
+}
+
+pub(super) fn builtin_key(tn: &str) -> &str {
+    match tn {
+        t if INTS.contains(&t) => "int",
+        t if FLOATS.contains(&t) => "float",
+        "Range" => "Vector",
+        other => other,
+    }
+}
+
+/// Signatures of the standard library stand-ins (`builtins.rs`); the
+/// receiver is the first parameter.
+pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
+    Some(match (key, name) {
+        ("String", "len") => "String -> usize",
+        ("String", "is_empty") => "String -> bool",
+        ("String", "lower" | "upper" | "trim" | "clone" | "share") => "String -> String",
+        ("String", "lines" | "words") => "String -> Vector<String>",
+        ("String", "chars") => "String -> Vector<char>",
+        ("String", "bytes") => "String -> Vector<u8>",
+        ("String", "parse") => "String -> Result<N, String>",
+        ("String", "push_str") => "String -> String -> ()",
+        ("String", "push") => "String -> char -> ()",
+        ("String", "contains" | "starts_with" | "ends_with") => "String -> String -> bool",
+        ("String", "split") => "String -> String -> Vector<String>",
+        ("String", "replace") => "String -> String -> String -> String",
+        ("String", "repeat") => "String -> usize -> String",
+        ("String", "find") => "String -> String -> usize?",
+        ("Vector", "len" | "count") => "Vector<T> -> usize",
+        ("Vector", "is_empty") => "Vector<T> -> bool",
+        ("Vector", "pop" | "first" | "last") => "Vector<T> -> T?",
+        ("Vector", "clone" | "share" | "iter") => "Vector<T> -> Vector<T>",
+        ("Vector", "sum") => "Vector<T> -> T",
+        ("Vector", "max" | "min") => "Vector<T> -> T?",
+        ("Vector", "reverse" | "sort") => "Vector<T> -> ()",
+        ("Vector", "enumerate") => "Vector<T> -> Vector<(usize, T)>",
+        ("Vector", "push") => "Vector<T> -> T -> ()",
+        ("Vector", "get") => "Vector<T> -> usize -> T?",
+        ("Vector", "contains") => "Vector<T> -> T -> bool",
+        ("Vector", "insert") => "Vector<T> -> usize -> T -> ()",
+        ("Vector", "remove") => "Vector<T> -> usize -> T",
+        ("Vector", "map") => "Vector<T> -> (T -> U) -> Vector<U>",
+        ("Vector", "filter") => "Vector<T> -> (T -> bool) -> Vector<T>",
+        ("Vector", "fold") => "Vector<T> -> A -> (A -> T -> A) -> A",
+        ("Vector", "any" | "all") => "Vector<T> -> (T -> bool) -> bool",
+        ("Vector", "find") => "Vector<T> -> (T -> bool) -> T?",
+        ("Vector", "join") => "Vector<T> -> String -> String",
+        ("Vector", "zip") => "Vector<T> -> Vector<U> -> Vector<(T, U)>",
+        ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
+        ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
+        ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
+        ("MutPtr", "read") => "MutPtr<T> -> T",
+        ("MutPtr", "write") => "MutPtr<T> -> T -> ()",
+        ("MutPtr", "add") => "MutPtr<T> -> usize -> MutPtr<T>",
+        ("MutPtr", "copy_from") => "MutPtr<T> -> MutPtr<T> -> usize -> ()",
+        ("MutPtr", "as_const") => "MutPtr<T> -> ConstPtr<T>",
+        ("MutPtr", "is_null") => "MutPtr<T> -> bool",
+        ("ConstPtr", "read") => "ConstPtr<T> -> T",
+        ("ConstPtr", "add") => "ConstPtr<T> -> usize -> ConstPtr<T>",
+        ("ConstPtr", "is_null") => "ConstPtr<T> -> bool",
+        ("Atomic", "load") => "Atomic<T> -> Ordering -> T",
+        ("Atomic", "store") => "Atomic<T> -> T -> Ordering -> ()",
+        ("Atomic", "swap") => "Atomic<T> -> T -> Ordering -> T",
+        ("Atomic", "fetch_add" | "fetch_sub") => "Atomic<N> -> N -> Ordering -> N",
+        ("Map", "len") => "Map<K, V> -> usize",
+        ("Map", "is_empty") => "Map<K, V> -> bool",
+        ("Map", "keys") => "Map<K, V> -> Vector<K>",
+        ("Map", "values") => "Map<K, V> -> Vector<V>",
+        ("Map", "clone" | "share") => "Map<K, V> -> Map<K, V>",
+        ("Map", "get" | "remove") => "Map<K, V> -> K -> V?",
+        ("Map", "insert") => "Map<K, V> -> K -> V -> V?",
+        ("Map", "contains_key") => "Map<K, V> -> K -> bool",
+        ("int", "abs") => "N -> N",
+        ("int", "pow") => "N -> u32 -> N",
+        ("int", "min" | "max") => "N -> N -> N",
+        ("float", "sqrt" | "abs" | "floor" | "ceil" | "round") => "N -> N",
+        ("float", "ieee_eq") => "N -> N -> bool",
+        ("float", "min" | "max") => "N -> N -> N",
+        ("float", "total_cmp") => "N -> N -> i32",
+        ("char", "is_digit" | "is_alphabetic" | "is_whitespace" | "is_uppercase" | "is_lowercase") => "char -> bool",
+        ("char", "to_digit") => "char -> u32?",
+        ("char", "lower" | "upper") => "char -> char",
+        ("Option", "is_some" | "is_none") => "T? -> bool",
+        ("Option", "unwrap") => "T? -> T",
+        ("Option", "expect") => "T? -> String -> T",
+        ("Option", "unwrap_or") => "T? -> T -> T",
+        ("Option", "unwrap_or_else") => "T? -> (() -> T) -> T",
+        ("Option", "map") => "T? -> (T -> U) -> U?",
+        ("Result", "is_ok" | "is_err") => "Result<T, E> -> bool",
+        ("Result", "unwrap") => "Result<T, E> -> T",
+        ("Result", "expect") => "Result<T, E> -> String -> T",
+        ("Result", "unwrap_or") => "Result<T, E> -> T -> T",
+        ("Result", "map") => "Result<T, E> -> (T -> U) -> Result<U, E>",
+        ("Result", "map_err") => "Result<T, E> -> (E -> F) -> Result<T, F>",
+        _ => return None,
+    })
+}
+
+pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
+    Some(match (tn, name) {
+        ("Vector" | "List", "new") => "Vector<T>",
+        ("Vector" | "List", "from") => "Vector<T> -> Vector<T>",
+        ("Vector" | "List", "filled") => "usize -> T -> Vector<T>",
+        ("Vector" | "List", "with_capacity") => "usize -> Vector<T>",
+        ("Map", "new") => "Map<K, V>",
+        ("Atomic", "new") => "T -> Atomic<T>",
+        ("String", "new") => "String",
+        ("String", "from") => "T -> String",
+        ("Fs", "read") => "String -> Result<String, Io.Error>",
+        ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
+        ("Io", "read_line") => "String?",
+        ("Ptr", "null_mut") => "MutPtr<T>",
+        ("Ptr", "null") => "ConstPtr<T>",
+        ("Ptr", "from_mut") => "T -> MutPtr<T>",
+        ("Ptr", "from_ref") => "T -> ConstPtr<T>",
+        ("Intrinsics", "alloc") => "usize -> MutPtr<T>",
+        ("Intrinsics", "debug_check") => "bool -> ()",
+        ("Intrinsics", "free") => "MutPtr<T> -> usize -> ()",
+        ("Intrinsics", "entropy") => "u32",
+        ("Intrinsics", "hash") => "T -> u64 -> u64",
+        ("Intrinsics", "replace") => "T -> T -> T",
+        (t, "from") if INTS.contains(&t) || FLOATS.contains(&t) || t == "char" => "A -> Self",
+        (t, "try_from") if INTS.contains(&t) || t == "char" => "A -> Result<Self, String>",
+        (t, "MAX" | "MIN") if INTS.contains(&t) => "Self",
+        (t, "PI") if FLOATS.contains(&t) => "Self",
+        _ => return None,
+    })
+}

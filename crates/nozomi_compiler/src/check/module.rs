@@ -1,0 +1,653 @@
+//! A program's definitions: types, traits, impls and functions, in an order
+//! where each function's type is known before it is used.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    pub(super) fn conv_type(&mut self, t: &Type, params: &HashMap<String, Ty>, span: &Span) -> Ty {
+        match t {
+            Type::Path { segments, args } => {
+                let name = segments.join(".");
+                if let Some(p) = params.get(&name).or_else(|| self.generics.iter().rev().find_map(|g| g.get(&name))) {
+                    return p.clone();
+                }
+                let args: Vec<Ty> = args.iter().map(|a| self.conv_type(a, params, span)).collect();
+                match name.as_str() {
+                    "Self" => self.self_ty.last().cloned().unwrap_or(Ty::Error),
+                    "str" | "String" => con("String"),
+                    // A box is transparent to the checker: `.Add (.Num 1) …`.
+                    "Box" | "Rc" | "Arc" if args.len() == 1 => args[0].clone(),
+                    "Vec" | "List" => Ty::Con("Vector".into(), args),
+                    _ => {
+                        let n = if let Some(e) = self.enums.get(&name) {
+                            e.params.len()
+                        } else if let Some(s) = self.structs.get(&name) {
+                            s.params.len()
+                        } else {
+                            args.len()
+                        };
+                        let mut args = args;
+                        while args.len() < n {
+                            args.push(self.fresh(Kind::Any, span));
+                        }
+                        Ty::Con(name, args)
+                    }
+                }
+            }
+            Type::Ref { inner, .. } => self.conv_type(inner, params, span),
+            Type::Ptr { mutable, inner } => Ty::Con(if *mutable { "MutPtr" } else { "ConstPtr" }.into(), vec![self.conv_type(inner, params, span)]),
+            Type::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.conv_type(a, params, span)).collect()),
+            Type::Array { elem, .. } | Type::Slice(elem) => Ty::Con("Vector".into(), vec![self.conv_type(elem, params, span)]),
+            Type::Option(inner) => Ty::Con("Option".into(), vec![self.conv_type(inner, params, span)]),
+            Type::Fn { params: ps, ret } => {
+                let ps: Vec<Ty> = ps.iter().map(|p| self.conv_type(p, params, span)).collect();
+                let r = self.conv_type(ret, params, span);
+                fn_ty(ps, r)
+            }
+            Type::Infer => self.fresh(Kind::Any, span),
+        }
+    }
+
+    /// A built-in signature, with each single capital letter a fresh type
+    /// variable: `Vector<T> -> (T -> U) -> Vector<U>`.
+    pub(super) fn sig(&mut self, s: &str, span: &Span) -> Ty {
+        let t = parse_type(s).unwrap_or_else(|e| panic!("bad built-in signature {s:?}: {e:?}"));
+        let mut params = HashMap::new();
+        collect_letters(&t, &mut |l| {
+            params.entry(l.to_string()).or_insert(());
+        });
+        let mut map = HashMap::new();
+        for l in params.keys() {
+            let kind = if l == "N" { Kind::Num } else { Kind::Any };
+            map.insert(l.clone(), self.fresh(kind, span));
+        }
+        self.conv_type(&t, &map, span)
+    }
+
+
+    pub(super) fn check(&mut self, file: &'a File) {
+        self.interfaces = &file.interfaces;
+        self.collect(&file.items);
+        // Constants first: functions may read them.
+        for item in &file.items {
+            if let Stmt::Const { name, ty, value, span } = item {
+                let vt = self.infer(value);
+                if let Some(t) = ty {
+                    let at = self.conv_type(t, &HashMap::new(), span);
+                    self.expect(&at, &vt, &value.span);
+                }
+                self.scopes[0].insert(name.clone(), Binding { scheme: Scheme::mono(vt), auto_call: false });
+            }
+        }
+        // Function nodes: free functions and methods, callees first (D211).
+        let mut nodes: Vec<NodeId> = (0..self.free_fns.len()).map(NodeId::Free).collect();
+        nodes.extend((0..self.method_defs.len()).map(NodeId::Method));
+        nodes.extend((0..self.default_defs.len()).map(NodeId::Default));
+        for &n in &nodes {
+            let def = self.node_def(n);
+            let st = self.node_self_ty(n, &def.span);
+            self.self_ty.push(st.clone());
+            let outer = if let NodeId::Method(i) = n { self.impl_params(i) } else { HashMap::new() };
+            let t = self.def_mono_type(def, outer);
+            // A `val` line fixes the type: a top-level one for a
+            // function, the trait's for a method of a trait impl or a
+            // default method.
+            let val = match n {
+                NodeId::Free(_) => self.vals.get(&def.name).copied(),
+                NodeId::Method(i) => self.method_defs[i].2.as_ref().and_then(|tr| self.trait_val(tr, &def.name)),
+                NodeId::Default(i) => self.trait_val(&self.default_defs[i].0.clone(), &def.name),
+            };
+            if let Some(v) = val {
+                let vt = self.val_type(v, Some(st));
+                self.agree_with_val(&vt, &t, v, def);
+            }
+            self.self_ty.pop();
+            self.node_ty.insert(n, Scheme::mono(t));
+        }
+        self.check_impls();
+        for n in 0..self.free_fns.len() {
+            let def = self.free_fns[n];
+            self.scopes[0].insert(def.name.clone(), Binding { scheme: Scheme::mono(Ty::Error), auto_call: def.unit_param && def.params.is_empty() });
+        }
+        for group in self.sccs(&nodes) {
+            for &n in &group {
+                self.check_node(n);
+            }
+            self.solve(false);
+            for &n in &group {
+                let t = self.node_ty[&n].ty.clone();
+                let s = self.generalize(&t);
+                self.node_ty.insert(n, s);
+                self.checked.insert(n);
+            }
+        }
+        // Top-level statements, in order.
+        for item in &file.items {
+            match item {
+                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) | Stmt::Const { .. } => {}
+                other => {
+                    self.ret.push(RetCtx { ret: Ty::Error });
+                    self.stmt(other);
+                    self.ret.pop();
+                }
+            }
+        }
+        self.solve(true);
+        self.finish();
+    }
+
+    pub(super) fn collect(&mut self, items: &'a [Stmt]) {
+        for item in items {
+            match item {
+                Stmt::Struct(s) => {
+                    self.structs.insert(s.name.clone(), StructInfo { params: s.generics.clone(), fields: s.fields.iter().map(|(n, t)| (n.clone(), t)).collect() });
+                }
+                Stmt::Enum(e) => {
+                    let variants = e
+                        .variants
+                        .iter()
+                        .map(|v| VariantSig {
+                            name: v.name.clone(),
+                            payload: match &v.payload {
+                                VariantPayload::None => vec![],
+                                VariantPayload::Tuple(t) => t.clone(),
+                                VariantPayload::Record(r) => r.iter().map(|f| f.1.clone()).collect(),
+                            },
+                            record: match &v.payload {
+                                VariantPayload::Record(r) => Some(r.iter().map(|f| f.0.clone()).collect()),
+                                _ => None,
+                            },
+                            from: v.from,
+                        })
+                        .collect();
+                    self.enums.insert(e.name.clone(), EnumInfo { params: e.generics.clone(), variants });
+                    self.impls.entry(e.name.clone()).or_default().extend(e.deriving.iter().cloned());
+                }
+                Stmt::Trait(t) => {
+                    let mut info = TraitInfo { vals: Vec::new(), bodies: Vec::new() };
+                    for it in &t.items {
+                        match it {
+                            Stmt::Val(v) => info.vals.push(v),
+                            Stmt::Fns { fns, .. } => info.bodies.extend(fns.iter()),
+                            _ => {}
+                        }
+                    }
+                    for f in &info.bodies {
+                        self.default_defs.push((t.name.clone(), f));
+                    }
+                    self.traits.insert(t.name.clone(), info);
+                    let st = self.new_param("Self", vec![t.name.clone()]);
+                    self.trait_self.insert(t.name.clone(), st);
+                }
+                Stmt::Val(v) => {
+                    self.vals.insert(v.name.clone(), v);
+                }
+                _ => {}
+            }
+            if let Stmt::Struct(s) = item {
+                self.impls.entry(s.name.clone()).or_default().extend(s.deriving.iter().cloned());
+            }
+        }
+        for item in items {
+            match item {
+                Stmt::Fns { fns, .. } => self.free_fns.extend(fns.iter()),
+                Stmt::Impl(imp) => {
+                    let Some(tname) = crate::eval::type_last_name(&imp.ty) else { continue };
+                    let tr = imp.trait_name.as_ref().and_then(crate::eval::type_last_name);
+                    if let Some(t) = &tr {
+                        self.impls.entry(builtin_alias(&tname)).or_default().push(t.clone());
+                    }
+                    self.impl_defs.push(imp);
+                    for it in &imp.items {
+                        if let Stmt::Fns { fns, .. } = it {
+                            for f in fns {
+                                let id = NodeId::Method(self.method_defs.len());
+                                self.method_defs.push((tname.clone(), f, tr.clone()));
+                                self.method_impls.push(imp);
+                                self.methods.entry(tname.clone()).or_default().push((f.name.clone(), id));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn trait_val(&self, tr: &str, name: &str) -> Option<&'a ValDef> {
+        self.traits.get(tr)?.vals.iter().find(|v| v.name == name).copied()
+    }
+
+    /// The type a `val` line gives, with `Self` as `self_ty`. Its own type
+    /// parameters are rigid here; `val_member` instantiates them.
+    pub(super) fn val_type(&mut self, v: &'a ValDef, self_ty: Option<Ty>) -> Ty {
+        let mut map = HashMap::new();
+        for b in &v.bounds {
+            let p = self.new_param(&b.param, b.traits.clone());
+            map.insert(b.param.clone(), p);
+        }
+        if let Some(st) = &self_ty {
+            self.self_ty.push(st.clone());
+        }
+        let mut params = Vec::new();
+        if v.receiver.is_some() {
+            params.push(FnParam { label: None, ty: self_ty.clone().unwrap_or(Ty::Error), optional: false });
+        }
+        for vp in &v.params {
+            let ty = self.conv_type(&vp.ty, &map, &v.span);
+            params.push(FnParam { label: vp.label.clone(), ty, optional: vp.default.is_some() });
+        }
+        // `val now : () -> Instant` takes `()`: no parameter.
+        if params.len() == 1 && v.receiver.is_none() && matches!(params[0].ty, Ty::Tuple(ref t) if t.is_empty()) {
+            params.clear();
+        }
+        let ret = self.conv_type(&v.ret, &map, &v.span);
+        if self_ty.is_some() {
+            self.self_ty.pop();
+        }
+        Ty::Fn(params, Box::new(ret))
+    }
+
+    pub(super) fn agree_with_val(&mut self, vt: &Ty, t: &Ty, v: &'a ValDef, def: &'a FnDef) {
+        let (Ty::Fn(vp, _), Ty::Fn(dp, _)) = (vt, t) else { return };
+        if vp.len() != dp.len() {
+            let e = self.error("type-mismatch", &def.span, format!("`{}` takes {} parameter(s), but its `val` line lists {}", def.name, dp.len(), vp.len()));
+            e.notes.push((v.span.clone(), "the `val` line".into()));
+            return;
+        }
+        if let Err((a, b)) = self.unify(vt, t, &v.span) {
+            let (sa, sb) = (self.show(&a), self.show(&b));
+            let e = self.error("type-mismatch", &def.span, format!("`{}` doesn't match its `val` line", def.name));
+            e.label = Some(format!("this is `{sb}`"));
+            e.notes.push((v.span.clone(), format!("this says `{sa}`")));
+        }
+    }
+
+    /// A method found through a trait's `val` line, on a receiver of type
+    /// `recv`.
+    pub(super) fn val_member(&mut self, v: &'a ValDef, recv: &Ty, span: &Span) -> Ty {
+        let before = self.params.len() as u32;
+        let t = self.val_type(v, Some(recv.clone()));
+        let own: Vec<u32> = (before..self.params.len() as u32).collect();
+        let t = self.instantiate(&Scheme { vars: vec![], params: own, ty: t }, span);
+        let Ty::Fn(params, ret) = t else { return Ty::Error };
+        if v.receiver.is_none() {
+            self.error("type-mismatch", span, format!("`{}` has no `self`: call it on the type", v.name));
+            return Ty::Error;
+        }
+        let rest: Vec<FnParam> = params[1..].to_vec();
+        if rest.is_empty() {
+            return *ret;
+        }
+        Ty::Fn(rest, ret)
+    }
+
+    /// Each `impl Trait for Type` provides what the trait requires, and
+    /// nothing it doesn't list.
+    pub(super) fn check_impls(&mut self) {
+        for imp in self.impl_defs.clone() {
+            let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
+            let provided: Vec<&FnDef> = imp.items.iter().filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns.iter()) } else { None }).flatten().collect();
+            let Some(info) = self.traits.get(&tr) else {
+                if !STD_TRAITS.contains(&tr.as_str()) {
+                    self.error("unknown-name", &imp.span, format!("no trait named `{tr}`"));
+                }
+                continue;
+            };
+            let required: Vec<String> = info.vals.iter().filter(|v| !v.default && !info.bodies.iter().any(|b| b.name == v.name)).map(|v| v.name.clone()).collect();
+            let listed: Vec<String> = info.vals.iter().map(|v| v.name.clone()).chain(info.bodies.iter().map(|b| b.name.clone())).collect();
+            let tname = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
+            for m in required {
+                if !provided.iter().any(|f| f.name == m) {
+                    let e = self.error("missing-method", &imp.span, format!("`impl {tr} for {tname}` is missing `{m}`"));
+                    e.help = Some(format!("`{tr}` requires `{m}`; add `let {m} …` to the impl"));
+                }
+            }
+            for f in provided {
+                if !listed.contains(&f.name) {
+                    self.error("unknown-name", &f.span, format!("`{}` isn't a method of `{tr}`", f.name));
+                }
+            }
+        }
+    }
+
+    /// Whether `ty` implements trait `tr`: None while the type is unknown.
+    pub(super) fn implements(&self, ty: &Ty, tr: &str) -> Option<bool> {
+        // `<` on its own: an order, maybe partial. Floats have one (only
+        // `==` is missing, D92); `sort` and `max` need `Ord`, which they don't.
+        if tr == "Compare" {
+            let is_float = matches!(self.resolve(ty), Ty::Con(ref n, _) if FLOATS.contains(&n.as_str()))
+                || matches!(self.resolve(ty), Ty::Var(v) if matches!(self.vars[v as usize].kind, Kind::Float | Kind::Num));
+            return if is_float { Some(true) } else { self.implements(ty, "Ord") };
+        }
+        let all = |c: &Self, args: &[Ty]| -> Option<bool> {
+            let mut unknown = false;
+            for a in args {
+                match c.implements(a, tr) {
+                    Some(false) => return Some(false),
+                    None => unknown = true,
+                    Some(true) => {}
+                }
+            }
+            if unknown { None } else { Some(true) }
+        };
+        let int_traits = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default"];
+        let float_traits = ["Copy", "Clone", "Debug", "Display", "Default"];
+        if tr == ATOMIC {
+            return match self.resolve(ty) {
+                Ty::Error => Some(true),
+                Ty::Var(v) => match self.vars[v as usize].kind {
+                    Kind::Int => Some(true),
+                    Kind::Float => Some(false),
+                    _ => None,
+                },
+                Ty::Con(n, _) => Some(n == "bool" || INTS.contains(&n.as_str())),
+                _ => Some(false),
+            };
+        }
+        match self.resolve(ty) {
+            Ty::Error => Some(true),
+            Ty::Var(v) => match self.vars[v as usize].kind {
+                Kind::Int => Some(int_traits.contains(&tr)),
+                Kind::Float => Some(float_traits.contains(&tr)),
+                Kind::Num if float_traits.contains(&tr) => Some(true),
+                _ => None,
+            },
+            Ty::Param(p) => Some(tr == "Debug" || self.params[p as usize].bounds.iter().any(|b| b == tr)),
+            Ty::Fn(..) => Some(matches!(tr, "Debug" | "Clone" | "Copy")),
+            Ty::Tuple(items) => {
+                if tr == "Display" {
+                    Some(items.is_empty())
+                } else {
+                    all(self, &items)
+                }
+            }
+            Ty::Con(n, args) => {
+                let n = n.as_str();
+                if INTS.contains(&n) || n == "bool" || n == "char" {
+                    Some(int_traits.contains(&tr))
+                } else if FLOATS.contains(&n) {
+                    Some(float_traits.contains(&tr))
+                } else if n == "String" {
+                    Some(tr != "Copy")
+                } else if matches!(n, "Vector" | "Map" | "Option" | "Result" | "Range") {
+                    match tr {
+                        "Display" => Some(false),
+                        "Copy" if matches!(n, "Vector" | "Map") => Some(false),
+                        "Ord" | "Hash" if n == "Map" => Some(false),
+                        _ => all(self, &args),
+                    }
+                } else if n == "Atomic" {
+                    Some(tr == "Debug")
+                } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
+                    let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
+                    Some(tr == "Debug" || has(tr) || (tr == "Clone" && has("Copy")))
+                } else {
+                    // A type the checker doesn't know yet (`Io.Error`).
+                    Some(true)
+                }
+            }
+        }
+    }
+
+    pub(super) fn impl_error(&mut self, ty: &Ty, tr: &str, span: &Span, param: Option<u32>) {
+        let t = self.show(ty);
+        if tr == ATOMIC {
+            let e = self.error("atomic-type", span, format!("an `Atomic` can't hold a `{t}`"));
+            e.help = Some("it holds an integer or a `bool`, which the processor can change in one step (D343)".into());
+            return;
+        }
+        let rt = self.resolve(ty);
+        let user = match &rt {
+            Ty::Con(n, _) if self.structs.contains_key(n) => Some(("struct", n.clone())),
+            Ty::Con(n, _) if self.enums.contains_key(n) => Some(("enum", n.clone())),
+            _ => None,
+        };
+        let is_float = matches!(&rt, Ty::Con(n, _) if FLOATS.contains(&n.as_str())) || matches!(&rt, Ty::Var(v) if self.vars[*v as usize].kind == Kind::Float);
+        let is_param = matches!(rt, Ty::Param(_));
+        if let Some(p) = param {
+            let pname = self.params[p as usize].name.clone();
+            let e = self.error("missing-impl", span, format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"));
+            if let Some((_, n)) = user {
+                e.help = Some(format!("add `impl {tr} for {n}`"));
+            }
+            return;
+        }
+        let (message, help) = match tr {
+            "Eq" if is_float => ("floats have no `==`".to_string(), Some("use `.ieee_eq` or compare with a tolerance (D92)".to_string())),
+            "Eq" => (format!("`{t}` has no `==`"), None),
+            "Compare" => (format!("`{t}` can't be compared with `<`"), None),
+            "Ord" if is_float => (format!("`{t}` has no total order"), Some("floats have no `Ord`: sort with `.sort_by` and `.total_cmp`".to_string())),
+            "Ord" => (format!("`{t}` has no order"), None),
+            "Display" => (
+                format!("`{t}` has no `Display`, so `#{{…}}` can't show it"),
+                Some(match &user {
+                    Some((_, n)) => format!("implement it, `impl Display for {n}` with `let fmt &self = …`, or ask for debug output: `#{{…:?}}`"),
+                    None => "ask for debug output: `#{…:?}`".to_string(),
+                }),
+            ),
+            _ => (format!("`{t}` doesn't implement `{tr}`"), None),
+        };
+        let tr = if tr == "Compare" { "Ord" } else { tr };
+        let help = help.or_else(|| match (&user, is_param) {
+            (Some((kind, n)), _) => Some(format!("derive it: `{kind} {n} deriving {tr}`")),
+            (None, true) => Some(format!("add the bound to the type parameter: `<{t}: {tr}>`")),
+            _ => None,
+        });
+        let e = self.error("missing-impl", span, message);
+        e.help = help;
+    }
+
+    pub(super) fn need(&mut self, ty: &Ty, tr: &str, span: &Span) {
+        self.deferred.push(Deferred::Impl { ty: ty.clone(), tr: tr.to_string(), span: span.clone(), param: None });
+    }
+
+    pub(super) fn node_def(&self, n: NodeId) -> &'a FnDef {
+        match n {
+            NodeId::Free(i) => self.free_fns[i],
+            NodeId::Method(i) => self.method_defs[i].1,
+            NodeId::Default(i) => self.default_defs[i].1,
+        }
+    }
+
+    pub(super) fn node_self_ty(&mut self, n: NodeId, span: &Span) -> Ty {
+        match n {
+            NodeId::Free(_) => Ty::Error,
+            NodeId::Default(i) => self.trait_self[&self.default_defs[i].0].clone(),
+            NodeId::Method(i) => {
+                let tname = self.method_defs[i].0.clone();
+                let nparams = self.structs.get(&tname).map(|s| s.params.len()).or_else(|| self.enums.get(&tname).map(|e| e.params.len())).unwrap_or(match tname.as_str() {
+                    "Vector" | "Option" => 1,
+                    "Map" | "Result" => 2,
+                    _ => 0,
+                });
+                let names = self.impl_params(i);
+                let imp = self.method_impls[i];
+                let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
+                let mut args: Vec<Ty> = written.iter().map(|t| self.conv_type(t, &names, span)).collect();
+                args.truncate(nparams);
+                while args.len() < nparams {
+                    args.push(self.fresh(Kind::Any, span));
+                }
+                Ty::Con(builtin_alias(&tname), args)
+            }
+        }
+    }
+
+    /// `impl<T: Eq> Set<T>`: the parameters are rigid in the methods, which
+    /// know only what the bounds say.
+    pub(super) fn impl_params(&mut self, method: usize) -> HashMap<String, Ty> {
+        if let Some(m) = self.impl_params.get(&method) {
+            return m.clone();
+        }
+        let imp = self.method_impls[method];
+        let mut map = HashMap::new();
+        for b in &imp.bounds {
+            let p = self.new_param(&b.param, b.traits.clone());
+            map.insert(b.param.clone(), p);
+        }
+        let mut letters = Vec::new();
+        collect_letters(&imp.ty, &mut |l| letters.push(l.to_string()));
+        for l in letters {
+            if !map.contains_key(&l) {
+                let t = self.new_param(&l, Vec::new());
+                map.insert(l, t);
+            }
+        }
+        self.impl_params.insert(method, map.clone());
+        map
+    }
+
+    /// A function's type before its body is read: annotations where they
+    /// are written, fresh variables elsewhere. A receiver is the first
+    /// parameter.
+    pub(super) fn def_mono_type(&mut self, def: &'a FnDef, outer: HashMap<String, Ty>) -> Ty {
+        let mut generics = outer;
+        for g in &def.generics {
+            let bounds = def.bounds.iter().find(|b| &b.param == g).map(|b| b.traits.clone()).unwrap_or_default();
+            let p = self.new_param(g, bounds);
+            generics.insert(g.clone(), p);
+        }
+        let mut params = Vec::new();
+        if def.receiver.is_some() {
+            let s = self.self_ty.last().cloned().unwrap_or(Ty::Error);
+            params.push(FnParam { label: None, ty: s, optional: false });
+        }
+        for p in &def.params {
+            let ty = match &p.ty {
+                Some(t) => self.conv_type(t, &generics, &p.pat.span),
+                None => self.fresh(Kind::Any, &p.pat.span),
+            };
+            params.push(FnParam { label: p.label.clone(), ty, optional: p.default.is_some() });
+        }
+        let ret = match &def.ret {
+            Some(t) => self.conv_type(t, &generics, &def.span),
+            None => self.fresh(Kind::Any, &def.span),
+        };
+        self.fn_generics.insert(def, generics);
+        Ty::Fn(params, Box::new(ret))
+    }
+
+    pub(super) fn check_node(&mut self, n: NodeId) {
+        let def = self.node_def(n);
+        let Ty::Fn(params, ret) = self.node_ty[&n].ty.clone() else { return };
+        let self_ty = match (&n, def.receiver.is_some()) {
+            (NodeId::Method(_) | NodeId::Default(_), true) => params[0].ty.clone(),
+            (NodeId::Default(i), false) => self.trait_self[&self.default_defs[*i].0].clone(),
+            (NodeId::Method(i), false) => {
+                let s = def.span.clone();
+                self.node_self_ty(NodeId::Method(*i), &s)
+            }
+            _ => Ty::Error,
+        };
+        self.self_ty.push(self_ty);
+        self.check_fn_body(def, &params, &ret);
+        self.self_ty.pop();
+    }
+
+    pub(super) fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
+        self.scopes.push(HashMap::new());
+        let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
+        self.generics.push(self.fn_generics.get(&(def as *const _)).cloned().unwrap_or_default());
+        let mut i = 0;
+        if def.receiver.is_some() {
+            let t = params[0].ty.clone();
+            self.bind("self", t);
+            i = 1;
+        }
+        for (p, fp) in def.params.iter().zip(params[i..].iter()) {
+            if let Some(d) = &p.default {
+                let dt = self.infer(d);
+                self.expect(&fp.ty, &dt, &d.span);
+            }
+            let mut binds = Vec::new();
+            self.pat(&p.pat, &fp.ty, &mut binds);
+            for (n, t) in binds {
+                self.bind(&n, t);
+            }
+        }
+        let fallible = crate::eval::fn_is_fallible(def);
+        self.ret.push(RetCtx { ret: ret.clone() });
+        let body = self.infer(&def.body);
+        // D318: a fallible body that ends in a statement ends with `Ok ()`.
+        if fallible && matches!(self.resolve(&body), Ty::Tuple(ref t) if t.is_empty()) {
+            let e = self.fresh(Kind::Any, &def.span);
+            let r = Ty::Con("Result".into(), vec![unit(), e]);
+            self.expect(ret, &r, &def.body.span);
+        } else {
+            let span = last_expr_span(&def.body);
+            self.expect(ret, &body, &span);
+        }
+        self.jumps = jumps;
+        self.generics.pop();
+        self.ret.pop();
+        self.scopes.pop();
+    }
+}
+
+pub(super) fn collect_letters(t: &Type, f: &mut impl FnMut(&str)) {
+    match t {
+        Type::Path { segments, args } => {
+            if segments.len() == 1 && segments[0].len() == 1 && segments[0].chars().all(|c| c.is_ascii_uppercase()) {
+                f(&segments[0]);
+            }
+            args.iter().for_each(|a| collect_letters(a, f));
+        }
+        Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => collect_letters(inner, f),
+        Type::Array { elem, .. } => collect_letters(elem, f),
+        Type::Tuple(items) => items.iter().for_each(|a| collect_letters(a, f)),
+        Type::Fn { params, ret } => {
+            params.iter().for_each(|a| collect_letters(a, f));
+            collect_letters(ret, f);
+        }
+        Type::Infer => {}
+    }
+}
+
+/// Tarjan's algorithm; components come out callees first.
+pub(super) fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    struct St<'e> {
+        edges: &'e [Vec<usize>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on: Vec<bool>,
+        stack: Vec<usize>,
+        next: usize,
+        out: Vec<Vec<usize>>,
+    }
+    fn visit(s: &mut St, v: usize) {
+        s.index[v] = Some(s.next);
+        s.low[v] = s.next;
+        s.next += 1;
+        s.stack.push(v);
+        s.on[v] = true;
+        for &w in &s.edges[v].clone() {
+            if s.index[w].is_none() {
+                visit(s, w);
+                s.low[v] = s.low[v].min(s.low[w]);
+            } else if s.on[w] {
+                s.low[v] = s.low[v].min(s.index[w].unwrap());
+            }
+        }
+        if s.low[v] == s.index[v].unwrap() {
+            let mut comp = Vec::new();
+            loop {
+                let w = s.stack.pop().unwrap();
+                s.on[w] = false;
+                comp.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            comp.sort();
+            s.out.push(comp);
+        }
+    }
+    let mut s = St { edges, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: vec![], next: 0, out: vec![] };
+    for v in 0..n {
+        if s.index[v].is_none() {
+            visit(&mut s, v);
+        }
+    }
+    s.out
+}

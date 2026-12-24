@@ -11,7 +11,7 @@
 //!   logical line, P2). `select` is an ident, not a keyword, but counts as
 //!   such a header (its arms indent below it).
 //! * A line ending with `function` opens a block: its `| …` arms sit one
-//!   per line, indented (task 12, session 2).
+//!   per line, indented.
 //! * Any other deeper line continues the line above, so a long juxtaposed
 //!   call can be broken across lines.
 //! * A line at the same indentation starts a new statement — except a line
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn nested_blocks() {
         let (events, _) = layout_of("let f x =\n  let y =\n    x\n  y\n");
-        // Task 7b in TODO.md: every logical line ends with NEWLINE, then any
+        // Every logical line ends with NEWLINE, then any
         // DEDENTs (Python's rule), also when only an inner block closes.
         assert_eq!(
             shapes(&events),

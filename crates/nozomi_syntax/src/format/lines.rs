@@ -1,0 +1,300 @@
+//! Where lines break and how far they are indented.
+
+use super::*;
+
+/// The layout pass: a block is two spaces deeper than the line that opened it
+/// (D198, D204). A line that continues the one above moves with it, and
+/// comment lines take the place of the line below them.
+pub(super) fn indentation(source: &str) -> String {
+    let lexed = lex(source);
+    let layouted = layout(&lexed);
+
+    // The new column of every line that starts with a token.
+    let mut columns: Vec<Option<u32>> = vec![None; lexed.lines.len()];
+    let mut blocks = vec![0u32];
+    let mut boundary = true;
+    let mut last_line = None;
+    // How far the logical line moved to the right, and its first token.
+    let mut shift = 0;
+    let mut head: Option<u32> = None;
+    let mut last_token = None;
+    for event in &layouted.events {
+        match event.kind {
+            EventKind::Indent => {
+                // A header may take several lines (D204: `while a &&`), and
+                // its body goes under the first. A closure's body goes under
+                // the line the closure starts on.
+                let own_line = |t: u32| lexed.tokens[t as usize].line as usize - 1;
+                let after_closure = last_token.is_some_and(|t: u32| {
+                    matches!(
+                        lexed.tokens[t as usize].kind,
+                        TokenKind::Punct(Punct::Arrow) | TokenKind::Keyword(Keyword::Function)
+                    )
+                });
+                let opener = match head {
+                    Some(h) if !after_closure && is_header(&lexed.tokens[h as usize], source) => Some(own_line(h)),
+                    _ => last_line,
+                };
+                blocks.push(opener.and_then(|l: usize| columns[l]).map_or(2, |column| column + 2));
+                boundary = true;
+            }
+            EventKind::Dedent => {
+                if blocks.len() > 1 {
+                    blocks.pop();
+                }
+            }
+            EventKind::Newline => boundary = true,
+            EventKind::Token => {
+                let token = &lexed.tokens[event.token as usize];
+                let line = token.line as usize - 1;
+                if last_line != Some(line) && line < columns.len() {
+                    let old = lexed.line_indent(token);
+                    // `.sum` and `)` go on with the line that opened the
+                    // block above them.
+                    let next = lexed.tokens.get(event.token as usize + 1);
+                    let goes_on = match token.kind {
+                        TokenKind::Punct(Punct::Dot) => next.is_some_and(|t| t.text(source).starts_with(char::is_lowercase)),
+                        TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => true,
+                        _ => false,
+                    };
+                    if boundary && !goes_on {
+                        head = Some(event.token);
+                        let new = *blocks.last().unwrap();
+                        shift = new.saturating_sub(old);
+                        columns[line] = Some(new);
+                    } else {
+                        columns[line] = Some(old + shift);
+                    }
+                }
+                boundary = false;
+                last_line = Some(line);
+                last_token = Some(event.token);
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(source.len() + 16);
+    for (index, line) in source.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        match columns.get(index).copied().flatten() {
+            Some(column) => {
+                out.push_str(&" ".repeat(column as usize));
+                out.push_str(line.trim_start());
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// The 1-based line a byte offset starts on.
+pub(super) fn line_of(source: &str, byte: usize) -> usize {
+    source[..byte].matches('\n').count() + 1
+}
+
+/// Pass 0: statement-`if` line breaking (D263/D307).
+///
+/// A statement-level `if` (an `IfStmt` whose parent is a `Block` or the
+/// `File`) with no `else` and a body of exactly one statement has one
+/// canonical spelling: the `if … then` header and the statement on one line
+/// when the joined line fits in 80 columns, and the header alone on its
+/// line (with the statement one indent deeper) otherwise. Which side of the
+/// rule a source is on depends on its width, so both directions are
+/// handled: a split single-statement `if` that fits joins onto one line, and
+/// a one-line `if` wider than 80 columns breaks after its `then`. Everything
+/// else keeps its lines: an `if` with `else`, a multi-statement body, a
+/// statement that spans lines, and a gap (or a trailing comment position)
+/// that is not plain whitespace keeps its bytes.
+///
+/// DESIGN-Q: D307 says "whenever it fits in 80 columns" but not whether a
+/// trailing comment counts toward the width; the comment after the statement
+/// is counted (the joined *line* must fit), the simplest reading.
+pub(super) fn statement_if_lines(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+
+    // parent_of: every node's parent id (u32::MAX for the root).
+    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
+    {
+        let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
+        while let Some((id, parent)) = stack.pop() {
+            parent_of[id as usize] = parent;
+            for &c in tree.child_ids(id) {
+                stack.push((c, id));
+            }
+        }
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children: Vec<u32> = tree.child_ids(id).to_vec();
+        for &c in &children {
+            stack.push(c);
+        }
+        if tree.node(id).kind == NodeKind::IfStmt {
+            plan_statement_if(tree, &parent_of, id, source, &mut edits);
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Decide one statement `if`'s edit (join or break), or nothing.
+pub(super) fn plan_statement_if(
+    tree: &crate::tree::Tree,
+    parent_of: &[u32],
+    id: u32,
+    source: &str,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    let parent = parent_of[id as usize];
+    if parent == u32::MAX {
+        return;
+    }
+    if !matches!(
+        tree.node(parent).kind,
+        NodeKind::Block | NodeKind::File
+    ) {
+        return;
+    }
+
+    // The `then` token, whether an `else` token exists, and the body child.
+    let children: Vec<u32> = tree.child_ids(id).to_vec();
+    let mut then_at: Option<usize> = None;
+    let mut has_else = false;
+    for (index, &c) in children.iter().enumerate() {
+        let node = tree.node(c);
+        if node.kind == NodeKind::Token {
+            let text = &source[node.range.clone()];
+            if text == "then" {
+                then_at = Some(index);
+            }
+            if text == "else" {
+                has_else = true;
+            }
+        }
+    }
+    let Some(then_at) = then_at else { return };
+    if has_else || then_at + 1 >= children.len() {
+        return;
+    }
+    let then_end = tree.node(children[then_at]).range.end;
+    let body = tree.node(children[then_at + 1]);
+
+    // The body child after `then`: an indented `Block` (the split spelling)
+    // or a single inline expression (the one-line spelling). Its token span
+    // covers the body however it is shaped — a juxtaposed call is a `Path`
+    // plus a sibling `Arg` (D206), so one statement can be several nodes.
+    let statement = children[then_at + 1];
+    let Some((stmt_start, stmt_end)) = token_span(tree, statement) else {
+        return;
+    };
+    let stmt_text = &source[stmt_start..stmt_end];
+    if stmt_text.contains('\n') {
+        return;
+    }
+
+    // The `if` token starts the statement line; its indent is whitespace.
+    let if_start = tree.node(children[0]).range.start;
+    let line_start = source[..if_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let indent = &source[line_start..if_start];
+    if !indent.chars().all(|c| c == ' ') {
+        return;
+    }
+    let indent_width = indent.chars().count();
+
+    if body.kind == NodeKind::Block {
+        // Split spelling: join when the whole body sits on one physical
+        // line and the joined line fits. A body whose tokens span lines (a
+        // multi-statement body) never joins.
+        let span_text = &source[stmt_start..stmt_end];
+        if span_text.contains('\n') {
+            return;
+        }
+        let gap = &source[then_end..stmt_start];
+        if !gap
+            .chars()
+            .all(|c| c == ' ' || c == '\t' || c == '\n')
+        {
+            return;
+        }
+        let line_end = source[stmt_end..].find('\n').map(|i| stmt_end + i).unwrap_or(source.len());
+        let trailing = &source[stmt_end..line_end];
+        let width = indent_width
+            + source[if_start..then_end].chars().count()
+            + 1
+            + span_text.chars().count()
+            + trailing.chars().count();
+        if width <= 80 {
+            edits.push((then_end, stmt_start, " ".to_string()));
+        }
+    } else {
+        // One-line spelling: break after `then` when the line is too wide.
+        let line_end = source[stmt_end..]
+            .find('\n')
+            .map(|i| stmt_end + i)
+            .unwrap_or(source.len());
+        let width = source[line_start..line_end].chars().count();
+        if width > 80 {
+            // The gap between `then` and the body must be plain whitespace;
+            // the new line's indent is fixed by the indentation pass (a
+            // deeper line after a `then` header opens a block, D204), so
+            // any extra space here works — two per indent level keeps it
+            // visibly deeper before that pass runs.
+            let gap = &source[then_end..stmt_start];
+            if !gap.chars().all(|c| c == ' ' || c == '\t') {
+                return;
+            }
+            edits.push((then_end, stmt_start, format!("\n{indent}  ")));
+        }
+    }
+}
+
+/// The byte span covered by the token leaves of a subtree (its first token
+/// through its last token's end).
+pub(super) fn token_span(tree: &crate::tree::Tree, id: u32) -> Option<(usize, usize)> {
+    let mut first: Option<usize> = None;
+    let mut last: Option<usize> = None;
+    let mut stack: Vec<u32> = vec![id];
+    while let Some(id) = stack.pop() {
+        let node = tree.node(id);
+        if node.kind == NodeKind::Token {
+            first = Some(first.map_or(node.range.start, |f: usize| f.min(node.range.start)));
+            last = Some(last.map_or(node.range.end, |l: usize| l.max(node.range.end)));
+        }
+        for &c in tree.child_ids(id) {
+            stack.push(c);
+        }
+    }
+    match (first, last) {
+        (Some(f), Some(l)) => Some((f, l)),
+        _ => None,
+    }
+}
+
+/// Pass 0: blank lines. The docs hand blank lines to the formatter
+/// (`toolchain.md`, "## `nozomi fmt`") but no doc example spells a canonical
+/// rule, so the simplest one is taken: a run of consecutive empty lines
+/// collapses to a single empty line.
+///
+/// DESIGN-Q: which blank lines the canonical form wants (between top-level
+/// items? around definitions?) is unanswered; the docs only say the
+/// formatter owns them.
+pub(super) fn blank_lines(source: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut in_run = false;
+    // `split('\n')` keeps the empty last piece when the source ends with a
+    // newline, so `join` below restores any trailing newline exactly.
+    for line in source.split('\n') {
+        let empty = line.chars().all(|c| c == ' ' || c == '\t');
+        if empty && in_run {
+            continue;
+        }
+        in_run = empty;
+        kept.push(line);
+    }
+    kept.join("\n")
+}

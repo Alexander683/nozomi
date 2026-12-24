@@ -1,0 +1,523 @@
+//! The type checker.
+//!
+//! OCaml-style inference over a whole module (D87): types flow through
+//! each body, callees are checked before callers and a `rec` group
+//! together (D211). What a body leaves open is fixed by the module's call
+//! sites (D261): a number type, or a value a body only calls methods on.
+//! Whatever is still open at the end is `annotation-needed`. Integer
+//! literals have no default type (D24).
+//!
+//! Ownership isn't checked here: `rustc` does that for `nozomi build`.
+
+mod deferred;
+mod exhaustive;
+mod expressions;
+mod members;
+mod module;
+mod names;
+mod par_for;
+mod patterns;
+mod statements;
+mod unify;
+
+use crate::ast::*;
+use nozomi_syntax::parser::parse_type;
+use std::collections::{HashMap, HashSet};
+use exhaustive::*;
+use members::*;
+use module::*;
+pub(crate) use par_for::RACE_HELP;
+use par_for::*;
+pub use names::names_in;
+use names::*;
+use expressions::*;
+
+// ------------------------------------------------------------- types
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Var(u32),
+    Con(String, Vec<Ty>),
+    Fn(Vec<FnParam>, Box<Ty>),
+    Tuple(Vec<Ty>),
+    /// A type parameter inside its generic function: `T` in
+    /// `let largest<T: Shape> …`. It equals only itself (rigid).
+    Param(u32),
+    /// After an error: unifies with anything, so one mistake gives one error.
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnParam {
+    pub label: Option<String>,
+    pub ty: Ty,
+    pub optional: bool,
+}
+
+fn con(name: &str) -> Ty {
+    Ty::Con(name.to_string(), vec![])
+}
+fn unit() -> Ty {
+    Ty::Tuple(vec![])
+}
+fn fn_ty(params: Vec<Ty>, ret: Ty) -> Ty {
+    Ty::Fn(params.into_iter().map(|ty| FnParam { label: None, ty, optional: false }).collect(), Box::new(ret))
+}
+
+const INTS: &[&str] = &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize"];
+const FLOATS: &[&str] = &["f32", "f64"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Any,
+    Int,
+    Float,
+    Num,
+}
+
+struct VarInfo {
+    link: Option<Ty>,
+    kind: Kind,
+    /// The span that first gave this variable a type, for "this makes it a
+    /// `u64`" notes, and the span that created it.
+    fixed_at: Option<Span>,
+    born_at: Span,
+}
+
+#[derive(Clone, Debug)]
+struct Scheme {
+    vars: Vec<u32>,
+    /// Type parameters, replaced by fresh variables at each use; their
+    /// bounds become obligations there.
+    params: Vec<u32>,
+    ty: Ty,
+}
+
+impl Scheme {
+    fn mono(ty: Ty) -> Self {
+        Scheme { vars: vec![], params: vec![], ty }
+    }
+}
+
+struct ParamInfo {
+    name: String,
+    bounds: Vec<String>,
+}
+
+struct TraitInfo<'a> {
+    vals: Vec<&'a ValDef>,
+    bodies: Vec<&'a FnDef>,
+}
+
+/// Traits the standard library will define; their impls on built-in types
+/// are known to the checker (`builtin_impl`).
+const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator", "Drop"];
+
+#[derive(Clone)]
+struct Binding {
+    scheme: Scheme,
+    /// A function defined with `()`: naming it calls it (D310).
+    auto_call: bool,
+}
+
+// ------------------------------------------------------------- errors
+
+#[derive(Debug, Clone)]
+pub struct CheckError {
+    pub code: &'static str,
+    pub message: String,
+    pub span: Span,
+    pub label: Option<String>,
+    pub notes: Vec<(Span, String)>,
+    pub help: Option<String>,
+}
+
+// ------------------------------------------------------------- type definitions
+
+struct StructInfo<'a> {
+    params: Vec<String>,
+    fields: Vec<(String, &'a Type)>,
+}
+
+struct VariantSig {
+    name: String,
+    payload: Vec<Type>,
+    record: Option<Vec<String>>,
+    from: bool,
+}
+
+struct EnumInfo {
+    params: Vec<String>,
+    variants: Vec<VariantSig>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum NodeId {
+    Free(usize),
+    Method(usize),
+    /// A trait's default method, checked once with `Self` abstract.
+    Default(usize),
+}
+
+enum Deferred {
+    Member { recv: Ty, name: String, result: Ty, span: Span, trusted: bool },
+    Index { base: Ty, idx: Ty, result: Ty, span: Span },
+    Iter { coll: Ty, elem: Ty, span: Span },
+    /// A variant that several enums have: where it is used decides.
+    Variant { name: String, ty: Ty, payload: Vec<Ty>, span: Span },
+    /// `try` without a label: the error converts into the function's error
+    /// type, directly or through a `from` variant (D259).
+    Convert { from: Ty, to: Ty, span: Span },
+    /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
+    /// on the type parameter `param` of a generic that was called.
+    Impl { ty: Ty, tr: String, span: Span, param: Option<u32> },
+}
+
+struct MatchRecord<'a> {
+    span: Span,
+    ty: Ty,
+    arms: Vec<(&'a Pat, bool)>,
+    what: String,
+}
+
+/// Which jumps a `par for` around this code forbids (D100).
+#[derive(Clone, Copy, PartialEq)]
+enum Jumps {
+    Free,
+    /// Right in the body: no jump has a meaning.
+    InPar,
+    /// In a loop inside the body: `break` and `next` leave that loop.
+    InInnerLoop,
+}
+
+struct RetCtx {
+    ret: Ty,
+}
+
+/// What the checker learned that the interpreter uses: the integer type of
+/// each arithmetic operation, by its span, so a `u8` traps at 256.
+#[derive(Debug, Default, Clone)]
+pub struct Facts {
+    pub int_ops: HashMap<Span, &'static str>,
+    /// The enum of each `.Variant`, by its span: two enums can have
+    /// variants of the same name.
+    pub variants: HashMap<Span, String>,
+    /// The type each `m[k].push x` starts an entry with.
+    pub map_entries: HashMap<Span, String>,
+}
+
+/// Every type the checker found, for the backends (`lower.rs`). Nodes are
+/// keyed by address, so the `File` must not move while this is used.
+#[derive(Default)]
+pub struct Typed<'a> {
+    /// The type of each expression.
+    pub exprs: HashMap<*const Expr, Ty>,
+    /// The type of each function, method and local function; a receiver is
+    /// the first parameter.
+    pub fns: HashMap<*const FnDef, Ty>,
+    pub free_fns: HashMap<String, &'a FnDef>,
+    /// Methods by type name, with the trait they implement.
+    pub methods: HashMap<String, Vec<(&'a FnDef, Option<String>)>>,
+    /// Default methods by trait name.
+    pub defaults: HashMap<String, Vec<&'a FnDef>>,
+    /// The type parameter that stands for `Self` in each trait.
+    pub trait_self: HashMap<String, Ty>,
+    /// Type name -> the traits it implements.
+    pub impls: HashMap<String, Vec<String>>,
+}
+
+pub struct Checker<'a> {
+    params: Vec<ParamInfo>,
+    traits: HashMap<String, TraitInfo<'a>>,
+    /// Type name -> the traits it implements (impls and `deriving`).
+    impls: HashMap<String, Vec<String>>,
+    /// Top-level `val` lines by function name.
+    vals: HashMap<String, &'a ValDef>,
+    /// Trait default methods: (trait, def).
+    default_defs: Vec<(String, &'a FnDef)>,
+    /// Each trait's abstract `Self`.
+    trait_self: HashMap<String, Ty>,
+    impl_defs: Vec<&'a ImplDef>,
+    int_ops: Vec<(Span, Ty)>,
+    variant_enums: HashMap<Span, String>,
+    int_lits: Vec<(Span, i128, Ty)>,
+    vars: Vec<VarInfo>,
+    scopes: Vec<HashMap<String, Binding>>,
+    structs: HashMap<String, StructInfo<'a>>,
+    enums: HashMap<String, EnumInfo>,
+    /// Methods by type name: (method name, its node).
+    methods: HashMap<String, Vec<(String, NodeId)>>,
+    free_fns: Vec<&'a FnDef>,
+    /// Methods in impls: (type name, def, the impl's trait).
+    method_defs: Vec<(String, &'a FnDef, Option<String>)>,
+    /// The impl each of them is in.
+    method_impls: Vec<&'a ImplDef>,
+    /// The impl's type parameters, as each method sees them.
+    impl_params: HashMap<usize, HashMap<String, Ty>>,
+    node_ty: HashMap<NodeId, Scheme>,
+    checked: HashSet<NodeId>,
+    deferred: Vec<Deferred>,
+    matches: Vec<MatchRecord<'a>>,
+    holes: Vec<(Span, Ty)>,
+    ret: Vec<RetCtx>,
+    /// How many scopes were open where the `par for` around this code
+    /// began: names from those scopes are shared between its threads.
+    par_depth: usize,
+    /// Inside an `unsafe`.
+    trusted: bool,
+    interfaces: &'a [Interface],
+    /// The type parameters each function's annotations can name.
+    fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
+    /// Those of the functions around the code being checked.
+    generics: Vec<HashMap<String, Ty>>,
+    /// `m[k].push x`: the type an entry starts as (D267).
+    map_entries: Vec<(Span, Ty)>,
+    /// How many values the variant about to be checked is given.
+    variant_args: usize,
+    jumps: Jumps,
+    self_ty: Vec<Ty>,
+    expr_types: Vec<(*const Expr, Ty)>,
+    local_fns: Vec<(*const FnDef, Ty)>,
+    pub errors: Vec<CheckError>,
+}
+
+/// Check a whole file. Returns every error found, in source order.
+pub fn check_file(file: &File) -> Vec<CheckError> {
+    check_file_facts(file).0
+}
+
+/// Check a whole file; also return the facts the interpreter uses.
+pub fn check_file_facts(file: &File) -> (Vec<CheckError>, Facts) {
+    let (errors, facts, _) = check_file_typed(file);
+    (errors, facts)
+}
+
+/// Check a whole file and keep every type, for the backends.
+pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
+    let mut c = Checker::new();
+    c.check(file);
+    let typed = c.typed();
+    let mut facts = Facts { variants: std::mem::take(&mut c.variant_enums), ..Facts::default() };
+    for (span, t) in std::mem::take(&mut c.int_ops) {
+        if let Ty::Con(n, _) = c.resolve(&t) {
+            if let Some(name) = INTS.iter().find(|i| **i == n) {
+                facts.int_ops.insert(span, *name);
+            }
+        }
+    }
+    for (span, t) in std::mem::take(&mut c.map_entries) {
+        match c.resolve(&t) {
+            Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => drop(facts.map_entries.insert(span, n)),
+            Ty::Error | Ty::Var(_) => {}
+            t => {
+                let s = c.show(&t);
+                let e = c.error("type-mismatch", &span, format!("a new entry can't start as an empty `{s}`"));
+                e.help = Some("put a value in with `m[k] = …` first, or look it up with `m.get k`".into());
+            }
+        }
+    }
+    let mut errors = c.errors;
+    errors.sort_by_key(|e| e.span.start);
+    (errors, facts, typed)
+}
+
+/// The range of an integer type, as i128.
+pub fn int_range(name: &str) -> (i128, i128) {
+    match name {
+        "i8" => (i8::MIN as i128, i8::MAX as i128),
+        "i16" => (i16::MIN as i128, i16::MAX as i128),
+        "i32" => (i32::MIN as i128, i32::MAX as i128),
+        "u8" => (0, u8::MAX as i128),
+        "u16" => (0, u16::MAX as i128),
+        "u32" => (0, u32::MAX as i128),
+        "u64" | "usize" => (0, u64::MAX as i128),
+        _ => (i64::MIN as i128, i64::MAX as i128),
+    }
+}
+
+impl<'a> Checker<'a> {
+    fn new() -> Self {
+        let mut c = Checker {
+            params: Vec::new(),
+            traits: HashMap::new(),
+            impls: HashMap::new(),
+            vals: HashMap::new(),
+            default_defs: Vec::new(),
+            trait_self: HashMap::new(),
+            impl_defs: Vec::new(),
+            int_ops: Vec::new(),
+            variant_enums: HashMap::new(),
+            par_depth: 0,
+            trusted: false,
+            interfaces: &[],
+            fn_generics: HashMap::new(),
+            generics: Vec::new(),
+            map_entries: Vec::new(),
+            variant_args: 0,
+            jumps: Jumps::Free,
+            int_lits: Vec::new(),
+            vars: Vec::new(),
+            scopes: vec![HashMap::new()],
+            structs: HashMap::new(),
+            enums: HashMap::new(),
+            methods: HashMap::new(),
+            free_fns: Vec::new(),
+            method_defs: Vec::new(),
+            method_impls: Vec::new(),
+            impl_params: HashMap::new(),
+            node_ty: HashMap::new(),
+            checked: HashSet::new(),
+            deferred: Vec::new(),
+            matches: Vec::new(),
+            holes: Vec::new(),
+            ret: Vec::new(),
+            self_ty: Vec::new(),
+            expr_types: Vec::new(),
+            local_fns: Vec::new(),
+            errors: Vec::new(),
+        };
+        let t = |s: &str| parse_type(s).unwrap();
+        c.enums.insert(
+            "Option".into(),
+            EnumInfo {
+                params: vec!["T".into()],
+                variants: vec![
+                    VariantSig { name: "Some".into(), payload: vec![t("T")], record: None, from: false },
+                    VariantSig { name: "None".into(), payload: vec![], record: None, from: false },
+                ],
+            },
+        );
+        c.enums.insert(
+            "Result".into(),
+            EnumInfo {
+                params: vec!["T".into(), "E".into()],
+                variants: vec![
+                    VariantSig { name: "Ok".into(), payload: vec![t("T")], record: None, from: false },
+                    VariantSig { name: "Err".into(), payload: vec![t("E")], record: None, from: false },
+                ],
+            },
+        );
+        c
+    }
+
+    fn typed(&mut self) -> Typed<'a> {
+        // A float nothing fixes is an `f64`, as the interpreter has it.
+        for v in &mut self.vars {
+            if v.link.is_none() && v.kind == Kind::Float {
+                v.link = Some(con("f64"));
+            }
+        }
+        let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        for (e, ty) in std::mem::take(&mut self.expr_types) {
+            t.exprs.insert(e, self.zonk(&ty));
+        }
+        for (f, ty) in std::mem::take(&mut self.local_fns) {
+            t.fns.insert(f, self.zonk(&ty));
+        }
+        for (id, s) in &self.node_ty {
+            t.fns.insert(self.node_def(*id), self.zonk(&s.ty));
+        }
+        for f in &self.free_fns {
+            t.free_fns.insert(f.name.clone(), f);
+        }
+        for (ty, f, tr) in &self.method_defs {
+            t.methods.entry(ty.clone()).or_default().push((f, tr.clone()));
+        }
+        for (tr, f) in &self.default_defs {
+            t.defaults.entry(tr.clone()).or_default().push(f);
+        }
+        t
+    }
+
+    fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
+        self.errors.push(CheckError { code, message: message.into(), span: span.clone(), label: None, notes: vec![], help: None });
+        self.errors.last_mut().unwrap()
+    }
+
+    fn finish(&mut self) {
+        // Literals that don't fit their type (D44).
+        for (span, n, t) in std::mem::take(&mut self.int_lits) {
+            if let Ty::Con(name, _) = self.resolve(&t) {
+                if INTS.contains(&name.as_str()) {
+                    let (lo, hi) = int_range(&name);
+                    if n < lo || n > hi {
+                        let e = self.error("type-mismatch", &span, format!("`{n}` doesn't fit in a `{name}`"));
+                        e.label = Some(format!("a `{name}` holds {lo} to {hi}"));
+                    }
+                }
+            }
+        }
+        // Typed holes report what they need.
+        for (span, t) in std::mem::take(&mut self.holes) {
+            let s = self.show(&t);
+            let e = self.error("typed-hole", &span, format!("this hole needs a value of type `{s}`"));
+            e.label = Some(format!("expected `{s}`"));
+        }
+        // Exhaustiveness.
+        for m in std::mem::take(&mut self.matches) {
+            let ty = self.zonk(&m.ty);
+            if matches!(ty, Ty::Var(_) | Ty::Error) {
+                continue;
+            }
+            let rows: Vec<Vec<SPat>> = m.arms.iter().filter(|(_, guarded)| !guarded).flat_map(|(p, _)| expand_or(&self.simplify(p))).map(|p| vec![p]).collect();
+            if let Some(w) = self.missing(&rows, std::slice::from_ref(&ty)) {
+                let tname = self.show(&ty);
+                let e = self.error("non-exhaustive", &m.span, format!("this {} doesn't cover every `{tname}`", m.what));
+                e.label = Some(format!("not matched: `{}`", w[0]));
+                e.help = Some(format!("add the missing arm, with a typed hole for its result: `| {} -> ???`", w[0]));
+            }
+        }
+        // Numbers with no type (D24), reported once each.
+        let mut seen = HashSet::new();
+        for v in 0..self.vars.len() {
+            if self.vars[v].link.is_some() {
+                continue;
+            }
+            let kind = self.vars[v].kind;
+            if matches!(kind, Kind::Int | Kind::Num) && seen.insert(v) {
+                let span = self.vars[v].born_at.clone();
+                let e = self.error("annotation-needed", &span, "the type of this number isn't known");
+                e.label = Some("integers have no default type (D24)".into());
+                e.help = Some("annotate a binding or parameter it flows into, as in `let n: u32 = …` or `let f (n: u32) = …`".into());
+            }
+        }
+        // Many literals can share one open type; keep the first per line.
+        let mut lines = HashSet::new();
+        self.errors.retain(|e| e.code != "annotation-needed" || !e.message.contains("number") || lines.insert(e.span.start));
+    }
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Int => "an integer",
+        Kind::Float => "a float",
+        Kind::Num => "a number",
+        Kind::Any => "a value",
+    }
+}
+
+/// Built-in methods that change a collection, and so may start a new entry
+/// of a Map.
+pub fn changes_in_place(name: &str) -> bool {
+    matches!(name, "push" | "push_str" | "insert" | "extend")
+}
+
+/// The memory orderings an atomic operation can name (D131).
+pub fn is_ordering(name: &str) -> bool {
+    matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = sub.min(prev[j] + 1).min(cur[j - 1] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}

@@ -1,0 +1,145 @@
+//! Questions that wait until more types are known.
+
+use super::*;
+
+impl<'a> Checker<'a> {
+    pub(super) fn solve(&mut self, final_pass: bool) {
+        loop {
+            let mut progress = false;
+            let pending = std::mem::take(&mut self.deferred);
+            for d in pending {
+                match self.try_deferred(d) {
+                    None => progress = true,
+                    Some(d) => self.deferred.push(d),
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+        if !final_pass {
+            return;
+        }
+        // Converts with an open target: the function's error type is the
+        // error it passes on.
+        let pending = std::mem::take(&mut self.deferred);
+        let mut rest = Vec::new();
+        for d in pending {
+            if let Deferred::Convert { from, to, span } = &d {
+                if matches!(self.resolve(to), Ty::Var(_)) {
+                    let (f, t, s) = (from.clone(), to.clone(), span.clone());
+                    self.expect(&t, &f, &s);
+                    continue;
+                }
+            }
+            rest.push(d);
+        }
+        self.deferred = rest;
+        self.solve(false);
+        for d in std::mem::take(&mut self.deferred) {
+            match d {
+                Deferred::Member { name, span, .. } => {
+                    let e = self.error("annotation-needed", &span, format!("the type of this value isn't known here, so `.{name}` can't be looked up"));
+                    e.label = Some("a method call or a field needs the receiver's type".into());
+                    e.help = Some("annotate the binding or parameter this value comes from".into());
+                }
+                Deferred::Index { span, .. } => {
+                    self.error("annotation-needed", &span, "the type of this value isn't known here, so it can't be indexed");
+                }
+                Deferred::Iter { span, .. } => {
+                    self.error("annotation-needed", &span, "the type of this value isn't known here, so it can't be looped over");
+                }
+                Deferred::Convert { from, to, span } => {
+                    let (f, t) = (self.show(&from), self.show(&to));
+                    self.error("type-mismatch", &span, format!("`try` can't turn a `{f}` error into `{t}`"));
+                }
+                // Still unknown: this reports it.
+                Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
+                // Still unknown: another error already covers the type.
+                Deferred::Impl { .. } => {}
+            }
+        }
+    }
+
+    /// Try to settle one deferred constraint; give it back if its type is
+    /// still unknown.
+    pub(super) fn try_deferred(&mut self, d: Deferred) -> Option<Deferred> {
+        match d {
+            Deferred::Variant { name, ty, payload, span } => {
+                if matches!(self.resolve(&ty), Ty::Var(_)) {
+                    return Some(Deferred::Variant { name, ty, payload, span });
+                }
+                if let Some((found, _)) = self.variant_payload(&name, &ty, &span) {
+                    if found.len() == payload.len() {
+                        for (a, b) in found.iter().zip(&payload) {
+                            self.expect(a, b, &span);
+                        }
+                    } else {
+                        self.error("type-mismatch", &span, format!("`.{name}` holds {} value(s), but {} were given", found.len(), payload.len()));
+                    }
+                }
+                None
+            }
+            Deferred::Member { recv, name, result, span, trusted } => {
+                if matches!(self.resolve(&recv), Ty::Var(_)) {
+                    return Some(Deferred::Member { recv, name, result, span, trusted });
+                }
+                let outer = std::mem::replace(&mut self.trusted, trusted);
+                let t = self.member(&recv, &name, &span);
+                self.trusted = outer;
+                self.expect(&result, &t, &span);
+                None
+            }
+            Deferred::Index { base, idx, result, span } => match self.resolve(&base) {
+                Ty::Var(_) => Some(Deferred::Index { base, idx, result, span }),
+                b => {
+                    let t = self.index_type(&b, &idx, &span);
+                    self.expect(&result, &t, &span);
+                    None
+                }
+            },
+            Deferred::Iter { coll, elem, span } => match self.resolve(&coll) {
+                Ty::Var(_) => Some(Deferred::Iter { coll, elem, span }),
+                c => {
+                    let t = self.elem_type(&c, &span);
+                    self.expect(&elem, &t, &span);
+                    None
+                }
+            },
+            Deferred::Impl { ty, tr, span, param } => match self.implements(&ty, &tr) {
+                None => Some(Deferred::Impl { ty, tr, span, param }),
+                Some(true) => None,
+                Some(false) => {
+                    self.impl_error(&ty, &tr, &span, param);
+                    None
+                }
+            },
+            Deferred::Convert { from, to, span } => {
+                let (f, t) = (self.resolve(&from), self.resolve(&to));
+                if matches!(t, Ty::Var(_)) || matches!(f, Ty::Var(_)) {
+                    return Some(Deferred::Convert { from, to, span });
+                }
+                if self.unify(&t, &f, &span).is_ok() || matches!(&t, Ty::Con(n, _) if n == "Error") {
+                    return None;
+                }
+                if let Ty::Con(en, args) = &t {
+                    if let Some(info) = self.enums.get(en) {
+                        let params = info.params.clone();
+                        let froms: Vec<Type> = info.variants.iter().filter(|v| v.from && v.payload.len() == 1).map(|v| v.payload[0].clone()).collect();
+                        let map: HashMap<String, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
+                        for p in froms {
+                            let pt = self.conv_type(&p, &map, &span);
+                            if self.unify(&pt, &f, &span).is_ok() {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                let (fs, ts) = (self.show(&f), self.show(&t));
+                let e = self.error("type-mismatch", &span, format!("`try` can't turn a `{fs}` error into `{ts}`"));
+                e.help = Some(format!("add a variant `| Name {fs} from` to `{ts}`, or name one here: `try … else .Variant`"));
+                None
+            }
+        }
+    }
+}

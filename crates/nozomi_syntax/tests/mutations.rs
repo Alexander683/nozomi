@@ -1,4 +1,4 @@
-//! Mutations: broken input never hangs, crashes or loses text. Task 10.
+//! Mutations: broken input never hangs, crashes or loses text.
 //!
 //! A small xorshift generator with a fixed seed takes each fixture and makes
 //! 2,000 broken versions (delete, duplicate or swap random byte ranges, or

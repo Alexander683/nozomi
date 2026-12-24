@@ -1,0 +1,593 @@
+//! The space around operators, commas, colons, braces and words.
+
+use super::*;
+
+/// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
+/// first *token* child is its operator token (the parser opens the node just
+/// before taking the operator; whitespace trivia that preceded the operator
+/// lands inside the node, ahead of it), so the tree names the operator's role
+/// without the formatter re-deriving precedence: a `BinOp` operator always
+/// gets one space on both sides (D210), a `Prefix` operator keeps what the
+/// author wrote.
+///
+/// A gap is rewritten only when both neighbouring tokens sit on the same line
+/// and the gap holds nothing but spaces and tabs — so an operator at the end
+/// of a line (its operand starts the next line) keeps the line break, and the
+/// run of spaces before a trailing comment keeps its alignment.
+pub(super) fn operator_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    // Gaps to collapse to one space: (start, end) byte ranges, disjoint.
+    let mut gaps: Vec<(usize, usize)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let node = tree.node(id);
+        if node.kind != NodeKind::BinOp && node.kind != NodeKind::AssignStmt {
+            continue;
+        }
+        // The operator is the first token child; trivia before it (the gap
+        // the formatter is about to fix) is not a token and is skipped.
+        let Some(&op_child) = children.iter().find(|&&c| {
+            tree.node(c).kind == NodeKind::Token
+        }) else {
+            continue; // a recovered fragment without a real operator
+        };
+        let op_range = tree.node(op_child).range.clone();
+        let Some(index) = lexed
+            .tokens
+            .iter()
+            .position(|token| token.range.start == op_range.start)
+        else {
+            continue;
+        };
+        let op = &lexed.tokens[index];
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == op.line {
+                let gap = &source[prev.range.end..op.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    gaps.push((prev.range.end, op.range.start));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == op.line {
+                let gap = &source[op.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    gaps.push((op.range.end, next.range.start));
+                }
+            }
+        }
+    }
+
+    if gaps.is_empty() {
+        return source.to_string();
+    }
+    // Apply the gaps left to right; a gap that starts before the previous
+    // replacement ended would overlap, which cannot happen (each operator
+    // owns both of its gaps), but skip it anyway so the pass never panics.
+    gaps.sort_unstable();
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut cursor = 0;
+    for (start, end) in gaps {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&source[cursor..start]);
+        out.push(' ');
+        cursor = end;
+    }
+    out.push_str(&source[cursor..]);
+    out
+}
+
+/// Pass 0: spacing in match arm heads, or-patterns, closures and type
+/// arrows (D141, D291, D182, D199/D215).
+///
+/// An arm's structural tokens are direct token children of the `Arm` node:
+/// the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
+/// channel (a `Punct::Lt` followed by a `Punct::Minus`, two tokens), and
+/// the `->` before the body. Each gets one space on both sides, except the
+/// two halves of `<-`, which touch. The pattern, guard expression, channel
+/// expression and body are nodes of their own, so their inner spacing is
+/// other sessions' work.
+///
+/// The same goes for **or-patterns**: a `|` inside a tuple pattern
+/// (`(.Hr | .Si | .At, [only])`) is a direct token child of the `OrPattern`
+/// node, and gets the same one-space-on-both-sides spelling as an arm's
+/// `|`. A top-level `| .A | .B` (no brackets) is two `Arm`s, each with its
+/// own `|`, which this pass already owns — the pattern parser only opens
+/// an `OrPattern` inside brackets (`parser.rs::pattern`'s depth guard).
+///
+/// The same goes for **closures**: a `fun` closure's `->` is a
+/// direct token child of the `Closure` node too (the `function` keyword
+/// closure's arms are `Arm`s already), so `fun{ x, .. }->x` gets the same
+/// one-space-on-both-sides spelling as an arm's `->`.
+///
+/// The same goes for **type arrows**: a type's `->` is a direct
+/// token child of the `TypeArrow` node (the parser opens it before taking
+/// the arrow, in `parser.rs::type_inner`'s arrow chain), so every arrow in
+/// a `val` line, a definition's result annotation and a type annotation
+/// (`let v: u32 -> u32 = f`) gets the same one-space-on-both-sides
+/// spelling.
+///
+/// The same constraints as operator spacing: a gap is rewritten only when
+/// both neighbouring tokens sit on the same line and the gap holds nothing
+/// but spaces and tabs — an `->` at the end of a line keeps its break, and
+/// a gap holding a comment keeps its bytes.
+pub(super) fn arm_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        if tree.node(id).kind != NodeKind::Arm
+            && tree.node(id).kind != NodeKind::OrPattern
+            && tree.node(id).kind != NodeKind::Closure
+            && tree.node(id).kind != NodeKind::TypeArrow
+        {
+            continue;
+        }
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token {
+                continue;
+            }
+            let t = text(&child.range);
+            if t != "|" && t != "when" && t != "->" && t != "<" && t != "-" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            let op = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == op.line {
+                    let gap = &source[prev.range.end..op.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        // The two halves of `<-` touch (D291); everything
+                        // else gets one space before it.
+                        let before_is_channel =
+                            t == "-" && &source[prev.range.clone()] == "<";
+                        let replacement = if before_is_channel { "" } else { " " };
+                        edits.push((prev.range.end, op.range.start, replacement));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == op.line {
+                    let gap = &source[op.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        // `<-`: the `-` half touches the `<`. `|`, `when`,
+                        // `-` and `->` get one space after them.
+                        let after_is_channel =
+                            t == "<" && &source[next.range.clone()] == "-";
+                        let replacement = if after_is_channel {
+                            ""
+                        } else if matches!(t, "|" | "when" | "->" | "-") {
+                            " "
+                        } else {
+                            continue;
+                        };
+                        edits.push((op.range.end, next.range.start, replacement));
+                    }
+                }
+            }
+        }
+    }
+
+    // A boundary between two arm tokens can be claimed by both (the gap
+    // after `A` and the gap before `B`); dedupe by range so an edit is
+    // never applied twice.
+    edits.sort_unstable();
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around commas (D145, D210). A comma gets no space before
+/// it and exactly one space after it. Commas are self-describing tokens, so
+/// the pass works on the lexed tokens alone, with no tree.
+///
+/// The same constraints as operator spacing: a gap is rewritten only when
+/// both neighbouring tokens sit on the same line and the gap holds nothing
+/// but spaces and tabs — a comma at the end of a line keeps its break, and a
+/// gap that holds a comment keeps its bytes (so a trailing comment's
+/// alignment survives).
+pub(super) fn comma_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.kind != TokenKind::Punct(Punct::Comma) || token.multiline {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // No space before a comma.
+                    edits.push((prev.range.end, token.range.start, ""));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == token.line && !next.multiline {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // One space after a comma, and none in `(id,)`.
+                    let closes = matches!(next.kind, TokenKind::Punct(Punct::RParen | Punct::RBracket));
+                    edits.push((token.range.end, next.range.start, if closes { "" } else { " " }));
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around colons. The canonical spelling depends on the
+/// colon's role, and the tree names the role by the colon's parent — the
+/// colon is a direct token child of the node that owns it:
+/// - a `val` line (`val cost : &[u8] -> usize`, D199) and a definition's
+///   result annotation (`let subtotal (items: &[Item]) : Money =`, D212)
+///   put **one space on both sides** of the colon;
+/// - a label's colon — `~port:u16` in a parameter list or a `val` line,
+///   `~port:6543` at a call (D158/D199/D216) — **touches on both sides**;
+/// - every other colon — a binding's type annotation (`let n: u32`, D44),
+///   a struct field, a struct-literal field, a parameter annotation
+///   (`(items: Type)`, D212), a `const` item and a generics bound
+///   (`<T: Bound>`) — gets **no space before it and exactly one space
+///   after it**.
+///
+/// A label's colon is recognised by its spelling, not only by its parent:
+/// when the token before the colon is an ident and the one before that is
+/// `~`, the colon belongs to a label. This matters because a definition's
+/// `(host, ~port:u16)` parameter group is one flat `Params` node (the
+/// definition scan routes the group to `paren_group`), so the label's
+/// colon has no `LabeledParam` parent there.
+///
+/// The same constraints as the other spacing passes: a gap is rewritten only
+/// when both neighbouring tokens sit on the same line and the gap holds
+/// nothing but spaces and tabs — a colon at the end of a line keeps its
+/// break, and a gap holding a comment keeps its bytes. `::` is its own
+/// token and is never touched.
+pub(super) fn colon_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let parent_kind = tree.node(id).kind;
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != ":" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            // A label: `~ name` before the colon, wherever it sits.
+            let is_label = index >= 2
+                && lexed.tokens[index - 1].kind == TokenKind::Ident
+                && lexed.tokens[index - 2].kind == TokenKind::Punct(Punct::Tilde);
+            let (before, after) = if is_label {
+                // `~port:u16` (D199), `~port:6543` (D158): both touch.
+                ("", "")
+            } else {
+                match parent_kind {
+                    // `val name : type` (D199) and a definition's result
+                    // annotation after its parameters (D212).
+                    NodeKind::ValLine | NodeKind::Def => (" ", " "),
+                    // Everything else: `let n: u32` (D44), struct and
+                    // literal fields, parameter annotations, `const`,
+                    // `<T: Bound>`.
+                    _ => ("", " "),
+                }
+            };
+            let colon = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == colon.line && !prev.multiline {
+                    let gap = &source[prev.range.end..child.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((prev.range.end, child.range.start, before));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == colon.line && !next.multiline {
+                    let gap = &source[child.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((child.range.end, next.range.start, after));
+                    }
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around `=` (D44, D216). Every `=` whose role the tree
+/// names by its parent — the `=` is a direct token child of the owning
+/// node — gets exactly one space on both sides:
+/// - a binding's value (`let n = 5`, D44) — `LetStmt`;
+/// - a definition's body (`let f x = …`) — `Def`;
+/// - a `const` item's value — `ConstItem`;
+/// - a `type`/`distinct` alias — `TypeAlias`;
+/// - a labelled parameter's default (`~port:u16 = 5432`, D216; `~(workers
+///   = 4)`) — `LabeledParam`.
+///
+/// An `AssignStmt`'s `=` (`x = y`, `count += 1`) belongs to the operator
+/// spacing pass already; `==` is its own token. The same constraints as
+/// the other spacing passes: a gap is rewritten only when both neighbouring
+/// tokens sit on the same line and the gap holds nothing but spaces and
+/// tabs — an `=` at the end of a line (D204: the line ends in `=` opens a
+/// block) keeps its break, and a gap holding a comment keeps its bytes.
+pub(super) fn equals_spacing(source: &str) -> String {
+    let parse = crate::parse(source);
+    let tree = &parse.tree;
+    let lexed = lex(source);
+
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut stack: Vec<u32> = vec![tree.root];
+    while let Some(id) = stack.pop() {
+        let children = tree.child_ids(id).to_vec();
+        stack.extend(children.iter().copied());
+        let parent_kind = tree.node(id).kind;
+        if !matches!(
+            parent_kind,
+            NodeKind::LetStmt
+                | NodeKind::Def
+                | NodeKind::ConstItem
+                | NodeKind::TypeAlias
+                | NodeKind::LabeledParam
+        ) {
+            continue;
+        }
+        for &c in &children {
+            let child = tree.node(c);
+            if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != "=" {
+                continue;
+            }
+            let Some(index) = lexed
+                .tokens
+                .iter()
+                .position(|token| token.range.start == child.range.start)
+            else {
+                continue;
+            };
+            let eq = &lexed.tokens[index];
+            if index > 0 {
+                let prev = &lexed.tokens[index - 1];
+                if prev.line == eq.line && !prev.multiline {
+                    let gap = &source[prev.range.end..child.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((prev.range.end, child.range.start, " "));
+                    }
+                }
+            }
+            if index + 1 < lexed.tokens.len() {
+                let next = &lexed.tokens[index + 1];
+                if next.line == eq.line && !next.multiline {
+                    let gap = &source[child.range.end..next.range.start];
+                    if gap.chars().all(|c| c == ' ' || c == '\t') {
+                        edits.push((child.range.end, next.range.start, " "));
+                    }
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around braces (D198). Braces mean only named fields —
+/// a block never uses `{` — and every named-field group gets exactly one
+/// space before a `{` that is not at the start of a line, one space after
+/// a `{` and one space before a `}`. This covers struct literals
+/// (`Point { x: 0 }`), record updates (`{ order with status: .Pending }`),
+/// record patterns (`| .Rect { width, height }`), field views
+/// (`&mut self { log }`) and closure pattern parameters (`fun { x, .. }`).
+/// Braces are self-describing tokens, so the pass works on the lexed
+/// tokens alone, with no tree; `#{…}` is one lexer token (D302) and is
+/// never touched.
+///
+/// The same constraints as the other spacing passes: a gap is rewritten
+/// only when both neighbouring tokens sit on the same line and the gap
+/// holds nothing but spaces and tabs — a brace at the end of a line keeps
+/// its break, and a gap holding a comment keeps its bytes (the comment is
+/// trivia, so the gap to the next real token crosses the newline and is
+/// left alone).
+pub(super) fn brace_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline
+            || !matches!(
+                token.kind,
+                TokenKind::Punct(Punct::LBrace) | TokenKind::Punct(Punct::RBrace)
+            )
+        {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // One space before a `{` (when it is not at the start
+                    // of a line); a `}` follows its group's last token.
+                    edits.push((prev.range.end, token.range.start, " "));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            // A `}` followed by a comma: the gap before the comma belongs
+            // to `comma_spacing` (no space before a comma), so the brace
+            // pass leaves it alone (`[Point { x: 1 }, Point { y: 2 }]`).
+            // A `}` followed by a closer (`)`/`]`): nested closers group
+            // and touch (`Ok (Db { handle })`).
+            let owner_owns_it =
+                token.kind == TokenKind::Punct(Punct::RBrace)
+                    && matches!(
+                        next.kind,
+                        TokenKind::Punct(Punct::Comma)
+                            | TokenKind::Punct(Punct::RParen)
+                            | TokenKind::Punct(Punct::RBracket)
+                    );
+            if next.line == token.line && !next.multiline && !owner_owns_it {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    // One space after a `{` and one space before a `}`
+                    // (empty braces get one space too).
+                    edits.push((token.range.end, next.range.start, " "));
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around path separators and dots (D210).
+///
+/// A path's `::` touches on both sides — `sqlite::sqlite3` is written
+/// touching everywhere, and the turbofish `::<T>` too. A dot touches
+/// what follows: `items.len`, `else .ReadSource`, the `...` body
+/// placeholder and `..` ranges are all written with the dot glued to
+/// what follows.
+///
+/// The left side is the author's: `users.map .name` passes `.name` and
+/// `status: .Paid` names a variant (D320), so a space there has a meaning.
+///
+/// The same line-only constraints as the other spacing passes: a gap is
+/// rewritten only when both neighbouring tokens sit on the same line and
+/// the gap holds nothing but spaces and tabs.
+pub(super) fn dot_colon_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline {
+            continue;
+        }
+        match token.kind {
+            // `::` touches on both sides.
+            TokenKind::Punct(Punct::ColonColon) => {
+                if index > 0 {
+                    let prev = &lexed.tokens[index - 1];
+                    if prev.line == token.line && !prev.multiline {
+                        let gap = &source[prev.range.end..token.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((prev.range.end, token.range.start, ""));
+                        }
+                    }
+                }
+                if index + 1 < lexed.tokens.len() {
+                    let next = &lexed.tokens[index + 1];
+                    if next.line == token.line && !next.multiline {
+                        let gap = &source[token.range.end..next.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((token.range.end, next.range.start, ""));
+                        }
+                    }
+                }
+            }
+            // A dot touches what follows.
+            TokenKind::Punct(Punct::Dot) => {
+                if index + 1 < lexed.tokens.len() {
+                    let next = &lexed.tokens[index + 1];
+                    // A `}` after a dot is owned by `brace_spacing`: a
+                    // named-field group ends with one space before the `}`
+                    // (`fun { x, .. } -> x`, `RecordPattern` alike), so
+                    // the dot leaves that gap alone.
+                    if next.kind != TokenKind::Punct(Punct::RBrace)
+                        && next.line == token.line
+                        && !next.multiline
+                    {
+                        let gap = &source[token.range.end..next.range.start];
+                        if gap.chars().all(|c| c == ' ' || c == '\t') {
+                            edits.push((token.range.end, next.range.start, ""));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Pass 0: spacing around the `in`, `else` and `then` keywords.
+///
+/// All get exactly one space on both sides: `for item in items` (D146),
+/// a `let … = … in` body opener (D202/D204), `if c then a else b` and
+/// `if c then` with the `then` alone (D204 — `then` is one of
+/// the block-opening words). The same line-only constraints as the other
+/// spacing passes: an `in`, `else` or `then` at the end of a line (D204:
+/// it opens a block) keeps its break, and a gap holding a comment keeps
+/// its bytes. A leading keyword on a line keeps its indent (the gap
+/// crosses the line).
+pub(super) fn keyword_spacing(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        if token.multiline
+            || !matches!(
+                token.kind,
+                TokenKind::Keyword(Keyword::In)
+                    | TokenKind::Keyword(Keyword::Else)
+                    | TokenKind::Keyword(Keyword::Then)
+            )
+        {
+            continue;
+        }
+        if index > 0 {
+            let prev = &lexed.tokens[index - 1];
+            if prev.line == token.line && !prev.multiline {
+                let gap = &source[prev.range.end..token.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    edits.push((prev.range.end, token.range.start, " "));
+                }
+            }
+        }
+        if index + 1 < lexed.tokens.len() {
+            let next = &lexed.tokens[index + 1];
+            if next.line == token.line && !next.multiline {
+                let gap = &source[token.range.end..next.range.start];
+                if gap.chars().all(|c| c == ' ' || c == '\t') {
+                    edits.push((token.range.end, next.range.start, " "));
+                }
+            }
+        }
+    }
+
+    apply_edits(source, dedupe_by_range(edits))
+}

@@ -1,0 +1,1586 @@
+use super::*;
+
+/// Every fixture must format to itself: they were copied straight out
+/// of the design docs, which the formatter must leave alone.
+/// Examples that aren't meant to format to themselves. The test fails if
+/// one of them starts to.
+/// `cargo run --example fixture_status` shows the current state.
+const KNOWN_FAILING: &[&str] = &[
+    "calls.nz",                    // shows non-canonical calls
+    "modules-and-interfaces.nz",   // an error line was left out above a `...`
+    "operators-and-equality.nz",   // shows a non-canonical closure
+];
+
+#[test]
+fn fixtures_format_to_themselves() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir))
+        .filter_map(|entry| {
+            let path = entry.expect("bad dir entry").path();
+            path.extension()
+                .is_some_and(|ext| ext == "nz")
+                .then_some(path)
+        })
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "no .nz fixtures found in {}", dir);
+
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+        if KNOWN_FAILING.contains(&name.as_str()) {
+            assert_ne!(
+                format(&source),
+                source,
+                "{name} now formats to itself: remove it from KNOWN_FAILING"
+            );
+            continue;
+        }
+        assert_eq!(
+            format(&source),
+            source,
+            "{name}: does not format to itself"
+        );
+    }
+}
+
+/// `format_report` names the pass that rewrote each region and maps
+/// the region back to the original source (task 16: `nozomi check
+/// --canonical`). Each `start` points at the first differing byte —
+/// the `.iter()` of the `for` line and the ` =` of the literal's line.
+#[test]
+fn format_report_names_the_pass_that_rewrote() {
+    let source = "for x in xs.iter()\nlet count = 0_u32\n";
+    let (formatted, changes) = format_report(source);
+    assert_eq!(formatted, "for x in xs\nlet count: u32 = 0\n");
+    assert_eq!(changes.len(), 2, "unexpected: {changes:?}");
+    assert_eq!(changes[0].pass, "iter_removal");
+    // "for x in xs" is 11 bytes; the `.iter()` starts there.
+    assert_eq!(changes[0].start, 11, "unexpected: {changes:?}");
+    assert_eq!(changes[1].pass, "literal_suffix_removal");
+    // Line 1 is 19 bytes; "let count" is 9 more, then ` =`.
+    assert_eq!(changes[1].start, 28, "unexpected: {changes:?}");
+    // The formatted output is what `format` returns.
+    assert_eq!(format(source), formatted);
+}
+
+/// A statement-level `if` with no `else` and a single-statement body is
+/// one line whenever the joined line fits in 80 columns (D263/D307);
+/// `if let` conditions get the same spelling.
+#[test]
+fn single_statement_ifs_are_one_line_when_they_fit() {
+    let split = "if verbose then\n  log \"tick\"\n";
+    let one_line = "if verbose then log \"tick\"\n";
+    assert_eq!(format(split), one_line);
+    // Formatting is stable: the joined line stays joined.
+    assert_eq!(format(one_line), one_line);
+
+    let split_let = "if let .Shipped at = order.status then\n  notify order.id at\n";
+    let one_let = "if let .Shipped at = order.status then notify order.id at\n";
+    assert_eq!(format(split_let), one_let);
+
+    // A multi-statement body never joins (D263: one statement).
+    let multi = "if c then\n  a\n  b\n";
+    assert_eq!(format(multi), multi);
+    // An `if` with `else` keeps its two-line spelling (D263's one line
+    // has no `else`).
+    let with_else = "if c then\n  a\nelse\n  b\n";
+    assert_eq!(format(with_else), with_else);
+}
+
+/// A one-line statement `if` wider than 80 columns breaks after its
+/// `then`, one indent deeper (D307: the formatter decides, so there is
+/// still one spelling).
+#[test]
+fn wide_statement_ifs_break_after_then() {
+    let wide =
+        "if order.is_express_and_urgent(customer) then carrier.express_fee_with_insurance(order.weight ())\n";
+    let canonical =
+        "if order.is_express_and_urgent(customer) then\n  carrier.express_fee_with_insurance(order.weight ())\n";
+    assert_eq!(format(wide), canonical);
+    // Stable: the split line no longer fits joined, so it stays split.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// A run of consecutive blank lines collapses to one. The docs hand
+/// blank lines to the formatter but no example spells the rule (a
+/// DESIGN-Q in `blank_lines`); every fixture uses at most one blank
+/// line, so they all format to themselves under it.
+#[test]
+fn blank_line_runs_collapse_to_one() {
+    let bad = "let a = 1\n\n\n\nlet b = 2\n";
+    let canonical = "let a = 1\n\nlet b = 2\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+    // A file without a trailing newline keeps that.
+    assert_eq!(format("let a = 1\n\n\nlet b = 2"), "let a = 1\n\nlet b = 2");
+}
+
+/// `.iter()` is removed before iterator methods (D264) and before a
+/// `for` collection (D80/D275); a bare `xs.iter()` as a value keeps its
+/// spelling.
+#[test]
+fn iter_calls_are_removed() {
+    // Before an iterator method (D264: collections offer the methods
+    // directly).
+    let bad = "let total = orders.iter().map(fun o -> o.price).sum()\n";
+    let canonical = "let total = orders.map(fun o -> o.price).sum()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // Before a `for` collection (D275: `for … in` borrows the place).
+    let bad = "for order in orders.iter()\n  notify order\n";
+    let canonical = "for order in orders\n  notify order\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A chain line stays a chain after the removal.
+    let bad = "let total = orders.iter()\n  .map(fun o -> o.price)\n  .sum()\n";
+    let canonical = "let total = orders\n  .map(fun o -> o.price)\n  .sum()\n";
+    assert_eq!(format(bad), canonical);
+
+    // A bare `xs.iter()` bound to a name is not one of the two
+    // spellings the docs list, so it stays.
+    let bare = "let it = xs.iter()\n  drop it\n";
+    assert_eq!(format(bare), bare);
+}
+
+/// `.iter_mut()` before a `for` collection becomes `&mut place` (D275);
+/// the chain spelling and a bare `xs.iter_mut()` as a value keep theirs,
+/// because the docs only spell the `for` rewrite.
+#[test]
+fn iter_mut_before_for_becomes_mut_place() {
+    // The `for` collection (D275: `&mut place` borrows it mutably).
+    let bad = "for item in items.iter_mut()\n  item.qty += 1\n";
+    let canonical = "for item in &mut items\n  item.qty += 1\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A chain place keeps its dots (`&mut cart.items`).
+    let bad = "for item in cart.items.iter_mut()\n  item.qty += 1\n";
+    let canonical = "for item in &mut cart.items\n  item.qty += 1\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Before an iterator method: `.iter_mut()` is not removed there (the
+    // machine list gives `.iter()` the chain case, `.iter_mut()` only
+    // the `for` case), so the whole line stays.
+    let chain = "let xs = items.iter_mut().map(fun i -> i.qty)\n  drop xs\n";
+    assert_eq!(format(chain), chain);
+
+    // A bare `xs.iter_mut()` used as a value stays.
+    let bare = "let it = items.iter_mut()\n  drop it\n";
+    assert_eq!(format(bare), bare);
+}
+
+/// D275: `.into_iter()` before a `for` collection becomes `move place`.
+#[test]
+fn into_iter_before_for_becomes_move_place() {
+    // The `for` collection (D275: `move place` consumes it).
+    let bad = "for item in orders.into_iter()\n  total += item\n";
+    let canonical = "for item in move orders\n  total += item\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A chain place keeps its dots (`move cart.orders`).
+    let bad = "for item in cart.orders.into_iter()\n  total += item\n";
+    let canonical = "for item in move cart.orders\n  total += item\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Before an iterator method: not removed there (the machine list
+    // gives `.into_iter()` only the `for` case), so the line stays.
+    let chain = "let xs = orders.into_iter().map(fun o -> o.id)\n  drop xs\n";
+    assert_eq!(format(chain), chain);
+
+    // A bare `xs.into_iter()` used as a value stays.
+    let bare = "let it = orders.into_iter()\n  drop it\n";
+    assert_eq!(format(bare), bare);
+}
+
+/// `*score = 0` on a binding becomes `score = 0` (D276: a name bound
+/// through `&mut` stands for the place itself).
+#[test]
+fn deref_assign_becomes_plain() {
+    // Plain assignment.
+    let bad = "let mut score = 0\n*score = 1\n";
+    let canonical = "let mut score = 0\nscore = 1\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // Compound assignment (D276: `count += 1`, not `*count += 1`).
+    let bad = "let mut count = 0\n*count += 1\n";
+    let canonical = "let mut count = 0\ncount += 1\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A spaced spelling collapses too (`* score` → `score`).
+    let bad = "* score = 0\n";
+    let canonical = "score = 0\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Inside a block, the `*` goes and the indentation stays.
+    let bad = "let reset score =\n  *score = 0\n";
+    let canonical = "let reset score =\n  score = 0\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A field target keeps its `*` (an explicit dereference of a
+    // reference value, D276).
+    let field = "*self.score = 0\n";
+    assert_eq!(format(field), field);
+
+    // A `*` that prefixes an expression is untouched: `*` remains for
+    // reads (D276).
+    let read = "let y = *x\n";
+    assert_eq!(format(read), read);
+
+    // A bare `*` on a raw pointer is rewritten like any binding (the
+    // formatter cannot see types — see the DESIGN-Q above).
+    let ptr = "*ptr = 0\n";
+    let canonical = "ptr = 0\n";
+    assert_eq!(format(ptr), canonical);
+}
+
+/// A literal's type suffix moves to the binding (D44: types go on the
+/// binding; suffixes like `0_u32` don't exist canonically — the second
+/// `check --canonical` example in `toolchain.md`).
+#[test]
+fn literal_suffix_moves_to_the_binding() {
+    // The doc example (toolchain.md, "## Canonical Form").
+    let bad = "let mut count = 0_u32\n";
+    let canonical = "let mut count: u32 = 0\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // Digit separators are not suffixes (`_`-then-digit).
+    let sep = "let a = 1_000\nlet b = 0b0000_1111\n";
+    assert_eq!(format(sep), sep);
+
+    // A float suffix works the same way.
+    let bad = "let y = 1.5_f64\n";
+    let canonical = "let y: f64 = 1.5\n";
+    assert_eq!(format(bad), canonical);
+
+    // An existing annotation stays; the suffix is only dropped (the
+    // type comes from the annotation, D44).
+    let annotated = "let x: u8 = 0_u32\n";
+    assert_eq!(format(annotated), "let x: u8 = 0\n");
+
+    // Not a binding's direct value: the type comes from context, so the
+    // suffix is only dropped.
+    let ctx = "log 0_u32\n";
+    assert_eq!(format(ctx), "log 0\n");
+
+    // Inside a block, the annotation lands on the binding and the
+    // indentation stays.
+    let bad = "let make =\n  let mut n = 0_u32\n  n\n";
+    let canonical = "let make =\n  let mut n: u32 = 0\n  n\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// `unless c` becomes `if !c` (D38: `unless` is removed).
+#[test]
+fn unless_becomes_if_not() {
+    // Inline form.
+    let bad = "unless open then greet \"x\" else greet \"y\"\n";
+    let canonical = "if !open then greet \"x\" else greet \"y\"\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A single-line negated condition statement.
+    let bad = "unless done
+  report \"still open\"
+";
+    let out = format(bad);
+    assert!(out.contains("if !done"), "got: {out}");
+
+    // A `.unless` member access is a name, not the construct (D34:
+    // every meaning has one spelling, and `unless` as a field name is
+    // that field's only spelling).
+    let member = "let it = order.unless\n  log it\n";
+    assert_eq!(format(member), member);
+}
+
+/// `match &x` becomes `match x` (D275/D78: a place after `match` is
+/// borrowed, so the shared borrow is redundant).
+#[test]
+fn match_borrow_is_removed() {
+    // The redundant `&` goes; the one space stays.
+    let bad = "let describe order =\n  match &order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+    let canonical = "let describe order =\n  match order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // `&mut place` borrows the place mutably: that `&mut` is canonical.
+    let mut_place = "let retry order =\n  match &mut order.status with\n    | .Failed attempts -> attempts += 1\n    | _ -> ()\n";
+    assert_eq!(format(mut_place), mut_place);
+
+    // A non-borrow prefix scrutinee is untouched.
+    let prefix = "match -x with\n  | 0 -> ()\n  | _ -> ()\n";
+    assert_eq!(format(prefix), prefix);
+}
+
+/// D259, D342: `try x.map_err(E::V)` and `try x.ok_or(E::V)` become
+/// `try x else .V`.
+#[test]
+fn map_err_and_ok_or_become_labelled_try() {
+    let bad = "let x = try carrier.label_for(order).map_err(ShipError::Label)\n";
+    let canonical = "let x = try carrier.label_for(order) else .Label\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    let bad = "let y = try maybe.ok_or(EchoError::Io)\n";
+    let canonical = "let y = try maybe else .Io\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A bare-ident argument is a value, not a variant constructor: it
+    // keeps its spelling.
+    let bare = "let z = try res.map_err(handler)\n";
+    assert_eq!(format(bare), bare);
+
+    // No `try`: not the non-canonical spelling, so it stays.
+    let no_try = "let w = res.map_err(E::Io)\n";
+    assert_eq!(format(no_try), no_try);
+
+    // The `else` here is the `if`'s.
+    let taken = "let v = if a then try res.map_err(E::Io) else 0\n";
+    assert_eq!(format(taken), taken);
+}
+
+/// D180: the `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
+/// replaced by the `+%`, `-%` and `*%` operators.
+#[test]
+fn wrapping_methods_become_operators() {
+    // The doc's spelling: `hash.wrapping_mul(31)` becomes `hash *% 31`.
+    let bad = "let hash = hash.wrapping_mul(31)\n";
+    let canonical = "let hash = hash *% 31\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    let bad = "let sum = sum.wrapping_add(byte)\n";
+    let canonical = "let sum = sum +% byte\n";
+    assert_eq!(format(bad), canonical);
+
+    let bad = "let n = n.wrapping_sub(1)\n";
+    let canonical = "let n = n -% 1\n";
+    assert_eq!(format(bad), canonical);
+
+    // The juxtaposed (no-paren) call form rewrites too.
+    let bad = "let hash = hash.wrapping_mul 31\n";
+    let canonical = "let hash = hash *% 31\n";
+    assert_eq!(format(bad), canonical);
+
+    // Chained: both members rewrite in one pass.
+    let bad = "let hash = hash.wrapping_mul(2).wrapping_add(1)\n";
+    let canonical = "let hash = hash *% 2 +% 1\n";
+    assert_eq!(format(bad), canonical);
+
+    // An argument that is itself a call keeps its text intact; note
+    // `call_spacing` (which runs first) has already canonicalised the
+    // inner call to the juxtaposed spelling.
+    let bad = "let hash = hash.wrapping_mul(fib n)\n";
+    let canonical = "let hash = hash *% fib n\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Soup stays: no argument, or two arguments.
+    let empty = "let hash = hash.wrapping_mul()\n";
+    assert_eq!(format(empty), empty);
+    let two = "let hash = hash.wrapping_mul(2, 3)\n";
+    assert_eq!(format(two), two);
+}
+
+#[test]
+fn ranges_are_left_alone() {
+    let source = "for n in 1..=15\n  print n\nfor n in 0..xs.len\n  print n\n";
+    assert_eq!(format(source), source);
+}
+
+/// Nested calls and pipes are the writer's choice (D322).
+#[test]
+fn pipes_are_left_alone() {
+    for source in [
+        "let nested = render (summarise (parse_rows text))\n",
+        "let single = text |> parse_rows\n",
+        "let long = text |> parse_rows |> summarise |> render limit\n",
+        "let mixed = orders.map .total |> .fold 0 (+)\n",
+    ] {
+        assert_eq!(format(source), source);
+    }
+}
+
+/// `in` stays only where it ends a name early (D344).
+#[test]
+fn let_in_is_canonical() {
+    let same = |source: &str| assert_eq!(format(source), source);
+    let becomes = |bad: &str, canonical: &str| {
+        assert_eq!(format(bad), canonical);
+        assert_eq!(format(canonical), canonical);
+    };
+
+    // The body is just the lines below: plain `let`, whatever they are.
+    becomes("let f x =\n  let a = x in\n  Ok a\n", "let f x =\n  let a = x\n  Ok a\n");
+    becomes("let f x =\n  let a = x in\n  g a\n  h a\n", "let f x =\n  let a = x\n  g a\n  h a\n");
+    becomes(
+        "let cost s =\n  let rec find p = if fits s p then p else find (p + 1) in\n  find 1\n",
+        "let cost s =\n  let rec find p = if fits s p then p else find (p + 1)\n  find 1\n",
+    );
+    becomes("let f x =\n  let a = x in // why\n  Ok a\n", "let f x =\n  let a = x // why\n  Ok a\n");
+
+    // A value of several lines, with `in` on its own line or attached.
+    let canonical = "let f x =\n  let a =\n    g x\n    h x\n  Ok a\n";
+    becomes("let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n", canonical);
+    becomes("let f x =\n  let a =\n    g x\n    h x in\n  Ok a\n", canonical);
+
+    // A deeper block ends the name early: the lock is released before
+    // the last line.
+    same("let record_hit stats now =\n  let mut guard = stats.lock in\n    guard.hits += 1\n  Log.info \"hit recorded\"\n");
+    // The rest of the line.
+    same("let g x =\n  let a = x in a + a\n");
+    same("let tracking_url order carrier =\n  let .Shipped at = order.status else return None\n  Some carrier.track(order.id, at)\n");
+    // A word that ends in `in`.
+    same("let f x =\n  let a = within\n  Ok a\n");
+}
+
+/// A closure whose whole body matches on its one parameter becomes
+/// `function` (D183: the one way to write such a closure, one arm per
+/// line).
+#[test]
+fn match_only_closures_become_function() {
+    // The doc example (syntax-sketch.md, "Loops, Recursion and
+    // Closures"): `fun slot -> match slot with …` is non-canonical and
+    // the formatter writes it as `function`.
+    let bad =
+        "let sizes = slots.map(fun slot -> match slot with\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
+    let canonical =
+        "let sizes = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // Deeper nesting: the arms keep their depth (D204 — the formatter
+    // owns the width, not the nesting).
+    let bad =
+        "let f x =\n  orders.map(fun o -> match o with\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+    let canonical =
+        "let f x =\n  orders.map(function\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A tuple parameter matches its tuple scrutinee (D186: a closure
+    // parameter can be any pattern that always matches).
+    let bad = "let x = pairs.map(fun (a, b) -> match (a, b) with\n  | (p, q) -> p + q\n)\n";
+    let canonical = "let x = pairs.map(function\n  | (p, q) -> p + q\n)\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // `move fun` keeps its `move` (D79); the closure itself still
+    // rewrites.
+    let bad = "button.on_click(move fun event -> match event with\n  | .Click -> 1\n)\n";
+    let canonical = "button.on_click(move function\n  | .Click -> 1\n)\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A scrutinee that is not the parameter stays (D183: the body
+    // matches on its one parameter).
+    let stays = "xs.map(fun slot -> match other with\n  | .A -> 1\n)\n";
+    assert_eq!(format(stays), stays);
+
+    // Arms on the same line as `with` stay: `function` opens its block
+    // on the break, and the docs' example is one arm per line.
+    let inline = "xs.map(fun slot -> match slot with | .A -> 1 | .B -> 2)\n";
+    assert_eq!(format(inline), inline);
+
+    // A body that is not only a match stays.
+    let body = "xs.map(fun o -> o.len())\n";
+    assert_eq!(format(body), body);
+}
+
+/// A closure that only applies an operator becomes the operator
+/// reference (D185: `fun a b -> a + b` → `(+)`).
+#[test]
+fn operator_only_closures_become_operator_refs() {
+    let bad = "xs.map(fun a b -> a + b)\n";
+    let canonical = "xs.map((+))\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // The doc example's shape (D185: `fold(0, (+))`); `.iter()` comes
+    // off first (D264).
+    let bad = "prices.iter().fold(0, fun a b -> a * b)\n";
+    let canonical = "prices.fold(0, (*))\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Equality is an operator too.
+    let bad = "xs.map(fun a b -> a == b)\n";
+    let canonical = "xs.map((==))\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Swapped operands keep their spelling: `(−)` takes its arguments
+    // in order, and there is no currying to flip them (D145).
+    let swapped = "xs.map(fun a b -> b - a)\n";
+    assert_eq!(format(swapped), swapped);
+
+    // One operand is not a single operator application.
+    let one = "xs.map(fun x -> x + 1)\n";
+    assert_eq!(format(one), one);
+
+    // A non-identifier operand stays.
+    let operand = "xs.map(fun a b -> a + total)\n";
+    assert_eq!(format(operand), operand);
+}
+
+/// Bad indentation width (four spaces per level) becomes two spaces per
+/// level (D198); the nesting is unchanged (D204), so the structure the
+/// layout pass computes decides the width.
+#[test]
+fn four_space_indents_become_two_spaces_per_level() {
+    let bad = "\
+struct Point
+    x: i32
+    y: i32
+
+let origin =
+    Point { x: 0, y: 0 }
+
+if origin.x == 0 then
+    true
+else
+    false
+";
+    let canonical = "\
+struct Point
+  x: i32
+  y: i32
+
+let origin =
+  Point { x: 0, y: 0 }
+
+if origin.x == 0 then
+  true
+else
+  false
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Tabs in indentation are errors (D204); the formatter fixes them by
+/// emitting two spaces per level. The depth is what layout computes from
+/// the tab columns, so a consistently tab-indented file re-indents
+/// correctly.
+#[test]
+fn tabs_become_two_spaces_per_level() {
+    let bad = "\
+let rec sum n =
+\tif n == 0 then
+\t\t0
+\telse
+\t\tn
+";
+    let canonical = "\
+let rec sum n =
+  if n == 0 then
+    0
+  else
+    n
+";
+    assert_eq!(format(bad), canonical);
+}
+
+/// Continuation lines keep their indent: where a call or a chain breaks
+/// is layout the formatter does not own yet, and a nested block inside
+/// brackets is re-indented only when it is a boundary line.
+#[test]
+fn continuation_lines_keep_their_indent() {
+    let source = "\
+let total = orders
+      .filter(f)
+      .sum()
+while a &&
+        b
+  c
+";
+    // `.filter`/`.sum` attach as chain lines and `b` continues the
+    // `while` header; only `c` is a boundary line (the body block), and
+    // it is already at its depth × 2.
+    assert_eq!(format(source), source);
+}
+
+/// A binary operator gets one space on both sides (D210), and an
+/// assignment operator too: touching and mis-spelled operators are
+/// rewritten, and the run of spaces before a trailing comment keeps its
+/// alignment (the comment is not part of the operator's spacing).
+#[test]
+fn operators_get_one_space_on_both_sides() {
+    let bad = "\
+let sum = a+b
+let diff = a -b
+let wrong = a  *  b
+let bumped = count  +=1
+let piped = xs|>map f
+let kept = a   +   b    // trailing comment
+";
+    let canonical = "\
+let sum = a + b
+let diff = a - b
+let wrong = a * b
+let bumped = count += 1
+let piped = xs |> map f
+let kept = a + b    // trailing comment
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Prefix operators (`-x`, `!flag`, `&mut place`) are not binary
+/// operators, so the formatter leaves their spacing alone; the tree's
+/// `Prefix` nodes never reach the operator-spacing pass.
+#[test]
+fn prefix_operators_keep_their_spacing() {
+    let source = "\
+let y = -x
+let z = !flag
+shift (-1)
+let w = &mut cart.items
+";
+    assert_eq!(format(source), source);
+}
+
+/// An operator that ends a line keeps its line break: the operand starts
+/// the next line, and the formatter does not own where lines break yet.
+#[test]
+fn operators_at_end_of_line_keep_the_break() {
+    let source = "\
+let total = sum xs
+      + length ys
+";
+    assert_eq!(format(source), source);
+}
+
+/// Canonical call spellings (D169/D210): a free function takes its
+/// arguments juxtaposed, so a touching `(` after a name or path is
+/// rewritten (`log("hi")` → `log "hi"`, `f(a, b)` → `f a b`, `now()` →
+/// `now ()`); a parenthesised atom argument loses its parentheses after
+/// a free function and joins a method (`carrier.track (order.id)` →
+/// `carrier.track(order.id)`).
+#[test]
+fn call_spacing_is_canonical() {
+    let bad = "\
+log(\"hi\")
+f(a, b)
+now()
+serve (pool.share())
+carrier.track (order.id)
+";
+    let canonical = "\
+log \"hi\"
+f a b
+now ()
+serve pool.share()
+carrier.track(order.id)
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Parentheses that carry meaning stay: around a non-atom argument
+/// (`(-1)`, `(w + 1)`, a nested juxtaposed call), around a zero-
+/// argument call's `()`, and around a parenthesised-expression callee
+/// (D210). Methods keep their touching parentheses and commas (D298).
+#[test]
+/// Parentheses around an atom are removed (D210: non-canonical).
+/// Keepers: a non-atom (`(-1)`, `(w + 1)`), a juxtaposed call inside
+/// the parens (`(foo x)`, `(Time::now ())`), empty `()` (D298) and
+/// the callee position (`(self.on_click) event`, D210).
+fn atom_parens_are_removed() {
+    let bad = "\
+let n = (42)
+let t = (a.b)
+let u = ( pool.share() )
+let s = ('c')
+let v = (-1)
+let w = (w + 1)
+let p = (foo x)
+let q = (Time::now ())
+let e = ()
+(self.on_click) event
+let r = (0, 1)
+";
+    let canonical = "\
+let n = 42
+let t = a.b
+let u = pool.share()
+let s = 'c'
+let v = (-1)
+let w = (w + 1)
+let p = (foo x)
+let q = (Time::now ())
+let e = ()
+(self.on_click) event
+let r = (0, 1)
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+#[test]
+fn parens_that_carry_meaning_are_kept() {
+    let source = "\
+shift (-1)
+let bigger = area (w + 1) h
+notify order.id (Time::now ())
+let text = try fs::read (try path_for user)
+(self.on_click) event
+let host = (env::get \"HOST\").expect(\"HOST must be set\")
+let total = order.total()
+let started = Time::now ()
+";
+    assert_eq!(format(source), source);
+}
+
+/// Match arm heads get canonical spacing: one space after the `|`, one
+/// space on both sides of `when` and `->`, and a touching `<-` (D291).
+/// An `->` that ends a line keeps its break (the body starts the next
+/// line), and the or-pattern `|` inside a `Pattern` node is not owned.
+#[test]
+fn match_arm_heads_get_canonical_spacing() {
+    let bad = "\
+match order.status with
+  | .Pending->\"waiting\"
+  |.Cancelled->\"x\"
+  | _ when flag->\"y\"
+  | () <- rx->1
+  | .Shipped at ->
+    log \"hi\"
+    \"shipped\"
+";
+    let canonical = "\
+match order.status with
+  | .Pending -> \"waiting\"
+  | .Cancelled -> \"x\"
+  | _ when flag -> \"y\"
+  | () <- rx -> 1
+  | .Shipped at ->
+    log \"hi\"
+    \"shipped\"
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Commas get canonical spacing (D145): no space before a comma and
+/// exactly one space after it — in method calls, struct literals,
+/// tuples, parameter lists and turbofish generic lists alike. A comma
+/// at the end of a line keeps its break, and a trailing comment keeps
+/// its bytes. The commas inside a juxtaposed free-function call are
+/// gone before this pass runs (`call_spacing` owns them), so
+/// `f(a, b)` is a rewrite to `f a b`, not a spacing fix. Field values
+/// (`x: 0`) are owned by `colon_spacing`, not here.
+#[test]
+fn commas_get_canonical_spacing() {
+    let bad = "\
+let total = carrier.track(order.id,weight)
+let point = Point { x:0 ,y:0 }
+let pair = (1,2)
+let swap (a,b) = a
+let q = query::<(&mut Transform,&Velocity)>()
+let broken = carrier.track(a,b,
+  c)
+let kept = carrier.track(a,b)   // trailing comment
+let rewritten = f(a, b)
+";
+    let canonical = "\
+let total = carrier.track(order.id, weight)
+let point = Point { x: 0, y: 0 }
+let pair = (1, 2)
+let swap (a, b) = a
+let q = query::<(&mut Transform, &Velocity)>()
+let broken = carrier.track(a, b,
+  c)
+let kept = carrier.track(a, b)   // trailing comment
+let rewritten = f a b
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Colons get canonical spacing (D44/D158/D199/D212): a `val` line's
+/// colon and a definition's result annotation get one space on both
+/// sides (`val cost :&[u8]` → `val cost : &[u8]`), a label's colon
+/// touches on both sides (`~port :u16` → `~port:u16`, `~port : 6543`
+/// → `~port:6543`), and every other colon gets no space before it and
+/// exactly one space after it (`x :i32` → `x: i32`). `::` is its own
+/// token and is never touched.
+#[test]
+fn colons_get_canonical_spacing() {
+    let bad = "\
+val cost :&[u8] -> usize
+val new  :  u64 -> Self
+let limit:u32 = 10
+struct Point
+  x :i32
+  y:u32
+let point = Point { x:0, y:1 }
+let subtotal (items:&[Item]) :Money = items
+let ship (host, ~port :u16) = host
+let sized = connect \"db\" ~port : 6543
+let v = query::<&mut Transform, &Velocity>()
+";
+    let canonical = "\
+val cost : &[u8] -> usize
+val new : u64 -> Self
+let limit: u32 = 10
+struct Point
+  x: i32
+  y: u32
+let point = Point { x: 0, y: 1 }
+let subtotal (items: &[Item]) : Money = items
+let ship (host, ~port:u16) = host
+let sized = connect \"db\" ~port:6543
+let v = query::<&mut Transform, &Velocity>()
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// An or-pattern's `|` (an `OrPattern` node inside a tuple pattern,
+/// D182) gets one space on both sides — the same canonical spelling as
+/// an arm's opening `|`. A top-level `| .A | .B` is two arms (no
+/// brackets), so it needs no fix-up beyond the arm heads.
+#[test]
+fn or_pattern_pipes_get_canonical_spacing() {
+    let bad = "\
+let fee rate =
+  match rate with
+    | (.Hr|.Si|.At, [only]) when only.is_light() -> 3
+    | (.Hr|.Si, _) -> 7
+    | _ -> 0
+";
+    let canonical = "\
+let fee rate =
+  match rate with
+    | (.Hr | .Si | .At, [only]) when only.is_light() -> 3
+    | (.Hr | .Si, _) -> 7
+    | _ -> 0
+";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Every `=` whose role the tree names (a binding's value, a
+/// definition's body, a `const` item, a type alias and a labelled
+/// parameter's default) gets exactly one space on both sides
+/// (D44/D216). An `=` at the end of a line keeps its break: the line
+/// ends in `=` opens a block (D204), and the body may sit on the next
+/// line.
+#[test]
+fn equals_signs_get_canonical_spacing() {
+    let bad = "\
+let n=5
+const MAX:u32 =3
+type Alias=u64
+let f ~p:u16=5 = p
+let g x=2
+let h=
+  3
+";
+    let canonical = "\
+let n = 5
+const MAX: u32 = 3
+type Alias = u64
+let f ~p:u16 = 5 = p
+let g x = 2
+let h =
+  3
+";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// Braces get canonical spacing (D198): one space after a `{` and
+/// before a `}` in every named-field group — struct literals, record
+/// updates, record patterns, field views and closure pattern
+/// parameters — and one space before a `{` that is not at the start of
+/// a line. Empty braces get one space too (no doc example spells them);
+/// a `}` before a comma or a closer keeps the other pass's spelling
+/// (`[Point { x: 1 }, Point { y: 2 }]`, `Ok (Db { handle })`). A brace
+/// at the end of a line keeps its break, and a gap holding a comment
+/// keeps its bytes. The closure's `->` is owned by `arm_spacing` (a
+/// `Closure`'s direct token child).
+#[test]
+fn braces_get_canonical_spacing() {
+    let bad = "\
+let point = Point{x:0,y:1}
+let update = { order with status: .Pending }
+match shape with
+  | .Rect{ width, height } -> width
+let click = button.on_click(fun{ x, .. }->x)
+let s = Vec{ }
+let kept = Point { x: 1 }   // trailing comment
+let array = [Point { x: 1 },Point { y: 2 }]
+let ok = Ok (Db {handle})
+";
+    let canonical = "\
+let point = Point { x: 0, y: 1 }
+let update = { order with status: .Pending }
+match shape with
+  | .Rect { width, height } -> width
+let click = button.on_click(fun { x, .. } -> x)
+let s = Vec { }
+let kept = Point { x: 1 }   // trailing comment
+let array = [Point { x: 1 }, Point { y: 2 }]
+let ok = Ok (Db { handle })
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// A path's `::` touches on both sides and a dot touches what follows;
+/// a dot's left side keeps the author's spelling, because D210 makes
+/// the space before a dot meaningful (a variant) versus a touching
+/// dot (a continued chain).
+#[test]
+fn paths_and_dots_get_canonical_spacing() {
+    let bad = "\
+use std::io :: Read
+let n = items . len ()
+let ok = try table.get(\"port\") else .Missing \"port\"
+let label = if count == 1 then \"item\" else \"items\"
+";
+    let canonical = "\
+use std::io::Read
+let n = items .len ()
+let ok = try table.get(\"port\") else .Missing \"port\"
+let label = if count == 1 then \"item\" else \"items\"
+";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// `in` and `else` keywords get exactly one space on both sides; an
+/// `in` at the end of a line (D204: it opens a block) keeps its break.
+#[test]
+fn in_and_else_keywords_get_one_space() {
+    let bad = "\
+let label = if count == 1 then \"item\" else\"items\"
+for i in  xs
+let body = compute x in
+  body * 2
+";
+    let canonical = "\
+let label = if count == 1 then \"item\" else \"items\"
+for i in xs
+let body = compute x in
+  body * 2
+";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// The `then` keyword gets exactly one space on both sides (session
+/// 11, D204: `then` is one of the block-opening words), and a type
+/// arrow's `->` gets one space on both sides too (D199/D215: a `val`
+/// line, a definition's result annotation and a binding's type
+/// annotation all carry `TypeArrow`s). A `then` or `->` at the end of
+/// a line keeps its break, as in every other keyword pass.
+#[test]
+fn then_keywords_and_type_arrows_get_canonical_spacing() {
+    let bad = "\
+let rec gcd a b = if b == 0 then  a else gcd b (a % b)
+let label = if count == 1 then\"item\" else \"items\"
+val cost :&[u8]->usize
+let subtotal (items: &[Item]) :Money->usize = items
+let v: u32 -> u32 = f
+val open : u32->
+  Result<u32, ReadError>
+";
+    let canonical = "\
+let rec gcd a b = if b == 0 then a else gcd b (a % b)
+let label = if count == 1 then \"item\" else \"items\"
+val cost : &[u8] -> usize
+let subtotal (items: &[Item]) : Money -> usize = items
+let v: u32 -> u32 = f
+val open : u32 ->
+  Result<u32, ReadError>
+";
+    assert_eq!(format(bad), canonical);
+    // Formatting is stable: canonical code formats to itself.
+    assert_eq!(format(canonical), canonical);
+}
+
+/// The first line of a file is a boundary even when no NEWLINE precedes
+/// it: layout's `open_first` emits only an INDENT for an indented first
+/// line, and the formatter re-indents that line like any other boundary
+/// (D198).
+#[test]
+fn indented_first_line_is_reindented() {
+    // No `\`-newline here: the first line's indent is the point.
+    let bad = "    let x = 1\n    if x then\n      true\n";
+    let canonical = "  let x = 1\n  if x then\n    true\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// `Option<T>` becomes `T?` in a type (D140: "`T?` is the one spelling
+/// of `Option<T>`"). Declaration names, expression paths and path
+/// segments keep their spelling; a reference to an option is `&(User?)`
+/// (D140); nested `Option`s reach their fixed point in one `format`
+/// call.
+#[test]
+fn optional_types_become_question_marks() {
+    // A binding annotation (D140: `fn find(id: u64): User?`).
+    let bad = "let x: Option<User> = None\n";
+    let canonical = "let x: User? = None\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A `val` line's return type.
+    let bad = "val find : u64 -> Option<User>\n";
+    let canonical = "val find : u64 -> User?\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A struct field.
+    let bad = "struct S\n  x: Option<User>\n";
+    let canonical = "struct S\n  x: User?\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A parameter annotation (the `Params` group is flat tokens).
+    let bad = "let f (x: Option<User>) = x\n";
+    let canonical = "let f (x: User?) = x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A labelled parameter's type (`~port:u16?`, D216).
+    let bad = "let f (~port:Option<u16>) = f\n";
+    let canonical = "let f (~port:u16?) = f\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A `const` item's type.
+    let bad = "const MAX: Option<u8> = None\n";
+    let canonical = "const MAX: u8? = None\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A `type` alias's right-hand side.
+    let bad = "type Friends = Option<User>\n";
+    let canonical = "type Friends = User?\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // An array element type.
+    let bad = "let xs: [Option<u8>] = []\n";
+    let canonical = "let xs: [u8?] = []\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A tuple argument: its comma sits inside `(`, so the list has one
+    // argument — the `Option<T>` shape.
+    let bad = "let t: Option<(A, B)> = x\n";
+    let canonical = "let t: (A, B)? = x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Nested generics: the inner `Option` is a flat `<`…`>` inside the
+    // outer `Generics` list.
+    let bad = "let v: Vector<Option<u32>> = []\n";
+    let canonical = "let v: Vector<u32?> = []\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A reference to an option is `&(User?)` (D140: the reference stays
+    // outside the option); `&mut` and `*mut` too.
+    let bad = "let a: &Option<User> = x\n";
+    let canonical = "let a: &(User?) = x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    let bad = "let b: &mut Option<u8> = x\n";
+    let canonical = "let b: &mut (u8?) = x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    let bad = "let c: *mut Option<u8> = x\n";
+    let canonical = "let c: *mut (u8?) = x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Nested `Option`s reach their fixed point `u32??` in one call: one
+    // round rewrites the outermost `Option`, the next round the inner
+    // one (the first round's edit overlaps the inner one and skips it).
+    let bad = "let e: Option<Option<u32>> = None\n";
+    let canonical = "let e: u32?? = None\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A comment after the list is outside the rewritten span, so it does
+    // not keep the author's spelling.
+    let bad = "let w: Option<User> // keep\n = None\n";
+    let canonical = "let w: User? // keep\n = None\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Kept: a top-level comma (`Option<A, B>`) is not the `Option<T>`
+    // shape.
+    let two = "let g: Option<A, B> = x\n";
+    assert_eq!(format(two), two);
+
+    // Kept: an expression path is not a type (D140: "Option<User> in a
+    // type").
+    let expr = "let y = Option<User>\n";
+    assert_eq!(format(expr), expr);
+
+    // Kept: a declaration name (D140 rewrites the type, not the name).
+    let name = "struct Option<T>\n  x: T\n";
+    assert_eq!(format(name), name);
+    let alias = "type Option<T> = T\n";
+    assert_eq!(format(alias), alias);
+
+    // Kept: `::` before `Option` is a path segment (`std::Option<User>`
+    // keeps its path — DESIGN-Q).
+    let path = "let j: std::Option<User> = None\n";
+    assert_eq!(format(path), path);
+
+    // Kept: a line comment inside the span keeps the author's spelling
+    // (the rewrite would eat it).
+    let comment = "let x: Option<User // why\n> = None\n";
+    assert_eq!(format(comment), comment);
+}
+
+/// D41/D215: trait bounds are inline `<T: Bound>` after the name, so a
+/// `where` clause is the non-canonical spelling and moves into the angle
+/// brackets.
+#[test]
+fn where_clauses_move_into_angle_brackets() {
+    // A definition without existing generics: the clause moves into
+    // angle brackets after the name, and the spacing is normalised by
+    // the later passes.
+    let bad = "let largest shapes where T : Shape =\n  shapes[0]\n";
+    let canonical = "let largest<T: Shape> shapes =\n  shapes[0]\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A definition with existing generics: a bound whose name matches an
+    // entry replaces it.
+    let bad = "let largest<T> shapes where T : Shape =\n  shapes[0]\n";
+    let canonical = "let largest<T: Shape> shapes =\n  shapes[0]\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A bound that matches nothing is appended.
+    let bad = "let pair<T> a b where U : Ord =\n  a\n";
+    let canonical = "let pair<T, U: Ord> a b =\n  a\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Several bounds at once.
+    let bad = "let f x where T : Shape, U : Ord =\n  x\n";
+    let canonical = "let f<T: Shape, U: Ord> x =\n  x\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A `val` line's clause (the line ends there — no `=`).
+    let bad = "val largest : &[T] -> &T? where T : Shape\n";
+    let canonical = "val largest<T: Shape> : &[T] -> &T?\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // An item header's clause opens its indented body (D204).
+    let bad = "struct Wrapper where T : Shape\n  inner: T\n";
+    let canonical = "struct Wrapper<T: Shape>\n  inner: T\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Kept: `.where` is a member access, `where::foo` a path segment,
+    // and a `where` in the name position is the declaration's name.
+    let member = "let n = foo.where\n";
+    assert_eq!(format(member), member);
+    let path = "let n = where::foo\n";
+    assert_eq!(format(path), path);
+    let name = "let where x =\n  x\n";
+    assert_eq!(format(name), name);
+
+    // Kept: a bare `where` with no bound stays.
+    let bare = "let f x where =\n  x\n";
+    assert_eq!(format(bare), bare);
+
+    // A comment after the `=` is outside the rewritten region, so the
+    // rewrite applies and the comment stays.
+    let comment = "let f x where T : Shape = // why\n  x\n";
+    assert_eq!(format(comment), "let f<T: Shape> x = // why\n  x\n");
+    assert_eq!(format("let f<T: Shape> x = // why\n  x\n"), "let f<T: Shape> x = // why\n  x\n");
+}
+
+/// What a variant stores is written as it is: `Some &x` holds a borrow.
+#[test]
+fn a_borrow_in_a_variant_stays() {
+    for source in ["let f x = Some &x\n", "let f x = Ok &x.name\n", "let f x = g (Some &x)\n", "let f x = Job.Queued &x\n"] {
+        assert_eq!(format(source), source);
+    }
+    assert_eq!(format("let f x = Some (g &x)\n"), "let f x = Some (g x)\n");
+}
+
+/// A read-only borrow is not written at the call (D256): a written `&`
+/// on an argument is removed, `&mut` is always written, and a `&` that
+/// is not an argument keeps its spelling.
+#[test]
+fn read_only_argument_borrows_are_removed() {
+    // D256's own example: the call borrows without writing `&`.
+    let bad = "report &order carrier\n";
+    let canonical = "report order carrier\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // The spaced spelling: the gap is consumed, never a double space.
+    let spaced = "report & order carrier\n";
+    assert_eq!(format(spaced), canonical);
+
+    // `&mut` is always written — at the call and in any position.
+    let mut_call = "apply_discount &mut order 10\n";
+    assert_eq!(format(mut_call), mut_call);
+    let mut_paren = "apply_discount(&mut order, 10)\n";
+    assert_eq!(format(mut_paren), "apply_discount &mut order 10\n");
+
+    // A parenthesised call: call_spacing juxtaposes first, then the `&`
+    // goes (D169 + D256).
+    let paren = "f(&x, y)\n";
+    assert_eq!(format(paren), "f x y\n");
+    assert_eq!(format("f x y\n"), "f x y\n");
+
+    // A method keeps its parentheses (D298) and loses its `&`.
+    let method = "carrier.label_for(&order)\n";
+    assert_eq!(format(method), "carrier.label_for(order)\n");
+    assert_eq!(format("carrier.label_for(order)\n"), "carrier.label_for(order)\n");
+
+    // A parenthesised argument: the `&` goes, then the parentheses
+    // around the atom go (D210) — `serve order`.
+    let paren_arg = "serve (&order)\n";
+    assert_eq!(format(paren_arg), "serve order\n");
+    assert_eq!(format("serve order\n"), "serve order\n");
+
+    // A `&` nested in an argument expression is still at the call.
+    let nested = "f(a, &b)\n";
+    assert_eq!(format(nested), "f a b\n");
+
+    // Kept: a `&` that is not an argument — a binding's value, a
+    // `&self` receiver and a `for` collection — keeps its spelling.
+    let value = "let y = &x\n";
+    assert_eq!(format(value), value);
+    let receiver = "let total &self =\n  x\n";
+    assert_eq!(format(receiver), receiver);
+    let for_place = "for item in &mut orders\n  log item\n";
+    assert_eq!(format(for_place), for_place);
+
+    // A comment in the gap between `&` and the operand keeps its bytes
+    // (the rewrite would eat it); only the `&` token goes. The gap holds
+    // a line break too, which also keeps its bytes. (A block comment
+    // cannot show this — `/* … */` is unstable under `format` on its
+    // own, session 15's note — so this uses a line comment.)
+    let comment = "report & // why\n  order\n";
+    assert_eq!(format(comment), "report  // why\n  order\n");
+    assert_eq!(format("report  // why\n  order\n"), "report  // why\n  order\n");
+
+    // A `match` scrutinee inside an argument loses its `&` the same way
+    // as the bare `match &x` case (match_borrow_removal owns that one);
+    // call_spacing juxtaposes the call first, parens included.
+    let match_arg = "f(match &x with\n  .A -> 1\n)\n";
+    assert_eq!(format(match_arg), "f match x with\n  .A -> 1\n");
+    assert_eq!(
+        format("f match x with\n  .A -> 1\n"),
+        "f match x with\n  .A -> 1\n"
+    );
+}
+
+/// `Status::Pending` becomes `.Pending` wherever
+/// that resolves (D257). The guard is file-local: the enum must be
+/// declared in the same file, carry the variant, and be the only enum
+/// in the file carrying it.
+#[test]
+fn variant_paths_become_dot_variants() {
+    let decl = "enum Status\n  | Pending\n  | Shipped Time\n";
+
+    // D257's own example: `.Pending` resolves to the one enum in scope.
+    let bad = format!("{decl}\nlet fallback = Status::Pending\n");
+    let canonical = format!("{decl}\nlet fallback = .Pending\n");
+    assert_eq!(format(&bad), canonical);
+    assert_eq!(format(&canonical), canonical); // stable
+
+    // The spaced `::` spelling: the gap is consumed, never a double
+    // space before the dot.
+    let spaced = format!("{decl}\nlet fallback = Status :: Pending\n");
+    assert_eq!(format(&spaced), canonical);
+
+    // A field assignment keeps the canonical `.Pending` (D176: the
+    // field's type decides; D257 removes the need to write it).
+    let assign = format!("{decl}\norder.status = Status::Pending\n");
+    assert_eq!(
+        format(&assign),
+        format!("{decl}\norder.status = .Pending\n")
+    );
+
+    // Kept: two enums in the file declare the variant — `.Queued`
+    // would error naming both, so the path picks one (the
+    // matching.nz shape, D257).
+    let two = "enum Job\n  | Queued\nenum Ticket\n  | Queued\nlet state = Job::Queued\n";
+    assert_eq!(format(two), two);
+
+    // Kept: no enum in the file declares the variant — `.V` would not
+    // resolve, and the path is the only spelling.
+    let undeclared = "let state = Job::Queued\n";
+    assert_eq!(format(undeclared), undeclared);
+
+    // Kept: a qualified path and a member chain keep their spelling
+    // (the guard wants exactly the three tokens `E`, `::`, `V`).
+    let qualified = format!("{decl}\nlet x = order::Status::Pending\n");
+    assert_eq!(format(&qualified), qualified);
+    let chained = format!("{decl}\nlet n = Status::Pending.len()\n");
+    assert_eq!(format(&chained), chained);
+
+    // Kept: `Self::Pending` — `Self` names the impl's type, not a
+    // declared enum.
+    let self_path = format!("{decl}\nimpl Status\n  let go &self = Self::Pending\n");
+    assert_eq!(format(&self_path), self_path);
+
+    // Kept: a comment in the gap keeps its bytes (the rewrite would
+    // eat it). A block comment cannot show this — `/* … */` splits
+    // under `format` (task 19, session 15's note) — so this uses a
+    // line comment: the parser's `::` loop runs over tokens, so the
+    // path stays whole across the comment and the newline.
+    let commented = format!("{decl}\nlet fallback = Status // why\n  :: Pending\n");
+    // The rewrite keeps its bytes, and `dot_colon_spacing` still
+    // touches the `::` to what follows.
+    let commented_canonical =
+        format!("{decl}\nlet fallback = Status // why\n  ::Pending\n");
+    assert_eq!(format(&commented), commented_canonical);
+    assert_eq!(format(&commented_canonical), commented_canonical);
+
+    // Kept: a `use`-imported enum — the file cannot see its variants,
+    // so uniqueness is unknown.
+    let imported = "use crate::order::Status\nlet fallback = Status::Pending\n";
+    assert_eq!(format(imported), imported);
+
+    // Kept: a type parameter's constant (`T::IS_COPY`) is not a
+    // variant of any declared enum. The `if` joins to one line
+    // (D263/D307) — that is `statement_if_lines`, not this pass.
+    let tconst = "if T::IS_COPY then\n  x\n";
+    assert_eq!(format(tconst), "if T::IS_COPY then x\n");
+    assert_eq!(format("if T::IS_COPY then x\n"), "if T::IS_COPY then x\n");
+}
+
+/// D278: `Box::new` around a recursive enum's payload is removed —
+/// the allocation is written once, in the enum (D77's amendment).
+#[test]
+fn box_new_around_recursive_payload_is_removed() {
+    let decl = "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n";
+
+    // A payload value in parens: the `Box::new` goes and the parens
+    // stay — `.Num 1` is a call (Variant + Arg), not an atom (D210).
+    let bad = format!("{decl}\nlet x = Box::new (.Num 1)\n");
+    let canonical = format!("{decl}\nlet x = (.Num 1)\n");
+    assert_eq!(format(&bad), canonical);
+    assert_eq!(format(&canonical), canonical); // stable
+
+    // A juxtaposed payload: the whole `Box::new` goes away.
+    let bad = format!("{decl}\nlet y = Box::new build\n");
+    let canonical = format!("{decl}\nlet y = build\n");
+    assert_eq!(format(&bad), canonical);
+    assert_eq!(format(&canonical), canonical); // stable
+
+    // A touching call is juxtaposed by `call_spacing` first, then the
+    // `Box::new` is removed.
+    let touching = format!("{decl}\nlet z = Box::new(5)\n");
+    assert_eq!(format(&touching), format!("{decl}\nlet z = 5\n"));
+
+    // Parens around an atom go afterwards (D210): `Box::new (5)` →
+    // `(5)` → `5`.
+    let atom = format!("{decl}\nlet w = Box::new (5)\n");
+    assert_eq!(format(&atom), format!("{decl}\nlet w = 5\n"));
+
+    // Kept: the file declares no recursive enum — `Box::new` is a std
+    // allocation there (D278 amends D77 for enum payloads only).
+    let plain = "let n = Box::new 5\n";
+    assert_eq!(format(plain), plain);
+
+    // Kept: an enum whose payload is `Box` of *another* type is not
+    // recursive (the guard wants the enum's own name inside the
+    // `Box<…>`).
+    let other =
+        "enum Tree\n  | Leaf\n  | Node Vector<Box<Expr>>\nlet t = Box::new 5\n";
+    assert_eq!(format(other), other);
+
+    // A block comment does not guard the rewrite: `/* … */` is not
+    // trivia, so the gap check sees tokens and `Box::new`
+    // goes; the comment's own spacing is the spacing passes' work.
+    let block_comment = format!("{decl}\nlet c = Box::new (* keep *) (.Num 1)\n");
+    assert_eq!(
+        format(&block_comment),
+        format!("{decl}\nlet c = (* keep * ) (.Num 1)\n")
+    );
+    let block_canonical = format!("{decl}\nlet c = (* keep * ) (.Num 1)\n");
+    assert_eq!(format(&block_canonical), block_canonical); // stable
+    // A line comment in the gap: the deeper line is still the argument
+    // (D204), and the comment stays.
+    let line_commented = format!("{decl}\nlet c = Box::new // why\n  (.Num 1)\n");
+    let line_canonical = format!("{decl}\nlet c = // why\n  (.Num 1)\n");
+    assert_eq!(format(&line_commented), line_canonical);
+    assert_eq!(format(&line_canonical), line_canonical); // stable
+}
+
+/// A `.into()` on a binding whose annotation names the target becomes
+/// `Target::from x` (D45: conversions name their target; D44: the type
+/// goes on the binding — the annotation is the only place the formatter
+/// can see it).
+#[test]
+fn into_calls_become_target_from() {
+    // A statement binding: the annotation is the target.
+    let bad = "let x: String = y.into()\n";
+    let canonical = "let x: String = String::from y\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // A lower-case primitive target (syntax-sketch: `u32::from initial`
+    // — the conversion names its target).
+    let bad = "let code: u32 = initial.into()\n";
+    let canonical = "let code: u32 = u32::from initial\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // `mut` bindings and an operand chain (the insert goes before the
+    // operand's first token, session 17's lesson).
+    let bad = "let mut name: String = self.raw.into()\n";
+    let canonical = "let mut name: String = String::from self.raw\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A definition's return annotation and a `const` item carry the
+    // target the same way. The definition's result annotation keeps its
+    // ` : ` spacing (D212).
+    let bad = "let f x: String = y.into()\nconst X: String = z.into()\n";
+    let canonical =
+        "let f x : String = String::from y\nconst X: String = String::from z\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // An impl binding.
+    let impl_bad = "impl Order\n  let name &self: String = self.raw.into()\n";
+    let impl_canonical =
+        "impl Order\n  let name &self : String = String::from self.raw\n";
+    assert_eq!(format(impl_bad), impl_canonical);
+    assert_eq!(format(impl_canonical), impl_canonical);
+
+    // The juxtaposed spaced form (D206: `y.into ()` is `y.into` plus an
+    // empty `Arg` sibling; `call_spacing` leaves it alone). A spaced
+    // dot is not a member any more: `f .into` passes `.into` (D320).
+    let spaced = "let x: String = y.into ()\n";
+    assert_eq!(format(spaced), "let x: String = String::from y\n");
+
+    // The rewrite composes with the other canonicalisation passes: the
+    // result stays the binding's value in a binop.
+    let binop = "let x: String = y.into() + 1\n";
+    assert_eq!(format(binop), "let x: String = String::from y + 1\n");
+    let block = "let f x =\n  let a: String = y.into()\n  Ok a\n";
+    assert_eq!(
+        format(block),
+        "let f x =\n  let a: String = String::from y\n  Ok a\n"
+    );
+
+    // Kept: no annotation (the target comes from inference, which the
+    // formatter cannot see), a generics annotation (a `Generics` node
+    // is not one token), an optional annotation (`String?` — two
+    // tokens) and a call argument (the parameter type is in the
+    // `.nzi`).
+    let stays =
+        "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: Option<String> = d.into()\npush (e.into ())\n";
+    let kept =
+        "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: String? = d.into()\npush (e.into ())\n";
+    assert_eq!(format(stays), kept);
+    assert_eq!(format(kept), kept); // stable
+
+    // A multi-line value (a Block, D204) keeps its spelling, like
+    // `literal_suffix_removal`.
+    let multiline = "let x: String =\n  y.into()\n";
+    assert_eq!(format(multiline), multiline);
+
+    // A comment keeps the author's spelling: inside the `()` or in the
+    // operand→dot gap (the rewrite would eat it).
+    let comment = "let x: String = y.into( # keep )\n";
+    assert_eq!(format(comment), comment);
+    let gap = "let x: String = y # keep\n.into()\n";
+    assert_eq!(format(gap), gap);
+
+    // `.try_from()` is not in the machine list: the docs spell no
+    // non-canonical form for it, so it keeps its spelling.
+    let try_from = "let x: String = y.try_from()\n";
+    assert_eq!(format(try_from), try_from);
+}
+
+#[test]
+fn rc_clones_become_shares() {
+    // An annotation-bound name (D82: `Rc`/`Arc` don't implement
+    // `Clone`, so `.clone()` on one is the reference-count `.share()`).
+    let bad = "let texture: Arc<Texture> = load ()\nlet r = texture.clone()\n";
+    let canonical = "let texture: Arc<Texture> = load ()\nlet r = texture.share()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical); // stable
+
+    // An `Rc::new` value (syntax-sketch: `let clicks = Rc::new (…)`).
+    let bad = "let clicks = Rc::new (Cell::new 0)\nlet c = clicks.clone()\n";
+    let canonical = "let clicks = Rc::new (Cell::new 0)\nlet c = clicks.share()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // A `mut` binding and an `Rc` annotation.
+    let bad = "let mut tc: Rc<Cell> = make ()\nlet d = tc.clone()\n";
+    let canonical = "let mut tc: Rc<Cell> = make ()\nlet d = tc.share()\n";
+    assert_eq!(format(bad), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // The juxtaposed spaced form (D206: `tc.clone ()` is `tc.clone`
+    // plus an empty `Arg` sibling; `call_spacing` leaves it alone).
+    let spaced = "let texture: Arc<Texture> = load ()\nlet r = texture.clone ()\n";
+    let spaced_canonical =
+        "let texture: Arc<Texture> = load ()\nlet r = texture.share ()\n";
+    assert_eq!(format(spaced), spaced_canonical);
+    assert_eq!(format(spaced_canonical), spaced_canonical);
+
+    // Kept: a deep copy on another name (D81: `pixels.clone()`), a
+    // name the file does not bind to an `Rc`/`Arc`, and a file without
+    // one at all — the fixtures' spellings.
+    let stays =
+        "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+    let kept =
+        "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+    assert_eq!(format(stays), kept);
+    assert_eq!(format(kept), kept); // stable
+
+    // Kept: a receiver chain or field — the formatter cannot see the
+    // field's type (DESIGN-Q).
+    let chain =
+        "let texture: Arc<Texture> = load ()\nlet r = self.texture.clone()\n";
+    assert_eq!(format(chain), chain);
+
+    // Kept: a `.clone()` with an argument, and a comment inside the
+    // `()` (the rewrite would eat it).
+    let with_arg = "let texture: Arc<Texture> = load ()\nlet r = texture.clone(1)\n";
+    assert_eq!(format(with_arg), with_arg);
+    let comment = "let texture: Arc<Texture> = load ()\nlet r = texture.clone( # keep )\n";
+    assert_eq!(format(comment), comment);
+}
