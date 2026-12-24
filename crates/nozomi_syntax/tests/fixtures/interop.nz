@@ -7,11 +7,11 @@ use Rust.regex.Regex
 extern import "zlib.h" as Zlib
 
 let find_ids text =
-  let pattern = (Regex.new r"id-\d+").expect "static regex is valid" in
+  let pattern = (Regex.new r"id-\d+").expect "static regex is valid"
   pattern.find_iter text |> .map .as_str |> .collect
 
 #[export(c, cpp)]
 let checksum data =
-  let len = (u32.try_from data.len).expect "buffer under 4 GiB" in
+  let len = (u32.try_from data.len).expect "buffer under 4 GiB"
   // SAFETY: zlib reads `data` only during this call.
   unsafe Zlib.crc32 0 data.as_ptr len

@@ -18,7 +18,7 @@ let fits s p =
   go 0
 
 let cost s =
-  let rec find p = if fits s p then p else find (p + 1) in
+  let rec find p = if fits s p then p else find (p + 1)
   find 1
 
 let main () =

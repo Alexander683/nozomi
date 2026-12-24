@@ -28,7 +28,7 @@ impl Value
         "{#{parts.join ","}}"
 
 let number_text (n: f64) =
-  let text = "#{n}" in
+  let text = "#{n}"
   (text.strip_suffix ".0").unwrap_or text
 
 let quote (text: &String) =
@@ -175,5 +175,5 @@ impl Reader
       | Err _ -> Err (self.problem "this escape is half of a pair, which isn't supported yet")
 
 let hex_digit (c: char) =
-  let place = "0123456789abcdef".chars.position (fun d -> d == c.lower) in
+  let place = "0123456789abcdef".chars.position (fun d -> d == c.lower)
   place.map (fun i -> u32.from i)

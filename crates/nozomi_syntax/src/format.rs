@@ -304,7 +304,7 @@
 
 use crate::layout::{is_header, layout, EventKind};
 use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
-use crate::tree::{NodeKind, Tree};
+use crate::tree::NodeKind;
 
 /// Format `source` canonically.
 ///
@@ -3399,207 +3399,49 @@ fn where_clause_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Task 15, session 12 owns **`let … in` ↔ plain `let`** (D202/D203/D206).
-///
-/// A body is an **expression** when every line but the last is a `let`
-/// without `mut` and the last line is an expression (D206 — purely
-/// syntactic, types play no part); otherwise it is a **block**. In an
-/// expression-only body every local binding uses `in` (D203); in a block,
-/// `in` is written only when its body is a nested, indented region shorter
-/// than the rest of the block, and a `let … in` whose body would run to the
-/// end of the block becomes a plain `let` (D203).
-///
-/// The pass walks every `Block` node, computes its statement lines from the
-/// layout events (boundary lines at the block's own depth — deeper lines
-/// belong to nested blocks, continuation lines are not boundaries), applies
-/// the D206 test, and edits the block's direct `LetStmt`/`Def` bindings:
-///
-/// - **remove `in`**: a binding with an inline `InBody` (the body continues
-///   on following lines, not a nested indented `Block`) inside a block that
-///   is not an expression-only body — or inside any non-body block (an
-///   `if`/`for`/`while` body, D203) — loses its `in` and the whitespace
-///   before it; when the `in` sits alone on its line (a multi-line binding,
-///   D206), the whole line goes.
-/// - **add `in`**: a binding without an `InBody` inside an expression-only
-///   body gets ` in` after its last token, or `in` alone at the binding's
-///   indentation when the binding spans lines (D206). An attached `in` on
-///   the last line of a multi-line binding (non-canonical; the parser
-///   leaves it as an error token inside the value) is removed and the lone
-///   line takes its place.
-///
-/// Kept: a nested-region `InBody` (an indented `Block`) always keeps its
-/// `in` — D203's scoped form (the `record_hit` example). Removing one whose
-/// region runs to the end of the block would need the region dedented, and
-/// no doc example spells that (DESIGN-Q below). A same-line `in` body
-/// (`let a = e in h a`) keeps its `in` — deleting it would merge the body
-/// into the binding's value. `let … else` bindings are left alone.
-///
-/// DESIGN-Q: a nested-region `let … in` whose region runs to the end of its
-/// block is non-canonical per D203, but canonicalising it needs the region
-/// dedented (the `let` line no longer opens a block once the `in` is gone).
-/// The owner may want that rewrite; no doc example shows it.
+/// **`in` only where it ends a name early** (D344): `in` stays when its body
+/// is the rest of the line or a deeper block. When the body is simply the
+/// lines that follow, a plain `let` means the same, so the `in` goes.
 fn let_in_canonicalization(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
-
-    // ---- layout facts per physical line ----
-    // A boundary line is one whose first token is preceded by a NEWLINE or
-    // an INDENT (the indentation pass's rule); the depth recorded is the
-    // number of blocks open at the line's tokens.
     let lexed = lex(source);
-    let layouted = layout(&lexed);
-    let mut boundary = vec![false; lexed.lines.len()];
-    let mut depth = vec![0u32; lexed.lines.len()];
-    let mut first_token = vec![None; lexed.lines.len()];
-    let mut open = 0u32;
-    let mut pending_boundary = false;
-    let mut prev_line: Option<u32> = None;
-    for event in &layouted.events {
-        match event.kind {
-            EventKind::Indent => {
-                open += 1;
-                pending_boundary = true;
-            }
-            EventKind::Dedent => open = open.saturating_sub(1),
-            EventKind::Newline => pending_boundary = true,
-            EventKind::Token => {
-                let line = lexed.tokens[event.token as usize].line;
-                if prev_line != Some(line) {
-                    let index = (line - 1) as usize;
-                    if index < boundary.len() {
-                        boundary[index] = pending_boundary;
-                        depth[index] = open;
-                        first_token[index] = Some(event.token);
-                    }
-                    pending_boundary = false;
-                }
-                prev_line = Some(line);
-            }
-        }
-    }
-
-    // ---- every node's parent ----
-    let mut parent_of: Vec<u32> = vec![u32::MAX; tree.nodes.len()];
-    {
-        let mut stack: Vec<(u32, u32)> = vec![(tree.root, u32::MAX)];
-        while let Some((id, parent)) = stack.pop() {
-            parent_of[id as usize] = parent;
-            for &c in tree.child_ids(id) {
-                stack.push((c, id));
-            }
-        }
-    }
-
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
-
-    // ---- walk every Block ----
     let mut stack: Vec<u32> = vec![tree.root];
     while let Some(id) = stack.pop() {
-        let children: Vec<u32> = tree.child_ids(id).to_vec();
-        for &c in &children {
-            stack.push(c);
-        }
+        let children = tree.child_ids(id);
+        stack.extend(children);
         if tree.node(id).kind != NodeKind::Block {
             continue;
         }
-        let Some((block_start, block_end)) = token_span(tree, id) else {
-            continue;
-        };
-        let first_line = line_of(source, block_start);
-        let last_line = line_of(source, block_end);
-
-        // The block's statement lines: boundary lines at the block's own
-        // depth. The first boundary line in the span is the block's first
-        // statement, so its depth is the block's own depth; deeper boundary
-        // lines belong to nested blocks and are skipped.
-        let mut stmt_lines: Vec<usize> = Vec::new();
-        let mut own_depth: Option<u32> = None;
-        for line in first_line..=last_line {
-            let index = line - 1;
-            if index >= boundary.len() || !boundary[index] {
+        for &binding in children {
+            if !matches!(tree.node(binding).kind, NodeKind::LetStmt | NodeKind::Def) {
                 continue;
             }
-            if own_depth.is_none() {
-                own_depth = Some(depth[index]);
-            }
-            if own_depth == Some(depth[index]) {
-                stmt_lines.push(index);
-            }
-        }
-        if stmt_lines.is_empty() {
-            continue;
-        }
-
-        // A body block is the indented body of a function, local function,
-        // match arm or closure (D202); every other block is an ordinary
-        // block (D203's rule applies to it directly).
-        let parent = parent_of[id as usize];
-        let body_block = matches!(
-            tree.node(parent).kind,
-            NodeKind::DefBody | NodeKind::Arm | NodeKind::Closure
-        );
-        let is_expression = body_block
-            && is_expression_body(source, &lexed.tokens, &first_token, &stmt_lines);
-        for &c in &children {
-            let kind = tree.node(c).kind;
-            if !matches!(kind, NodeKind::LetStmt | NodeKind::Def) {
-                continue;
-            }
-            let binding_children: Vec<u32> = tree.child_ids(c).to_vec();
-            let in_body = binding_children
-                .iter()
-                .copied()
-                .find(|&x| tree.node(x).kind == NodeKind::InBody);
-            let in_token = binding_children.iter().copied().find(|&x| {
+            let parts = tree.child_ids(binding);
+            let in_token = parts.iter().copied().find(|&x| {
                 let n = tree.node(x);
                 n.kind == NodeKind::Token && source.get(n.range.clone()) == Some("in")
             });
-
-            match (in_token, in_body) {
-                (Some(in_token), Some(in_body)) => {
-                    // A nested-region body keeps its `in` (D203): the
-                    // InBody node wraps an indented `Block` child.
-                    let nested = tree.child_ids(in_body).iter().any(|&x| {
-                        tree.node(x).kind == NodeKind::Block
-                    });
-                    if nested {
-                        continue;
-                    }
-                    // The body must start on a following line; a same-line
-                    // body (`let a = e in h a`) would merge into the value
-                    // when the `in` is deleted. An empty InBody means the
-                    // body is the rest of the enclosing body (D206), which
-                    // always starts after the `in`.
-                    let body_on_following_line = match token_span(tree, in_body) {
-                        Some((body_start, _)) => source[tree.node(in_token).range.end..body_start].contains('\n'),
-                        None => true,
-                    };
-                    if !body_on_following_line {
-                        continue;
-                    }
-                    let remove = if body_block {
-                        !is_expression
-                    } else {
-                        true
-                    };
-                    if remove {
-                        plan_in_removal(tree, in_token, source, &mut edits);
+            let body = parts.iter().copied().find(|&x| tree.node(x).kind == NodeKind::InBody);
+            match (in_token, body) {
+                (Some(in_token), Some(body)) => {
+                    let nested = tree.child_ids(body).iter().any(|&x| tree.node(x).kind == NodeKind::Block);
+                    let in_range = tree.node(in_token).range.clone();
+                    // An empty body is the rest of the enclosing one.
+                    let below = token_span(tree, body).is_none_or(|(start, _)| source[in_range.end..start].contains('\n'));
+                    if below && !nested {
+                        plan_in_removal(in_range, source, &mut edits);
                     }
                 }
+                // At the end of a value of several lines, the parser leaves
+                // the `in` inside the value.
                 (None, _) => {
-                    // Add `in` only inside an expression-only body (D203);
-                    // a `let … else` binding is left alone.
-                    if !is_expression {
-                        continue;
+                    let Some((_, end)) = token_span(tree, binding) else { continue };
+                    let last = lexed.tokens.iter().find(|t| t.range.end == end);
+                    if let Some(t) = last.filter(|t| t.kind == TokenKind::Keyword(Keyword::In)) {
+                        plan_in_removal(t.range.clone(), source, &mut edits);
                     }
-                    if binding_children.iter().copied().any(|x| {
-                        let n = tree.node(x);
-                        n.kind == NodeKind::Jump
-                            || (n.kind == NodeKind::Token && source.get(n.range.clone()) == Some("else"))
-                    }) {
-                        continue;
-                    }
-                    plan_in_addition(tree, c, source, &mut edits);
                 }
                 _ => {}
             }
@@ -3612,13 +3454,7 @@ fn let_in_canonicalization(source: &str) -> String {
 /// Delete one `let … in`'s `in` token. When the `in` sits alone on its line
 /// (a multi-line binding, D206), the whole line goes; otherwise only the
 /// `in` and the whitespace run before it.
-fn plan_in_removal(
-    tree: &Tree,
-    in_token: u32,
-    source: &str,
-    edits: &mut Vec<(usize, usize, String)>,
-) {
-    let range = tree.node(in_token).range.clone();
+fn plan_in_removal(range: std::ops::Range<usize>, source: &str, edits: &mut Vec<(usize, usize, String)>) {
     let (in_start, in_end) = (range.start, range.end);
     let line_start = source[..in_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let line_end = source[in_end..]
@@ -3652,141 +3488,9 @@ fn plan_in_removal(
     }
 }
 
-/// Insert the `in` a plain `let` binding of an expression-only body needs:
-/// ` in` on the binding's last line when the binding fits on one line, or
-/// `in` alone at the binding's indentation when it spans lines (D206).
-fn plan_in_addition(tree: &Tree, binding: u32, source: &str, edits: &mut Vec<(usize, usize, String)>) {
-    let Some((binding_start, binding_end)) = token_span(tree, binding) else {
-        return;
-    };
-    let let_line_start = source[..binding_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let indent = &source[let_line_start..binding_start];
-    if !indent.chars().all(|c| c == ' ' || c == '\t') {
-        return;
-    }
-    if line_of(source, binding_end) == line_of(source, binding_start) {
-        edits.push((binding_end, binding_end, " in".to_string()));
-    } else {
-        // A multi-line binding ends with `in` alone at the indentation of
-        // its `let` (D206). When the last line already carries an attached
-        // `in` — the parser leaves it as an error token inside the value,
-        // so the binding has no `InBody` — that `in` goes: the lone line
-        // replaces it (the attached spelling is non-canonical).
-        let before = &source[..binding_end];
-        // `binding_end - 2` assumes the last two bytes are ASCII (`in`);
-        // on soup they can land inside a multi-byte char (the fuzz found
-        // `—` at the panic site), so snap to a char boundary first.
-        let cut = floor_char_boundary(source, binding_end.saturating_sub(2));
-        let last_line_start = source[..cut]
-            .rfind('\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let attached = !source[last_line_start..cut]
-            .chars()
-            .all(|c| c == ' ' || c == '\t');
-        let word_boundary = !before[..floor_char_boundary(before, before.len().saturating_sub(2))]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_');
-        if before.ends_with("in") && attached && word_boundary {
-            let mut ws = binding_end - 2;
-            while ws > last_line_start && matches!(source.as_bytes()[ws - 1], b' ' | b'\t') {
-                ws -= 1;
-            }
-            edits.push((ws, binding_end, String::new()));
-        }
-        edits.push((binding_end, binding_end, format!("\n{indent}in")));
-    }
-}
-
 /// The 1-based line a byte offset starts on.
 fn line_of(source: &str, byte: usize) -> usize {
     source[..byte].matches('\n').count() + 1
-}
-
-/// The largest offset ≤ `byte` that is a char boundary.
-fn floor_char_boundary(source: &str, byte: usize) -> usize {
-    let mut i = byte.min(source.len());
-    while i > 0 && !source.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-/// Is the line a plain `let` line (D202/D206: a `let` without `mut`)?
-fn plain_let_line(
-    tokens: &[crate::lexer::Token],
-    first_token: &[Option<u32>],
-    line: usize,
-) -> bool {
-    let Some(token_index) = first_token[line] else {
-        return false;
-    };
-    if tokens[token_index as usize].kind != TokenKind::Keyword(Keyword::Let) {
-        return false;
-    }
-    // `let mut` is not a plain let.
-    !matches!(
-        tokens.get(token_index as usize + 1).map(|t| &t.kind),
-        Some(TokenKind::Keyword(Keyword::Mut))
-    )
-}
-
-/// The D206 test: every statement line but the last is a plain `let`
-/// without `mut`, and the last line is an expression (not a `let`, a loop,
-/// a jump or an assignment).
-fn is_expression_body(
-    source: &str,
-    tokens: &[crate::lexer::Token],
-    first_token: &[Option<u32>],
-    stmt_lines: &[usize],
-) -> bool {
-    let last = *stmt_lines.last().unwrap();
-    for &line in &stmt_lines[..stmt_lines.len() - 1] {
-        // A lone `in` line belongs to the binding above it (D206: "a
-        // binding that spans several lines ends with `in` alone"), not to
-        // the body's statements, so it does not have to be a plain `let`.
-        if let Some(token_index) = first_token[line] {
-            if tokens[token_index as usize].kind == TokenKind::Keyword(Keyword::In) {
-                continue;
-            }
-        }
-        if !plain_let_line(tokens, first_token, line) {
-            return false;
-        }
-    }
-    let Some(token_index) = first_token[last] else {
-        return false;
-    };
-    let last_token = &tokens[token_index as usize];
-    if matches!(
-        last_token.kind,
-        TokenKind::Keyword(Keyword::Let)
-            | TokenKind::Keyword(Keyword::For)
-            | TokenKind::Keyword(Keyword::Par)
-            | TokenKind::Keyword(Keyword::While)
-            | TokenKind::Keyword(Keyword::Return)
-            | TokenKind::Keyword(Keyword::Next)
-    ) {
-        return false;
-    }
-    if last_token.kind == TokenKind::Ident && last_token.text(source) == "break" {
-        return false;
-    }
-    // An assignment on the last line makes it a statement, not an expression.
-    // (`stmt_lines` holds 0-based indices; `Token::line` is 1-based.)
-    !tokens.iter().any(|t| {
-        t.line as usize == last + 1
-            && matches!(
-                t.kind,
-                TokenKind::Punct(Punct::Assign)
-                    | TokenKind::Punct(Punct::PlusAssign)
-                    | TokenKind::Punct(Punct::MinusAssign)
-                    | TokenKind::Punct(Punct::StarAssign)
-                    | TokenKind::Punct(Punct::SlashAssign)
-                    | TokenKind::Punct(Punct::PercentAssign)
-            )
-    })
 }
 
 /// Pass 0: spacing around operators. Every `BinOp` and `AssignStmt` node's
@@ -4601,7 +4305,6 @@ mod tests {
     /// `cargo run --example fixture_status` shows the current state.
     const KNOWN_FAILING: &[&str] = &[
         "calls.nz",                    // shows non-canonical calls
-        "errors-and-control-flow.nz",  // shows a `let` without the `in` D206 asks for
         "modules-and-interfaces.nz",   // an error line was left out above a `...`
         "operators-and-equality.nz",   // shows a non-canonical closure
     ];
@@ -5004,66 +4707,37 @@ mod tests {
         }
     }
 
-    /// **`let … in` ↔ plain `let`** (D202/D203/D206): in an expression-only
-    /// body every local binding uses `in`; in a block, `in` goes when its
-    /// body would run to the end of the block, and a multi-line binding
-    /// ends with `in` alone at the indentation of its `let`.
+    /// `in` stays only where it ends a name early (D344).
     #[test]
     fn let_in_is_canonical() {
-        // An expression-only body (every line but the last a plain `let`,
-        // the last an expression) gets `in` on every binding (D203).
-        let bad = "let load path =\n  let text = try fs::read path\n  Ok Config { port }\n";
-        let canonical = "let load path =\n  let text = try fs::read path in\n  Ok Config { port }\n";
-        assert_eq!(format(bad), canonical);
-        assert_eq!(format(canonical), canonical); // stable
+        let same = |source: &str| assert_eq!(format(source), source);
+        let becomes = |bad: &str, canonical: &str| {
+            assert_eq!(format(bad), canonical);
+            assert_eq!(format(canonical), canonical);
+        };
 
-        // A `let … in` whose body runs to the end of the block is
-        // non-canonical: it becomes a plain `let` (D203). The body here
-        // is two calls, so the block is not an expression-only body.
-        let bad = "let f x =\n  let a = x in\n  g a\n  h a\n";
-        let canonical = "let f x =\n  let a = x\n  g a\n  h a\n";
-        assert_eq!(format(bad), canonical);
-        assert_eq!(format(canonical), canonical);
+        // The body is just the lines below: plain `let`, whatever they are.
+        becomes("let f x =\n  let a = x in\n  Ok a\n", "let f x =\n  let a = x\n  Ok a\n");
+        becomes("let f x =\n  let a = x in\n  g a\n  h a\n", "let f x =\n  let a = x\n  g a\n  h a\n");
+        becomes(
+            "let cost s =\n  let rec find p = if fits s p then p else find (p + 1) in\n  find 1\n",
+            "let cost s =\n  let rec find p = if fits s p then p else find (p + 1)\n  find 1\n",
+        );
+        becomes("let f x =\n  let a = x in // why\n  Ok a\n", "let f x =\n  let a = x // why\n  Ok a\n");
 
-        // A nested, indented region keeps its `in` (D203's record_hit):
-        // the lock is released before the last line.
-        let scoped = "let record_hit stats now =\n  let guard = stats.lock() in\n    guard.hits += 1\n  log::info \"hit recorded\"\n";
-        assert_eq!(format(scoped), scoped);
+        // A value of several lines, with `in` on its own line or attached.
+        let canonical = "let f x =\n  let a =\n    g x\n    h x\n  Ok a\n";
+        becomes("let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n", canonical);
+        becomes("let f x =\n  let a =\n    g x\n    h x in\n  Ok a\n", canonical);
 
-        // A same-line `in` body stays: deleting it would merge the body
-        // into the binding's value.
-        let inline = "let g x =\n  let a = x in a + a\n";
-        assert_eq!(format(inline), inline);
-
-        // `let … else` is left alone (D43's unwrap-or-exit).
-        let else_binding = "let tracking_url order carrier =\n  let .Shipped at = order.status else return None\n  Some carrier.track(order.id, at)\n";
-        assert_eq!(format(else_binding), else_binding);
-
-        // A local function of an expression-only body ends with `in`
-        // (D202's `cost` example).
-        let local_fn = "let cost s =\n  let rec find p = if fits s p then p else find (p + 1) in\n  find 1\n";
-        assert_eq!(format(local_fn), local_fn);
-
-        // A multi-line binding ends with `in` alone at the indentation of
-        // its `let` (D206).
-        let bad = "let f x =\n  let a =\n    g x\n    h x\n  Ok a\n";
-        let canonical = "let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n";
-        assert_eq!(format(bad), canonical);
-        assert_eq!(format(canonical), canonical);
-
-        // An attached `in` on the last line of a multi-line binding is
-        // non-canonical; the lone line replaces it.
-        let bad = "let f x =\n  let a =\n    g x\n    h x in\n  Ok a\n";
-        let canonical = "let f x =\n  let a =\n    g x\n    h x\n  in\n  Ok a\n";
-        assert_eq!(format(bad), canonical);
-        assert_eq!(format(canonical), canonical);
-
-        // A word ending in `in` is not the keyword: `within` keeps its
-        // binding and gets the appended ` in`.
-        let word = "let f x =\n  let a = within\n  Ok a\n";
-        let canonical = "let f x =\n  let a = within in\n  Ok a\n";
-        assert_eq!(format(word), canonical);
-        assert_eq!(format(canonical), canonical);
+        // A deeper block ends the name early: the lock is released before
+        // the last line.
+        same("let record_hit stats now =\n  let mut guard = stats.lock in\n    guard.hits += 1\n  Log.info \"hit recorded\"\n");
+        // The rest of the line.
+        same("let g x =\n  let a = x in a + a\n");
+        same("let tracking_url order carrier =\n  let .Shipped at = order.status else return None\n  Some carrier.track(order.id, at)\n");
+        // A word that ends in `in`.
+        same("let f x =\n  let a = within\n  Ok a\n");
     }
 
     /// A closure whose whole body matches on its one parameter becomes
@@ -6104,14 +5778,13 @@ val open : u32 ->
         assert_eq!(format(spaced), "let x: String = String::from y\n");
 
         // The rewrite composes with the other canonicalisation passes: the
-        // result stays the binding's value in a binop, and `let_in` adds
-        // the `in` (D203).
+        // result stays the binding's value in a binop.
         let binop = "let x: String = y.into() + 1\n";
         assert_eq!(format(binop), "let x: String = String::from y + 1\n");
         let block = "let f x =\n  let a: String = y.into()\n  Ok a\n";
         assert_eq!(
             format(block),
-            "let f x =\n  let a: String = String::from y in\n  Ok a\n"
+            "let f x =\n  let a: String = String::from y\n  Ok a\n"
         );
 
         // Kept: no annotation (the target comes from inference, which the

@@ -17,6 +17,7 @@ Also new: bounds on an `impl`; `m[k].push x` starts a new entry (D267);
 `Vector` of arguments; `nozomi run` keeps what a function did to a number or an
 enum through `&mut` (it was lost before). A program in several files is tested
 by a folder in `tests/modules/`.
+`in` stays only on one line or before a deeper block (D344).
 Interface files work (D157): `link.rs` reads `order.nzi` next to `order.nz`,
 copies the types of its `val` lines onto the functions, and reports what
 doesn't match (`interface-mismatch`) or isn't listed (`private`). Private
@@ -1607,9 +1608,6 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
-- **`in` everywhere?** D206 asks for `in` after each `let` of a body that is
-  only `let`s and a result, and the formatter adds it, but an example in
-  `errors-and-control-flow` doesn't have it.
 - **`main` with a list.** `let main (paths: Vector<String>) = …` takes every
   argument that is left. D317 doesn't mention it. `// DESIGN-Q` in `eval.rs`.
 - **A module named like its type.** `Set` means the type `Nozomi.Set.Set`. The

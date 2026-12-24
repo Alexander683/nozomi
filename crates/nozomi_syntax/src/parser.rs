@@ -890,8 +890,7 @@ impl<'a, 'b> Parser<'a, 'b> {
             self.block_or_body();
             self.close();
         }
-        // D202/D206: an expression-only local function's body ends with
-        // `in` (`let rec find p = … in`), the same shape `binding` takes.
+        // `let rec find p = … in`, the same shape `binding` takes.
         if self.take_kw(Keyword::In) {
             self.open(NodeKind::InBody);
             self.block_or_body();
