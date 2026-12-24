@@ -45,13 +45,22 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Bytes(_) => Ty::Con("Vector".into(), vec![con("u8")]),
             ExprKind::Name(n) => self.name(n, span),
-            ExprKind::Variant(name) if is_ordering(name) && !self.enums.values().any(|e| e.variants.iter().any(|v| v.name == *name)) => con("Ordering"),
+            ExprKind::Variant(name)
+                if is_ordering(name) && !self.enums.values().any(|e| e.variants.iter().any(|v| v.name == *name)) =>
+            {
+                con("Ordering")
+            }
             ExprKind::Variant(name) => {
                 let given = std::mem::take(&mut self.variant_args);
                 let t = self.fresh(Kind::Any, span);
                 if self.enums.values().filter(|e| e.variants.iter().any(|v| v.name == *name)).count() > 1 {
                     let payload: Vec<Ty> = (0..given).map(|_| self.fresh(Kind::Any, span)).collect();
-                    self.deferred.push(Deferred::Variant { name: name.clone(), ty: t.clone(), payload: payload.clone(), span: span.clone() });
+                    self.deferred.push(Deferred::Variant {
+                        name: name.clone(),
+                        ty: t.clone(),
+                        payload: payload.clone(),
+                        span: span.clone(),
+                    });
                     return if payload.is_empty() { t } else { fn_ty(payload, t) };
                 }
                 match self.variant_payload(name, &t, span) {
@@ -76,7 +85,8 @@ impl<'a> Checker<'a> {
             ExprKind::Call(f, args) => {
                 self.variant_args = if matches!(f.kind, ExprKind::Variant(_)) { args.len() } else { 0 };
                 let ft = self.infer(f);
-                let argv: Vec<(Option<String>, Ty, Span)> = args.iter().map(|a| (a.label.clone(), self.infer(&a.value), a.value.span.clone())).collect();
+                let argv: Vec<(Option<String>, Ty, Span)> =
+                    args.iter().map(|a| (a.label.clone(), self.infer(&a.value), a.value.span.clone())).collect();
                 self.atomic_call(f, args, span);
                 self.call(&ft, argv, span)
             }
@@ -129,7 +139,12 @@ impl<'a> Checker<'a> {
                 match self.resolve(&bt) {
                     Ty::Var(_) => {
                         let r = self.fresh(Kind::Any, span);
-                        self.deferred.push(Deferred::Index { base: bt, idx: it, result: r.clone(), span: span.clone() });
+                        self.deferred.push(Deferred::Index {
+                            base: bt,
+                            idx: it,
+                            result: r.clone(),
+                            span: span.clone(),
+                        });
                         r
                     }
                     b => self.index_type(&b, &it, span),
@@ -150,7 +165,13 @@ impl<'a> Checker<'a> {
                 for (f, fe) in fields {
                     let vt = self.infer(fe);
                     if let Ty::Var(_) = self.resolve(&bt) {
-                        self.deferred.push(Deferred::Member { recv: bt.clone(), name: f.clone(), result: vt, span: fe.span.clone(), trusted: self.trusted });
+                        self.deferred.push(Deferred::Member {
+                            recv: bt.clone(),
+                            name: f.clone(),
+                            result: vt,
+                            span: fe.span.clone(),
+                            trusted: self.trusted,
+                        });
                         continue;
                     }
                     let ft = self.field_type(&bt, f, &fe.span);
@@ -195,7 +216,9 @@ impl<'a> Checker<'a> {
             ExprKind::OpRef(op) => {
                 let a = self.fresh(Kind::Any, span);
                 match op {
-                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => fn_ty(vec![a.clone(), a], con("bool")),
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        fn_ty(vec![a.clone(), a], con("bool"))
+                    }
                     _ => {
                         self.require_kind(&a, Kind::Num, span, &format!("`({})`", op.text()));
                         fn_ty(vec![a.clone(), a.clone()], a)
@@ -328,8 +351,14 @@ impl<'a> Checker<'a> {
                 let o = Ty::Con("Option".into(), vec![inner]);
                 if self.unify(&ret, &o, span).is_err() {
                     let s = self.show(&ret);
-                    let e = self.error("type-mismatch", span, format!("`try` on an Option needs the function to return an Option, but it returns `{s}`"));
-                    e.help = Some("say which error `None` becomes: `try … else \"context\"` or `try … else .Variant`".into());
+                    let e = self.error(
+                        "type-mismatch",
+                        span,
+                        format!("`try` on an Option needs the function to return an Option, but it returns `{s}`"),
+                    );
+                    e.help = Some(
+                        "say which error `None` becomes: `try … else \"context\"` or `try … else .Variant`".into(),
+                    );
                 }
             }
             (None, Some(err)) => {
@@ -338,7 +367,11 @@ impl<'a> Checker<'a> {
                 let r = Ty::Con("Result".into(), vec![ok, fe.clone()]);
                 if self.unify(&ret, &r, span).is_err() {
                     let s = self.show(&ret);
-                    self.error("type-mismatch", span, format!("`try` on a Result needs the function to return a Result, but it returns `{s}`"));
+                    self.error(
+                        "type-mismatch",
+                        span,
+                        format!("`try` on a Result needs the function to return a Result, but it returns `{s}`"),
+                    );
                 } else {
                     self.deferred.push(Deferred::Convert { from: err, to: fe, span: span.clone() });
                 }
@@ -361,7 +394,11 @@ impl<'a> Checker<'a> {
                         (None, None) => vec![],
                     };
                     if ps.len() != given.len() {
-                        self.error("type-mismatch", span, format!("`.{name}` holds {} value(s), but `try` gives it {}", ps.len(), given.len()));
+                        self.error(
+                            "type-mismatch",
+                            span,
+                            format!("`.{name}` holds {} value(s), but `try` gives it {}", ps.len(), given.len()),
+                        );
                     } else {
                         for (p, g) in ps.iter().zip(given) {
                             self.expect(p, &g, span);
@@ -469,7 +506,10 @@ impl<'a> Checker<'a> {
             Ty::Fn(params, ret) => {
                 let mut args = args;
                 // `f ()` on a function that takes `()`.
-                if params.len() == 1 && matches!(self.resolve(&params[0].ty), Ty::Tuple(ref t) if t.is_empty()) && args.is_empty() {
+                if params.len() == 1
+                    && matches!(self.resolve(&params[0].ty), Ty::Tuple(ref t) if t.is_empty())
+                    && args.is_empty()
+                {
                     args.push((None, unit(), span.clone()));
                 }
                 let positional: Vec<&FnParam> = params.iter().filter(|p| p.label.is_none()).collect();
@@ -479,9 +519,15 @@ impl<'a> Checker<'a> {
                     let e = self.error(
                         "type-mismatch",
                         span,
-                        format!("this takes {n} argument{}, but {} {} given", if n == 1 { "" } else { "s" }, given.len(), if given.len() == 1 { "was" } else { "were" }),
+                        format!(
+                            "this takes {n} argument{}, but {} {} given",
+                            if n == 1 { "" } else { "s" },
+                            given.len(),
+                            if given.len() == 1 { "was" } else { "were" }
+                        ),
                     );
-                    e.help = Some("there is no currying: a call passes every argument that has no default (D145)".into());
+                    e.help =
+                        Some("there is no currying: a call passes every argument that has no default (D145)".into());
                     for (_, at, aspan) in &args {
                         let _ = self.unify(at, &Ty::Error, aspan);
                     }
@@ -505,14 +551,21 @@ impl<'a> Checker<'a> {
                 }
                 for p in params.iter().filter(|p| p.label.is_some() && !p.optional) {
                     if !args.iter().any(|a| a.0 == p.label) {
-                        self.error("type-mismatch", span, format!("the labelled argument `~{}` is missing", p.label.as_ref().unwrap()));
+                        self.error(
+                            "type-mismatch",
+                            span,
+                            format!("the labelled argument `~{}` is missing", p.label.as_ref().unwrap()),
+                        );
                     }
                 }
                 *ret
             }
             Ty::Var(_) => {
                 let ret = self.fresh(Kind::Any, span);
-                let f = Ty::Fn(args.iter().map(|(l, t, _)| FnParam { label: l.clone(), ty: t.clone(), optional: false }).collect(), Box::new(ret.clone()));
+                let f = Ty::Fn(
+                    args.iter().map(|(l, t, _)| FnParam { label: l.clone(), ty: t.clone(), optional: false }).collect(),
+                    Box::new(ret.clone()),
+                );
                 self.expect(ft, &f, span);
                 ret
             }
@@ -552,12 +605,17 @@ impl<'a> Checker<'a> {
         let Ty::Con(sn, _) = self.resolve(&st) else { return Ty::Error };
         if let Some((i, listed)) = self.interface(&sn, span) {
             if !listed.fields {
-                let e = self.error("private", span, format!("`{sn}` can't be built here: `{}` lists it without its fields", i.file));
+                let e = self.error(
+                    "private",
+                    span,
+                    format!("`{sn}` can't be built here: `{}` lists it without its fields", i.file),
+                );
                 e.help = Some("call a function of its module that makes one".into());
                 return st;
             }
         }
-        let declared: Vec<String> = self.structs.get(&sn).map(|s| s.fields.iter().map(|f| f.0.clone()).collect()).unwrap_or_default();
+        let declared: Vec<String> =
+            self.structs.get(&sn).map(|s| s.fields.iter().map(|f| f.0.clone()).collect()).unwrap_or_default();
         for (f, fe) in fields {
             let ft = self.field_type(&st, f, &fe.span);
             let vt = self.infer(fe);

@@ -197,7 +197,11 @@ impl Parser<'_> {
                         rest = Some(Some(name));
                     } else {
                         let p = self.pattern()?;
-                        if rest.is_some() { after.push(p) } else { before.push(p) }
+                        if rest.is_some() {
+                            after.push(p)
+                        } else {
+                            before.push(p)
+                        }
                     }
                     if !self.eat_p(Punct::Comma) {
                         break;

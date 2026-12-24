@@ -412,9 +412,7 @@ impl<'a> Lexer<'a> {
                 self.lex_string(start, false)
             }
             Some(b'\'') => self.lex_quote(start),
-            Some(b'0') if matches!(self.peek_at(1), Some(b'x') | Some(b'X')) => {
-                self.lex_number(start)
-            }
+            Some(b'0') if matches!(self.peek_at(1), Some(b'x') | Some(b'X')) => self.lex_number(start),
             Some(c) if c.is_ascii_digit() => self.lex_number(start),
             Some(c) if is_ident_start(c) => self.lex_ident(start),
             _ => self.lex_punct(start),
@@ -425,10 +423,7 @@ impl<'a> Lexer<'a> {
         while matches!(self.peek(), Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             self.bump();
         }
-        self.trivia.push(Trivia {
-            kind: TriviaKind::Whitespace,
-            range: start..self.pos,
-        });
+        self.trivia.push(Trivia { kind: TriviaKind::Whitespace, range: start..self.pos });
     }
 
     fn lex_comment(&mut self, start: usize) {
@@ -506,7 +501,7 @@ impl<'a> Lexer<'a> {
         let escaped = self.peek() == Some(b'\\');
         if escaped {
             self.bump(); // the backslash
-            // The escaped character itself, a whole character: `'\é'`.
+                         // The escaped character itself, a whole character: `'\é'`.
             self.next_char();
         } else if let Some(c) = self.next_char() {
             // Consume a whole character: `'é'` is one character, not two
@@ -533,8 +528,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_number(&mut self, start: usize) {
-        let hex = self.peek() == Some(b'0')
-            && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
+        let hex = self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
         if hex {
             self.bump();
             self.bump();
@@ -568,10 +562,7 @@ impl<'a> Lexer<'a> {
                 self.bump();
             }
             if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                while self
-                    .peek()
-                    .is_some_and(|c| c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead()))
-                {
+                while self.peek().is_some_and(|c| c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead())) {
                     self.bump();
                 }
             } else {
@@ -653,9 +644,7 @@ impl<'a> Lexer<'a> {
             (b'-', b'%', Punct::MinusPercent),
         ];
         if let Some(first) = self.peek() {
-            if let Some((_, _, punct)) =
-                TWO.iter().find(|(a, b, _)| *a == first && self.peek_at(1) == Some(*b))
-            {
+            if let Some((_, _, punct)) = TWO.iter().find(|(a, b, _)| *a == first && self.peek_at(1) == Some(*b)) {
                 self.bump();
                 self.bump();
                 self.push_token(TokenKind::Punct(*punct), start);
@@ -707,17 +696,13 @@ impl<'a> Lexer<'a> {
     /// the name before it — `Vector<T>`, `let largest<T: Shape>` — the
     /// touching rule of D169. Everywhere else `<` compares.
     fn opens_generics(&self, start: usize) -> bool {
-        self.tokens.last().is_some_and(|prev| {
-            prev.kind == TokenKind::Ident && prev.range.end == start
-        })
+        self.tokens.last().is_some_and(|prev| prev.kind == TokenKind::Ident && prev.range.end == start)
     }
 
     fn track_brackets(&mut self, punct: Punct) {
         self.bracket_depth = match punct {
             Punct::LParen | Punct::LBracket | Punct::LBrace => self.bracket_depth + 1,
-            Punct::RParen | Punct::RBracket | Punct::RBrace => {
-                self.bracket_depth.saturating_sub(1)
-            }
+            Punct::RParen | Punct::RBracket | Punct::RBrace => self.bracket_depth.saturating_sub(1),
             _ => self.bracket_depth,
         };
     }
@@ -742,10 +727,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&mut self, start: usize, message: &str) {
-        self.errors.push(LexError {
-            range: start..self.pos.max(start + 1),
-            message: message.to_string(),
-        });
+        self.errors.push(LexError { range: start..self.pos.max(start + 1), message: message.to_string() });
     }
 }
 
@@ -755,12 +737,8 @@ mod tests {
 
     /// Tokens and trivia tile the source exactly.
     fn assert_lossless(lexed: &Lexed) {
-        let mut spans: Vec<std::ops::Range<usize>> = lexed
-            .tokens
-            .iter()
-            .map(|t| t.range.clone())
-            .chain(lexed.trivia.iter().map(|t| t.range.clone()))
-            .collect();
+        let mut spans: Vec<std::ops::Range<usize>> =
+            lexed.tokens.iter().map(|t| t.range.clone()).chain(lexed.trivia.iter().map(|t| t.range.clone())).collect();
         spans.sort_by_key(|r| r.start);
         let mut next = 0;
         for range in spans {

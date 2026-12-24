@@ -214,7 +214,12 @@ pub enum Pat {
     Tuple(Vec<Pat>),
     Struct(Ty, Vec<(Field, Pat)>),
     Variant(Ty, Variant, Vec<Pat>),
-    Slice { before: Vec<Pat>, rest: Option<Box<Pat>>, open: bool, after: Vec<Pat> },
+    Slice {
+        before: Vec<Pat>,
+        rest: Option<Box<Pat>>,
+        open: bool,
+        after: Vec<Pat>,
+    },
     /// The value here is itself a reference (`true`: a mutable one).
     Deref(bool, Box<Pat>),
     As(Box<Pat>, Box<Pat>),
@@ -223,13 +228,22 @@ pub enum Pat {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     /// `else_` runs, and leaves the block, when the pattern doesn't match.
-    Let { pat: Pat, value: Expr, else_: Option<Expr> },
+    Let {
+        pat: Pat,
+        value: Expr,
+        else_: Option<Expr>,
+    },
     Assign(Expr, Expr),
     /// `place op= value`
     Update(Expr, BinOp, Expr, Span),
     /// `par`: the items run on several threads, in any order. The body has
     /// no jumps out and changes nothing from outside.
-    For { par: bool, pat: Pat, iter: Iter, body: Expr },
+    For {
+        par: bool,
+        pat: Pat,
+        iter: Iter,
+        body: Expr,
+    },
     While(Expr, Expr),
     Expr(Expr),
 }

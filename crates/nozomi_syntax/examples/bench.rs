@@ -30,8 +30,7 @@ fn main() {
     // file without a trailing newline gets one, so passes tile cleanly.
     let mut one_pass = String::new();
     for path in &paths {
-        let source = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         one_pass.push_str(&source);
         if !source.ends_with('\n') {
             one_pass.push('\n');

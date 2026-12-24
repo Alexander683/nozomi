@@ -59,7 +59,13 @@ impl<'a> Value<'a> {
     /// copied instead.
     pub fn is_shared(&self) -> bool {
         match self {
-            Value::List(_) | Value::Map(_) | Value::Str(_) | Value::Func(_) | Value::Type(_) | Value::Atomic(_) | Value::Ptr(..) => true,
+            Value::List(_)
+            | Value::Map(_)
+            | Value::Str(_)
+            | Value::Func(_)
+            | Value::Type(_)
+            | Value::Atomic(_)
+            | Value::Ptr(..) => true,
             Value::Struct(o) => !o.ty.copy,
             _ => false,
         }
@@ -125,8 +131,12 @@ impl<'a> Container<'a> {
 }
 
 pub enum TypeKind<'a> {
-    Struct { fields: Vec<String> },
-    Enum { variants: Vec<VariantInfo> },
+    Struct {
+        fields: Vec<String>,
+    },
+    Enum {
+        variants: Vec<VariantInfo>,
+    },
     /// A built-in namespace: `Vector`, `String`, `u32`, `Fs`, …
     Builtin,
     #[allow(dead_code)]
@@ -162,13 +172,36 @@ pub struct VariantVal<'a> {
 }
 
 pub enum Func<'a> {
-    User { def: &'a FnDef, env: Env<'a>, fallible: bool, self_ty: Option<Rc<TypeInfo<'a>>> },
-    Closure { params: &'a [Pat], unit: bool, body: &'a Expr, env: Env<'a> },
-    Function { arms: &'a [Arm], env: Env<'a> },
+    User {
+        def: &'a FnDef,
+        env: Env<'a>,
+        fallible: bool,
+        self_ty: Option<Rc<TypeInfo<'a>>>,
+    },
+    Closure {
+        params: &'a [Pat],
+        unit: bool,
+        body: &'a Expr,
+        env: Env<'a>,
+    },
+    Function {
+        arms: &'a [Arm],
+        env: Env<'a>,
+    },
     /// A method with its receiver: `carrier.label_for` before its argument.
-    Bound { recv: Value<'a>, method: Rc<Func<'a>> },
-    Builtin { name: String, recv: Option<Value<'a>> },
-    VariantCtor { ty: Option<Rc<TypeInfo<'a>>>, name: String, arity: usize },
+    Bound {
+        recv: Value<'a>,
+        method: Rc<Func<'a>>,
+    },
+    Builtin {
+        name: String,
+        recv: Option<Value<'a>>,
+    },
+    VariantCtor {
+        ty: Option<Rc<TypeInfo<'a>>>,
+        name: String,
+        arity: usize,
+    },
     Op(BinOp),
     Compose(Value<'a>, Value<'a>),
 }
@@ -253,7 +286,12 @@ impl<'a> Value<'a> {
         Value::Tuple(Rc::new(items))
     }
     pub fn variant(name: &str, fields: Vec<Value<'a>>) -> Self {
-        Value::Variant(Rc::new(VariantVal { ty: None, name: name.to_string(), fields: RefCell::new(fields), field_names: None }))
+        Value::Variant(Rc::new(VariantVal {
+            ty: None,
+            name: name.to_string(),
+            fields: RefCell::new(fields),
+            field_names: None,
+        }))
     }
     pub fn some(v: Value<'a>) -> Self {
         Self::variant("Some", vec![v])
@@ -349,8 +387,12 @@ impl<'a> Value<'a> {
             Value::Char(c) => Key::Char(*c),
             Value::Str(s) => Key::Str(s.borrow().clone()),
             Value::Tuple(t) => Key::Tuple(t.iter().map(|v| v.key()).collect::<Option<_>>()?),
-            Value::Variant(v) => Key::Variant(v.name.clone(), v.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?),
-            Value::Struct(o) => Key::Variant(o.ty.name.clone(), o.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?),
+            Value::Variant(v) => {
+                Key::Variant(v.name.clone(), v.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?)
+            }
+            Value::Struct(o) => {
+                Key::Variant(o.ty.name.clone(), o.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?)
+            }
             _ => return None,
         })
     }

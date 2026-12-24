@@ -314,12 +314,7 @@ impl<'a> Builder<'a> {
     /// and a rewrite at close), so `open` returns nothing.
     pub fn open(&mut self, kind: NodeKind) {
         let root = self.stack.is_empty();
-        self.stack.push(Frame {
-            kind,
-            mark: self.buffer.len() as u32,
-            start: self.cursor,
-            root,
-        });
+        self.stack.push(Frame { kind, mark: self.buffer.len() as u32, start: self.cursor, root });
     }
 
     /// Close the innermost open node, writing it and returning its id.
@@ -332,8 +327,7 @@ impl<'a> Builder<'a> {
         let base = self.children.len() as u32;
         // No temporary Vec: copy the frame's buffer entries straight into
         // `children` and truncate the buffer back to the frame's mark.
-        self.children
-            .extend_from_slice(&self.buffer[frame.mark as usize..]);
+        self.children.extend_from_slice(&self.buffer[frame.mark as usize..]);
         self.buffer.truncate(frame.mark as usize);
         let children = base..self.children.len() as u32;
         let range = if children.is_empty() {
@@ -344,11 +338,7 @@ impl<'a> Builder<'a> {
             self.nodes[first].range.start..self.nodes[last].range.end
         };
         let id = self.nodes.len() as u32;
-        self.nodes.push(Node {
-            kind: frame.kind,
-            range,
-            children,
-        });
+        self.nodes.push(Node { kind: frame.kind, range, children });
         if frame.root {
             self.root = id;
         }
@@ -366,10 +356,7 @@ impl<'a> Builder<'a> {
 
     /// Record an error at `range`.
     pub fn error(&mut self, range: std::ops::Range<usize>, message: impl Into<String>) {
-        self.errors.push(ParseError {
-            range,
-            message: message.into(),
-        });
+        self.errors.push(ParseError { range, message: message.into() });
     }
 
     /// Close the tree, attaching whatever trivia is left, and hand it back.
@@ -391,8 +378,7 @@ impl<'a> Builder<'a> {
             let trivia = taken.split_off(1);
             let range = self.nodes[self.root as usize].children.clone();
             self.children.extend_from_slice(&trivia);
-            self.nodes[self.root as usize].children =
-                range.start..self.children.len() as u32;
+            self.nodes[self.root as usize].children = range.start..self.children.len() as u32;
         }
         let root = self.root;
         let children = self.nodes[root as usize].children.clone();
@@ -423,21 +409,14 @@ impl<'a> Builder<'a> {
                 break;
             }
             self.trivia += 1;
-            self.push_leaf(
-                NodeKind::Trivia(self.lexed.trivia[self.trivia - 1].kind),
-                span.clone(),
-            );
+            self.push_leaf(NodeKind::Trivia(self.lexed.trivia[self.trivia - 1].kind), span.clone());
             self.cursor = self.cursor.max(span.end);
         }
     }
 
     fn push_leaf(&mut self, kind: NodeKind, range: std::ops::Range<usize>) {
         let id = self.nodes.len() as u32;
-        self.nodes.push(Node {
-            kind,
-            range,
-            children: 0..0,
-        });
+        self.nodes.push(Node { kind, range, children: 0..0 });
         // The leaf hangs off the innermost open node. The parser opens the
         // file node before anything else, so there is always a frame.
         self.buffer.push(id);
@@ -464,13 +443,7 @@ mod tests {
 
     #[test]
     fn leaves_reconstruct_the_source() {
-        for source in [
-            "",
-            "// only a comment\n",
-            "let x = 1",
-            "f x.len()\n\n  // trailing\n",
-            "\"a\n  b\"",
-        ] {
+        for source in ["", "// only a comment\n", "let x = 1", "f x.len()\n\n  // trailing\n", "\"a\n  b\""] {
             assert!(leaves_tile(source), "not lossless: {source:?}");
         }
     }

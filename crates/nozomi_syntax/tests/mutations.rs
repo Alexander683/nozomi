@@ -131,9 +131,7 @@ fn mutations_never_panic_or_lose_text() {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir))
         .filter_map(|entry| {
             let path = entry.expect("bad dir entry").path();
-            path.extension()
-                .is_some_and(|ext| ext == "nz")
-                .then_some(path)
+            path.extension().is_some_and(|ext| ext == "nz").then_some(path)
         })
         .collect();
     paths.sort();
@@ -145,8 +143,7 @@ fn mutations_never_panic_or_lose_text() {
     let mut first_failure: Option<(String, usize, String, String)> = None;
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let source = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
         let mut rng = Rng(SEED ^ name.len() as u64);
         for i in 0..VERSIONS {
             let mutated = mutate(&mut rng, &source);

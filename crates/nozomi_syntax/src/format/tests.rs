@@ -6,9 +6,9 @@ use super::*;
 /// one of them starts to.
 /// `cargo run --example fixture_status` shows the current state.
 const KNOWN_FAILING: &[&str] = &[
-    "calls.nz",                    // shows non-canonical calls
-    "modules-and-interfaces.nz",   // an error line was left out above a `...`
-    "operators-and-equality.nz",   // shows a non-canonical closure
+    "calls.nz",                  // shows non-canonical calls
+    "modules-and-interfaces.nz", // an error line was left out above a `...`
+    "operators-and-equality.nz", // shows a non-canonical closure
 ];
 
 #[test]
@@ -18,9 +18,7 @@ fn fixtures_format_to_themselves() {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir))
         .filter_map(|entry| {
             let path = entry.expect("bad dir entry").path();
-            path.extension()
-                .is_some_and(|ext| ext == "nz")
-                .then_some(path)
+            path.extension().is_some_and(|ext| ext == "nz").then_some(path)
         })
         .collect();
     paths.sort();
@@ -28,21 +26,12 @@ fn fixtures_format_to_themselves() {
 
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let source = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
         if KNOWN_FAILING.contains(&name.as_str()) {
-            assert_ne!(
-                format(&source),
-                source,
-                "{name} now formats to itself: remove it from KNOWN_FAILING"
-            );
+            assert_ne!(format(&source), source, "{name} now formats to itself: remove it from KNOWN_FAILING");
             continue;
         }
-        assert_eq!(
-            format(&source),
-            source,
-            "{name}: does not format to itself"
-        );
+        assert_eq!(format(&source), source, "{name}: does not format to itself");
     }
 }
 
@@ -95,8 +84,7 @@ fn single_statement_ifs_are_one_line_when_they_fit() {
 /// still one spelling).
 #[test]
 fn wide_statement_ifs_break_after_then() {
-    let wide =
-        "if order.is_express_and_urgent(customer) then carrier.express_fee_with_insurance(order.weight ())\n";
+    let wide = "if order.is_express_and_urgent(customer) then carrier.express_fee_with_insurance(order.weight ())\n";
     let canonical =
         "if order.is_express_and_urgent(customer) then\n  carrier.express_fee_with_insurance(order.weight ())\n";
     assert_eq!(format(wide), canonical);
@@ -311,13 +299,16 @@ fn unless_becomes_if_not() {
 #[test]
 fn match_borrow_is_removed() {
     // The redundant `&` goes; the one space stays.
-    let bad = "let describe order =\n  match &order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
-    let canonical = "let describe order =\n  match order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+    let bad =
+        "let describe order =\n  match &order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
+    let canonical =
+        "let describe order =\n  match order.status with\n    | .Pending -> \"waiting\"\n    | _ -> \"shipped\"\n";
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical); // stable
 
     // `&mut place` borrows the place mutably: that `&mut` is canonical.
-    let mut_place = "let retry order =\n  match &mut order.status with\n    | .Failed attempts -> attempts += 1\n    | _ -> ()\n";
+    let mut_place =
+        "let retry order =\n  match &mut order.status with\n    | .Failed attempts -> attempts += 1\n    | _ -> ()\n";
     assert_eq!(format(mut_place), mut_place);
 
     // A non-borrow prefix scrutinee is untouched.
@@ -458,17 +449,14 @@ fn match_only_closures_become_function() {
     // the formatter writes it as `function`.
     let bad =
         "let sizes = slots.map(fun slot -> match slot with\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
-    let canonical =
-        "let sizes = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
+    let canonical = "let sizes = slots.map(function\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical); // stable
 
     // Deeper nesting: the arms keep their depth (D204 — the formatter
     // owns the width, not the nesting).
-    let bad =
-        "let f x =\n  orders.map(fun o -> match o with\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
-    let canonical =
-        "let f x =\n  orders.map(function\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+    let bad = "let f x =\n  orders.map(fun o -> match o with\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
+    let canonical = "let f x =\n  orders.map(function\n    | .Shipped -> 1\n    | .Pending -> 0\n  ).sum()\n";
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical);
 
@@ -1232,7 +1220,9 @@ fn where_clauses_move_into_angle_brackets() {
 /// What a variant stores is written as it is: `Some &x` holds a borrow.
 #[test]
 fn a_borrow_in_a_variant_stays() {
-    for source in ["let f x = Some &x\n", "let f x = Ok &x.name\n", "let f x = g (Some &x)\n", "let f x = Job.Queued &x\n"] {
+    for source in
+        ["let f x = Some &x\n", "let f x = Ok &x.name\n", "let f x = g (Some &x)\n", "let f x = Job.Queued &x\n"]
+    {
         assert_eq!(format(source), source);
     }
     assert_eq!(format("let f x = Some (g &x)\n"), "let f x = Some (g x)\n");
@@ -1303,10 +1293,7 @@ fn read_only_argument_borrows_are_removed() {
     // call_spacing juxtaposes the call first, parens included.
     let match_arg = "f(match &x with\n  .A -> 1\n)\n";
     assert_eq!(format(match_arg), "f match x with\n  .A -> 1\n");
-    assert_eq!(
-        format("f match x with\n  .A -> 1\n"),
-        "f match x with\n  .A -> 1\n"
-    );
+    assert_eq!(format("f match x with\n  .A -> 1\n"), "f match x with\n  .A -> 1\n");
 }
 
 /// `Status::Pending` becomes `.Pending` wherever
@@ -1331,10 +1318,7 @@ fn variant_paths_become_dot_variants() {
     // A field assignment keeps the canonical `.Pending` (D176: the
     // field's type decides; D257 removes the need to write it).
     let assign = format!("{decl}\norder.status = Status::Pending\n");
-    assert_eq!(
-        format(&assign),
-        format!("{decl}\norder.status = .Pending\n")
-    );
+    assert_eq!(format(&assign), format!("{decl}\norder.status = .Pending\n"));
 
     // Kept: two enums in the file declare the variant — `.Queued`
     // would error naming both, so the path picks one (the
@@ -1367,8 +1351,7 @@ fn variant_paths_become_dot_variants() {
     let commented = format!("{decl}\nlet fallback = Status // why\n  :: Pending\n");
     // The rewrite keeps its bytes, and `dot_colon_spacing` still
     // touches the `::` to what follows.
-    let commented_canonical =
-        format!("{decl}\nlet fallback = Status // why\n  ::Pending\n");
+    let commented_canonical = format!("{decl}\nlet fallback = Status // why\n  ::Pending\n");
     assert_eq!(format(&commented), commented_canonical);
     assert_eq!(format(&commented_canonical), commented_canonical);
 
@@ -1422,22 +1405,18 @@ fn box_new_around_recursive_payload_is_removed() {
     // Kept: an enum whose payload is `Box` of *another* type is not
     // recursive (the guard wants the enum's own name inside the
     // `Box<…>`).
-    let other =
-        "enum Tree\n  | Leaf\n  | Node Vector<Box<Expr>>\nlet t = Box::new 5\n";
+    let other = "enum Tree\n  | Leaf\n  | Node Vector<Box<Expr>>\nlet t = Box::new 5\n";
     assert_eq!(format(other), other);
 
     // A block comment does not guard the rewrite: `/* … */` is not
     // trivia, so the gap check sees tokens and `Box::new`
     // goes; the comment's own spacing is the spacing passes' work.
     let block_comment = format!("{decl}\nlet c = Box::new (* keep *) (.Num 1)\n");
-    assert_eq!(
-        format(&block_comment),
-        format!("{decl}\nlet c = (* keep * ) (.Num 1)\n")
-    );
+    assert_eq!(format(&block_comment), format!("{decl}\nlet c = (* keep * ) (.Num 1)\n"));
     let block_canonical = format!("{decl}\nlet c = (* keep * ) (.Num 1)\n");
     assert_eq!(format(&block_canonical), block_canonical); // stable
-    // A line comment in the gap: the deeper line is still the argument
-    // (D204), and the comment stays.
+                                                           // A line comment in the gap: the deeper line is still the argument
+                                                           // (D204), and the comment stays.
     let line_commented = format!("{decl}\nlet c = Box::new // why\n  (.Num 1)\n");
     let line_canonical = format!("{decl}\nlet c = // why\n  (.Num 1)\n");
     assert_eq!(format(&line_commented), line_canonical);
@@ -1474,15 +1453,13 @@ fn into_calls_become_target_from() {
     // target the same way. The definition's result annotation keeps its
     // ` : ` spacing (D212).
     let bad = "let f x: String = y.into()\nconst X: String = z.into()\n";
-    let canonical =
-        "let f x : String = String::from y\nconst X: String = String::from z\n";
+    let canonical = "let f x : String = String::from y\nconst X: String = String::from z\n";
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical);
 
     // An impl binding.
     let impl_bad = "impl Order\n  let name &self: String = self.raw.into()\n";
-    let impl_canonical =
-        "impl Order\n  let name &self : String = String::from self.raw\n";
+    let impl_canonical = "impl Order\n  let name &self : String = String::from self.raw\n";
     assert_eq!(format(impl_bad), impl_canonical);
     assert_eq!(format(impl_canonical), impl_canonical);
 
@@ -1497,20 +1474,15 @@ fn into_calls_become_target_from() {
     let binop = "let x: String = y.into() + 1\n";
     assert_eq!(format(binop), "let x: String = String::from y + 1\n");
     let block = "let f x =\n  let a: String = y.into()\n  Ok a\n";
-    assert_eq!(
-        format(block),
-        "let f x =\n  let a: String = String::from y\n  Ok a\n"
-    );
+    assert_eq!(format(block), "let f x =\n  let a: String = String::from y\n  Ok a\n");
 
     // Kept: no annotation (the target comes from inference, which the
     // formatter cannot see), a generics annotation (a `Generics` node
     // is not one token), an optional annotation (`String?` — two
     // tokens) and a call argument (the parameter type is in the
     // `.nzi`).
-    let stays =
-        "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: Option<String> = d.into()\npush (e.into ())\n";
-    let kept =
-        "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: String? = d.into()\npush (e.into ())\n";
+    let stays = "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: Option<String> = d.into()\npush (e.into ())\n";
+    let kept = "let x = y.into()\nlet a: Vector<u32> = b.into()\nlet c: String? = d.into()\npush (e.into ())\n";
     assert_eq!(format(stays), kept);
     assert_eq!(format(kept), kept); // stable
 
@@ -1556,25 +1528,21 @@ fn rc_clones_become_shares() {
     // The juxtaposed spaced form (D206: `tc.clone ()` is `tc.clone`
     // plus an empty `Arg` sibling; `call_spacing` leaves it alone).
     let spaced = "let texture: Arc<Texture> = load ()\nlet r = texture.clone ()\n";
-    let spaced_canonical =
-        "let texture: Arc<Texture> = load ()\nlet r = texture.share ()\n";
+    let spaced_canonical = "let texture: Arc<Texture> = load ()\nlet r = texture.share ()\n";
     assert_eq!(format(spaced), spaced_canonical);
     assert_eq!(format(spaced_canonical), spaced_canonical);
 
     // Kept: a deep copy on another name (D81: `pixels.clone()`), a
     // name the file does not bind to an `Rc`/`Arc`, and a file without
     // one at all — the fixtures' spellings.
-    let stays =
-        "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
-    let kept =
-        "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+    let stays = "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
+    let kept = "let pixels_copy = pixels.clone()     // deep copy\nlet r = texture.clone()\n";
     assert_eq!(format(stays), kept);
     assert_eq!(format(kept), kept); // stable
 
     // Kept: a receiver chain or field — the formatter cannot see the
     // field's type (DESIGN-Q).
-    let chain =
-        "let texture: Arc<Texture> = load ()\nlet r = self.texture.clone()\n";
+    let chain = "let texture: Arc<Texture> = load ()\nlet r = self.texture.clone()\n";
     assert_eq!(format(chain), chain);
 
     // Kept: a `.clone()` with an argument, and a comment inside the

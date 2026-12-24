@@ -31,17 +31,11 @@ pub(super) fn operator_spacing(source: &str) -> String {
         }
         // The operator is the first token child; trivia before it (the gap
         // the formatter is about to fix) is not a token and is skipped.
-        let Some(&op_child) = children.iter().find(|&&c| {
-            tree.node(c).kind == NodeKind::Token
-        }) else {
+        let Some(&op_child) = children.iter().find(|&&c| tree.node(c).kind == NodeKind::Token) else {
             continue; // a recovered fragment without a real operator
         };
         let op_range = tree.node(op_child).range.clone();
-        let Some(index) = lexed
-            .tokens
-            .iter()
-            .position(|token| token.range.start == op_range.start)
-        else {
+        let Some(index) = lexed.tokens.iter().position(|token| token.range.start == op_range.start) else {
             continue;
         };
         let op = &lexed.tokens[index];
@@ -147,11 +141,7 @@ pub(super) fn arm_spacing(source: &str) -> String {
             if t != "|" && t != "when" && t != "->" && t != "<" && t != "-" {
                 continue;
             }
-            let Some(index) = lexed
-                .tokens
-                .iter()
-                .position(|token| token.range.start == child.range.start)
-            else {
+            let Some(index) = lexed.tokens.iter().position(|token| token.range.start == child.range.start) else {
                 continue;
             };
             let op = &lexed.tokens[index];
@@ -162,8 +152,7 @@ pub(super) fn arm_spacing(source: &str) -> String {
                     if gap.chars().all(|c| c == ' ' || c == '\t') {
                         // The two halves of `<-` touch (D291); everything
                         // else gets one space before it.
-                        let before_is_channel =
-                            t == "-" && &source[prev.range.clone()] == "<";
+                        let before_is_channel = t == "-" && &source[prev.range.clone()] == "<";
                         let replacement = if before_is_channel { "" } else { " " };
                         edits.push((prev.range.end, op.range.start, replacement));
                     }
@@ -176,8 +165,7 @@ pub(super) fn arm_spacing(source: &str) -> String {
                     if gap.chars().all(|c| c == ' ' || c == '\t') {
                         // `<-`: the `-` half touches the `<`. `|`, `when`,
                         // `-` and `->` get one space after them.
-                        let after_is_channel =
-                            t == "<" && &source[next.range.clone()] == "-";
+                        let after_is_channel = t == "<" && &source[next.range.clone()] == "-";
                         let replacement = if after_is_channel {
                             ""
                         } else if matches!(t, "|" | "when" | "->" | "-") {
@@ -283,11 +271,7 @@ pub(super) fn colon_spacing(source: &str) -> String {
             if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != ":" {
                 continue;
             }
-            let Some(index) = lexed
-                .tokens
-                .iter()
-                .position(|token| token.range.start == child.range.start)
-            else {
+            let Some(index) = lexed.tokens.iter().position(|token| token.range.start == child.range.start) else {
                 continue;
             };
             // A label: `~ name` before the colon, wherever it sits.
@@ -362,11 +346,7 @@ pub(super) fn equals_spacing(source: &str) -> String {
         let parent_kind = tree.node(id).kind;
         if !matches!(
             parent_kind,
-            NodeKind::LetStmt
-                | NodeKind::Def
-                | NodeKind::ConstItem
-                | NodeKind::TypeAlias
-                | NodeKind::LabeledParam
+            NodeKind::LetStmt | NodeKind::Def | NodeKind::ConstItem | NodeKind::TypeAlias | NodeKind::LabeledParam
         ) {
             continue;
         }
@@ -375,11 +355,7 @@ pub(super) fn equals_spacing(source: &str) -> String {
             if child.kind != NodeKind::Token || &tree.source[child.range.clone()] != "=" {
                 continue;
             }
-            let Some(index) = lexed
-                .tokens
-                .iter()
-                .position(|token| token.range.start == child.range.start)
-            else {
+            let Some(index) = lexed.tokens.iter().position(|token| token.range.start == child.range.start) else {
                 continue;
             };
             let eq = &lexed.tokens[index];
@@ -428,12 +404,7 @@ pub(super) fn brace_spacing(source: &str) -> String {
     let lexed = lex(source);
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
     for (index, token) in lexed.tokens.iter().enumerate() {
-        if token.multiline
-            || !matches!(
-                token.kind,
-                TokenKind::Punct(Punct::LBrace) | TokenKind::Punct(Punct::RBrace)
-            )
-        {
+        if token.multiline || !matches!(token.kind, TokenKind::Punct(Punct::LBrace) | TokenKind::Punct(Punct::RBrace)) {
             continue;
         }
         if index > 0 {
@@ -454,14 +425,13 @@ pub(super) fn brace_spacing(source: &str) -> String {
             // pass leaves it alone (`[Point { x: 1 }, Point { y: 2 }]`).
             // A `}` followed by a closer (`)`/`]`): nested closers group
             // and touch (`Ok (Db { handle })`).
-            let owner_owns_it =
-                token.kind == TokenKind::Punct(Punct::RBrace)
-                    && matches!(
-                        next.kind,
-                        TokenKind::Punct(Punct::Comma)
-                            | TokenKind::Punct(Punct::RParen)
-                            | TokenKind::Punct(Punct::RBracket)
-                    );
+            let owner_owns_it = token.kind == TokenKind::Punct(Punct::RBrace)
+                && matches!(
+                    next.kind,
+                    TokenKind::Punct(Punct::Comma)
+                        | TokenKind::Punct(Punct::RParen)
+                        | TokenKind::Punct(Punct::RBracket)
+                );
             if next.line == token.line && !next.multiline && !owner_owns_it {
                 let gap = &source[token.range.end..next.range.start];
                 if gap.chars().all(|c| c == ' ' || c == '\t') {
@@ -527,10 +497,7 @@ pub(super) fn dot_colon_spacing(source: &str) -> String {
                     // named-field group ends with one space before the `}`
                     // (`fun { x, .. } -> x`, `RecordPattern` alike), so
                     // the dot leaves that gap alone.
-                    if next.kind != TokenKind::Punct(Punct::RBrace)
-                        && next.line == token.line
-                        && !next.multiline
-                    {
+                    if next.kind != TokenKind::Punct(Punct::RBrace) && next.line == token.line && !next.multiline {
                         let gap = &source[token.range.end..next.range.start];
                         if gap.chars().all(|c| c == ' ' || c == '\t') {
                             edits.push((token.range.end, next.range.start, ""));
@@ -562,9 +529,7 @@ pub(super) fn keyword_spacing(source: &str) -> String {
         if token.multiline
             || !matches!(
                 token.kind,
-                TokenKind::Keyword(Keyword::In)
-                    | TokenKind::Keyword(Keyword::Else)
-                    | TokenKind::Keyword(Keyword::Then)
+                TokenKind::Keyword(Keyword::In) | TokenKind::Keyword(Keyword::Else) | TokenKind::Keyword(Keyword::Then)
             )
         {
             continue;

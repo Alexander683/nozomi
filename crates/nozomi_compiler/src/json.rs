@@ -17,16 +17,28 @@ impl Json {
         }
     }
     pub fn str(&self) -> Option<&str> {
-        if let Json::Str(s) = self { Some(s) } else { None }
+        if let Json::Str(s) = self {
+            Some(s)
+        } else {
+            None
+        }
     }
     pub fn number(&self) -> Option<f64> {
-        if let Json::Number(n) = self { Some(*n) } else { None }
+        if let Json::Number(n) = self {
+            Some(*n)
+        } else {
+            None
+        }
     }
     pub fn is_true(&self) -> bool {
         matches!(self, Json::Bool(true))
     }
     pub fn items(&self) -> &[Json] {
-        if let Json::Array(xs) = self { xs } else { &[] }
+        if let Json::Array(xs) = self {
+            xs
+        } else {
+            &[]
+        }
     }
 }
 

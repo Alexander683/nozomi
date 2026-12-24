@@ -117,14 +117,10 @@ pub fn format_report(source: &str) -> (String, Vec<CanonicalChange>) {
             steps.push(Vec::new());
             continue;
         }
-            let regions = diff_regions(&cur, &next);
+        let regions = diff_regions(&cur, &next);
         for &(os, oe, ns, ne) in &regions {
             // The first byte that differs inside the region.
-            let prefix = cur[os..oe]
-                .bytes()
-                .zip(next[ns..ne].bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
+            let prefix = cur[os..oe].bytes().zip(next[ns..ne].bytes()).take_while(|(a, b)| a == b).count();
             // Map the boundary back to the original source through every
             // earlier pass's diff (each maps its input to its output).
             let mut start = os + prefix;

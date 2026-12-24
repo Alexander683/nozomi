@@ -39,15 +39,27 @@ impl<'a> Checker<'a> {
         for d in std::mem::take(&mut self.deferred) {
             match d {
                 Deferred::Member { name, span, .. } => {
-                    let e = self.error("annotation-needed", &span, format!("the type of this value isn't known here, so `.{name}` can't be looked up"));
+                    let e = self.error(
+                        "annotation-needed",
+                        &span,
+                        format!("the type of this value isn't known here, so `.{name}` can't be looked up"),
+                    );
                     e.label = Some("a method call or a field needs the receiver's type".into());
                     e.help = Some("annotate the binding or parameter this value comes from".into());
                 }
                 Deferred::Index { span, .. } => {
-                    self.error("annotation-needed", &span, "the type of this value isn't known here, so it can't be indexed");
+                    self.error(
+                        "annotation-needed",
+                        &span,
+                        "the type of this value isn't known here, so it can't be indexed",
+                    );
                 }
                 Deferred::Iter { span, .. } => {
-                    self.error("annotation-needed", &span, "the type of this value isn't known here, so it can't be looped over");
+                    self.error(
+                        "annotation-needed",
+                        &span,
+                        "the type of this value isn't known here, so it can't be looped over",
+                    );
                 }
                 Deferred::Convert { from, to, span } => {
                     let (f, t) = (self.show(&from), self.show(&to));
@@ -75,7 +87,11 @@ impl<'a> Checker<'a> {
                             self.expect(a, b, &span);
                         }
                     } else {
-                        self.error("type-mismatch", &span, format!("`.{name}` holds {} value(s), but {} were given", found.len(), payload.len()));
+                        self.error(
+                            "type-mismatch",
+                            &span,
+                            format!("`.{name}` holds {} value(s), but {} were given", found.len(), payload.len()),
+                        );
                     }
                 }
                 None
@@ -125,7 +141,12 @@ impl<'a> Checker<'a> {
                 if let Ty::Con(en, args) = &t {
                     if let Some(info) = self.enums.get(en) {
                         let params = info.params.clone();
-                        let froms: Vec<Type> = info.variants.iter().filter(|v| v.from && v.payload.len() == 1).map(|v| v.payload[0].clone()).collect();
+                        let froms: Vec<Type> = info
+                            .variants
+                            .iter()
+                            .filter(|v| v.from && v.payload.len() == 1)
+                            .map(|v| v.payload[0].clone())
+                            .collect();
                         let map: HashMap<String, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
                         for p in froms {
                             let pt = self.conv_type(&p, &map, &span);
@@ -137,7 +158,9 @@ impl<'a> Checker<'a> {
                 }
                 let (fs, ts) = (self.show(&f), self.show(&t));
                 let e = self.error("type-mismatch", &span, format!("`try` can't turn a `{fs}` error into `{ts}`"));
-                e.help = Some(format!("add a variant `| Name {fs} from` to `{ts}`, or name one here: `try … else .Variant`"));
+                e.help = Some(format!(
+                    "add a variant `| Name {fs} from` to `{ts}`, or name one here: `try … else .Variant`"
+                ));
                 None
             }
         }

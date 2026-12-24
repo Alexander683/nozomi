@@ -54,8 +54,7 @@ pub(super) fn call_spacing(source: &str) -> String {
                 // and nothing but whitespace/newline precedes it.
                 let Some(&open) = children.iter().find(|&&c| {
                     let child = tree.node(c);
-                    child.kind == NodeKind::Token
-                        && text(&child.range) == "("
+                    child.kind == NodeKind::Token && text(&child.range) == "("
                 }) else {
                     continue;
                 };
@@ -64,10 +63,7 @@ pub(super) fn call_spacing(source: &str) -> String {
                     continue;
                 }
                 let before = &tree.source[..open.range.start];
-                let touching = before
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c != ' ' && c != '\t' && c != '\n');
+                let touching = before.chars().next_back().is_some_and(|c| c != ' ' && c != '\t' && c != '\n');
                 if !touching {
                     continue;
                 }
@@ -88,8 +84,7 @@ pub(super) fn call_spacing(source: &str) -> String {
                 let empty = children.iter().all(|&c| {
                     let child = tree.node(c);
                     matches!(child.kind, NodeKind::Trivia(_))
-                        || (child.kind == NodeKind::Token
-                            && (text(&child.range) == "(" || text(&child.range) == ")"))
+                        || (child.kind == NodeKind::Token && (text(&child.range) == "(" || text(&child.range) == ")"))
                 });
                 if empty {
                     // `now()` → `now ()` (D298: a zero-argument call keeps
@@ -203,15 +198,9 @@ pub(super) fn call_spacing(source: &str) -> String {
                 // The callee: the last `Path` sibling before the `Arg`.
                 let arg_parent = parent_of[grandparent as usize];
                 let arg_children = tree.child_ids(arg_parent).to_vec();
-                let arg_index = arg_children
-                    .iter()
-                    .position(|&c| c == grandparent)
-                    .unwrap_or(arg_children.len());
-                let callee_id = arg_children[..arg_index]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|&c| tree.node(c).kind == NodeKind::Path);
+                let arg_index = arg_children.iter().position(|&c| c == grandparent).unwrap_or(arg_children.len());
+                let callee_id =
+                    arg_children[..arg_index].iter().rev().copied().find(|&c| tree.node(c).kind == NodeKind::Path);
                 let Some(callee_id) = callee_id else { continue };
                 let callee = tree.node(callee_id);
                 // Does the callee contain a method (a `Member`)? Then the
@@ -329,10 +318,7 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
             .map(|c| tree.node(c).range.start)
             .unwrap_or(tree.node(operand).range.start);
         let mut end = op_range.end;
-        if source[op_range.end..operand_start]
-            .chars()
-            .all(|c| c == ' ' || c == '\t')
-        {
+        if source[op_range.end..operand_start].chars().all(|c| c == ' ' || c == '\t') {
             end = operand_start;
         }
         edits.push((op_range.start, end, ""));
@@ -379,11 +365,7 @@ pub(super) fn box_new_removal(source: &str) -> String {
         if tree.node(id).kind != NodeKind::EnumItem {
             continue;
         }
-        let tokens: Vec<u32> = children
-            .iter()
-            .copied()
-            .filter(|&c| tree.node(c).kind == NodeKind::Token)
-            .collect();
+        let tokens: Vec<u32> = children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Token).collect();
         let Some(&name_id) = tokens.get(1) else {
             continue;
         };
@@ -402,11 +384,7 @@ pub(super) fn box_new_removal(source: &str) -> String {
                 .map(|c| text(&tree.node(c).range).to_string())
                 .collect();
             for window in vtokens.windows(4) {
-                if window[0] == "Box"
-                    && window[1] == "<"
-                    && window[2] == name
-                    && window[3] == ">"
-                {
+                if window[0] == "Box" && window[1] == "<" && window[2] == name && window[3] == ">" {
                     recursive = true;
                 }
             }
@@ -443,11 +421,8 @@ pub(super) fn box_new_removal(source: &str) -> String {
         // Exactly the three tokens `Box`, `::`, `new` and no other
         // non-trivia child: a generics list or a member chain keeps the
         // author's spelling (the same guard as `variant_path_removal`).
-        let sig: Vec<u32> = children
-            .iter()
-            .copied()
-            .filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
-            .collect();
+        let sig: Vec<u32> =
+            children.iter().copied().filter(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_))).collect();
         if sig.len() != 3
             || !sig.iter().all(|&c| tree.node(c).kind == NodeKind::Token)
             || text(&tree.node(sig[0]).range) != "Box"
@@ -473,11 +448,8 @@ pub(super) fn box_new_removal(source: &str) -> String {
         else {
             continue;
         };
-        let Some(content) = tree
-            .child_ids(arg)
-            .iter()
-            .copied()
-            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        let Some(content) =
+            tree.child_ids(arg).iter().copied().find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
         else {
             continue;
         };
@@ -604,14 +576,9 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
         let parent = parent_of[id as usize];
         let has_arg_sibling = |node: u32| {
             let p = parent_of[node as usize];
-            p != u32::MAX
-                && tree
-                    .child_ids(p)
-                    .iter()
-                    .any(|&c| c != node && tree.node(c).kind == NodeKind::Arg)
+            p != u32::MAX && tree.child_ids(p).iter().any(|&c| c != node && tree.node(c).kind == NodeKind::Arg)
         };
-        if (parent != u32::MAX && tree.node(parent).kind == NodeKind::Path
-            && has_arg_sibling(parent))
+        if (parent != u32::MAX && tree.node(parent).kind == NodeKind::Path && has_arg_sibling(parent))
             || has_arg_sibling(id)
         {
             continue;
@@ -680,15 +647,8 @@ pub(super) fn iter_removal(source: &str) -> String {
         }
         let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
         // The member's tokens: `.` then the name `iter`.
-        let tokens: Vec<u32> = children
-            .iter()
-            .copied()
-            .filter(|&c| tree.node(c).kind == NodeKind::Token)
-            .collect();
-        if tokens.len() < 2
-            || text(&tree.node(tokens[0]).range) != "."
-            || text(&tree.node(tokens[1]).range) != "iter"
-        {
+        let tokens: Vec<u32> = children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Token).collect();
+        if tokens.len() < 2 || text(&tree.node(tokens[0]).range) != "." || text(&tree.node(tokens[1]).range) != "iter" {
             continue;
         }
         // The empty `()` argument list inside the member.
@@ -703,8 +663,7 @@ pub(super) fn iter_removal(source: &str) -> String {
         let only_parens = arg_children.iter().all(|&c| {
             let child = tree.node(c);
             matches!(child.kind, NodeKind::Trivia(_))
-                || (child.kind == NodeKind::Token
-                    && (text(&child.range) == "(" || text(&child.range) == ")"))
+                || (child.kind == NodeKind::Token && (text(&child.range) == "(" || text(&child.range) == ")"))
         });
         if !has_open || !only_parens {
             continue;
@@ -718,10 +677,7 @@ pub(super) fn iter_removal(source: &str) -> String {
 
         // Case 1: the chain continues with an iterator method — the next
         // token after the `()` is a `.` (chains may cross lines).
-        let chain_continues = source[close.range.end..]
-            .chars()
-            .find(|c| !c.is_whitespace())
-            == Some('.');
+        let chain_continues = source[close.range.end..].chars().find(|c| !c.is_whitespace()) == Some('.');
 
         // Case 2: the `.iter()` call is the whole `for` collection — the
         // member is the last non-trivia child of its `Path`, and that
@@ -797,15 +753,8 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
             continue;
         }
         let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
-        let tokens: Vec<u32> = children
-            .iter()
-            .copied()
-            .filter(|&c| tree.node(c).kind == NodeKind::Token)
-            .collect();
-        if tokens.len() < 2
-            || text(&tree.node(tokens[0]).range) != "."
-            || text(&tree.node(tokens[1]).range) != method
-        {
+        let tokens: Vec<u32> = children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Token).collect();
+        if tokens.len() < 2 || text(&tree.node(tokens[0]).range) != "." || text(&tree.node(tokens[1]).range) != method {
             continue;
         }
         let Some(&arg) = children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) else {
@@ -819,8 +768,7 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
         let only_parens = arg_children.iter().all(|&c| {
             let child = tree.node(c);
             matches!(child.kind, NodeKind::Trivia(_))
-                || (child.kind == NodeKind::Token
-                    && (text(&child.range) == "(" || text(&child.range) == ")"))
+                || (child.kind == NodeKind::Token && (text(&child.range) == "(" || text(&child.range) == ")"))
         });
         if !has_open || !only_parens {
             continue;
@@ -839,22 +787,16 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
             continue;
         }
         let path_children = tree.child_ids(parent).to_vec();
-        let last = path_children
-            .iter()
-            .copied()
-            .rev()
-            .find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+        let last = path_children.iter().copied().rev().find(|&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
         let grandparent = parent_of_node(tree, parent);
-        let is_for_collection = last == Some(id)
-            && grandparent != u32::MAX
-            && tree.node(grandparent).kind == NodeKind::ForStmt;
+        let is_for_collection =
+            last == Some(id) && grandparent != u32::MAX && tree.node(grandparent).kind == NodeKind::ForStmt;
         if !is_for_collection {
             continue;
         }
 
         // The place's first token: the insert point for `insert`.
-        let Some(&place) = path_children.iter().find(|&&c| tree.node(c).kind == NodeKind::Token)
-        else {
+        let Some(&place) = path_children.iter().find(|&&c| tree.node(c).kind == NodeKind::Token) else {
             continue; // no real tokens (soup)
         };
         let place_start = tree.node(place).range.start;
@@ -909,13 +851,10 @@ pub(super) fn match_borrow_removal(source: &str) -> String {
             continue; // no `&` at all (`match x`, `match move x`, …)
         }
         let pre_children = tree.child_ids(scrutinee).to_vec();
-        let Some(amp_idx) = pre_children
-            .iter()
-            .position(|&c| {
-                let child = tree.node(c);
-                child.kind == NodeKind::Token && text(&child.range) == "&"
-            })
-        else {
+        let Some(amp_idx) = pre_children.iter().position(|&c| {
+            let child = tree.node(c);
+            child.kind == NodeKind::Token && text(&child.range) == "&"
+        }) else {
             continue; // a `*`, `-` or `!` prefix, not a borrow
         };
         // `&mut place` borrows the place mutably (D275): the `mut` stays.

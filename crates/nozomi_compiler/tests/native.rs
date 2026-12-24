@@ -18,10 +18,19 @@ fn root() -> PathBuf {
 
 /// Run `check` on every `.nz` file in a folder, a few at a time.
 fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String> + Sync) {
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(root().join(folder)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "nz")).collect();
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root().join(folder))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "nz"))
+        .collect();
     if folder == "tests/programs" {
         // A program in several files is a folder with a `main.nz`.
-        paths.extend(std::fs::read_dir(root().join("tests/modules")).unwrap().map(|e| e.unwrap().path().join("main.nz")).filter(|p| p.exists()));
+        paths.extend(
+            std::fs::read_dir(root().join("tests/modules"))
+                .unwrap()
+                .map(|e| e.unwrap().path().join("main.nz"))
+                .filter(|p| p.exists()),
+        );
     }
     paths.sort();
     assert!(!paths.is_empty());
@@ -32,8 +41,16 @@ fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String>
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(p) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let name = if p.ends_with("main.nz") { p.parent().unwrap() } else { p.as_path() }.file_stem().unwrap().to_string_lossy().into_owned();
-                    let work = std::env::temp_dir().join(format!("nozomi-test-{}-{}-{name}", std::process::id(), folder.replace('/', "-")));
+                    let name = if p.ends_with("main.nz") { p.parent().unwrap() } else { p.as_path() }
+                        .file_stem()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    let work = std::env::temp_dir().join(format!(
+                        "nozomi-test-{}-{}-{name}",
+                        std::process::id(),
+                        folder.replace('/', "-")
+                    ));
                     let result = check(p, &work);
                     let _ = std::fs::remove_dir_all(&work);
                     if let Err(e) = result {
@@ -52,10 +69,13 @@ fn show(e: BuildError) -> String {
     match e {
         BuildError::Tool(m) => m,
         BuildError::Program(errors, sources) => {
-            let lines: Vec<String> = errors.iter().map(|e| {
-                let (_, text, at) = sources.locate(&e.span);
-                format!("{}: error[{}]: {}", nozomi_compiler::line_col(text, at.start).0, e.code, e.message)
-            }).collect();
+            let lines: Vec<String> = errors
+                .iter()
+                .map(|e| {
+                    let (_, text, at) = sources.locate(&e.span);
+                    format!("{}: error[{}]: {}", nozomi_compiler::line_col(text, at.start).0, e.code, e.message)
+                })
+                .collect();
             lines.join("\n")
         }
     }
@@ -67,14 +87,23 @@ fn prints_what_it_should(path: &Path, work: &Path) -> Result<(), String> {
     let program = work.join("program");
     build(&path.to_string_lossy(), &source, work, &program, false).map_err(show)?;
     let args = std::fs::read_to_string(path.with_extension("args")).unwrap_or_default();
-    let out = Command::new(&program).args(args.split_whitespace()).current_dir(root()).output().map_err(|e| e.to_string())?;
+    let out =
+        Command::new(&program).args(args.split_whitespace()).current_dir(root()).output().map_err(|e| e.to_string())?;
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if let Ok(expected) = std::fs::read_to_string(path.with_extension("err")) {
         let got = stderr.lines().next().unwrap_or("").trim_start_matches("error: ");
-        return if got == expected.trim() && out.status.code() == Some(1) { Ok(()) } else { Err(format!("expected the error\n  {}\ngot\n  {stderr}", expected.trim())) };
+        return if got == expected.trim() && out.status.code() == Some(1) {
+            Ok(())
+        } else {
+            Err(format!("expected the error\n  {}\ngot\n  {stderr}", expected.trim()))
+        };
     }
     let expected = std::fs::read_to_string(path.with_extension("out")).unwrap_or_default();
-    if stdout == expected && out.status.success() { Ok(()) } else { Err(format!("--- expected\n{expected}--- got ({})\n{stdout}{stderr}", out.status)) }
+    if stdout == expected && out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("--- expected\n{expected}--- got ({})\n{stdout}{stderr}", out.status))
+    }
 }
 
 #[test]
@@ -103,6 +132,10 @@ fn ownership_mistakes_get_the_right_errors() {
             Err(e) => show(e),
         };
         let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
-        if got == expected.trim() { Ok(()) } else { Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim())) }
+        if got == expected.trim() {
+            Ok(())
+        } else {
+            Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim()))
+        }
     });
 }

@@ -33,13 +33,25 @@ impl<'a> Checker<'a> {
                 ExprKind::Bool(b) => SPat::Ctor(b.to_string(), vec![]),
                 _ => SPat::Lit,
             },
-            PatKind::Tuple(items) => SPat::Ctor(format!("({})", items.len()), items.iter().map(|i| self.simplify(i)).collect()),
+            PatKind::Tuple(items) => {
+                SPat::Ctor(format!("({})", items.len()), items.iter().map(|i| self.simplify(i)).collect())
+            }
             PatKind::Variant { name, args, record } => {
                 if let Some((fields, _)) = record {
                     // Record payloads: order the sub-patterns as declared.
-                    let decl = self.enums.values().flat_map(|e| e.variants.iter()).find(|v| &v.name == name).and_then(|v| v.record.clone());
+                    let decl = self
+                        .enums
+                        .values()
+                        .flat_map(|e| e.variants.iter())
+                        .find(|v| &v.name == name)
+                        .and_then(|v| v.record.clone());
                     if let Some(decl) = decl {
-                        let subs = decl.iter().map(|d| fields.iter().find(|(f, _)| f == d).map(|(_, p)| self.simplify(p)).unwrap_or(SPat::Wild)).collect();
+                        let subs = decl
+                            .iter()
+                            .map(|d| {
+                                fields.iter().find(|(f, _)| f == d).map(|(_, p)| self.simplify(p)).unwrap_or(SPat::Wild)
+                            })
+                            .collect();
                         return SPat::Ctor(name.clone(), subs);
                     }
                     return SPat::Wild;
@@ -83,10 +95,15 @@ impl<'a> Checker<'a> {
             Ty::Con(n, args) if self.enums.contains_key(n) => {
                 let info = &self.enums[n];
                 let params = info.params.clone();
-                let vs: Vec<(String, Vec<Type>)> = info.variants.iter().map(|v| (v.name.clone(), v.payload.clone())).collect();
+                let vs: Vec<(String, Vec<Type>)> =
+                    info.variants.iter().map(|v| (v.name.clone(), v.payload.clone())).collect();
                 let map: HashMap<String, Ty> = params.into_iter().zip(args.iter().cloned()).collect();
                 let span = 0..0;
-                Some(vs.into_iter().map(|(name, ps)| (name, ps.iter().map(|p| self.conv_type(p, &map, &span)).collect())).collect())
+                Some(
+                    vs.into_iter()
+                        .map(|(name, ps)| (name, ps.iter().map(|p| self.conv_type(p, &map, &span)).collect()))
+                        .collect(),
+                )
             }
             _ => None,
         }
@@ -121,7 +138,8 @@ impl<'a> Checker<'a> {
                     })
                 };
                 if !ctors.iter().all(|(n, _)| used(n)) {
-                    let default: Vec<Vec<SPat>> = rows.iter().filter(|r| matches!(r[0], SPat::Wild)).map(|r| r[1..].to_vec()).collect();
+                    let default: Vec<Vec<SPat>> =
+                        rows.iter().filter(|r| matches!(r[0], SPat::Wild)).map(|r| r[1..].to_vec()).collect();
                     let w = self.missing(&default, &tys[1..])?;
                     let (name, arg_tys) = ctors.iter().find(|(n, _)| !used(n)).unwrap();
                     let args = vec!["_".to_string(); arg_tys.len()];
@@ -131,7 +149,8 @@ impl<'a> Checker<'a> {
                 }
                 for (name, arg_tys) in ctors {
                     let arity = arg_tys.len();
-                    let spec: Vec<Vec<SPat>> = rows.iter().filter_map(|r| specialize(r, &name, arity, max_len)).collect();
+                    let spec: Vec<Vec<SPat>> =
+                        rows.iter().filter_map(|r| specialize(r, &name, arity, max_len)).collect();
                     let mut sub_tys = arg_tys.clone();
                     sub_tys.extend_from_slice(&tys[1..]);
                     if let Some(w) = self.missing(&spec, &sub_tys) {
@@ -144,7 +163,8 @@ impl<'a> Checker<'a> {
                 None
             }
             None => {
-                let default: Vec<Vec<SPat>> = rows.iter().filter(|r| matches!(r[0], SPat::Wild)).map(|r| r[1..].to_vec()).collect();
+                let default: Vec<Vec<SPat>> =
+                    rows.iter().filter(|r| matches!(r[0], SPat::Wild)).map(|r| r[1..].to_vec()).collect();
                 let w = self.missing(&default, &tys[1..])?;
                 let mut out = vec!["_".to_string()];
                 out.extend(w);
@@ -154,7 +174,13 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn show_ctor(&self, t: &Ty, name: &str, args: &[String], max_len: usize) -> String {
-        let wrap = |a: &String| if a.contains(' ') && !a.starts_with('(') && !a.starts_with('[') { format!("({a})") } else { a.clone() };
+        let wrap = |a: &String| {
+            if a.contains(' ') && !a.starts_with('(') && !a.starts_with('[') {
+                format!("({a})")
+            } else {
+                a.clone()
+            }
+        };
         match t {
             Ty::Con(n, _) if n == "bool" => name.to_string(),
             Ty::Tuple(_) => format!("({})", args.join(", ")),
@@ -169,10 +195,18 @@ impl<'a> Checker<'a> {
                 }
             }
             Ty::Con(n, _) if n == "Option" || n == "Result" => {
-                if args.is_empty() { name.to_string() } else { format!("{name} {}", args.iter().map(wrap).collect::<Vec<_>>().join(" ")) }
+                if args.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name} {}", args.iter().map(wrap).collect::<Vec<_>>().join(" "))
+                }
             }
             _ => {
-                if args.is_empty() { format!(".{name}") } else { format!(".{name} {}", args.iter().map(wrap).collect::<Vec<_>>().join(" ")) }
+                if args.is_empty() {
+                    format!(".{name}")
+                } else {
+                    format!(".{name} {}", args.iter().map(wrap).collect::<Vec<_>>().join(" "))
+                }
             }
         }
     }

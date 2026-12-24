@@ -28,7 +28,9 @@ pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<Str
             refs_expr(start, names, members);
             refs_expr(end, names, members);
         }
-        ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => refs_expr(a, names, members),
+        ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => {
+            refs_expr(a, names, members)
+        }
         ExprKind::Ref { expr, .. } => refs_expr(expr, names, members),
         ExprKind::Try { expr, label } => {
             refs_expr(expr, names, members);

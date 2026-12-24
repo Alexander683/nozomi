@@ -21,16 +21,16 @@ mod statements;
 mod unify;
 
 use crate::ast::*;
-use nozomi_syntax::parser::parse_type;
-use std::collections::{HashMap, HashSet};
 use exhaustive::*;
+use expressions::*;
 use members::*;
 use module::*;
-pub(crate) use par_for::RACE_HELP;
-use par_for::*;
 pub use names::names_in;
 use names::*;
-use expressions::*;
+use nozomi_syntax::parser::parse_type;
+pub(crate) use par_for::RACE_HELP;
+use par_for::*;
+use std::collections::{HashMap, HashSet};
 
 // ------------------------------------------------------------- types
 
@@ -160,17 +160,46 @@ enum NodeId {
 }
 
 enum Deferred {
-    Member { recv: Ty, name: String, result: Ty, span: Span, trusted: bool },
-    Index { base: Ty, idx: Ty, result: Ty, span: Span },
-    Iter { coll: Ty, elem: Ty, span: Span },
+    Member {
+        recv: Ty,
+        name: String,
+        result: Ty,
+        span: Span,
+        trusted: bool,
+    },
+    Index {
+        base: Ty,
+        idx: Ty,
+        result: Ty,
+        span: Span,
+    },
+    Iter {
+        coll: Ty,
+        elem: Ty,
+        span: Span,
+    },
     /// A variant that several enums have: where it is used decides.
-    Variant { name: String, ty: Ty, payload: Vec<Ty>, span: Span },
+    Variant {
+        name: String,
+        ty: Ty,
+        payload: Vec<Ty>,
+        span: Span,
+    },
     /// `try` without a label: the error converts into the function's error
     /// type, directly or through a `from` variant (D259).
-    Convert { from: Ty, to: Ty, span: Span },
+    Convert {
+        from: Ty,
+        to: Ty,
+        span: Span,
+    },
     /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
     /// on the type parameter `param` of a generic that was called.
-    Impl { ty: Ty, tr: String, span: Span, param: Option<u32> },
+    Impl {
+        ty: Ty,
+        tr: String,
+        span: Span,
+        param: Option<u32>,
+    },
 }
 
 struct MatchRecord<'a> {
@@ -307,7 +336,9 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
     }
     for (span, t) in std::mem::take(&mut c.map_entries) {
         match c.resolve(&t) {
-            Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => drop(facts.map_entries.insert(span, n)),
+            Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => {
+                drop(facts.map_entries.insert(span, n))
+            }
             Ty::Error | Ty::Var(_) => {}
             t => {
                 let s = c.show(&t);
@@ -430,7 +461,14 @@ impl<'a> Checker<'a> {
     }
 
     fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
-        self.errors.push(CheckError { code, message: message.into(), span: span.clone(), label: None, notes: vec![], help: None });
+        self.errors.push(CheckError {
+            code,
+            message: message.into(),
+            span: span.clone(),
+            label: None,
+            notes: vec![],
+            help: None,
+        });
         self.errors.last_mut().unwrap()
     }
 
@@ -459,7 +497,13 @@ impl<'a> Checker<'a> {
             if matches!(ty, Ty::Var(_) | Ty::Error) {
                 continue;
             }
-            let rows: Vec<Vec<SPat>> = m.arms.iter().filter(|(_, guarded)| !guarded).flat_map(|(p, _)| expand_or(&self.simplify(p))).map(|p| vec![p]).collect();
+            let rows: Vec<Vec<SPat>> = m
+                .arms
+                .iter()
+                .filter(|(_, guarded)| !guarded)
+                .flat_map(|(p, _)| expand_or(&self.simplify(p)))
+                .map(|p| vec![p])
+                .collect();
             if let Some(w) = self.missing(&rows, std::slice::from_ref(&ty)) {
                 let tname = self.show(&ty);
                 let e = self.error("non-exhaustive", &m.span, format!("this {} doesn't cover every `{tname}`", m.what));
@@ -478,12 +522,16 @@ impl<'a> Checker<'a> {
                 let span = self.vars[v].born_at.clone();
                 let e = self.error("annotation-needed", &span, "the type of this number isn't known");
                 e.label = Some("integers have no default type (D24)".into());
-                e.help = Some("annotate a binding or parameter it flows into, as in `let n: u32 = …` or `let f (n: u32) = …`".into());
+                e.help = Some(
+                    "annotate a binding or parameter it flows into, as in `let n: u32 = …` or `let f (n: u32) = …`"
+                        .into(),
+                );
             }
         }
         // Many literals can share one open type; keep the first per line.
         let mut lines = HashSet::new();
-        self.errors.retain(|e| e.code != "annotation-needed" || !e.message.contains("number") || lines.insert(e.span.start));
+        self.errors
+            .retain(|e| e.code != "annotation-needed" || !e.message.contains("number") || lines.insert(e.span.start));
     }
 }
 

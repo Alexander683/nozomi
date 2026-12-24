@@ -20,11 +20,25 @@ fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
 
 fn sources() -> Vec<(String, String)> {
     let mut paths = Vec::new();
-    for dir in ["std", "std/core", "tests/programs", "tests/native", "examples", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
+    for dir in [
+        "std",
+        "std/core",
+        "tests/programs",
+        "tests/native",
+        "examples",
+        "tests/type-errors",
+        "tests/ownership-errors",
+        "tests/modules/shop",
+        "tests/modules/shop/order",
+        "tests/modules/bank",
+    ] {
         files_in(dir, &mut paths);
     }
     paths.sort();
-    paths.into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap())).collect()
+    paths
+        .into_iter()
+        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap()))
+        .collect()
 }
 
 /// `(= (* n) 1)` as `(= n 1)`.
@@ -94,10 +108,17 @@ fn formatting_keeps_the_meaning() {
         let (after, errors) = nozomi_syntax::parser::parse_file(&formatted);
         if let Some(e) = errors.first() {
             let line = formatted[..e.range.start].lines().count();
-            failures.push(format!("{name}: doesn't parse any more: {}: {}", e.message, formatted.lines().nth(line.saturating_sub(1)).unwrap_or("")));
+            failures.push(format!(
+                "{name}: doesn't parse any more: {}: {}",
+                e.message,
+                formatted.lines().nth(line.saturating_sub(1)).unwrap_or("")
+            ));
             continue;
         }
-        let (before, after) = (without_deref(&nozomi_compiler::print::file(&before)), without_deref(&nozomi_compiler::print::file(&after)));
+        let (before, after) = (
+            without_deref(&nozomi_compiler::print::file(&before)),
+            without_deref(&nozomi_compiler::print::file(&after)),
+        );
         if before != after {
             let (a, b) = before.lines().zip(after.lines()).find(|(a, b)| a != b).unwrap_or(("", ""));
             failures.push(format!("{name}: means something else:\n  before: {a}\n  after:  {b}"));

@@ -132,11 +132,7 @@ impl<'a> Layout<'a> {
                 Some(line) if token.line == self.lexed.tokens[line.first as usize].line => {
                     line.end = index + 1;
                 }
-                _ => lines.push(Line {
-                    first: index,
-                    end: index + 1,
-                    indent: self.lexed.line_indent(token),
-                }),
+                _ => lines.push(Line { first: index, end: index + 1, indent: self.lexed.line_indent(token) }),
             }
         }
         lines
@@ -183,7 +179,10 @@ impl<'a> Layout<'a> {
             // goes on with the line that opened the inner block.
             let first = &self.lexed.tokens[line.first as usize];
             let continues = ends_with_binop(std::slice::from_ref(first))
-                || matches!(first.kind, TokenKind::Keyword(Keyword::Else | Keyword::Then | Keyword::In | Keyword::With));
+                || matches!(
+                    first.kind,
+                    TokenKind::Keyword(Keyword::Else | Keyword::Then | Keyword::In | Keyword::With)
+                );
             if closed && !continues {
                 self.errors.push(LayoutError {
                     range: first.range.clone(),
@@ -248,9 +247,7 @@ impl<'a> Layout<'a> {
             // `function` takes indented `| …` arms like `fun … ->` takes an
             // indented body, so it opens a block too.
             TokenKind::Keyword(Keyword::Function) => true,
-            TokenKind::Keyword(
-                Keyword::Then | Keyword::Else | Keyword::With | Keyword::In | Keyword::Unsafe,
-            ) => true,
+            TokenKind::Keyword(Keyword::Then | Keyword::Else | Keyword::With | Keyword::In | Keyword::Unsafe) => true,
             _ => self.is_header(head) && !ends_with_binop(tokens),
         }
     }
@@ -288,7 +285,13 @@ pub(crate) fn is_header(first: &Token, source: &str) -> bool {
     matches!(
         first.kind,
         TokenKind::Keyword(
-            Keyword::For | Keyword::While | Keyword::Par | Keyword::Impl | Keyword::Trait | Keyword::Struct | Keyword::Enum
+            Keyword::For
+                | Keyword::While
+                | Keyword::Par
+                | Keyword::Impl
+                | Keyword::Trait
+                | Keyword::Struct
+                | Keyword::Enum
         )
     ) || (first.kind == TokenKind::Ident && first.text(source) == "select")
 }
@@ -383,29 +386,20 @@ mod tests {
     #[test]
     fn trailing_opener_opens_a_block() {
         let (events, _) = layout_of("let f x =\n  x + 1\n");
-        assert_eq!(
-            shapes(&events),
-            vec!["T", "T", "T", "T", "NL", "IND", "T", "T", "T", "DED"]
-        );
+        assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "NL", "IND", "T", "T", "T", "DED"]);
     }
 
     #[test]
     fn loop_header_takes_the_deeper_line_as_body() {
         let (events, _) = layout_of("for order in pending\n  ship order\n");
-        assert_eq!(
-            shapes(&events),
-            vec!["T", "T", "T", "T", "NL", "IND", "T", "T", "DED"]
-        );
+        assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "NL", "IND", "T", "T", "DED"]);
     }
 
     #[test]
     fn header_continues_only_after_a_trailing_operator() {
         // `for x in a +` / `b` is one header; the next deeper line is the body.
         let (events, _) = layout_of("for x in a +\n  b\n  body()\n");
-        assert_eq!(
-            shapes(&events),
-            vec!["T", "T", "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "DED"]
-        );
+        assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "DED"]);
     }
 
     #[test]
@@ -459,10 +453,7 @@ mod tests {
         // DEDENTs (Python's rule), also when only an inner block closes.
         assert_eq!(
             shapes(&events),
-            vec![
-                "T", "T", "T", "T", "NL", "IND", "T", "T", "T", "NL", "IND", "T", "NL",
-                "DED", "NL", "T", "DED",
-            ]
+            vec!["T", "T", "T", "T", "NL", "IND", "T", "T", "T", "NL", "IND", "T", "NL", "DED", "NL", "T", "DED",]
         );
     }
 

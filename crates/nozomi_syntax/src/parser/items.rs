@@ -155,7 +155,11 @@ impl Parser<'_> {
         if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Ident && self.text_of(self.peek_at(1)) == "self" {
             self.node(NodeKind::TypeRef, |p| (p.bump(), p.bump()));
             receiver = Some(Receiver::Ref);
-        } else if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Kw(Keyword::Mut) && self.peek_at(2).kind == K::Ident && self.text_of(self.peek_at(2)) == "self" {
+        } else if self.at_p(Punct::Amp)
+            && self.peek_at(1).kind == K::Kw(Keyword::Mut)
+            && self.peek_at(2).kind == K::Ident
+            && self.text_of(self.peek_at(2)) == "self"
+        {
             self.node(NodeKind::TypeRef, |p| (p.bump(), p.bump(), p.bump()));
             receiver = Some(Receiver::RefMut);
         } else if self.kind() == K::Ident && self.text() == "self" {
@@ -187,7 +191,16 @@ impl Parser<'_> {
             if label.is_some() {
                 return Err(());
             }
-            return Ok(ValDef { is_unsafe: false, name, bounds, default, receiver, params, ret: ty, span: self.span_from(start) });
+            return Ok(ValDef {
+                is_unsafe: false,
+                name,
+                bounds,
+                default,
+                receiver,
+                params,
+                ret: ty,
+                span: self.span_from(start),
+            });
         }
     }
 
@@ -236,7 +249,11 @@ impl Parser<'_> {
                     while !p.at_line_end() && !p.at_ident_text("from") {
                         tys.push(p.ty_atom()?);
                     }
-                    if tys.is_empty() { VariantPayload::None } else { VariantPayload::Tuple(tys) }
+                    if tys.is_empty() {
+                        VariantPayload::None
+                    } else {
+                        VariantPayload::Tuple(tys)
+                    }
                 };
                 let from = p.at_ident_text("from");
                 if from {
@@ -304,11 +321,7 @@ impl Parser<'_> {
         self.bump(); // impl
         let bounds = self.generic_params()?;
         let first = self.ty()?;
-        let (trait_name, ty) = if self.eat_kw(Keyword::For) {
-            (Some(first), self.ty()?)
-        } else {
-            (None, first)
-        };
+        let (trait_name, ty) = if self.eat_kw(Keyword::For) { (Some(first), self.ty()?) } else { (None, first) };
         let items = self.item_block();
         Ok(Stmt::Impl(ImplDef { trait_name, ty, bounds, items, span: self.span_from(start) }))
     }
@@ -429,7 +442,18 @@ impl Parser<'_> {
             Ok((name, bounds))
         })?;
         let generics: Vec<String> = bounds.iter().map(|b| b.param.clone()).collect();
-        let mut def = FnDef { is_unsafe: false, name, generics, receiver: None, unit_param: false, params: Vec::new(), ret: None, body: Expr { kind: ExprKind::Todo, span: start..start }, span: start..start, bounds };
+        let mut def = FnDef {
+            is_unsafe: false,
+            name,
+            generics,
+            receiver: None,
+            unit_param: false,
+            params: Vec::new(),
+            ret: None,
+            body: Expr { kind: ExprKind::Todo, span: start..start },
+            span: start..start,
+            bounds,
+        };
         loop {
             match self.kind() {
                 K::P(Punct::Assign | Punct::Colon) => break,
@@ -440,7 +464,9 @@ impl Parser<'_> {
                 }
                 K::P(Punct::Tilde) => self.flat_node(NodeKind::LabeledParam, |p| p.labelled_param(start, &mut def))?,
                 // `(~top = 10)`, as D317 writes it.
-                K::P(Punct::LParen) if self.peek_at(1).kind == K::P(Punct::Tilde) => self.flat_node(NodeKind::Params, |p| p.labelled_param(start, &mut def))?,
+                K::P(Punct::LParen) if self.peek_at(1).kind == K::P(Punct::Tilde) => {
+                    self.flat_node(NodeKind::Params, |p| p.labelled_param(start, &mut def))?
+                }
                 K::P(Punct::LParen) => self.flat_node(NodeKind::Params, |p| p.group_param(&mut def))?,
                 K::Ident | K::P(Punct::LBrace | Punct::LBracket) | K::Kw(Keyword::Mut) => {
                     let pat = self.node(NodeKind::Param, |p| p.pattern_atom())?;

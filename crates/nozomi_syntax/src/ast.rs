@@ -156,15 +156,30 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub enum Type {
-    Path { segments: Vec<String>, args: Vec<Type> },
-    Ref { mutable: bool, inner: Box<Type> },
+    Path {
+        segments: Vec<String>,
+        args: Vec<Type>,
+    },
+    Ref {
+        mutable: bool,
+        inner: Box<Type>,
+    },
     /// `*mut T`, `*const T`
-    Ptr { mutable: bool, inner: Box<Type> },
+    Ptr {
+        mutable: bool,
+        inner: Box<Type>,
+    },
     Tuple(Vec<Type>),
-    Array { elem: Box<Type>, len: Option<Box<Expr>> },
+    Array {
+        elem: Box<Type>,
+        len: Option<Box<Expr>>,
+    },
     Slice(Box<Type>),
     Option(Box<Type>),
-    Fn { params: Vec<Type>, ret: Box<Type> },
+    Fn {
+        params: Vec<Type>,
+        ret: Box<Type>,
+    },
     Infer,
 }
 
@@ -181,30 +196,76 @@ pub enum Stmt {
         span: Span,
     },
     /// One `let rec … and …` group, or a single function.
-    Fns { rec: bool, fns: Vec<FnDef> },
+    Fns {
+        rec: bool,
+        fns: Vec<FnDef>,
+    },
     Struct(StructDef),
     Enum(EnumDef),
     Impl(ImplDef),
     Trait(TraitDef),
-    Const { name: String, ty: Option<Type>, value: Expr, span: Span },
+    Const {
+        name: String,
+        ty: Option<Type>,
+        value: Expr,
+        span: Span,
+    },
     /// A `val` line the parser understands.
     Val(ValDef),
     /// `mod Order`: the file `order.nz` is part of the program.
-    Mod { name: String, span: Span },
+    Mod {
+        name: String,
+        span: Span,
+    },
     /// `use Crate.Order.ship`
-    Use { path: Vec<String>, span: Span },
+    Use {
+        path: Vec<String>,
+        span: Span,
+    },
     /// `type`, `extern`, attributes on their own, and `val` lines
     /// in forms not parsed yet (`async`, views): ignored.
-    Decl { kind: &'static str, span: Span },
-    Assign { target: Expr, op: Option<BinOp>, value: Expr, span: Span },
+    Decl {
+        kind: &'static str,
+        span: Span,
+    },
+    Assign {
+        target: Expr,
+        op: Option<BinOp>,
+        value: Expr,
+        span: Span,
+    },
     /// `par`: the items run on several threads (D100).
-    For { par: bool, pat: Pat, iter: Expr, body: Box<Expr>, span: Span },
-    While { cond: Expr, body: Box<Expr>, span: Span },
-    Return { value: Option<Expr>, guard: Option<Expr>, span: Span },
-    Next { guard: Option<Expr>, span: Span },
-    Break { guard: Option<Expr>, span: Span },
+    For {
+        par: bool,
+        pat: Pat,
+        iter: Expr,
+        body: Box<Expr>,
+        span: Span,
+    },
+    While {
+        cond: Expr,
+        body: Box<Expr>,
+        span: Span,
+    },
+    Return {
+        value: Option<Expr>,
+        guard: Option<Expr>,
+        span: Span,
+    },
+    Next {
+        guard: Option<Expr>,
+        span: Span,
+    },
+    Break {
+        guard: Option<Expr>,
+        span: Span,
+    },
     /// `fail e` returns `Err e` (D313).
-    Fail { value: Expr, guard: Option<Expr>, span: Span },
+    Fail {
+        value: Expr,
+        guard: Option<Expr>,
+        span: Span,
+    },
     Expr(Expr),
 }
 
@@ -313,7 +374,10 @@ pub enum ExprKind {
     Char(char),
     Str(Vec<StrPart>),
     /// `sql"…"`, `re"…"` (D316): a tag function and a raw string.
-    Tagged { tag: String, parts: Vec<StrPart> },
+    Tagged {
+        tag: String,
+        parts: Vec<StrPart>,
+    },
     Bytes(Vec<u8>),
     Name(String),
     /// `.Pending`: a variant whose enum comes from context (D257).
@@ -326,30 +390,63 @@ pub enum ExprKind {
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// `&x`, `&mut x`: no run-time effect in the interpreter.
-    Ref { mutable: bool, expr: Box<Expr> },
+    Ref {
+        mutable: bool,
+        expr: Box<Expr>,
+    },
     /// `move x`
     Move(Box<Expr>),
     Unsafe(Box<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
-    Struct { name: Vec<String>, fields: Vec<(String, Expr)> },
-    RecordUpdate { base: Box<Expr>, fields: Vec<(String, Expr)> },
+    Struct {
+        name: Vec<String>,
+        fields: Vec<(String, Expr)>,
+    },
+    RecordUpdate {
+        base: Box<Expr>,
+        fields: Vec<(String, Expr)>,
+    },
     /// `fun x (y: u32) -> …`: `types` has one entry per parameter.
-    Closure { params: Vec<Pat>, types: Vec<Option<Type>>, unit: bool, body: Box<Expr> },
+    Closure {
+        params: Vec<Pat>,
+        types: Vec<Option<Type>>,
+        unit: bool,
+        body: Box<Expr>,
+    },
     /// `function | pat -> … | pat -> …`
     Function(Vec<Arm>),
     /// `(+)`
     OpRef(BinOp),
-    If { cond: Box<Expr>, then: Box<Expr>, else_: Option<Box<Expr>> },
-    IfLet { pat: Pat, value: Box<Expr>, then: Box<Expr>, else_: Option<Box<Expr>> },
-    Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
+    If {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        else_: Option<Box<Expr>>,
+    },
+    IfLet {
+        pat: Pat,
+        value: Box<Expr>,
+        then: Box<Expr>,
+        else_: Option<Box<Expr>>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
     Block(Vec<Stmt>),
-    Try { expr: Box<Expr>, label: Option<TryLabel> },
+    Try {
+        expr: Box<Expr>,
+        label: Option<TryLabel>,
+    },
     Await(Box<Expr>),
     /// `a..b`, `a..=b` (DESIGN-Q: the docs don't define range syntax yet;
     /// this is Rust's, as the research pages write it).
-    Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+    },
     /// `...` in a body, or a typed hole `???`.
     Todo,
 }
@@ -365,15 +462,30 @@ pub struct Pat {
 #[derive(Debug, Clone)]
 pub enum PatKind {
     Wild,
-    Bind { name: String, mutable: bool },
+    Bind {
+        name: String,
+        mutable: bool,
+    },
     Lit(Box<Expr>),
     Tuple(Vec<Pat>),
     /// `.Shipped at`, `Some x`, `Job.Queued`; `record` for `.Rect { w, .. }`.
-    Variant { name: String, args: Vec<Pat>, record: Option<(Vec<(String, Pat)>, bool)> },
+    Variant {
+        name: String,
+        args: Vec<Pat>,
+        record: Option<(Vec<(String, Pat)>, bool)>,
+    },
     /// `Point { x, y, .. }` or `{ width, height, .. }` (`name` empty).
-    Struct { name: String, fields: Vec<(String, Pat)>, rest: bool },
+    Struct {
+        name: String,
+        fields: Vec<(String, Pat)>,
+        rest: bool,
+    },
     /// `[a, b]`, `[_, ..]`, `[first, rest @ ..]`.
-    Slice { before: Vec<Pat>, rest: Option<Option<String>>, after: Vec<Pat> },
+    Slice {
+        before: Vec<Pat>,
+        rest: Option<Option<String>>,
+        after: Vec<Pat>,
+    },
     Or(Vec<Pat>),
     As(Box<Pat>, String),
     Unit,

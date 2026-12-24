@@ -41,7 +41,10 @@ impl Parser<'_> {
         let mut i = 0;
         let (radix, skip) = if text.starts_with("0x") || text.starts_with("0X") {
             (16, 2)
-        } else if text.starts_with("0b") && text.len() > 2 && text[2..].chars().all(|c| c == '0' || c == '1' || c == '_' || c.is_ascii_alphabetic()) {
+        } else if text.starts_with("0b")
+            && text.len() > 2
+            && text[2..].chars().all(|c| c == '0' || c == '1' || c == '_' || c.is_ascii_alphabetic())
+        {
             (2, 2)
         } else if text.starts_with("0o") {
             (8, 2)
@@ -53,7 +56,14 @@ impl Parser<'_> {
         while i < bytes.len() {
             let c = bytes[i];
             if c == '_' {
-                if i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphabetic() && (radix != 16 || !bytes[i + 1].is_ascii_hexdigit() || bytes[i + 1] == 'u' || bytes[i + 1] == 'i' || bytes[i + 1] == 'f') {
+                if i + 1 < bytes.len()
+                    && bytes[i + 1].is_ascii_alphabetic()
+                    && (radix != 16
+                        || !bytes[i + 1].is_ascii_hexdigit()
+                        || bytes[i + 1] == 'u'
+                        || bytes[i + 1] == 'i'
+                        || bytes[i + 1] == 'f')
+                {
                     // suffix
                     if bytes[i + 1] == 'f' {
                         float = true;
@@ -63,7 +73,12 @@ impl Parser<'_> {
                 i += 1;
                 continue;
             }
-            if radix == 10 && (c == '.' || c == 'e' || c == 'E' || ((c == '-' || c == '+') && i > 0 && matches!(bytes[i - 1], 'e' | 'E'))) {
+            if radix == 10
+                && (c == '.'
+                    || c == 'e'
+                    || c == 'E'
+                    || ((c == '-' || c == '+') && i > 0 && matches!(bytes[i - 1], 'e' | 'E')))
+            {
                 float = true;
                 digits.push(c);
                 i += 1;
@@ -185,7 +200,10 @@ fn split_spec(inner: &str) -> (&str, Option<&str>) {
     if let Some(pos) = inner.rfind(':') {
         let spec = &inner[pos + 1..];
         let looks = !spec.is_empty()
-            && spec.chars().all(|c| c.is_ascii_digit() || matches!(c, '<' | '>' | '^' | '.' | '?' | 'x' | 'X' | 'b' | 'o' | 'e' | '+' | '#' | '0'));
+            && spec.chars().all(|c| {
+                c.is_ascii_digit()
+                    || matches!(c, '<' | '>' | '^' | '.' | '?' | 'x' | 'X' | 'b' | 'o' | 'e' | '+' | '#' | '0')
+            });
         if looks && !inner[..pos].ends_with(':') {
             return (&inner[..pos], Some(spec));
         }

@@ -18,7 +18,10 @@ fn dot_binds_tighter_than_application() {
     check("f x.y\n", "(call f (. x y))");
     check("a.m x\n", "(call (. a m) x)");
     check("notify order.id Time.now\n", "(call notify (. order id) (. Time now))");
-    check("let words = text.lower.words.tally.top 10\n", "(let words (call (. (. (. (. text lower) words) tally) top) 10))");
+    check(
+        "let words = text.lower.words.tally.top 10\n",
+        "(let words (call (. (. (. (. text lower) words) tally) top) 10))",
+    );
 }
 
 #[test]
@@ -34,8 +37,14 @@ fn try_takes_the_whole_call() {
     check("let order = try load_order 42\n", "(let order (? (call load_order 42)))");
     check("let text = try Fs.read (try path_for user)\n", "(let text (? (call (. Fs read) (? (call path_for user)))))");
     check("let t = try Fs.read path else \"reading\"\n", "(let t (? (call (. Fs read) path) \"reading\"))");
-    check("let d = try Fs.read_bytes source else .ReadSource\n", "(let d (? (call (. Fs read_bytes) source) .ReadSource))");
-    check("let p = try table.get \"port\" else .Missing \"port\"\n", "(let p (? (call (. table get) \"port\") .Missing \"port\"))");
+    check(
+        "let d = try Fs.read_bytes source else .ReadSource\n",
+        "(let d (? (call (. Fs read_bytes) source) .ReadSource))",
+    );
+    check(
+        "let p = try table.get \"port\" else .Missing \"port\"\n",
+        "(let p (? (call (. table get) \"port\") .Missing \"port\"))",
+    );
 }
 
 /// D342: an `else` after `try` names the error, unless an `if` or a `let`
@@ -56,7 +65,9 @@ fn try_leaves_the_else_of_an_if_or_let() {
 /// Rust's `?` gets one error that says what to write.
 #[test]
 fn a_question_mark_says_to_write_try() {
-    for (source, write) in [("let a = f x?\n", "write `try` in front of it"), ("let a = f x ? .Bad 1\n", "write `try … else …`")] {
+    for (source, write) in
+        [("let a = f x?\n", "write `try` in front of it"), ("let a = f x ? .Bad 1\n", "write `try … else …`")]
+    {
         let (_, errors) = nozomi_syntax::parser::parse_file(source);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].message.contains(write), "{}", errors[0].message);
@@ -65,7 +76,10 @@ fn a_question_mark_says_to_write_try() {
 
 #[test]
 fn pipes_and_shorthand() {
-    check("let t = orders.map .total |> .sum\n", "(let t (|> (call (. orders map) (fun [_it] (. _it total))) (fun [_it] (. _it sum))))");
+    check(
+        "let t = orders.map .total |> .sum\n",
+        "(let t (|> (call (. orders map) (fun [_it] (. _it total))) (fun [_it] (. _it sum))))",
+    );
     check("let r = x |> .m a\n", "(let r (|> x (fun [_it] (call (. _it m) a))))");
     check("let ok = p |> f |> g == e\n", "(let ok (== (|> (|> p f) g) e))");
     check("let s = base + fee |> with_tax\n", "(let s (|> (+ base fee) with_tax))");
@@ -93,7 +107,10 @@ fn leading_dot_lines_continue_the_chain() {
 #[test]
 fn definitions() {
     check("let main () = run Config.load\n", "(fn (main [()] (call run (. Config load))))");
-    check("let rec gcd a b = if b == 0 then a else gcd b (a % b)\n", "(fn-rec (gcd [a b] (if (== b 0) a (call gcd b (% a b)))))");
+    check(
+        "let rec gcd a b = if b == 0 then a else gcd b (a % b)\n",
+        "(fn-rec (gcd [a b] (if (== b 0) a (call gcd b (% a b)))))",
+    );
     check("let serve addr ~port ~(workers = 4) = 1\n", "(fn (serve [addr ~port ~workers=4] 1))");
     check("impl Cart\n  let len &self = self.items.len\n", "(impl (fn (len [&self] (. (. self items) len))))");
     check("let swap (a, b) = (b, a)\n", "(fn (swap [(tuple a b)] (tuple b a)))");
@@ -104,7 +121,10 @@ fn control_flow() {
     check("next if order.is_empty\n", "(next if (. order is_empty))");
     check("fail .TooHeavy w if heavy\n", "(fail (call .TooHeavy w) if heavy)");
     check("let .Shipped at = s else return None\n", "(let (.Shipped at) s else {(return None)})");
-    check("if !dry_run then order.status = .Shipped Time.now\n", "(if (! dry_run) {(= (. order status) (call .Shipped (. Time now)))})");
+    check(
+        "if !dry_run then order.status = .Shipped Time.now\n",
+        "(if (! dry_run) {(= (. order status) (call .Shipped (. Time now)))})",
+    );
     check("for mut item in cart.items\n  item.qty += 1\n", "(for mut item (. cart items) {(+= (. item qty) 1)})");
     check(
         "match x with\n  | (_, []) -> 0\n  | (.Hr | .Si, [only]) when only.ok -> 1\n  | _ -> 2\n",

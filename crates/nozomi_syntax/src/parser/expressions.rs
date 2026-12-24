@@ -12,7 +12,11 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         let e = self.binary(0)?;
         // `a..b`, `a..=b`: exactly two dots (`...` is a body placeholder).
-        if self.at_p(Punct::Dot) && self.peek_at(1).kind == K::P(Punct::Dot) && self.peek_at(1).touches && self.peek_at(2).kind != K::P(Punct::Dot) {
+        if self.at_p(Punct::Dot)
+            && self.peek_at(1).kind == K::P(Punct::Dot)
+            && self.peek_at(1).touches
+            && self.peek_at(2).kind != K::P(Punct::Dot)
+        {
             self.bump();
             self.bump();
             let inclusive = self.at_p(Punct::Assign) && self.peek().touches;
@@ -20,7 +24,10 @@ impl Parser<'_> {
                 self.bump();
             }
             let end = self.binary(0)?;
-            return Ok(Expr { kind: ExprKind::Range { start: Box::new(e), end: Box::new(end), inclusive }, span: self.span_from(start) });
+            return Ok(Expr {
+                kind: ExprKind::Range { start: Box::new(e), end: Box::new(end), inclusive },
+                span: self.span_from(start),
+            });
         }
         Ok(e)
     }
@@ -96,9 +103,13 @@ impl Parser<'_> {
             K::Kw(Keyword::Move) => ExprKind::Move(Box::new(self.word(NodeKind::Prefix, |p| p.unary())?)),
             K::Kw(Keyword::Await) => ExprKind::Await(Box::new(self.word(NodeKind::Await, |p| p.call())?)),
             K::Kw(Keyword::Try) => return self.node(NodeKind::Path, |p| p.node(NodeKind::Try, |p| p.try_expr())),
-            K::Kw(Keyword::Unsafe) => {
-                ExprKind::Unsafe(Box::new(self.word(NodeKind::Unsafe, |p| if p.kind() == K::Indent { p.block_expr() } else { p.unary() })?))
-            }
+            K::Kw(Keyword::Unsafe) => ExprKind::Unsafe(Box::new(self.word(NodeKind::Unsafe, |p| {
+                if p.kind() == K::Indent {
+                    p.block_expr()
+                } else {
+                    p.unary()
+                }
+            })?)),
             _ => return self.call(),
         };
         Ok(Expr { kind, span: self.span_from(start) })
@@ -160,14 +171,18 @@ impl Parser<'_> {
         }
         let shorthand = self.at_shorthand();
         // `orders` and the leading-dot lines right under it are one node.
-        let (mut e, name) = self.node_unless(self.pos == self.statement_at && matches!(self.kind(), K::Kw(Keyword::If | Keyword::Match)), NodeKind::Path, |p| {
-            let (mut e, name) = if shorthand { p.shorthand_head()? } else { (p.chain_inner()?, 0..0) };
-            while p.at_leading_method() {
-                e = p.member(e, start)?;
-                e = p.chain_suffixes(e, start)?;
-            }
-            Ok((e, name))
-        })?;
+        let (mut e, name) = self.node_unless(
+            self.pos == self.statement_at && matches!(self.kind(), K::Kw(Keyword::If | Keyword::Match)),
+            NodeKind::Path,
+            |p| {
+                let (mut e, name) = if shorthand { p.shorthand_head()? } else { (p.chain_inner()?, 0..0) };
+                while p.at_leading_method() {
+                    e = p.member(e, start)?;
+                    e = p.chain_suffixes(e, start)?;
+                }
+                Ok((e, name))
+            },
+        )?;
         e = self.with_args(e, start)?;
         // Leading-dot lines continue the chain on the result (D311, D335).
         while self.at_leading_method() {
@@ -204,7 +219,11 @@ impl Parser<'_> {
     }
 
     pub(super) fn node_unless<T>(&mut self, bare: bool, kind: NodeKind, parse: impl FnOnce(&mut Self) -> T) -> T {
-        if bare { parse(self) } else { self.node(kind, parse) }
+        if bare {
+            parse(self)
+        } else {
+            self.node(kind, parse)
+        }
     }
 
     /// `.name` where an expression is expected: a function of one argument
@@ -231,7 +250,10 @@ impl Parser<'_> {
 
     pub(super) fn shorthand(&self, body: Expr, at: Span, start: usize) -> Expr {
         let pat = Pat { kind: PatKind::Bind { name: SHORTHAND.into(), mutable: false }, span: at };
-        Expr { kind: ExprKind::Closure { params: vec![pat], types: vec![None], unit: false, body: Box::new(body) }, span: self.span_from(start) }
+        Expr {
+            kind: ExprKind::Closure { params: vec![pat], types: vec![None], unit: false, body: Box::new(body) },
+            span: self.span_from(start),
+        }
     }
 
     /// `.name`, with the type arguments and `(…)` that touch it.
@@ -270,7 +292,17 @@ impl Parser<'_> {
                     }
                 }
                 K::Ident | K::Lifetime | K::Kw(Keyword::Mut) => {}
-                K::P(Punct::Comma | Punct::Amp | Punct::Dot | Punct::Question | Punct::Arrow | Punct::LParen | Punct::RParen | Punct::LBracket | Punct::RBracket) => {}
+                K::P(
+                    Punct::Comma
+                    | Punct::Amp
+                    | Punct::Dot
+                    | Punct::Question
+                    | Punct::Arrow
+                    | Punct::LParen
+                    | Punct::RParen
+                    | Punct::LBracket
+                    | Punct::RBracket,
+                ) => {}
                 _ => return false,
             }
         }
@@ -294,7 +326,8 @@ impl Parser<'_> {
                 };
                 Ok(Arg { label: Some(label), value })
             })?;
-            let last = arg.label.is_none() && matches!(arg.value.kind, ExprKind::Closure { .. } | ExprKind::Function(_));
+            let last =
+                arg.label.is_none() && matches!(arg.value.kind, ExprKind::Closure { .. } | ExprKind::Function(_));
             args.push(arg);
             if last {
                 break;
@@ -329,7 +362,9 @@ impl Parser<'_> {
         if !self.else_taken && self.eat_kw(Keyword::Else) {
             label = self.try_label()?;
             if label.is_none() {
-                self.error_here("after `try … else` comes the error, `.Variant` or a text; for a default value use `.unwrap_or`")?;
+                self.error_here(
+                    "after `try … else` comes the error, `.Variant` or a text; for a default value use `.unwrap_or`",
+                )?;
             }
         }
         Ok(Expr { kind: ExprKind::Try { expr: Box::new(e), label }, span: self.span_from(start) })
@@ -339,7 +374,11 @@ impl Parser<'_> {
         if self.kind() == K::Lit && self.text().starts_with('"') {
             return Ok(Some(TryLabel::Context(Box::new(self.atom()?))));
         }
-        if self.at_p(Punct::Dot) && self.peek_at(1).kind == K::Ident && is_upper(self.text_of(self.peek_at(1))) && !self.peek().first_on_line {
+        if self.at_p(Punct::Dot)
+            && self.peek_at(1).kind == K::Ident
+            && is_upper(self.text_of(self.peek_at(1)))
+            && !self.peek().first_on_line
+        {
             let name = self.node(NodeKind::Variant, |p| {
                 p.bump();
                 p.ident()
@@ -388,7 +427,9 @@ impl Parser<'_> {
             match t.kind {
                 K::P(Punct::Dot) if matches!(next.kind, K::Ident | K::Kw(_)) => e = self.member(e, start)?,
                 // `pair.0`, and `t.0.1`, which lexes as `t` `.` `0.1`.
-                K::P(Punct::Dot) if next.kind == K::Lit && self.text_of(&next).starts_with(|c: char| c.is_ascii_digit()) => {
+                K::P(Punct::Dot)
+                    if next.kind == K::Lit && self.text_of(&next).starts_with(|c: char| c.is_ascii_digit()) =>
+                {
                     let fields = self.node(NodeKind::Member, |p| {
                         p.bump();
                         p.bump_text()
@@ -444,7 +485,11 @@ impl Parser<'_> {
                 self.bump();
                 ExprKind::Bool(false)
             }
-            K::Ident if self.peek_at(1).kind == K::Lit && self.peek_at(1).touches && self.text_of(self.peek_at(1)).starts_with('"') => {
+            K::Ident
+                if self.peek_at(1).kind == K::Lit
+                    && self.peek_at(1).touches
+                    && self.text_of(self.peek_at(1)).starts_with('"') =>
+            {
                 // A tagged string: `sql"…"` (D316).
                 let tag = self.bump_text();
                 let t = self.bump();
@@ -514,10 +559,12 @@ impl Parser<'_> {
             K::P(Punct::LBrace) => self.flat_node(NodeKind::RecordUpdate, |p| p.record_update())?,
             K::Kw(Keyword::Fun) => self.node(NodeKind::Closure, |p| p.closure())?,
             // `async fun` (D221) runs as a plain one for now.
-            K::Kw(Keyword::Async) if self.peek_at(1).kind == K::Kw(Keyword::Fun) => self.node(NodeKind::Closure, |p| {
-                p.bump();
-                p.node(NodeKind::Closure, |p| p.closure())
-            })?,
+            K::Kw(Keyword::Async) if self.peek_at(1).kind == K::Kw(Keyword::Fun) => {
+                self.node(NodeKind::Closure, |p| {
+                    p.bump();
+                    p.node(NodeKind::Closure, |p| p.closure())
+                })?
+            }
             K::Kw(Keyword::Function) => self.node(NodeKind::Closure, |p| {
                 p.bump();
                 Ok(ExprKind::Function(p.arms()?))
@@ -614,7 +661,8 @@ impl Parser<'_> {
             fields.push(self.node(if named { NodeKind::Field } else { NodeKind::Path }, |p| {
                 let span = p.peek().span.clone();
                 let name = p.ident()?;
-                let value = if p.eat_p(Punct::Colon) { p.expr()? } else { Expr { kind: ExprKind::Name(name.clone()), span } };
+                let value =
+                    if p.eat_p(Punct::Colon) { p.expr()? } else { Expr { kind: ExprKind::Name(name.clone()), span } };
                 Ok((name, value))
             })?);
             if !self.eat_p(Punct::Comma) {
@@ -644,7 +692,10 @@ impl Parser<'_> {
         self.expect_kw(Keyword::Then)?;
         let then = self.with_else_taken(true, |p| p.body())?;
         let else_ = self.else_branch()?;
-        Ok(Expr { kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), else_ }, span: self.span_from(start) })
+        Ok(Expr {
+            kind: ExprKind::If { cond: Box::new(cond), then: Box::new(then), else_ },
+            span: self.span_from(start),
+        })
     }
 
     pub(super) fn else_branch(&mut self) -> PResult<Option<Box<Expr>>> {
@@ -747,14 +798,18 @@ impl Parser<'_> {
                 .into_iter()
                 .map(|name| Pat { kind: PatKind::Bind { name, mutable: false }, span: span.clone() })
                 .collect();
-            e = Expr { kind: ExprKind::Closure { types: vec![None; params.len()], params, unit: false, body: Box::new(e) }, span };
+            e = Expr {
+                kind: ExprKind::Closure { types: vec![None; params.len()], params, unit: false, body: Box::new(e) },
+                span,
+            };
         }
         Ok(e)
     }
 
     /// What the `(` here opens, for the tree.
     pub(super) fn group_kind(&self) -> NodeKind {
-        if self.peek_at(2).kind == K::P(Punct::RParen) && matches!(self.peek_at(1).kind, K::P(p) if p != Punct::LParen) {
+        if self.peek_at(2).kind == K::P(Punct::RParen) && matches!(self.peek_at(1).kind, K::P(p) if p != Punct::LParen)
+        {
             return NodeKind::OperatorRef;
         }
         let mut level = 0;
@@ -816,7 +871,11 @@ fn number_holes(e: &mut Expr, holes: &mut Vec<String>) {
             *n = name;
         }
         ExprKind::Closure { .. } | ExprKind::Function(_) => {}
-        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => number_holes(a, holes),
+        ExprKind::Field(a, _)
+        | ExprKind::Unary(_, a)
+        | ExprKind::Move(a)
+        | ExprKind::Unsafe(a)
+        | ExprKind::Await(a) => number_holes(a, holes),
         ExprKind::Ref { expr, .. } => number_holes(expr, holes),
         ExprKind::Try { expr, .. } => number_holes(expr, holes),
         ExprKind::Call(f, args) => {

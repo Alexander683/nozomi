@@ -53,7 +53,9 @@ pub(super) fn indentation(source: &str) -> String {
                     // block above them.
                     let next = lexed.tokens.get(event.token as usize + 1);
                     let goes_on = match token.kind {
-                        TokenKind::Punct(Punct::Dot) => next.is_some_and(|t| t.text(source).starts_with(char::is_lowercase)),
+                        TokenKind::Punct(Punct::Dot) => {
+                            next.is_some_and(|t| t.text(source).starts_with(char::is_lowercase))
+                        }
                         TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => true,
                         _ => false,
                     };
@@ -154,10 +156,7 @@ pub(super) fn plan_statement_if(
     if parent == u32::MAX {
         return;
     }
-    if !matches!(
-        tree.node(parent).kind,
-        NodeKind::Block | NodeKind::File
-    ) {
+    if !matches!(tree.node(parent).kind, NodeKind::Block | NodeKind::File) {
         return;
     }
 
@@ -215,10 +214,7 @@ pub(super) fn plan_statement_if(
             return;
         }
         let gap = &source[then_end..stmt_start];
-        if !gap
-            .chars()
-            .all(|c| c == ' ' || c == '\t' || c == '\n')
-        {
+        if !gap.chars().all(|c| c == ' ' || c == '\t' || c == '\n') {
             return;
         }
         let line_end = source[stmt_end..].find('\n').map(|i| stmt_end + i).unwrap_or(source.len());
@@ -233,10 +229,7 @@ pub(super) fn plan_statement_if(
         }
     } else {
         // One-line spelling: break after `then` when the line is too wide.
-        let line_end = source[stmt_end..]
-            .find('\n')
-            .map(|i| stmt_end + i)
-            .unwrap_or(source.len());
+        let line_end = source[stmt_end..].find('\n').map(|i| stmt_end + i).unwrap_or(source.len());
         let width = source[line_start..line_end].chars().count();
         if width > 80 {
             // The gap between `then` and the body must be plain whitespace;

@@ -47,14 +47,28 @@ pub(super) fn layout(source: &str, base: usize, errors: &mut Vec<ParseError>) ->
 
 pub(super) fn layout_lexed(lexed: &Lexed, source: &str, base: usize, errors: &mut Vec<ParseError>) -> Vec<Tok> {
     let layouted = layout::layout(lexed);
-    let found = lexed.errors.iter().map(|e| (&e.range, &e.message)).chain(layouted.errors.iter().map(|e| (&e.range, &e.message)));
-    errors.extend(found.map(|(range, message)| ParseError { range: range.start + base..range.end + base, message: message.clone() }));
+    let found = lexed
+        .errors
+        .iter()
+        .map(|e| (&e.range, &e.message))
+        .chain(layouted.errors.iter().map(|e| (&e.range, &e.message)));
+    errors.extend(
+        found.map(|(range, message)| ParseError {
+            range: range.start + base..range.end + base,
+            message: message.clone(),
+        }),
+    );
     let end = source.len() + base;
     let events = &layouted.events;
     let mut out: Vec<Tok> = Vec::with_capacity(events.len() + 1);
     let mut prev: Option<&Token> = None;
     for (i, event) in events.iter().enumerate() {
-        let at = || events[i..].iter().find(|e| e.kind == EventKind::Token).map_or(end, |e| lexed.tokens[e.token as usize].range.start + base);
+        let at = || {
+            events[i..]
+                .iter()
+                .find(|e| e.kind == EventKind::Token)
+                .map_or(end, |e| lexed.tokens[e.token as usize].range.start + base)
+        };
         match event.kind {
             EventKind::Token => {
                 let t = &lexed.tokens[event.token as usize];

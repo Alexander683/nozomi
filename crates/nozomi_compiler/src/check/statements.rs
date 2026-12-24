@@ -25,7 +25,10 @@ impl<'a> Checker<'a> {
                 let mut types = Vec::new();
                 for f in fns {
                     let t = self.def_mono_type(f, HashMap::new());
-                    self.scopes.last_mut().unwrap().insert(f.name.clone(), Binding { scheme: Scheme::mono(t.clone()), auto_call: f.unit_param && f.params.is_empty() });
+                    self.scopes.last_mut().unwrap().insert(
+                        f.name.clone(),
+                        Binding { scheme: Scheme::mono(t.clone()), auto_call: f.unit_param && f.params.is_empty() },
+                    );
                     self.local_fns.push((f, t.clone()));
                     types.push(t);
                 }
@@ -39,7 +42,14 @@ impl<'a> Checker<'a> {
                 let vt = self.infer(value);
                 self.bind(name, vt);
             }
-            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => {}
+            Stmt::Struct(_)
+            | Stmt::Enum(_)
+            | Stmt::Impl(_)
+            | Stmt::Trait(_)
+            | Stmt::Decl { .. }
+            | Stmt::Mod { .. }
+            | Stmt::Use { .. }
+            | Stmt::Val(_) => {}
             Stmt::Assign { target, op, value, span } => {
                 self.check_race(target, &target.span);
                 let tt = self.place(target);

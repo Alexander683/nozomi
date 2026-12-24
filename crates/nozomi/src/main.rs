@@ -41,10 +41,7 @@ fn main() -> ExitCode {
     }
     // `--canonical` is a flag on `check`; strip it before matching.
     let canonical = args.iter().any(|arg| arg == "--canonical");
-    let args: Vec<String> = args
-        .into_iter()
-        .filter(|arg| arg != "--canonical")
-        .collect();
+    let args: Vec<String> = args.into_iter().filter(|arg| arg != "--canonical").collect();
     // `nozomi check <file.nz>` or `nozomi fmt <file.nz>`; a bare `<file.nz>`
     // also works for check for now.
     let (subcommand, path): (&str, &str) = match args.as_slice() {
@@ -88,10 +85,7 @@ fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
         let (_, changes) = nozomi_syntax::format::format_report(source);
         for change in &changes {
             let (line, column) = line_and_column(source, change.start);
-            println!(
-                "{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region",
-                change.pass
-            );
+            println!("{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region", change.pass);
             regions += 1;
         }
     }
@@ -189,7 +183,8 @@ fn compiler_command(args: &[String]) -> ExitCode {
     let handle = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
-            let (result, _) = nozomi_compiler::eval::run_checked(&file, program_args, nozomi_compiler::eval::Output::Stdout, facts);
+            let (result, _) =
+                nozomi_compiler::eval::run_checked(&file, program_args, nozomi_compiler::eval::Output::Stdout, facts);
             match result {
                 Ok(code) => code,
                 Err(e) => {
@@ -304,11 +299,8 @@ fn print_check_error(sources: &nozomi_compiler::link::Sources, e: &nozomi_compil
     eprintln!("error[{}]: {}", e.code, e.message);
     eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
     eprintln!("{:gutter$} |", "");
-    let mut marks: Vec<(std::ops::Range<usize>, char, String)> = e
-        .notes
-        .iter()
-        .map(|(s, m)| (s.clone(), '-', m.clone()))
-        .collect();
+    let mut marks: Vec<(std::ops::Range<usize>, char, String)> =
+        e.notes.iter().map(|(s, m)| (s.clone(), '-', m.clone())).collect();
     marks.push((e.span.clone(), '^', e.label.clone().unwrap_or_default()));
     marks.sort_by_key(|m| m.0.start);
     let mut last_line = 0;

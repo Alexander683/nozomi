@@ -10,7 +10,10 @@
 //!
 //! What this can't compile yet is an `unsupported` error, never wrong code.
 
-use crate::ast::{self, Arm, BinOp, EnumDef, ExprKind, FnDef, Pat as APat, PatKind, Receiver, Span, StrPart, StructDef, TryLabel, Type, UnOp, VariantPayload};
+use crate::ast::{
+    self, Arm, BinOp, EnumDef, ExprKind, FnDef, Pat as APat, PatKind, Receiver, Span, StrPart, StructDef, TryLabel,
+    Type, UnOp, VariantPayload,
+};
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
 use std::collections::{HashMap, HashSet};
@@ -136,7 +139,12 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>) -> Result<Program, Vec<C
                 l.consts.insert(name.clone(), value);
             }
             ast::Stmt::Fns { fns, .. } => main = fns.iter().find(|f| f.name == "main").or(main),
-            ast::Stmt::Impl(_) | ast::Stmt::Trait(_) | ast::Stmt::Decl { .. } | ast::Stmt::Mod { .. } | ast::Stmt::Use { .. } | ast::Stmt::Val(_) => {}
+            ast::Stmt::Impl(_)
+            | ast::Stmt::Trait(_)
+            | ast::Stmt::Decl { .. }
+            | ast::Stmt::Mod { .. }
+            | ast::Stmt::Use { .. }
+            | ast::Stmt::Val(_) => {}
             other => top_level = top_level.or(Some(stmt_span(other))),
         }
     }
@@ -166,7 +174,14 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>) -> Result<Program, Vec<C
 fn stmt_span(s: &ast::Stmt) -> Span {
     use ast::Stmt::*;
     match s {
-        Let { span, .. } | Assign { span, .. } | For { span, .. } | While { span, .. } | Return { span, .. } | Next { span, .. } | Break { span, .. } | Fail { span, .. } => span.clone(),
+        Let { span, .. }
+        | Assign { span, .. }
+        | For { span, .. }
+        | While { span, .. }
+        | Return { span, .. }
+        | Next { span, .. }
+        | Break { span, .. }
+        | Fail { span, .. } => span.clone(),
         Expr(e) => e.span.clone(),
         _ => 0..0,
     }
@@ -223,7 +238,14 @@ pub fn source_name(core: &str) -> &str {
 
 impl<'a> Lowerer<'a> {
     fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
-        self.errors.push(CheckError { code, message: message.into(), span: span.clone(), label: None, notes: vec![], help: None });
+        self.errors.push(CheckError {
+            code,
+            message: message.into(),
+            span: span.clone(),
+            label: None,
+            notes: vec![],
+            help: None,
+        });
         self.errors.last_mut().unwrap()
     }
     fn unsupported(&mut self, span: &Span, what: &str) {
@@ -239,7 +261,9 @@ impl<'a> Lowerer<'a> {
 
     fn is_copy(&self, t: &Ty) -> bool {
         match t {
-            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) | Ty::Ptr(..) => true,
+            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) | Ty::Ptr(..) => {
+                true
+            }
             Ty::Option(t) => self.is_copy(t),
             Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
             Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t)),
@@ -352,9 +376,15 @@ impl<'a> Lowerer<'a> {
     }
     /// The variants of an enum type, or a struct as one variant.
     fn variants(&mut self, t: &Ty) -> Vec<Variant> {
-        let one = |name: &str, t: &Ty| Variant { name: name.into(), record: false, fields: vec![Field { name: "0".into(), ty: t.clone(), boxed: false }] };
+        let one = |name: &str, t: &Ty| Variant {
+            name: name.into(),
+            record: false,
+            fields: vec![Field { name: "0".into(), ty: t.clone(), boxed: false }],
+        };
         match t {
-            Ty::Option(x) => return vec![one("Some", x), Variant { name: "None".into(), record: false, fields: vec![] }],
+            Ty::Option(x) => {
+                return vec![one("Some", x), Variant { name: "None".into(), record: false, fields: vec![] }]
+            }
             Ty::Result(x, y) => return vec![one("Ok", x), one("Err", y)],
             _ => {}
         }
@@ -373,8 +403,12 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .map(|v| match &v.payload {
                     VariantPayload::None => (v.name.clone(), false, vec![]),
-                    VariantPayload::Tuple(ts) => (v.name.clone(), false, ts.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect()),
-                    VariantPayload::Record(fs) => (v.name.clone(), true, fs.iter().map(|(n, t)| (n.clone(), t)).collect()),
+                    VariantPayload::Tuple(ts) => {
+                        (v.name.clone(), false, ts.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect())
+                    }
+                    VariantPayload::Record(fs) => {
+                        (v.name.clone(), true, fs.iter().map(|(n, t)| (n.clone(), t)).collect())
+                    }
                 })
                 .collect();
         } else {
@@ -421,7 +455,8 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-                args.iter().any(|a| self.contains(a, target, seen)) || fields.iter().any(|f| self.written_contains(f, target, seen))
+                args.iter().any(|a| self.contains(a, target, seen))
+                    || fields.iter().any(|f| self.written_contains(f, target, seen))
             }
             _ => false,
         }
@@ -433,7 +468,10 @@ impl<'a> Lowerer<'a> {
                 match n.as_str() {
                     "Vector" | "Vec" | "List" | "Map" => false,
                     "Option" | "Result" | "Box" => args.iter().any(|a| self.written_contains(a, target, seen)),
-                    _ => self.contains(&Ty::Named(n, vec![]), target, seen) || args.iter().any(|a| self.written_contains(a, target, seen)),
+                    _ => {
+                        self.contains(&Ty::Named(n, vec![]), target, seen)
+                            || args.iter().any(|a| self.written_contains(a, target, seen))
+                    }
                 }
             }
             Type::Tuple(ts) => ts.iter().any(|t| self.written_contains(t, target, seen)),
@@ -496,7 +534,8 @@ impl<'a> Lowerer<'a> {
     fn need_own(&mut self, place: &Expr) {
         if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
             let name = source_name(n).to_string();
-            let e = self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
+            let e =
+                self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
             e.help = Some("copy it with `.clone`".into());
             return;
         }
@@ -521,17 +560,29 @@ impl<'a> Lowerer<'a> {
         let err = self.error(
             "move-out-of-borrow",
             &place.span,
-            if in_vector { format!("this would move an element out of `{name}`") } else { format!("`{name}` is borrowed here, so its value can't be moved") },
+            if in_vector {
+                format!("this would move an element out of `{name}`")
+            } else {
+                format!("`{name}` is borrowed here, so its value can't be moved")
+            },
         );
         err.label = Some("an owned value is needed here".into());
-        err.help = Some(if in_vector { "copy it with `.clone`".into() } else { "copy it with `.clone`, or take the value with `move` in the `match` or `for` that borrows it".into() });
+        err.help = Some(if in_vector {
+            "copy it with `.clone`".into()
+        } else {
+            "copy it with `.clone`, or take the value with `move` in the `match` or `for` that borrows it".into()
+        });
     }
 
     /// Check that a place can be changed.
     fn need_mut(&mut self, place: &Expr) {
         if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
             let name = source_name(n).to_string();
-            let e = self.error("data-race", &place.span, format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"));
+            let e = self.error(
+                "data-race",
+                &place.span,
+                format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"),
+            );
             e.help = Some(check::RACE_HELP.into());
             return;
         }
@@ -559,7 +610,11 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 let name = root(place).map(source_name).unwrap_or("this").to_string();
-                let e = self.error("not-mutable", &place.span, format!("`{name}` is a read-only borrow, so it can't be changed"));
+                let e = self.error(
+                    "not-mutable",
+                    &place.span,
+                    format!("`{name}` is a read-only borrow, so it can't be changed"),
+                );
                 e.help = Some("borrow it mutably: `for mut`, `match &mut` or a `&mut` parameter".into());
             }
             _ => {}
@@ -603,7 +658,8 @@ impl<'a> Lowerer<'a> {
             let r = self.borrow(e);
             return ex(Kind::Std("range.to_vector", vec![r]), want.clone(), &span);
         }
-        let err = self.error("move-out-of-borrow", &e.span, "this holds borrowed values, but owned ones are needed here");
+        let err =
+            self.error("move-out-of-borrow", &e.span, "this holds borrowed values, but owned ones are needed here");
         err.help = Some("copy them first, as in `.map (fun x -> x.clone)`".into());
         e
     }
@@ -626,7 +682,11 @@ impl<'a> Lowerer<'a> {
             return e;
         }
         let e = deref_all(e);
-        if self.is_copy(&e.ty) { self.take(e) } else { self.borrow(e) }
+        if self.is_copy(&e.ty) {
+            self.take(e)
+        } else {
+            self.borrow(e)
+        }
     }
 
     // ------------------------------------------------------------- program
@@ -694,7 +754,14 @@ impl<'a> Lowerer<'a> {
 
     /// The copy of `def` for these argument types: its name, the types its
     /// parameters are passed as, and its result.
-    fn instance(&mut self, def: &'a FnDef, self_name: Option<String>, local: Option<&LocalFn<'a>>, actual: Vec<Ty>, hint: Option<&Ty>) -> (String, Vec<Ty>, Ty) {
+    fn instance(
+        &mut self,
+        def: &'a FnDef,
+        self_name: Option<String>,
+        local: Option<&LocalFn<'a>>,
+        actual: Vec<Ty>,
+        hint: Option<&Ty>,
+    ) -> (String, Vec<Ty>, Ty) {
         let sig = self.t.fns[&(def as *const _)].clone();
         let check::Ty::Fn(ps, r) = &sig else { unreachable!() };
         // A local function shares the type arguments of the function around it.
@@ -722,13 +789,24 @@ impl<'a> Lowerer<'a> {
         // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
         let ret = match (&def.ret, ret) {
             // `&Entry?`: maybe a borrowed one.
-            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t)) if matches!(**inner, Type::Option(_)) && !self.is_copy(&t) => Ty::Option(bx(t.by_ref())),
+            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t))
+                if matches!(**inner, Type::Option(_)) && !self.is_copy(&t) =>
+            {
+                Ty::Option(bx(t.by_ref()))
+            }
             (Some(Type::Ref { mutable: false, .. }), t) if !self.is_copy(&t) => t.by_ref(),
-            (Some(Type::Option(inner)), Ty::Option(t)) if matches!(**inner, Type::Ref { mutable: false, .. }) && !self.is_copy(&t) => Ty::Option(bx(t.by_ref())),
+            (Some(Type::Option(inner)), Ty::Option(t))
+                if matches!(**inner, Type::Ref { mutable: false, .. }) && !self.is_copy(&t) =>
+            {
+                Ty::Option(bx(t.by_ref()))
+            }
             (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
             (_, t) => t,
         };
-        if holds_borrow(&ret) && def.receiver.is_none() && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1 {
+        if holds_borrow(&ret)
+            && def.receiver.is_none()
+            && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1
+        {
             self.unsupported(&def.span, "a function that returns a borrow of one of several parameters");
         }
         // How each parameter is passed: as written, or as inferred.
@@ -769,13 +847,29 @@ impl<'a> Lowerer<'a> {
         }
         let name = self.fresh(&def.name);
         self.names.insert(key.clone(), name.clone());
-        self.jobs.push(Job { key, name: name.clone(), def, params: params.clone(), ret: ret.clone(), subst, self_name, local: local.cloned() });
+        self.jobs.push(Job {
+            key,
+            name: name.clone(),
+            def,
+            params: params.clone(),
+            ret: ret.clone(),
+            subst,
+            self_name,
+            local: local.cloned(),
+        });
         (name, params, ret)
     }
 
     fn function(&mut self, job: Job<'a>) -> Function {
         let def = job.def;
-        self.cx = Ctx { key: Some(job.key), scopes: vec![HashMap::new()], subst: job.subst, ret: vec![job.ret.clone()], self_name: job.self_name, ..Ctx::default() };
+        self.cx = Ctx {
+            key: Some(job.key),
+            scopes: vec![HashMap::new()],
+            subst: job.subst,
+            ret: vec![job.ret.clone()],
+            self_name: job.self_name,
+            ..Ctx::default()
+        };
         let mut params = Vec::new();
         let mut stmts = Vec::new();
         let mut tys = job.params.iter().cloned();
@@ -798,7 +892,10 @@ impl<'a> Lowerer<'a> {
                 }
                 _ => {
                     let name = self.fresh("param");
-                    self.cx.vars.insert(name.clone(), Var { ty: ty.clone(), mutable: false, param: p.ty.is_none().then_some((i, false)) });
+                    self.cx.vars.insert(
+                        name.clone(),
+                        Var { ty: ty.clone(), mutable: false, param: p.ty.is_none().then_some((i, false)) },
+                    );
                     let e = ex(Kind::Local(name.clone()), ty.clone(), &p.pat.span);
                     let value = self.borrow_place(e);
                     let pat = self.pat(&p.pat, &value.ty.clone());
@@ -822,7 +919,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         let ret = job.ret;
-        let implicit_ok = matches!(&ret, Ty::Result(ok, _) if **ok == Ty::Unit) && crate::eval::fn_is_fallible(def) && self.type_of(&def.body) == Ty::Unit;
+        let implicit_ok = matches!(&ret, Ty::Result(ok, _) if **ok == Ty::Unit)
+            && crate::eval::fn_is_fallible(def)
+            && self.type_of(&def.body) == Ty::Unit;
         let body = if implicit_ok {
             let b = self.tail(&def.body, &Ty::Unit);
             stmts.push(Stmt::Expr(b));
@@ -830,9 +929,17 @@ impl<'a> Lowerer<'a> {
             ex(Kind::Block(stmts, Some(bx(ok))), ret.clone(), &def.span)
         } else {
             let b = self.tail(&def.body, &ret);
-            if stmts.is_empty() { b } else { ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span) }
+            if stmts.is_empty() {
+                b
+            } else {
+                ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span)
+            }
         };
-        let lent = def.receiver.is_none().then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. })))).flatten();
+        let lent = def
+            .receiver
+            .is_none()
+            .then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. }))))
+            .flatten();
         let lends = holds_borrow(&ret).then_some(lent.unwrap_or(0));
         Function { name: job.name, params, ret, body, span: def.span.clone(), lends }
     }
@@ -870,7 +977,11 @@ impl<'a> Lowerer<'a> {
         self.own_as(x, want)
     }
     fn discard(&mut self, x: Expr) -> Expr {
-        if is_place(&x) { self.borrow(x) } else { x }
+        if is_place(&x) {
+            self.borrow(x)
+        } else {
+            x
+        }
     }
 
     fn block(&mut self, stmts: &'a [ast::Stmt], want: &Ty, span: &Span) -> Expr {
@@ -1022,7 +1133,9 @@ impl<'a> Lowerer<'a> {
                 if par {
                     return self.unsupported(&iter.span, "a `par for` over your own iterator");
                 }
-                let Some((def, _)) = self.t.methods.get(n).and_then(|ms| ms.iter().find(|(f, _)| f.name == "next")).cloned() else {
+                let Some((def, _)) =
+                    self.t.methods.get(n).and_then(|ms| ms.iter().find(|(f, _)| f.name == "next")).cloned()
+                else {
                     return self.unsupported(&iter.span, "this loop");
                 };
                 let x = self.own_as(x, t);
@@ -1036,7 +1149,11 @@ impl<'a> Lowerer<'a> {
         out.push(stmt);
     }
     fn for_body(&mut self, par: bool, pat: &'a APat, elem: &Ty, iter: Iter, body: E<'a>) -> Stmt {
-        let outside = if par { Some(std::mem::replace(&mut self.cx.shared, self.cx.vars.keys().cloned().collect())) } else { None };
+        let outside = if par {
+            Some(std::mem::replace(&mut self.cx.shared, self.cx.vars.keys().cloned().collect()))
+        } else {
+            None
+        };
         let stmt = self.scoped(|l| {
             let pat = l.pat(pat, elem);
             Stmt::For { par, pat, iter, body: l.tail(body, &Ty::Unit) }
@@ -1162,7 +1279,10 @@ impl<'a> Lowerer<'a> {
             }
             PatKind::As(inner, name) => {
                 let i = self.pat(inner, ty);
-                if !matches!(ty, Ty::Ref(_)) && !self.is_copy(ty) && !matches!(inner.kind, PatKind::Wild | PatKind::Lit(_)) {
+                if !matches!(ty, Ty::Ref(_))
+                    && !self.is_copy(ty)
+                    && !matches!(inner.kind, PatKind::Wild | PatKind::Lit(_))
+                {
                     self.unsupported(&p.span, "`as` on a value that is moved");
                 }
                 let b = self.bind(name, false, ty);
@@ -1293,14 +1413,22 @@ impl<'a> Lowerer<'a> {
                     if let Ty::Ptr(t, mutable) = x.ty.strip().clone() {
                         let x = self.own_as(x, &Ty::Ptr(t.clone(), mutable));
                         let ty = if mutable { Ty::RefMut(t) } else { Ty::Ref(t) };
-                        return deref(ex(Kind::Std(if mutable { "ptr.place_mut" } else { "ptr.place" }, vec![x]), ty, span));
+                        return deref(ex(
+                            Kind::Std(if mutable { "ptr.place_mut" } else { "ptr.place" }, vec![x]),
+                            ty,
+                            span,
+                        ));
                     }
                     deref(x)
                 }
             },
             ExprKind::Ref { mutable, expr } => {
                 let x = self.expr(expr, None);
-                if *mutable { self.borrow_mut(x) } else { self.borrow(x) }
+                if *mutable {
+                    self.borrow_mut(x)
+                } else {
+                    self.borrow(x)
+                }
             }
             ExprKind::Unsafe(x) => self.expr(x, want),
             ExprKind::Move(x) => {
@@ -1509,7 +1637,11 @@ impl<'a> Lowerer<'a> {
                 StrPart::Text(s) => out.push(Part::Text(s.clone())),
                 StrPart::Hole { expr, spec } => {
                     let x = self.expr(expr, None);
-                    let x = if spec.as_deref().is_some_and(|s| s.ends_with('?')) { self.borrow(x) } else { self.displayed(x) };
+                    let x = if spec.as_deref().is_some_and(|s| s.ends_with('?')) {
+                        self.borrow(x)
+                    } else {
+                        self.displayed(x)
+                    };
                     if let Some(s) = spec {
                         if parse_spec(s).is_none() {
                             self.error("format-spec", &expr.span, format!("`{s}` is not a format spec"));
@@ -1526,7 +1658,12 @@ impl<'a> Lowerer<'a> {
     /// `Display` is turned into a string first.
     fn displayed(&mut self, x: Expr) -> Expr {
         if let Ty::Named(n, _) = x.ty.strip().clone() {
-            let def = self.t.methods.get(&n).and_then(|ms| ms.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display"))).map(|m| m.0);
+            let def = self
+                .t
+                .methods
+                .get(&n)
+                .and_then(|ms| ms.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display")))
+                .map(|m| m.0);
             if let Some(def) = def {
                 let span = x.span.clone();
                 let t = x.ty.strip().clone();
@@ -1616,7 +1753,9 @@ impl<'a> Lowerer<'a> {
             guard: None,
             body: ex(Kind::Move(bx(ex(Kind::Local(value), ok.clone(), span))), ok.clone(), span),
         };
-        let err_value = failure.as_ref().map(|t| ex(Kind::Move(bx(ex(Kind::Local(error.clone()), t.clone(), span))), t.clone(), span));
+        let err_value = failure
+            .as_ref()
+            .map(|t| ex(Kind::Move(bx(ex(Kind::Local(error.clone()), t.clone(), span))), t.clone(), span));
         let target = match &ret {
             Ty::Result(_, e) => (**e).clone(),
             _ => Ty::Unit,
@@ -1651,7 +1790,11 @@ impl<'a> Lowerer<'a> {
             }
         };
         let subs = failure.map(|t| vec![Pat::Bind(error, t, false)]).unwrap_or_default();
-        let bad_arm = crate::core::Arm { pat: Pat::Variant(x.ty.clone(), variant(bad), subs), guard: None, body: ex(Kind::Return(bx(returned)), ok.clone(), span) };
+        let bad_arm = crate::core::Arm {
+            pat: Pat::Variant(x.ty.clone(), variant(bad), subs),
+            guard: None,
+            body: ex(Kind::Return(bx(returned)), ok.clone(), span),
+        };
         ex(Kind::Match(bx(x), vec![good_arm, bad_arm]), ok, span)
     }
 
@@ -1666,9 +1809,15 @@ impl<'a> Lowerer<'a> {
             return ex(Kind::Std("error.new", vec![m]), Ty::Error, span);
         }
         if let Ty::Named(n, _) = target {
-            let froms: Vec<String> = self.enums.get(n).map(|d| d.variants.iter().filter(|v| v.from).map(|v| v.name.clone()).collect()).unwrap_or_default();
+            let froms: Vec<String> = self
+                .enums
+                .get(n)
+                .map(|d| d.variants.iter().filter(|v| v.from).map(|v| v.name.clone()).collect())
+                .unwrap_or_default();
             let vs = self.variants(target);
-            if let Some(v) = vs.iter().find(|v| froms.contains(&v.name) && v.fields.first().is_some_and(|f| f.ty == e.ty)) {
+            if let Some(v) =
+                vs.iter().find(|v| froms.contains(&v.name) && v.fields.first().is_some_and(|f| f.ty == e.ty))
+            {
                 return ex(Kind::Variant(v.name.clone(), vec![e]), target.clone(), span);
             }
         }
@@ -1749,7 +1898,9 @@ impl<'a> Lowerer<'a> {
             Arg::Core(x) => x.ty.clone(),
             Arg::Ast(e) => {
                 let t = self.type_of(e);
-                if matches!(t, Ty::Vector(_) | Ty::Option(_) | Ty::Map(..) | Ty::Tuple(_)) && matches!(e.kind, ExprKind::Name(_)) {
+                if matches!(t, Ty::Vector(_) | Ty::Option(_) | Ty::Map(..) | Ty::Tuple(_))
+                    && matches!(e.kind, ExprKind::Name(_))
+                {
                     return self.expr(e, None).ty;
                 }
                 t
@@ -1823,7 +1974,10 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Field(base, name) => {
                 if let ExprKind::Name(tn) = &base.kind {
-                    let known = self.structs.contains_key(tn) || self.enums.contains_key(tn) || crate::builtins::is_builtin_type(tn) || tn == "Self";
+                    let known = self.structs.contains_key(tn)
+                        || self.enums.contains_key(tn)
+                        || crate::builtins::is_builtin_type(tn)
+                        || tn == "Self";
                     if self.lookup(tn).is_none() && known {
                         let tn = if tn == "Self" { self.cx.self_name.clone().unwrap_or_default() } else { tn.clone() };
                         let t = result(self);
@@ -1858,7 +2012,11 @@ impl<'a> Lowerer<'a> {
             }
             _ => {
                 let x = self.expr(f, None);
-                if args.is_empty() { x } else { self.call_value(x, args, span) }
+                if args.is_empty() {
+                    x
+                } else {
+                    self.call_value(x, args, span)
+                }
             }
         }
     }
@@ -1878,7 +2036,9 @@ impl<'a> Lowerer<'a> {
         }
         // `Some x` where the context wants borrowed contents.
         let ty = match want {
-            Some(w @ (Ty::Option(_) | Ty::Result(..))) if std::mem::discriminant(w) == std::mem::discriminant(&ty) => w.clone(),
+            Some(w @ (Ty::Option(_) | Ty::Result(..))) if std::mem::discriminant(w) == std::mem::discriminant(&ty) => {
+                w.clone()
+            }
             _ => ty,
         };
         let Some(v) = self.variants(&ty).into_iter().find(|v| v.name == name) else {
@@ -1891,7 +2051,16 @@ impl<'a> Lowerer<'a> {
 
     /// Call a function written in Nozomi.
     #[allow(clippy::too_many_arguments)]
-    fn call_fn(&mut self, def: &'a FnDef, self_name: Option<String>, local: Option<&LocalFn<'a>>, recv: Option<Expr>, args: Args<'a>, hint: Option<Ty>, span: &Span) -> Expr {
+    fn call_fn(
+        &mut self,
+        def: &'a FnDef,
+        self_name: Option<String>,
+        local: Option<&LocalFn<'a>>,
+        recv: Option<Expr>,
+        args: Args<'a>,
+        hint: Option<Ty>,
+        span: &Span,
+    ) -> Expr {
         // Match arguments to parameters.
         let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);
         let given: Vec<Option<Arg<'a>>> = def
@@ -1938,7 +2107,8 @@ impl<'a> Lowerer<'a> {
                 Some(a) if matches!(t, Ty::RefMut(_)) => {
                     let x = self.arg(a, None);
                     if !matches!(x.kind, Kind::RefMut(_)) {
-                        let e = self.error("missing-mut-borrow", &x.span, format!("`{}` changes this argument", def.name));
+                        let e =
+                            self.error("missing-mut-borrow", &x.span, format!("`{}` changes this argument", def.name));
                         e.help = Some("say so at the call: write `&mut` before it (D256)".into());
                     }
                     x
@@ -1973,7 +2143,16 @@ impl<'a> Lowerer<'a> {
 
     /// `Type.name args`
     #[allow(clippy::too_many_arguments)]
-    fn associated(&mut self, tn: &str, name: &str, f: E<'a>, mut args: Args<'a>, ty: Ty, want: Option<&Ty>, span: &Span) -> Expr {
+    fn associated(
+        &mut self,
+        tn: &str,
+        name: &str,
+        f: E<'a>,
+        mut args: Args<'a>,
+        ty: Ty,
+        want: Option<&Ty>,
+        span: &Span,
+    ) -> Expr {
         let method = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
         if let Some(def) = method {
             if args.is_empty() && (!def.params.is_empty() || def.receiver.is_some()) {
@@ -2117,7 +2296,12 @@ impl<'a> Lowerer<'a> {
         }
         let hint = as_core(&ty);
         let (name, params, _) = self.instance(def, Some(core.into()), None, actual, Some(&hint));
-        let args = args.into_iter().zip(params).enumerate().map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) }).collect();
+        let args = args
+            .into_iter()
+            .zip(params)
+            .enumerate()
+            .map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) })
+            .collect();
         ex(Kind::Call(name, args), ty, span)
     }
     /// The place of `m[k]`, which starts out empty or 0 (D267).
@@ -2143,7 +2327,16 @@ impl<'a> Lowerer<'a> {
 
     /// `recv.name args`
     #[allow(clippy::too_many_arguments)]
-    fn member(&mut self, recv: Expr, name: &str, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
+    fn member(
+        &mut self,
+        recv: Expr,
+        name: &str,
+        f: E<'a>,
+        args: Args<'a>,
+        hint: Option<Ty>,
+        site: E<'a>,
+        want: Option<&Ty>,
+    ) -> Expr {
         let span = &site.span;
         let base = recv.ty.strip().clone();
         if let Ty::Tuple(ts) = &base {
@@ -2153,7 +2346,8 @@ impl<'a> Lowerer<'a> {
         }
         if let Ty::Named(n, _) = &base {
             if self.structs.contains_key(n) {
-                let field = self.variants(&base).into_iter().next().and_then(|v| v.fields.into_iter().find(|f| f.name == name));
+                let field =
+                    self.variants(&base).into_iter().next().and_then(|v| v.fields.into_iter().find(|f| f.name == name));
                 if let Some(fd) = field {
                     let x = ex(Kind::Field(bx(deref_all(recv)), name.to_string(), fd.boxed), fd.ty, &f.span);
                     return if args.is_empty() { x } else { self.call_value(x, args, span) };
@@ -2162,7 +2356,8 @@ impl<'a> Lowerer<'a> {
             let mut def = self.t.methods.get(n).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
             if def.is_none() {
                 for tr in self.t.impls.get(n).into_iter().flatten() {
-                    def = def.or_else(|| self.t.defaults.get(tr).and_then(|ds| ds.iter().find(|d| d.name == name)).copied());
+                    def = def
+                        .or_else(|| self.t.defaults.get(tr).and_then(|ds| ds.iter().find(|d| d.name == name)).copied());
                 }
             }
             if let Some(def) = def {
@@ -2182,7 +2377,10 @@ impl<'a> Lowerer<'a> {
             Ty::Option(_) => Some("Option"),
             _ => None,
         };
-        let def = builtin.and_then(|n| self.t.methods.get(n)).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+        let def = builtin
+            .and_then(|n| self.t.methods.get(n))
+            .and_then(|ms| ms.iter().find(|(d, _)| d.name == name))
+            .map(|m| m.0);
         if let Some(def) = def {
             if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                 return self.function_value(f, want);
@@ -2475,7 +2673,10 @@ impl<'a> Lowerer<'a> {
         // they are called on when it's a variable of this function.
         // DESIGN-Q: do `take` and `skip` consume a Vector variable? The docs
         // have them on iterators only.
-        let keeps = matches!(name, "take" | "skip") && !self.is_copy(&t) && matches!(&recv.kind, Kind::Local(_)) && matches!(recv.ty, Ty::Vector(_));
+        let keeps = matches!(name, "take" | "skip")
+            && !self.is_copy(&t)
+            && matches!(&recv.kind, Kind::Local(_))
+            && matches!(recv.ty, Ty::Vector(_));
         let recv = if keeps { self.take(recv) } else { recv };
         let (items, elem) = self.items(recv, &t);
         let copy = self.is_copy(&elem);
@@ -2485,7 +2686,9 @@ impl<'a> Lowerer<'a> {
             "len" | "count" => std("items.count", vec![items], ty),
             "sum" => std("items.sum", vec![items], elem.strip().clone()),
             "max" | "min" => std(if name == "max" { "items.max" } else { "items.min" }, vec![items], option(elem)),
-            "first" | "last" => std(if name == "first" { "items.first" } else { "items.last" }, vec![items], option(elem)),
+            "first" | "last" => {
+                std(if name == "first" { "items.first" } else { "items.last" }, vec![items], option(elem))
+            }
             "get" => {
                 let i = self.arg_as(&a(0), &usize_);
                 std("items.get", vec![items, i], option(elem))
@@ -2563,9 +2766,13 @@ fn binds_names(p: &APat) -> bool {
     match &p.kind {
         PatKind::Bind { .. } | PatKind::As(..) => true,
         PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().any(binds_names),
-        PatKind::Variant { args, record, .. } => args.iter().any(binds_names) || record.iter().any(|(fs, _)| fs.iter().any(|f| binds_names(&f.1))),
+        PatKind::Variant { args, record, .. } => {
+            args.iter().any(binds_names) || record.iter().any(|(fs, _)| fs.iter().any(|f| binds_names(&f.1)))
+        }
         PatKind::Struct { fields, .. } => fields.iter().any(|f| binds_names(&f.1)),
-        PatKind::Slice { before, rest, after } => matches!(rest, Some(Some(_))) || before.iter().chain(after).any(binds_names),
+        PatKind::Slice { before, rest, after } => {
+            matches!(rest, Some(Some(_))) || before.iter().chain(after).any(binds_names)
+        }
         PatKind::Wild | PatKind::Lit(_) | PatKind::Unit => false,
     }
 }
@@ -2577,7 +2784,9 @@ fn alternatives(p: &APat) -> Vec<APat> {
     fn product(ps: &[APat]) -> Vec<Vec<APat>> {
         ps.iter().fold(vec![vec![]], |acc, p| {
             let alts = alternatives(p);
-            acc.iter().flat_map(|row| alts.iter().map(move |a| row.iter().cloned().chain([a.clone()]).collect())).collect()
+            acc.iter()
+                .flat_map(|row| alts.iter().map(move |a| row.iter().cloned().chain([a.clone()]).collect()))
+                .collect()
         })
     }
     fn fields(fs: &[(String, APat)]) -> Vec<Vec<(String, APat)>> {
@@ -2587,11 +2796,18 @@ fn alternatives(p: &APat) -> Vec<APat> {
     match &p.kind {
         PatKind::Or(ps) => ps.iter().flat_map(alternatives).collect(),
         PatKind::Tuple(ps) => product(ps).into_iter().map(|r| with(PatKind::Tuple(r))).collect(),
-        PatKind::Variant { name, args, record: None } => product(args).into_iter().map(|r| with(PatKind::Variant { name: name.clone(), args: r, record: None })).collect(),
-        PatKind::Variant { name, record: Some((fs, open)), .. } => {
-            fields(fs).into_iter().map(|r| with(PatKind::Variant { name: name.clone(), args: vec![], record: Some((r, *open)) })).collect()
-        }
-        PatKind::Struct { name, fields: fs, rest } => fields(fs).into_iter().map(|r| with(PatKind::Struct { name: name.clone(), fields: r, rest: *rest })).collect(),
+        PatKind::Variant { name, args, record: None } => product(args)
+            .into_iter()
+            .map(|r| with(PatKind::Variant { name: name.clone(), args: r, record: None }))
+            .collect(),
+        PatKind::Variant { name, record: Some((fs, open)), .. } => fields(fs)
+            .into_iter()
+            .map(|r| with(PatKind::Variant { name: name.clone(), args: vec![], record: Some((r, *open)) }))
+            .collect(),
+        PatKind::Struct { name, fields: fs, rest } => fields(fs)
+            .into_iter()
+            .map(|r| with(PatKind::Struct { name: name.clone(), fields: r, rest: *rest }))
+            .collect(),
         PatKind::Slice { before, rest, after } => {
             let all: Vec<APat> = before.iter().chain(after).cloned().collect();
             product(&all)
@@ -2602,7 +2818,9 @@ fn alternatives(p: &APat) -> Vec<APat> {
                 })
                 .collect()
         }
-        PatKind::As(inner, n) => alternatives(inner).into_iter().map(|i| with(PatKind::As(Box::new(i), n.clone()))).collect(),
+        PatKind::As(inner, n) => {
+            alternatives(inner).into_iter().map(|i| with(PatKind::As(Box::new(i), n.clone()))).collect()
+        }
         _ => vec![p.clone()],
     }
 }

@@ -52,7 +52,11 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 if args.len() != payload.len() {
-                    self.error("type-mismatch", &p.span, format!("`.{name}` holds {} value(s), but the pattern names {}", payload.len(), args.len()));
+                    self.error(
+                        "type-mismatch",
+                        &p.span,
+                        format!("`.{name}` holds {} value(s), but the pattern names {}", payload.len(), args.len()),
+                    );
                     return;
                 }
                 for (a, at) in args.iter().zip(payload) {
@@ -67,7 +71,11 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Ty::Var(_) => {
-                    self.error("annotation-needed", &p.span, "the type of this value isn't known here, so its fields can't be matched");
+                    self.error(
+                        "annotation-needed",
+                        &p.span,
+                        "the type of this value isn't known here, so its fields can't be matched",
+                    );
                 }
                 other => {
                     let s = self.show(&other);
@@ -122,11 +130,21 @@ impl<'a> Checker<'a> {
 
     /// The payload types of variant `name` of the enum `t` is (or, if `t`
     /// is unknown, the one enum that has such a variant, D257).
-    pub(super) fn variant_payload(&mut self, name: &str, t: &Ty, span: &Span) -> Option<(Vec<Ty>, Option<Vec<String>>)> {
+    pub(super) fn variant_payload(
+        &mut self,
+        name: &str,
+        t: &Ty,
+        span: &Span,
+    ) -> Option<(Vec<Ty>, Option<Vec<String>>)> {
         let enum_name = match self.enum_with_variant(name, t) {
             Some(n) => n,
             None => {
-                let cands: Vec<String> = self.enums.iter().filter(|(_, e)| e.variants.iter().any(|v| v.name == name)).map(|(n, _)| n.clone()).collect();
+                let cands: Vec<String> = self
+                    .enums
+                    .iter()
+                    .filter(|(_, e)| e.variants.iter().any(|v| v.name == name))
+                    .map(|(n, _)| n.clone())
+                    .collect();
                 match cands.len() {
                     0 => {
                         self.error("unknown-name", span, format!("no enum in scope has a variant `{name}`"));
@@ -136,7 +154,11 @@ impl<'a> Checker<'a> {
                     _ => {
                         let mut c = cands;
                         c.sort();
-                        let e = self.error("annotation-needed", span, format!("more than one enum has a variant `{name}`: {}", c.join(", ")));
+                        let e = self.error(
+                            "annotation-needed",
+                            span,
+                            format!("more than one enum has a variant `{name}`: {}", c.join(", ")),
+                        );
                         e.help = Some(format!("write the path, as in `{}.{name}`", c[0]));
                         return None;
                     }
@@ -172,7 +194,11 @@ impl<'a> Checker<'a> {
         if listed.fields || !self.structs.contains_key(tn) {
             return false;
         }
-        let e = self.error("private", span, format!("the field `{field}` of `{tn}` is private: `{}` lists the type without its fields", i.file));
+        let e = self.error(
+            "private",
+            span,
+            format!("the field `{field}` of `{tn}` is private: `{}` lists the type without its fields", i.file),
+        );
         e.help = Some("use one of its methods, or list the fields there".into());
         true
     }
@@ -194,7 +220,11 @@ impl<'a> Checker<'a> {
         }
         let Some((i, listed)) = self.interface(tn, span) else { return };
         if !listed.methods.contains(name) {
-            let e = self.error("private", span, format!("the method `{name}` of `{tn}` is private: `{}` doesn't list it", i.file));
+            let e = self.error(
+                "private",
+                span,
+                format!("the method `{name}` of `{tn}` is private: `{}` doesn't list it", i.file),
+            );
             e.help = Some(format!("add a `val {name} : …` line there to make it public"));
         }
     }

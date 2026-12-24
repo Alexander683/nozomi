@@ -20,9 +20,7 @@ fn doc_fixtures_parse_losslessly() {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir))
         .filter_map(|entry| {
             let path = entry.expect("bad dir entry").path();
-            path.extension()
-                .is_some_and(|ext| ext == "nz")
-                .then_some(path)
+            path.extension().is_some_and(|ext| ext == "nz").then_some(path)
         })
         .collect();
     paths.sort();
@@ -30,8 +28,7 @@ fn doc_fixtures_parse_losslessly() {
 
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let source = std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
         let parsed = parse(&source);
         if KNOWN_FAILING.contains(&name.as_str()) {
             assert!(
@@ -40,16 +37,8 @@ fn doc_fixtures_parse_losslessly() {
             );
             continue;
         }
-        assert!(
-            parsed.errors.is_empty(),
-            "{name}: parse errors:\n{source}\n{:?}",
-            parsed.errors
-        );
-        assert_eq!(
-            parsed.tree.to_text(),
-            source,
-            "{name}: tree is not lossless"
-        );
+        assert!(parsed.errors.is_empty(), "{name}: parse errors:\n{source}\n{:?}", parsed.errors);
+        assert_eq!(parsed.tree.to_text(), source, "{name}: tree is not lossless");
         let root = parsed.tree.root;
         assert!(
             matches!(parsed.tree.node(root).kind, tree::NodeKind::File),

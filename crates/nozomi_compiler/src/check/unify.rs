@@ -21,7 +21,10 @@ impl<'a> Checker<'a> {
     pub(super) fn zonk(&self, t: &Ty) -> Ty {
         match self.resolve(t) {
             Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.zonk(a)).collect()),
-            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.zonk(&p.ty), ..p.clone() }).collect(), Box::new(self.zonk(&r))),
+            Ty::Fn(ps, r) => Ty::Fn(
+                ps.iter().map(|p| FnParam { ty: self.zonk(&p.ty), ..p.clone() }).collect(),
+                Box::new(self.zonk(&r)),
+            ),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.zonk(a)).collect()),
             other => other,
         }
@@ -224,7 +227,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-
     pub(super) fn instantiate(&mut self, s: &Scheme, span: &Span) -> Ty {
         if s.vars.is_empty() && s.params.is_empty() {
             return s.ty.clone();
@@ -250,7 +252,10 @@ impl<'a> Checker<'a> {
         match self.resolve(t) {
             Ty::Param(p) => map.get(&p).cloned().unwrap_or(Ty::Param(p)),
             Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_params(a, map)).collect()),
-            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_params(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_params(&r, map))),
+            Ty::Fn(ps, r) => Ty::Fn(
+                ps.iter().map(|p| FnParam { ty: self.subst_params(&p.ty, map), ..p.clone() }).collect(),
+                Box::new(self.subst_params(&r, map)),
+            ),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_params(a, map)).collect()),
             other => other,
         }
@@ -282,7 +287,10 @@ impl<'a> Checker<'a> {
         match self.resolve(t) {
             Ty::Var(v) => map.get(&v).cloned().unwrap_or(Ty::Var(v)),
             Ty::Con(n, args) => Ty::Con(n, args.iter().map(|a| self.subst_vars(a, map)).collect()),
-            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(|p| FnParam { ty: self.subst_vars(&p.ty, map), ..p.clone() }).collect(), Box::new(self.subst_vars(&r, map))),
+            Ty::Fn(ps, r) => Ty::Fn(
+                ps.iter().map(|p| FnParam { ty: self.subst_vars(&p.ty, map), ..p.clone() }).collect(),
+                Box::new(self.subst_vars(&r, map)),
+            ),
             Ty::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.subst_vars(a, map)).collect()),
             other => other,
         }

@@ -76,7 +76,8 @@ fn random_pair(rng: &mut Rng, bounds: &[usize]) -> (usize, usize, usize, usize) 
 }
 
 /// Insertion alphabet for mutations (same set as tests/mutations.rs).
-const INSERT_CHARS: &[char] = &['(', ')', '[', ']', '{', '}', '<', '>', '|', '=', '-', ':', '.', '\'', '"', '#', '\n', ' '];
+const INSERT_CHARS: &[char] =
+    &['(', ')', '[', ']', '{', '}', '<', '>', '|', '=', '-', ':', '.', '\'', '"', '#', '\n', ' '];
 
 /// One mutation of `source`: delete, duplicate, swap or insert.
 fn mutate(rng: &mut Rng, source: &str) -> String {
@@ -150,13 +151,12 @@ fn mutate_fixture(rng: &mut Rng, source: &str) -> String {
 /// layout rule sees.
 fn token_soup(rng: &mut Rng) -> String {
     const WORDS: &[&str] = &[
-        "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match", "with",
-        "when", "return", "next", "fun", "function", "struct", "enum", "impl", "val", "x", "y",
-        "f", "g",
+        "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match", "with", "when", "return",
+        "next", "fun", "function", "struct", "enum", "impl", "val", "x", "y", "f", "g",
     ];
     const PUNCTS: &[&str] = &[
-        "(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|", "|>", "&&",
-        "||", "<", ">", ":", "~", "?", "try", "#", "@", "*", "%",
+        "(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|", "|>", "&&", "||", "<", ">", ":",
+        "~", "?", "try", "#", "@", "*", "%",
     ];
     let mut out = String::new();
     let lines = rng.in_range(1, 6);
@@ -237,12 +237,7 @@ fn shrink(source: &str) -> String {
         for line in lines.iter() {
             let tokens: Vec<&str> = line.split_whitespace().collect();
             for (ti, _) in tokens.iter().enumerate() {
-                let kept: Vec<&str> = tokens
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != ti)
-                    .map(|(_, t)| *t)
-                    .collect();
+                let kept: Vec<&str> = tokens.iter().enumerate().filter(|(j, _)| *j != ti).map(|(_, t)| *t).collect();
                 let new_line = kept.join(" ");
                 let trial = cur.replace(line.as_str(), &new_line);
                 if trial != cur && check(&trial).is_err() {
@@ -278,8 +273,7 @@ fn main() {
         })
         .map(|path| {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let source = std::fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
+            let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
             (name, source)
         })
         .collect();
@@ -299,8 +293,8 @@ fn main() {
     let mut failures = 0usize;
     let mut reasons: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut first_failure: Option<(String, String, String)> = None; // (which, reason, source)
-    // A panic's reason is "…panicked…"; remember its source too, so the
-    // fix session gets a reproducer even when a later iteration panics.
+                                                                    // A panic's reason is "…panicked…"; remember its source too, so the
+                                                                    // fix session gets a reproducer even when a later iteration panics.
     let mut first_panic: Option<(String, String)> = None; // (which, source)
     let progress_step = iters.div_ceil(10).max(1);
 
@@ -327,10 +321,10 @@ fn main() {
         }
     }
 
-    println!(
-        "fuzz done: {iters} iterations, {failures} failures (seed {seed})"
-    );
-    for (r, n) in reasons { println!("  {n} x {r}"); }
+    println!("fuzz done: {iters} iterations, {failures} failures (seed {seed})");
+    for (r, n) in reasons {
+        println!("  {n} x {r}");
+    }
     if let Some((which, reason, source)) = first_failure {
         println!("first failure — {which}: {reason}\n{source}");
         let shrunk = shrink(&source);

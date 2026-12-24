@@ -160,7 +160,13 @@ impl Module {
     fn full(&self, name: &str) -> String {
         // The library's `Set` is the type in its module `Set`.
         let is_the_type = self.std && short_name(&self.name) == name;
-        if self.name.is_empty() { name.to_string() } else if is_the_type { self.name.clone() } else { format!("{}.{name}", self.name) }
+        if self.name.is_empty() {
+            name.to_string()
+        } else if is_the_type {
+            self.name.clone()
+        } else {
+            format!("{}.{name}", self.name)
+        }
     }
 }
 
@@ -194,7 +200,15 @@ impl Linker {
     }
 
     /// Read a file, and its interface if it has one: a path and a text.
-    fn add(&mut self, name: &str, path: String, text: &str, dir: PathBuf, std: bool, interface: Option<(String, String)>) -> usize {
+    fn add(
+        &mut self,
+        name: &str,
+        path: String,
+        text: &str,
+        dir: PathBuf,
+        std: bool,
+        interface: Option<(String, String)>,
+    ) -> usize {
         let start = self.sources.add(path, text);
         let range = start..start + text.len();
         let mut items = self.parse(range.clone());
@@ -214,14 +228,30 @@ impl Linker {
                 _ => {}
             }
         }
-        self.modules.push(Module { name: name.to_string(), std, dir, items, declared, mods: HashMap::new(), range, interface });
+        self.modules.push(Module {
+            name: name.to_string(),
+            std,
+            dir,
+            items,
+            declared,
+            mods: HashMap::new(),
+            range,
+            interface,
+        });
         self.modules.len() - 1
     }
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
         for e in errors {
-            self.errors.push(CheckError { code: "syntax", message: e.message, span: e.range, label: None, notes: vec![], help: None });
+            self.errors.push(CheckError {
+                code: "syntax",
+                message: e.message,
+                span: e.range,
+                label: None,
+                notes: vec![],
+                help: None,
+            });
         }
         file.items
     }
@@ -241,12 +271,23 @@ impl Linker {
         for item in listed {
             match item {
                 Stmt::Struct(s) if s.fields.is_empty() => {
-                    let Some(own) = items.iter().find_map(|i| if let Stmt::Struct(d) = i { (d.name == s.name).then_some(d) } else { None }) else {
+                    let Some(own) = items.iter().find_map(|i| {
+                        if let Stmt::Struct(d) = i {
+                            (d.name == s.name).then_some(d)
+                        } else {
+                            None
+                        }
+                    }) else {
                         missing(self, &s.span, format!("the struct `{}`", s.name));
                         continue;
                     };
                     if let Some(d) = s.deriving.iter().find(|d| !own.deriving.contains(d)) {
-                        self.error("interface-mismatch", &s.span, format!("`{file}` says `{}` derives `{d}`, but `{source}` doesn't", s.name), None);
+                        self.error(
+                            "interface-mismatch",
+                            &s.span,
+                            format!("`{file}` says `{}` derives `{d}`, but `{source}` doesn't", s.name),
+                            None,
+                        );
                     }
                     out.names.insert(s.name.clone());
                     out.types.insert(s.name, Listed::default());
@@ -258,7 +299,14 @@ impl Linker {
                         _ => false,
                     });
                     if twice {
-                        self.error("duplicate-name", span, format!("`{name}` is written in `{file}` and in `{source}`"), Some(format!("a type the interface shows is written only there: remove it from `{source}`")));
+                        self.error(
+                            "duplicate-name",
+                            span,
+                            format!("`{name}` is written in `{file}` and in `{source}`"),
+                            Some(format!(
+                                "a type the interface shows is written only there: remove it from `{source}`"
+                            )),
+                        );
                     }
                     out.names.insert(name.clone());
                     out.types.insert(name.clone(), Listed { fields: true, methods: HashSet::new() });
@@ -276,12 +324,24 @@ impl Linker {
             match item {
                 Stmt::Val(v) => {
                     out.names.insert(v.name.clone());
-                    let constant = items.iter_mut().find_map(|i| if let Stmt::Const { name, ty, .. } = i { (*name == v.name).then_some(ty) } else { None });
+                    let constant = items.iter_mut().find_map(|i| {
+                        if let Stmt::Const { name, ty, .. } = i {
+                            (*name == v.name).then_some(ty)
+                        } else {
+                            None
+                        }
+                    });
                     if let Some(ty) = constant {
                         ty.get_or_insert(v.ret);
                         continue;
                     }
-                    let def = items.iter_mut().find_map(|i| if let Stmt::Fns { fns, .. } = i { fns.iter_mut().find(|f| f.name == v.name) } else { None });
+                    let def = items.iter_mut().find_map(|i| {
+                        if let Stmt::Fns { fns, .. } = i {
+                            fns.iter_mut().find(|f| f.name == v.name)
+                        } else {
+                            None
+                        }
+                    });
                     match def {
                         Some(def) => self.apply_val(&file, v, def),
                         None => missing(self, &v.span, format!("`{}`", v.name)),
@@ -304,8 +364,17 @@ impl Linker {
                         if tr.is_none() {
                             out.types.entry(of.clone()).or_default().methods.insert(v.name.clone());
                         }
-                        let mut methods = items.iter_mut().filter_map(|i| if let Stmt::Impl(i) = i { own(i).then_some(&mut i.items) } else { None }).flatten();
-                        let def = methods.find_map(|i| if let Stmt::Fns { fns, .. } = i { fns.iter_mut().find(|f| f.name == v.name) } else { None });
+                        let mut methods = items
+                            .iter_mut()
+                            .filter_map(|i| if let Stmt::Impl(i) = i { own(i).then_some(&mut i.items) } else { None })
+                            .flatten();
+                        let def = methods.find_map(|i| {
+                            if let Stmt::Fns { fns, .. } = i {
+                                fns.iter_mut().find(|f| f.name == v.name)
+                            } else {
+                                None
+                            }
+                        });
                         match def {
                             Some(def) => self.apply_val(&file, v, def),
                             None => missing(self, &v.span, format!("the method `{}` of `{of}`", v.name)),
@@ -329,9 +398,21 @@ impl Linker {
 
     fn not_in_interface(&mut self, item: &Stmt, source: &str) {
         match item {
-            Stmt::Decl { kind: "val", span } => self.error("unsupported", span, "this `val` line has something that can't be checked yet".into(), Some("lifetimes, `async` and field views aren't there yet".into())),
-            Stmt::Decl { span, kind } => self.error("unsupported", span, format!("`{kind}` isn't supported in an interface yet"), None),
-            other => self.error("syntax", &stmt_span(other), "an interface lists types and `val` lines".into(), Some(format!("the code goes in `{source}`"))),
+            Stmt::Decl { kind: "val", span } => self.error(
+                "unsupported",
+                span,
+                "this `val` line has something that can't be checked yet".into(),
+                Some("lifetimes, `async` and field views aren't there yet".into()),
+            ),
+            Stmt::Decl { span, kind } => {
+                self.error("unsupported", span, format!("`{kind}` isn't supported in an interface yet"), None)
+            }
+            other => self.error(
+                "syntax",
+                &stmt_span(other),
+                "an interface lists types and `val` lines".into(),
+                Some(format!("the code goes in `{source}`")),
+            ),
         }
     }
 
@@ -348,7 +429,12 @@ impl Linker {
         if !same || differs(&v.ret, &def.ret) || params.iter().zip(&def.params).any(|(p, d)| differs(&p.ty, &d.ty)) {
             let line = self.sources.text[v.span.clone()].trim().to_string();
             let name = def.span.clone();
-            self.error("interface-mismatch", &name, format!("`{}` doesn't match its interface", def.name), Some(format!("`{file}` says `{line}`")));
+            self.error(
+                "interface-mismatch",
+                &name,
+                format!("`{}` doesn't match its interface", def.name),
+                Some(format!("`{file}` says `{line}`")),
+            );
             return;
         }
         for (p, d) in params.into_iter().zip(&mut def.params) {
@@ -388,7 +474,8 @@ impl Linker {
         let mut out = Vec::new();
         for (m, module) in self.modules.iter().enumerate() {
             let Some(l) = &module.interface else { continue };
-            let inside = (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone()).collect();
+            let inside =
+                (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone()).collect();
             let types = l.types.iter().map(|(n, t)| (module.full(n), t.clone())).collect();
             out.push(Interface { file: l.file.clone(), inside, types });
         }
@@ -397,7 +484,11 @@ impl Linker {
 
     /// Read the files of the module's `mod` lines, and of theirs.
     fn load_mods(&mut self, at: usize) {
-        let mods: Vec<(String, Span)> = self.modules[at].items.iter().filter_map(|s| if let Stmt::Mod { name, span } = s { Some((name.clone(), span.clone())) } else { None }).collect();
+        let mods: Vec<(String, Span)> = self.modules[at]
+            .items
+            .iter()
+            .filter_map(|s| if let Stmt::Mod { name, span } = s { Some((name.clone(), span.clone())) } else { None })
+            .collect();
         for (name, span) in mods {
             let file = snake(&name);
             let path = self.modules[at].dir.join(format!("{file}.nz"));
@@ -409,7 +500,11 @@ impl Linker {
                 Ok(t) => t,
                 Err(e) => {
                     let missing = e.kind() == std::io::ErrorKind::NotFound;
-                    let message = if missing { format!("there is no file `{}` for the module `{name}`", path.display()) } else { format!("cannot read `{}`: {e}", path.display()) };
+                    let message = if missing {
+                        format!("there is no file `{}` for the module `{name}`", path.display())
+                    } else {
+                        format!("cannot read `{}`: {e}", path.display())
+                    };
                     self.error("missing-module", &span, message, None);
                     continue;
                 }
@@ -440,7 +535,14 @@ impl Linker {
         // Its items are `Json.parse`, unless the program has a `Json` too.
         let taken = self.modules.iter().any(|m| m.name == *name) || self.modules[0].declared.contains_key(*name);
         let full = if taken { format!("Nozomi.{name}") } else { name.to_string() };
-        let m = self.add(&full, format!("std/{}.nz", snake(name)), text, PathBuf::new(), true, Some((format!("std/{}.nzi", snake(name)), nzi.to_string())));
+        let m = self.add(
+            &full,
+            format!("std/{}.nz", snake(name)),
+            text,
+            PathBuf::new(),
+            true,
+            Some((format!("std/{}.nzi", snake(name)), nzi.to_string())),
+        );
         self.loaded_std.insert(name, m);
         Some(m)
     }
@@ -459,12 +561,22 @@ impl Linker {
                 continue;
             }
             let wanted = nozomi_syntax::parser::parse_file(text).0.items.iter().any(|s| match s {
-                Stmt::Impl(i) => i.items.iter().any(|s| matches!(s, Stmt::Fns { fns, .. } if fns.iter().any(|f| self.members.contains(&f.name)))),
+                Stmt::Impl(i) => i
+                    .items
+                    .iter()
+                    .any(|s| matches!(s, Stmt::Fns { fns, .. } if fns.iter().any(|f| self.members.contains(&f.name)))),
                 _ => false,
             });
             if wanted {
                 self.loaded_methods.insert(name);
-                self.add(&format!("Nozomi.{name}"), format!("std/{}.nz", snake(name)), text, PathBuf::new(), true, None);
+                self.add(
+                    &format!("Nozomi.{name}"),
+                    format!("std/{}.nz", snake(name)),
+                    text,
+                    PathBuf::new(),
+                    true,
+                    None,
+                );
             }
         }
     }
@@ -511,8 +623,18 @@ impl Linker {
             let Some(found) = self.inside(m, next) else {
                 let module = self.modules[m].name.clone();
                 let listed = |d: &String| self.modules[m].interface.as_ref().is_none_or(|l| l.names.contains(d));
-                let near = self.modules[m].declared.keys().filter(|d| listed(d)).find(|d| d.eq_ignore_ascii_case(next) || d.starts_with(next) || next.starts_with(d.as_str())).cloned();
-                self.error("unknown-name", span, format!("the module `{module}` has no `{next}`"), near.map(|n| format!("did you mean `{n}`?")));
+                let near = self.modules[m]
+                    .declared
+                    .keys()
+                    .filter(|d| listed(d))
+                    .find(|d| d.eq_ignore_ascii_case(next) || d.starts_with(next) || next.starts_with(d.as_str()))
+                    .cloned();
+                self.error(
+                    "unknown-name",
+                    span,
+                    format!("the module `{module}` has no `{next}`"),
+                    near.map(|n| format!("did you mean `{n}`?")),
+                );
                 return None;
             };
             self.visible(m, next, span);
@@ -525,34 +647,60 @@ impl Linker {
     /// An unknown name that is a module somewhere: say how to reach it.
     fn suggest(&mut self, name: &str, span: &Span) {
         if STD.iter().any(|s| s.0 == name) {
-            self.error("unknown-name", span, format!("`{name}` is not defined"), Some(format!("it is in the standard library: add `use Nozomi.{name}`")));
-        } else if let Some(m) = self.modules.iter().find(|m| !m.std && !m.name.is_empty() && m.name.rsplit('.').next() == Some(name)) {
+            self.error(
+                "unknown-name",
+                span,
+                format!("`{name}` is not defined"),
+                Some(format!("it is in the standard library: add `use Nozomi.{name}`")),
+            );
+        } else if let Some(m) =
+            self.modules.iter().find(|m| !m.std && !m.name.is_empty() && m.name.rsplit('.').next() == Some(name))
+        {
             let help = format!("add `use Crate.{}`", m.name);
             self.error("unknown-name", span, format!("`{name}` is not defined"), Some(help));
         }
     }
 
     fn use_line(&mut self, path: &[String], span: &Span) {
-        let bad = |l: &mut Self, message: String, help: &str| l.error("unknown-name", span, message, Some(help.to_string()));
+        let bad =
+            |l: &mut Self, message: String, help: &str| l.error("unknown-name", span, message, Some(help.to_string()));
         let Some(last) = path.last().filter(|_| path.len() > 1) else {
-            return bad(self, "a `use` path starts at `Crate`, `Nozomi` or `Rust`".into(), "write `use Crate.Order` for the module in `order.nz`");
+            return bad(
+                self,
+                "a `use` path starts at `Crate`, `Nozomi` or `Rust`".into(),
+                "write `use Crate.Order` for the module in `order.nz`",
+            );
         };
         let target = match path[0].as_str() {
             "Crate" => {
                 let mut t = Target::Module(0);
                 for name in &path[1..] {
                     let Target::Module(m) = t else {
-                        return bad(self, format!("`{name}` is inside a type, which `use` can't take apart"), "use the type, and write the rest through it");
+                        return bad(
+                            self,
+                            format!("`{name}` is inside a type, which `use` can't take apart"),
+                            "use the type, and write the rest through it",
+                        );
                     };
                     match self.inside(m, name) {
                         Some(found) => {
                             self.visible(m, name, span);
                             t = found;
                         }
-                        None if m == 0 => return bad(self, format!("this program has no `{name}`"), &format!("add `mod {name}` to the main file")),
+                        None if m == 0 => {
+                            return bad(
+                                self,
+                                format!("this program has no `{name}`"),
+                                &format!("add `mod {name}` to the main file"),
+                            )
+                        }
                         None => {
                             let module = self.modules[m].name.clone();
-                            return bad(self, format!("the module `{module}` has no `{name}`"), "see what the module's file declares");
+                            return bad(
+                                self,
+                                format!("the module `{module}` has no `{name}`"),
+                                "see what the module's file declares",
+                            );
                         }
                     }
                 }
@@ -561,7 +709,11 @@ impl Linker {
             "Nozomi" => {
                 let Some(m) = self.std(&path[1]) else {
                     let known: Vec<&str> = STD.iter().map(|s| s.0).collect();
-                    return bad(self, format!("the standard library has no `{}` yet", path[1]), &format!("it has {}", known.join(", ")));
+                    return bad(
+                        self,
+                        format!("the standard library has no `{}` yet", path[1]),
+                        &format!("it has {}", known.join(", ")),
+                    );
                 };
                 match path.len() {
                     2 => self.std_target(m, last),
@@ -570,12 +722,24 @@ impl Linker {
                             self.visible(m, last, span);
                             t
                         }
-                        _ => return bad(self, format!("`Nozomi.{}` has no `{}`", path[1], path[2..].join(".")), "see its file in `std/`"),
+                        _ => {
+                            return bad(
+                                self,
+                                format!("`Nozomi.{}` has no `{}`", path[1], path[2..].join(".")),
+                                "see its file in `std/`",
+                            )
+                        }
                     },
                 }
             }
             "Rust" => return self.error("unsupported", span, "Rust crates can't be used yet".into(), None),
-            _ => return bad(self, format!("`{}` isn't a place `use` can start from", path[0]), &format!("write `use Crate.{}`", path.join("."))),
+            _ => {
+                return bad(
+                    self,
+                    format!("`{}` isn't a place `use` can start from", path[0]),
+                    &format!("write `use Crate.{}`", path.join(".")),
+                )
+            }
         };
         if self.modules[self.at].declared.contains_key(last) {
             self.error("duplicate-name", span, format!("this file already has its own `{last}`"), None);
@@ -620,7 +784,9 @@ impl Linker {
                     match &mut v.payload {
                         VariantPayload::None => {}
                         VariantPayload::Tuple(ts) => ts.iter_mut().for_each(|t| self.ty(t, &d.generics, &d.span)),
-                        VariantPayload::Record(fs) => fs.iter_mut().for_each(|f| self.ty(&mut f.1, &d.generics, &d.span)),
+                        VariantPayload::Record(fs) => {
+                            fs.iter_mut().for_each(|f| self.ty(&mut f.1, &d.generics, &d.span))
+                        }
                     }
                 }
                 d.name = self.modules[at].full(&d.name);
@@ -643,7 +809,12 @@ impl Linker {
                 }
                 let short = crate::eval::type_last_name(&d.ty).unwrap_or_default();
                 if d.trait_name.is_none() && !self.modules[at].std && !self.modules[at].declared.contains_key(&short) {
-                    self.error("foreign-impl", &d.span, format!("`{short}` isn't declared in this file, so it can't get methods here"), Some("write a function that takes it, and call it in a pipe: `x |> f`".into()));
+                    self.error(
+                        "foreign-impl",
+                        &d.span,
+                        format!("`{short}` isn't declared in this file, so it can't get methods here"),
+                        Some("write a function that takes it, and call it in a pipe: `x |> f`".into()),
+                    );
                 }
                 self.ty(&mut d.ty, &generics, &d.span);
                 if let Some(t) = &mut d.trait_name {
@@ -667,7 +838,12 @@ impl Linker {
             other => {
                 if at != 0 {
                     let span = stmt_span(other);
-                    self.error("statement-in-module", &span, "a module holds only declarations; statements run in the main file".into(), Some("put it in a function".into()));
+                    self.error(
+                        "statement-in-module",
+                        &span,
+                        "a module holds only declarations; statements run in the main file".into(),
+                        Some("put it in a function".into()),
+                    );
                 }
                 if self.locals.is_empty() {
                     self.locals.push(HashSet::new());
@@ -753,7 +929,9 @@ impl Linker {
                     None => {}
                 }
             }
-            Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => self.ty(inner, generics, span),
+            Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => {
+                self.ty(inner, generics, span)
+            }
             Type::Array { elem, len } => {
                 self.ty(elem, generics, span);
                 if let Some(l) = len {
@@ -838,7 +1016,12 @@ impl Linker {
             Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) => {}
             Stmt::Use { span, .. } | Stmt::Mod { span, .. } => {
                 let span = span.clone();
-                self.error("syntax", &span, "`use` and `mod` go at the top of the file, not in a function".into(), None);
+                self.error(
+                    "syntax",
+                    &span,
+                    "`use` and `mod` go at the top of the file, not in a function".into(),
+                    None,
+                );
             }
         }
     }
@@ -934,14 +1117,28 @@ impl Linker {
                 }
                 Some((Target::Module(m), _)) => {
                     let name = self.modules[m].name.clone();
-                    self.error("type-mismatch", &e.span, format!("`{name}` is a module, not a value"), Some(format!("name something in it, as in `{name}.…`")));
+                    self.error(
+                        "type-mismatch",
+                        &e.span,
+                        format!("`{name}` is a module, not a value"),
+                        Some(format!("name something in it, as in `{name}.…`")),
+                    );
                 }
                 None => self.members.extend(names[1..].iter().map(|n| n.to_string())),
             }
             return;
         }
         match &mut e.kind {
-            ExprKind::Unit | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_) | ExprKind::Bytes(_) | ExprKind::Name(_) | ExprKind::Variant(_) | ExprKind::OpRef(_) | ExprKind::Todo => {}
+            ExprKind::Unit
+            | ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Name(_)
+            | ExprKind::Variant(_)
+            | ExprKind::OpRef(_)
+            | ExprKind::Todo => {}
             ExprKind::Str(parts) => self.parts(parts),
             ExprKind::Tagged { tag, parts } => {
                 if let Some(Target::Item(full, _)) = self.global(tag) {
@@ -962,7 +1159,11 @@ impl Linker {
                 self.expr(start);
                 self.expr(end);
             }
-            ExprKind::Unary(_, a) | ExprKind::Ref { expr: a, .. } | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => self.expr(a),
+            ExprKind::Unary(_, a)
+            | ExprKind::Ref { expr: a, .. }
+            | ExprKind::Move(a)
+            | ExprKind::Unsafe(a)
+            | ExprKind::Await(a) => self.expr(a),
             ExprKind::Tuple(xs) | ExprKind::Array(xs) => xs.iter_mut().for_each(|x| self.expr(x)),
             ExprKind::Struct { name, fields } => {
                 if !name[0].starts_with('.') && name[0] != "Self" {
@@ -1026,7 +1227,14 @@ impl Linker {
 
 fn stmt_span(s: &Stmt) -> Span {
     match s {
-        Stmt::Let { span, .. } | Stmt::Assign { span, .. } | Stmt::For { span, .. } | Stmt::While { span, .. } | Stmt::Return { span, .. } | Stmt::Next { span, .. } | Stmt::Break { span, .. } | Stmt::Fail { span, .. } => span.clone(),
+        Stmt::Let { span, .. }
+        | Stmt::Assign { span, .. }
+        | Stmt::For { span, .. }
+        | Stmt::While { span, .. }
+        | Stmt::Return { span, .. }
+        | Stmt::Next { span, .. }
+        | Stmt::Break { span, .. }
+        | Stmt::Fail { span, .. } => span.clone(),
         Stmt::Expr(e) => e.span.clone(),
         _ => 0..0,
     }

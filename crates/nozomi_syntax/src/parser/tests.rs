@@ -131,12 +131,13 @@ fn random_token_soup_never_panics() {
     // A built-in fuzz: every shuffle of a small token vocabulary must
     // parse, keep its bytes, and terminate.
     let words = [
-        "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match",
-        "with", "when", "return", "next", "fun", "function", "struct", "enum", "impl", "val",
-        "x", "y", "f", "g",
+        "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match", "with", "when", "return",
+        "next", "fun", "function", "struct", "enum", "impl", "val", "x", "y", "f", "g",
     ];
-    let puncts = ["(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|",
-        "|>", "&&", "||", "<", ">", ":", "~", "?", "#", "@", "try", "else"];
+    let puncts = [
+        "(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|", "|>", "&&", "||", "<", ">", ":",
+        "~", "?", "#", "@", "try", "else",
+    ];
     let mut state: u64 = 0x2545_F491_4E6D_6944;
     let mut next = || {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

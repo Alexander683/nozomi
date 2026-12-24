@@ -11,7 +11,13 @@ impl<'a> Checker<'a> {
             Ty::Error => return Ty::Error,
             Ty::Var(_) => {
                 let r = self.fresh(Kind::Any, span);
-                self.deferred.push(Deferred::Member { recv: t.clone(), name: name.to_string(), result: r.clone(), span: span.clone(), trusted: self.trusted });
+                self.deferred.push(Deferred::Member {
+                    recv: t.clone(),
+                    name: name.to_string(),
+                    result: r.clone(),
+                    span: span.clone(),
+                    trusted: self.trusted,
+                });
                 return r;
             }
             Ty::Tuple(items) => {

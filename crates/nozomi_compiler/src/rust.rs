@@ -38,7 +38,14 @@ struct Printer<'a> {
 }
 
 pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
-    let mut w = Printer { out: String::new(), map: Vec::new(), sources, names: HashMap::new(), types: HashMap::new(), counter: 0 };
+    let mut w = Printer {
+        out: String::new(),
+        map: Vec::new(),
+        sources,
+        names: HashMap::new(),
+        types: HashMap::new(),
+        counter: 0,
+    };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
         w.names.insert(t.ty.clone(), format!("{}_{i}", n.replace('.', "_")));
@@ -87,7 +94,11 @@ impl<'a> Printer<'a> {
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
             Ty::Named(..) => self.names.get(t).cloned().unwrap_or("()".into()),
-            Ty::Fn(ps, r) => format!("dyn Sync + Fn({}) -> {}", ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "), self.ty(r)),
+            Ty::Fn(ps, r) => format!(
+                "dyn Sync + Fn({}) -> {}",
+                ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "),
+                self.ty(r)
+            ),
             Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
             Ty::Ref(t) => format!("&{}", self.ty(t)),
             Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
@@ -95,7 +106,11 @@ impl<'a> Printer<'a> {
         }
     }
     fn field_ty(&self, f: &Field) -> String {
-        if f.boxed { format!("Box<{}>", self.ty(&f.ty)) } else { self.ty(&f.ty) }
+        if f.boxed {
+            format!("Box<{}>", self.ty(&f.ty))
+        } else {
+            self.ty(&f.ty)
+        }
     }
 
     fn type_def(&mut self, t: &TypeDef) {
@@ -110,7 +125,9 @@ impl<'a> Printer<'a> {
         } else {
             let body = match &t.clone {
                 Some(f) => format!("{f}(self)"),
-                None => format!("nz::trap(\"a `{source}` can't be copied: it has a destructor and no `impl Clone`\", \"\")"),
+                None => {
+                    format!("nz::trap(\"a `{source}` can't be copied: it has a destructor and no `impl Clone`\", \"\")")
+                }
             };
             put!(self, "impl Clone for {name} {{ fn clone(&self) -> Self {{ {body} }} }}\n");
         }
@@ -176,8 +193,16 @@ impl<'a> Printer<'a> {
                     }
                     put!(self, "        }}\n");
                 }
-                let compound: Vec<String> = variants.iter().filter(|v| !v.record && !v.fields.is_empty()).map(|v| format!("{name}::V_{}(..)", v.name)).collect();
-                let compound = if compound.is_empty() { "false".to_string() } else { format!("matches!(self, {})", compound.join(" | ")) };
+                let compound: Vec<String> = variants
+                    .iter()
+                    .filter(|v| !v.record && !v.fields.is_empty())
+                    .map(|v| format!("{name}::V_{}(..)", v.name))
+                    .collect();
+                let compound = if compound.is_empty() {
+                    "false".to_string()
+                } else {
+                    format!("matches!(self, {})", compound.join(" | "))
+                };
                 put!(self, "        }}\n    }}\n    fn compound(&self) -> bool {{ {compound} }}\n}}\n\n");
             }
         }
@@ -251,7 +276,11 @@ impl nz::Show for {name} {{
 
     fn main(&mut self, p: &Program) {
         put!(self, "fn main() {{\n    nz::start(|| {{\n");
-        let spec: Vec<String> = p.args.iter().map(|a| format!("({:?}, {}, {}, {})", a.name, a.flag, a.default.is_some(), a.flag && a.ty == Ty::Bool)).collect();
+        let spec: Vec<String> = p
+            .args
+            .iter()
+            .map(|a| format!("({:?}, {}, {}, {})", a.name, a.flag, a.default.is_some(), a.flag && a.ty == Ty::Bool))
+            .collect();
         put!(self, "        let mut args = nz::Args::read(&[{}]);\n", spec.join(", "));
         for (i, a) in p.args.iter().enumerate() {
             let ty = self.ty(&a.ty);
@@ -435,7 +464,13 @@ impl nz::Show for {name} {{
             Pat::Deref(_, p) => self.test(p, &format!("&**({r})")),
             Pat::As(p, _) => self.test(p, r),
             Pat::Tuple(ps) => self.all(ps.iter().enumerate().map(|(i, p)| (p, format!("&({r}).{i}"))).collect()),
-            Pat::Struct(_, fs) => self.all(fs.iter().map(|(f, p)| (p, if f.boxed { format!("&*({r}).f_{}", f.name) } else { format!("&({r}).f_{}", f.name) })).collect()),
+            Pat::Struct(_, fs) => self.all(
+                fs.iter()
+                    .map(|(f, p)| {
+                        (p, if f.boxed { format!("&*({r}).f_{}", f.name) } else { format!("&({r}).f_{}", f.name) })
+                    })
+                    .collect(),
+            ),
             Pat::Variant(ty, v, ps) => {
                 let names: Vec<String> = ps.iter().map(|_| self.fresh("t")).collect();
                 let inner = self.all(
@@ -466,7 +501,11 @@ impl nz::Show for {name} {{
     }
     fn all(&mut self, parts: Vec<(&Pat, String)>) -> String {
         let tests: Vec<String> = parts.into_iter().map(|(p, r)| self.test(p, &r)).filter(|t| t != "true").collect();
-        if tests.is_empty() { "true".into() } else { tests.join(" && ") }
+        if tests.is_empty() {
+            "true".into()
+        } else {
+            tests.join(" && ")
+        }
     }
 
     /// `let`s for a pattern that is known to match `v`, which is a value or
@@ -495,8 +534,13 @@ impl nz::Show for {name} {{
             Pat::Struct(ty, fs) => {
                 let name = self.names[ty].clone();
                 let names: Vec<String> = fs.iter().map(|_| self.fresh("b")).collect();
-                let fields: Vec<String> = fs.iter().zip(&names).map(|((f, _), n)| format!("f_{}: {n}", f.name)).collect();
-                put!(self, "let {name} {{ {} .. }} = {v};\n", fields.iter().map(|f| format!("{f},")).collect::<String>());
+                let fields: Vec<String> =
+                    fs.iter().zip(&names).map(|((f, _), n)| format!("f_{}: {n}", f.name)).collect();
+                put!(
+                    self,
+                    "let {name} {{ {} .. }} = {v};\n",
+                    fields.iter().map(|f| format!("{f},")).collect::<String>()
+                );
                 for ((f, p), n) in fs.iter().zip(names) {
                     self.binds(p, held, &unbox(f, held, n));
                 }
@@ -505,7 +549,8 @@ impl nz::Show for {name} {{
                 if ps.iter().all(|p| !binds_any(p)) {
                     return;
                 }
-                let names: Vec<String> = ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect();
+                let names: Vec<String> =
+                    ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect();
                 let path = self.variant_path(ty, &var.name);
                 put!(self, "let {path}({}) = {v} else {{ unreachable!() }};\n", names.join(", "));
                 for ((p, n), f) in ps.iter().zip(names).zip(&var.fields) {
@@ -657,7 +702,11 @@ impl nz::Show for {name} {{
             Kind::Bool(b) => put!(self, "{b}"),
             Kind::Int(n) => {
                 let ty = self.ty(&e.ty);
-                if *n < 0 { put!(self, "({n}_{ty})") } else { put!(self, "{n}_{ty}") }
+                if *n < 0 {
+                    put!(self, "({n}_{ty})")
+                } else {
+                    put!(self, "{n}_{ty}")
+                }
             }
             Kind::Float(f) => {
                 let ty = self.ty(&e.ty);
@@ -929,7 +978,9 @@ impl nz::Show for {name} {{
     fn fields_of(&self, ty: &Ty, variant: Option<&str>) -> &'a [Field] {
         match self.types.get(ty).map(|t| &t.kind) {
             Some(TypeKind::Struct(fs)) => fs,
-            Some(TypeKind::Enum(vs)) => vs.iter().find(|v| Some(v.name.as_str()) == variant).map(|v| v.fields.as_slice()).unwrap_or_default(),
+            Some(TypeKind::Enum(vs)) => {
+                vs.iter().find(|v| Some(v.name.as_str()) == variant).map(|v| v.fields.as_slice()).unwrap_or_default()
+            }
             None => &[],
         }
     }
@@ -941,7 +992,9 @@ impl nz::Show for {name} {{
                 Part::Hole(x, spec) => {
                     put!(self, "{{ let v = ");
                     self.expr(x);
-                    let show = |out: &str, debug: bool| format!("nz::Show::{}(v, {out})", if debug { "debug" } else { "display" });
+                    let show = |out: &str, debug: bool| {
+                        format!("nz::Show::{}(v, {out})", if debug { "debug" } else { "display" })
+                    };
                     let Some(spec) = spec else {
                         put!(self, "; {}; }} ", show("text", false));
                         continue;
@@ -1002,8 +1055,23 @@ impl nz::Show for {name} {{
                 };
                 let traps = matches!(
                     n,
-                    "debug_check" | "vector.insert" | "vector.remove" | "vector.slice" | "items.sum" | "items.max" | "items.min" | "int.abs" | "int.pow" | "int.from" | "char.from"
-                        | "option.unwrap" | "atomic.fetch_add" | "atomic.fetch_sub" | "option.expect" | "result.unwrap" | "result.expect"
+                    "debug_check"
+                        | "vector.insert"
+                        | "vector.remove"
+                        | "vector.slice"
+                        | "items.sum"
+                        | "items.max"
+                        | "items.min"
+                        | "int.abs"
+                        | "int.pow"
+                        | "int.from"
+                        | "char.from"
+                        | "option.unwrap"
+                        | "atomic.fetch_add"
+                        | "atomic.fetch_sub"
+                        | "option.expect"
+                        | "result.unwrap"
+                        | "result.expect"
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
                 self.call(&f, xs, traps.then_some(&e.span));
@@ -1048,14 +1116,27 @@ fn binds_any(p: &Pat) -> bool {
 
 /// One error `rustc` found, as a Nozomi error. `code` is Rust's (`E0382`);
 /// the spans are byte ranges of the generated source with their labels.
-pub fn translate_error(out: &Output, code: &str, message: &str, primary: &Span, others: &[(Span, String)]) -> crate::check::CheckError {
+pub fn translate_error(
+    out: &Output,
+    code: &str,
+    message: &str,
+    primary: &Span,
+    others: &[(Span, String)],
+) -> crate::check::CheckError {
     let place = |s: &Span| out.nozomi_span(s);
     let span = place(primary).unwrap_or(0..0);
     // rustc names the variable: "borrow of moved value: `cart_12`".
     let name = message.split('`').nth(1).map(|n| source_name(n.trim_start_matches('*')).to_string());
-    let named = |fallback: &str| name.as_ref().filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
+    let named =
+        |fallback: &str| name.as_ref().filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
     let note = |needle: &str, text: &str| -> Vec<(Span, String)> {
-        others.iter().filter(|(_, l)| l.contains(needle)).filter_map(|(s, _)| Some((place(s)?, text.to_string()))).filter(|(s, _)| *s != span).take(1).collect()
+        others
+            .iter()
+            .filter(|(_, l)| l.contains(needle))
+            .filter_map(|(s, _)| Some((place(s)?, text.to_string())))
+            .filter(|(s, _)| *s != span)
+            .take(1)
+            .collect()
     };
     let (code, message, notes, help) = match code {
         "E0382" | "E0381" => (
@@ -1070,7 +1151,12 @@ pub fn translate_error(out: &Output, code: &str, message: &str, primary: &Span, 
             note("borrow", "it is borrowed here"),
             Some("finish using the borrow first, or copy what you need with `.clone`".to_string()),
         ),
-        "E0597" | "E0716" | "E0515" | "E0521" | "E0373" => ("borrow-outlives-value", format!("{} doesn't live long enough for this borrow", named("this value")), vec![], None),
+        "E0597" | "E0716" | "E0515" | "E0521" | "E0373" => (
+            "borrow-outlives-value",
+            format!("{} doesn't live long enough for this borrow", named("this value")),
+            vec![],
+            None,
+        ),
         _ => (
             "backend",
             format!("`nozomi build` made Rust code that doesn't compile: {message}"),
@@ -1084,6 +1170,10 @@ pub fn translate_error(out: &Output, code: &str, message: &str, primary: &Span, 
 impl Output {
     /// The Nozomi code the smallest piece around `span` came from.
     fn nozomi_span(&self, span: &Span) -> Option<Span> {
-        self.map.iter().filter(|(o, s)| o.start <= span.start && o.end >= span.end && !s.is_empty()).min_by_key(|(o, _)| o.len()).map(|m| m.1.clone())
+        self.map
+            .iter()
+            .filter(|(o, s)| o.start <= span.start && o.end >= span.end && !s.is_empty())
+            .min_by_key(|(o, _)| o.len())
+            .map(|m| m.1.clone())
     }
 }

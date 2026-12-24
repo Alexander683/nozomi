@@ -102,19 +102,14 @@ pub(super) fn optional_type_round(source: &str) -> String {
         };
         // `std::Option<User>`: `Option` preceded by `::` is a path segment
         // and keeps its path.
-        let prev = siblings[..idx]
-            .iter()
-            .rev()
-            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
+        let prev = siblings[..idx].iter().rev().find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
         if prev.is_some_and(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "::") {
             continue;
         }
         // The next non-trivia sibling opens the generics list: a `Generics`
         // node, or a flat `<` token inside a `Params` group or an outer
         // `Generics` list.
-        let Some(&next) = siblings[idx + 1..]
-            .iter()
-            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
+        let Some(&next) = siblings[idx + 1..].iter().find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
         else {
             continue;
         };
@@ -126,12 +121,8 @@ pub(super) fn optional_type_round(source: &str) -> String {
         match tree.node(next).kind {
             NodeKind::Generics => {
                 let gchildren = tree.child_ids(next).to_vec();
-                let lp = gchildren
-                    .iter()
-                    .position(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "<");
-                let gp = gchildren
-                    .iter()
-                    .rposition(|&c| tree.node(c).kind == NodeKind::Token && text(c) == ">");
+                let lp = gchildren.iter().position(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "<");
+                let gp = gchildren.iter().rposition(|&c| tree.node(c).kind == NodeKind::Token && text(c) == ">");
                 let (Some(lp), Some(gp)) = (lp, gp) else {
                     continue;
                 };
@@ -153,10 +144,7 @@ pub(super) fn optional_type_round(source: &str) -> String {
                 // `>` that closes it (the lexer splits `>>` into two
                 // tokens, so the scan counts nesting depth).
                 lt = next;
-                let lp = siblings
-                    .iter()
-                    .position(|&c| c == lt)
-                    .expect("the opening `<` is a sibling");
+                let lp = siblings.iter().position(|&c| c == lt).expect("the opening `<` is a sibling");
                 let mut depth = 1u32;
                 let mut gp = None;
                 for (k, &c) in siblings[lp + 1..].iter().enumerate() {
@@ -179,11 +167,7 @@ pub(super) fn optional_type_round(source: &str) -> String {
                 };
                 gt = siblings[gp];
                 inner = siblings[lp + 1..gp].to_vec();
-                zone = siblings[idx + 1..lp]
-                    .iter()
-                    .copied()
-                    .chain(inner.iter().copied())
-                    .collect();
+                zone = siblings[idx + 1..lp].iter().copied().chain(inner.iter().copied()).collect();
             }
             _ => continue,
         }
@@ -221,17 +205,11 @@ pub(super) fn optional_type_round(source: &str) -> String {
             continue;
         }
 
-        let inner_text = tree.source[tree.node(lt).range.end..tree.node(gt).range.start]
-            .trim()
-            .to_string();
+        let inner_text = tree.source[tree.node(lt).range.end..tree.node(gt).range.start].trim().to_string();
         if inner_text.is_empty() {
             continue;
         }
-        let replacement = if parenthesised {
-            format!("({inner_text}?)")
-        } else {
-            format!("{inner_text}?")
-        };
+        let replacement = if parenthesised { format!("({inner_text}?)") } else { format!("{inner_text}?") };
         edits.push((tree.node(id).range.start, tree.node(gt).range.end, replacement));
     }
 
@@ -246,7 +224,9 @@ pub(super) fn comma_groups(tokens: &[Token], indices: &[usize]) -> Vec<Vec<usize
     for &i in indices {
         match tokens[i].kind {
             TokenKind::Punct(Punct::Lt | Punct::LBracket | Punct::LParen | Punct::LBrace) => depth += 1,
-            TokenKind::Punct(Punct::Gt | Punct::RBracket | Punct::RParen | Punct::RBrace) => depth = depth.saturating_sub(1),
+            TokenKind::Punct(Punct::Gt | Punct::RBracket | Punct::RParen | Punct::RBrace) => {
+                depth = depth.saturating_sub(1)
+            }
             TokenKind::Punct(Punct::Comma) if depth == 0 => {
                 groups.push(Vec::new());
                 continue;
@@ -312,17 +292,12 @@ pub(super) fn where_clause_removal(source: &str) -> String {
         if index > 0
             && matches!(
                 tokens[index - 1].kind,
-                TokenKind::Punct(Punct::Dot)
-                    | TokenKind::Punct(Punct::ColonColon)
-                    | TokenKind::Keyword(_)
+                TokenKind::Punct(Punct::Dot) | TokenKind::Punct(Punct::ColonColon) | TokenKind::Keyword(_)
             )
         {
             continue;
         }
-        if tokens
-            .get(index + 1)
-            .is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon))
-        {
+        if tokens.get(index + 1).is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon)) {
             continue;
         }
 
@@ -441,10 +416,7 @@ pub(super) fn where_clause_removal(source: &str) -> String {
             continue;
         }
         while j < tokens.len()
-            && matches!(
-                tokens[j].kind,
-                TokenKind::Keyword(Keyword::Rec | Keyword::Async | Keyword::Mut)
-            )
+            && matches!(tokens[j].kind, TokenKind::Keyword(Keyword::Rec | Keyword::Async | Keyword::Mut))
         {
             j += 1;
         }

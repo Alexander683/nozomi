@@ -42,8 +42,12 @@ pub fn stmt(s: &Stmt) -> String {
                 .collect();
             format!("({} {})", if *rec { "fn-rec" } else { "fn" }, parts.join(" "))
         }
-        Stmt::Struct(s) => format!("(struct {} [{}])", s.name, s.fields.iter().map(|f| f.0.clone()).collect::<Vec<_>>().join(" ")),
-        Stmt::Enum(e) => format!("(enum {} [{}])", e.name, e.variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" ")),
+        Stmt::Struct(s) => {
+            format!("(struct {} [{}])", s.name, s.fields.iter().map(|f| f.0.clone()).collect::<Vec<_>>().join(" "))
+        }
+        Stmt::Enum(e) => {
+            format!("(enum {} [{}])", e.name, e.variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>().join(" "))
+        }
         Stmt::Impl(i) => format!("(impl {})", i.items.iter().map(stmt).collect::<Vec<_>>().join(" ")),
         Stmt::Trait(t) => format!("(trait {})", t.name),
         Stmt::Const { name, value, .. } => format!("(const {name} {})", expr(value)),
@@ -54,7 +58,9 @@ pub fn stmt(s: &Stmt) -> String {
         Stmt::Assign { target, op, value, .. } => {
             format!("({}= {} {})", op.map(|o| o.text()).unwrap_or(""), expr(target), expr(value))
         }
-        Stmt::For { par, pat: p, iter, body, .. } => format!("({} {} {} {})", if *par { "par-for" } else { "for" }, pat(p), expr(iter), expr(body)),
+        Stmt::For { par, pat: p, iter, body, .. } => {
+            format!("({} {} {} {})", if *par { "par-for" } else { "for" }, pat(p), expr(iter), expr(body))
+        }
         Stmt::While { cond, body, .. } => format!("(while {} {})", expr(cond), expr(body)),
         Stmt::Return { value, guard, .. } => jump("return", value.as_ref(), guard.as_ref()),
         Stmt::Next { guard, .. } => jump("next", None, guard.as_ref()),
@@ -157,7 +163,9 @@ pub fn expr(e: &Expr) -> String {
             },
         },
         ExprKind::Await(a) => format!("(await {})", expr(a)),
-        ExprKind::Range { start, end, inclusive } => format!("({} {} {})", if *inclusive { "..=" } else { ".." }, expr(start), expr(end)),
+        ExprKind::Range { start, end, inclusive } => {
+            format!("({} {} {})", if *inclusive { "..=" } else { ".." }, expr(start), expr(end))
+        }
         ExprKind::Todo => "???".into(),
     }
 }

@@ -29,10 +29,7 @@ fn fmt_rewrites_a_badly_formatted_file() {
     // Bad spacing (`x=1`, `x+2`, `n*2`, `z:u32`) gets canonical spacing,
     // and the touching free-function call `compute( 1,2 )` becomes the
     // juxtaposed spelling (D169/D298).
-    assert_eq!(
-        after,
-        "let x = 1\nlet y = x + 2\nlet double n = n * 2\nlet s = compute  1 2 \nlet z: u32 = 0\n"
-    );
+    assert_eq!(after, "let x = 1\nlet y = x + 2\nlet double n = n * 2\nlet s = compute  1 2 \nlet z: u32 = 0\n");
 }
 
 #[test]

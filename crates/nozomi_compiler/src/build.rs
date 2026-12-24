@@ -43,7 +43,15 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
     std::fs::write(&main, &rust.source).map_err(|e| tool("cannot write the generated Rust", e))?;
     let level = if optimize { "opt-level=3" } else { "opt-level=0" };
     let result = Command::new("rustc")
-        .args(["--edition=2024", "--error-format=json", "--crate-name=nozomi_program", "-Cpanic=abort", "-C", level, "-o"])
+        .args([
+            "--edition=2024",
+            "--error-format=json",
+            "--crate-name=nozomi_program",
+            "-Cpanic=abort",
+            "-C",
+            level,
+            "-o",
+        ])
         .arg(out)
         .arg(&main)
         .output()
@@ -59,9 +67,15 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
             continue;
         }
         let spans = d.get("spans").map(|s| s.items()).unwrap_or_default();
-        let range = |s: &crate::json::Json| Some(s.get("byte_start")?.number()? as usize..s.get("byte_end")?.number()? as usize);
-        let Some(primary) = spans.iter().find(|s| s.get("is_primary").is_some_and(|p| p.is_true())).and_then(range) else { continue };
-        let others: Vec<_> = spans.iter().filter_map(|s| Some((range(s)?, s.get("label")?.str()?.to_string()))).collect();
+        let range = |s: &crate::json::Json| {
+            Some(s.get("byte_start")?.number()? as usize..s.get("byte_end")?.number()? as usize)
+        };
+        let Some(primary) = spans.iter().find(|s| s.get("is_primary").is_some_and(|p| p.is_true())).and_then(range)
+        else {
+            continue;
+        };
+        let others: Vec<_> =
+            spans.iter().filter_map(|s| Some((range(s)?, s.get("label")?.str()?.to_string()))).collect();
         let code = d.get("code").and_then(|c| c.get("code")).and_then(|c| c.str()).unwrap_or("");
         let message = d.get("message").and_then(|m| m.str()).unwrap_or("");
         let e = translate_error(&rust, code, message, &primary, &others);

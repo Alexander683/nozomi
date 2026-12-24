@@ -18,7 +18,11 @@ impl<'a> Checker<'a> {
     }
     pub(super) fn check_race(&mut self, place: &Expr, span: &Span) {
         let Some(name) = self.shared_root(place).map(str::to_string) else { return };
-        let e = self.error("data-race", span, format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"));
+        let e = self.error(
+            "data-race",
+            span,
+            format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"),
+        );
         e.help = Some(RACE_HELP.into());
     }
     pub(super) fn check_jump(&mut self, what: &str, span: &Span) {
@@ -28,8 +32,16 @@ impl<'a> Checker<'a> {
             Jumps::InInnerLoop => !matches!(what, "break" | "next"),
         };
         if forbidden {
-            let e = self.error("jump-in-par-for", span, format!("`{what}` can't leave a `par for`: its items run at the same time"));
-            e.help = Some(if what == "next" { "put the rest of the body in an `if`".into() } else { "use a plain `for`, or keep the result in an `Atomic`".into() });
+            let e = self.error(
+                "jump-in-par-for",
+                span,
+                format!("`{what}` can't leave a `par for`: its items run at the same time"),
+            );
+            e.help = Some(if what == "next" {
+                "put the rest of the body in an `if`".into()
+            } else {
+                "use a plain `for`, or keep the result in an `Atomic`".into()
+            });
         }
     }
     /// A type that is already known.
@@ -44,7 +56,9 @@ impl<'a> Checker<'a> {
             return matches!(self.node_def(*id).receiver, Some(crate::ast::Receiver::RefMut));
         }
         match n.as_str() {
-            "Vector" => matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend"),
+            "Vector" => {
+                matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend")
+            }
             "Map" => matches!(name, "insert" | "remove"),
             "String" => matches!(name, "push" | "push_str"),
             _ => false,
@@ -75,7 +89,11 @@ impl<'a> Checker<'a> {
         };
         if !fits {
             let e = self.error("atomic-ordering", &last.value.span, format!("a `{op}` can't be `.{order}`"));
-            e.help = Some(if op == "load" { "use `.Relaxed`, `.Acquire` or `.SeqCst`".into() } else { "use `.Relaxed`, `.Release` or `.SeqCst`".into() });
+            e.help = Some(if op == "load" {
+                "use `.Relaxed`, `.Acquire` or `.SeqCst`".into()
+            } else {
+                "use `.Relaxed`, `.Release` or `.SeqCst`".into()
+            });
         }
     }
 
@@ -95,7 +113,8 @@ impl<'a> Checker<'a> {
     /// Strongly connected components of the call graph, callees first.
     pub(super) fn sccs(&self, nodes: &[NodeId]) -> Vec<Vec<NodeId>> {
         let index_of: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-        let free_by_name: HashMap<&str, NodeId> = self.free_fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), NodeId::Free(i))).collect();
+        let free_by_name: HashMap<&str, NodeId> =
+            self.free_fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), NodeId::Free(i))).collect();
         let mut methods_by_name: HashMap<&str, Vec<NodeId>> = HashMap::new();
         for (i, (_, f, _)) in self.method_defs.iter().enumerate() {
             methods_by_name.entry(f.name.as_str()).or_default().push(NodeId::Method(i));

@@ -108,7 +108,17 @@ pub fn parse_type(src: &str) -> Result<Type, Vec<ParseError>> {
 
 impl<'s> Parser<'s> {
     fn new(src: &'s str, toks: Vec<Tok>, errors: Vec<ParseError>) -> Self {
-        Parser { src, toks, pos: 0, errors, steps: Vec::new(), flat: false, type_lines: 0, statement_at: usize::MAX, else_taken: false }
+        Parser {
+            src,
+            toks,
+            pos: 0,
+            errors,
+            steps: Vec::new(),
+            flat: false,
+            type_lines: 0,
+            statement_at: usize::MAX,
+            else_taken: false,
+        }
     }
 
     /// Everything `parse` reads becomes one node of the tree.

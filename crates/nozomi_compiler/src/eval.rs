@@ -74,7 +74,12 @@ pub fn run(file: &File, args: Vec<String>, out: Output) -> (Result<i32, RtError>
 }
 
 /// `run`, with the integer types the checker found.
-pub fn run_checked(file: &File, args: Vec<String>, out: Output, facts: crate::check::Facts) -> (Result<i32, RtError>, Output) {
+pub fn run_checked(
+    file: &File,
+    args: Vec<String>,
+    out: Output,
+    facts: crate::check::Facts,
+) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops;
     it.variant_enums = facts.variants;
@@ -244,7 +249,9 @@ impl<'a> Interp<'a> {
                 }
                 Some(label) => match flags.get(label) {
                     Some(None) => out.push((Some(label.clone()), Value::Bool(true))),
-                    Some(Some(text)) => out.push((Some(label.clone()), parse_arg(text, hint).map_err(|m| format!("{m}\n{}", usage()))?)),
+                    Some(Some(text)) => {
+                        out.push((Some(label.clone()), parse_arg(text, hint).map_err(|m| format!("{m}\n{}", usage()))?))
+                    }
                     None if p.default.is_some() => {}
                     None => return Err(usage()),
                 },
@@ -347,7 +354,8 @@ impl<'a> Interp<'a> {
     }
 
     fn define_fn(&self, f: &'a FnDef, env: &Env<'a>) {
-        let value = Value::Func(Rc::new(Func::User { def: f, env: env.clone(), fallible: fn_is_fallible(f), self_ty: None }));
+        let value =
+            Value::Func(Rc::new(Func::User { def: f, env: env.clone(), fallible: fn_is_fallible(f), self_ty: None }));
         env.define(&f.name, Slot::own(value));
     }
 
@@ -521,7 +529,8 @@ impl<'a> Interp<'a> {
                 }
             }
             Value::Map(m) => {
-                let entries: Vec<_> = m.borrow().entries.iter().map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()])).collect();
+                let entries: Vec<_> =
+                    m.borrow().entries.iter().map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()])).collect();
                 for e in entries {
                     if !run(self, e, None)? {
                         break;
@@ -544,7 +553,9 @@ impl<'a> Interp<'a> {
                             }
                         }
                         Value::Variant(v) if v.name == "None" => break,
-                        other => return err(span, format!("`next` returned {}, expected an Option", other.type_name())),
+                        other => {
+                            return err(span, format!("`next` returned {}, expected an Option", other.type_name()))
+                        }
                     }
                 }
             }
@@ -582,7 +593,9 @@ impl<'a> Interp<'a> {
                     }
                     Value::Variant(v) if v.field_names.is_some() => {
                         let i = v.field_names.as_ref().unwrap().iter().position(|f| f == field);
-                        let Some(i) = i else { return err(&target.span, format!("`.{}` has no field `{field}`", v.name)) };
+                        let Some(i) = i else {
+                            return err(&target.span, format!("`.{}` has no field `{field}`", v.name));
+                        };
                         let old = v.fields.borrow()[i].clone();
                         let new = combine(self, old)?;
                         v.fields.borrow_mut()[i] = new;
@@ -699,7 +712,10 @@ impl<'a> Interp<'a> {
                         return Ok(true);
                     }
                     if !args.is_empty() && args.len() != fields.len() {
-                        return err(&pat.span, format!("`{name}` holds {} values, but the pattern names {}", fields.len(), args.len()));
+                        return err(
+                            &pat.span,
+                            format!("`{name}` holds {} values, but the pattern names {}", fields.len(), args.len()),
+                        );
                     }
                     for (i, (p, x)) in args.iter().zip(fields.iter()).enumerate() {
                         let pl = Some((Container::Variant(var.clone()), i));
@@ -777,11 +793,19 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn match_struct_fields(&mut self, o: &Rc<Obj<'a>>, rec: &'a [(String, Pat)], mutable: bool, binds: &mut Vec<(String, Slot<'a>)>) -> R<'a, bool> {
+    fn match_struct_fields(
+        &mut self,
+        o: &Rc<Obj<'a>>,
+        rec: &'a [(String, Pat)],
+        mutable: bool,
+        binds: &mut Vec<(String, Slot<'a>)>,
+    ) -> R<'a, bool> {
         let TypeKind::Struct { fields } = &o.ty.kind else { return Ok(false) };
         let vals = o.fields.borrow().clone();
         for (fname, p) in rec {
-            let Some(i) = fields.iter().position(|f| f == fname) else { return err(&p.span, format!("`{}` has no field `{fname}`", o.ty.name)) };
+            let Some(i) = fields.iter().position(|f| f == fname) else {
+                return err(&p.span, format!("`{}` has no field `{fname}`", o.ty.name));
+            };
             if !self.match_pat(p, &vals[i], Some((Container::Struct(o.clone()), i)), mutable, binds)? {
                 return Ok(false);
             }
@@ -802,14 +826,16 @@ impl<'a> Interp<'a> {
             ExprKind::Float(f) => Ok(Value::Float(*f)),
             ExprKind::Char(c) => Ok(Value::Char(*c)),
             ExprKind::Str(parts) => Ok(Value::str(self.interpolate(parts, env)?)),
-            ExprKind::Tagged { tag, .. } => {
-                err(&e.span, format!("the tag `{tag}` needs the standard library, which the interpreter doesn't have yet"))
-            }
+            ExprKind::Tagged { tag, .. } => err(
+                &e.span,
+                format!("the tag `{tag}` needs the standard library, which the interpreter doesn't have yet"),
+            ),
             ExprKind::Bytes(b) => Ok(Value::list(b.iter().map(|&x| Value::Int(x as i64)).collect())),
             ExprKind::Name(n) => self.lookup_name(n, &e.span, env),
             ExprKind::Variant(name) => self.variant_value(name, &e.span),
             ExprKind::Field(base, name) => {
-                let b = if crate::check::changes_in_place(name) { self.entry(base, env)? } else { self.eval(base, env)? };
+                let b =
+                    if crate::check::changes_in_place(name) { self.entry(base, env)? } else { self.eval(base, env)? };
                 self.lent = Lent::default();
                 let r = self.member(&b, name, &e.span)?;
                 self.give_back(Some(base), &[], env)?;
@@ -832,7 +858,11 @@ impl<'a> Interp<'a> {
                 let v = self.eval(a, env)?;
                 match (op, v) {
                     (UnOp::Neg, Value::Int(n)) => match n.checked_neg() {
-                        Some(m) if self.int_ops.get(&e.span).is_none_or(|t| crate::check::int_range(t).0 <= m as i128) => Ok(Value::Int(m)),
+                        Some(m)
+                            if self.int_ops.get(&e.span).is_none_or(|t| crate::check::int_range(t).0 <= m as i128) =>
+                        {
+                            Ok(Value::Int(m))
+                        }
                         _ => err(&e.span, "integer overflow in `-`"),
                     },
                     (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
@@ -840,10 +870,15 @@ impl<'a> Interp<'a> {
                     (UnOp::Not, Value::Int(n)) => Ok(Value::Int(!n)),
                     (UnOp::Deref, p @ Value::Ptr(..)) => builtins::read_slot(&p, &e.span),
                     (UnOp::Deref, v) => Ok(v),
-                    (op, v) => err(&e.span, format!("`{}` doesn't apply to a {}", if *op == UnOp::Neg { "-" } else { "!" }, v.type_name())),
+                    (op, v) => err(
+                        &e.span,
+                        format!("`{}` doesn't apply to a {}", if *op == UnOp::Neg { "-" } else { "!" }, v.type_name()),
+                    ),
                 }
             }
-            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Unsafe(expr) | ExprKind::Await(expr) => self.eval(expr, env),
+            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Unsafe(expr) | ExprKind::Await(expr) => {
+                self.eval(expr, env)
+            }
             ExprKind::Index(base, idx) => {
                 let b = self.eval(base, env)?;
                 let i = self.eval(idx, env)?;
@@ -852,7 +887,10 @@ impl<'a> Interp<'a> {
                         let list = list.borrow();
                         let (lo, hi) = (*lo as usize, *hi as usize);
                         if lo > hi || hi > list.len() {
-                            return err(&e.span, format!("the range {lo}..{hi} is out of bounds for length {}", list.len()));
+                            return err(
+                                &e.span,
+                                format!("the range {lo}..{hi} is out of bounds for length {}", list.len()),
+                            );
                         }
                         Ok(Value::list(list[lo..hi].to_vec()))
                     }
@@ -860,8 +898,12 @@ impl<'a> Interp<'a> {
                         let n = builtins::index_of(&i, list.borrow().len(), &idx.span)?;
                         Ok(list.borrow()[n].clone())
                     }
-                    (Value::Map(_), _) => err(&e.span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option (D267)"),
-                    (Value::Str(_), _) => err(&e.span, "strings aren't indexed: use `.get`, `.chars` or `.bytes` (D91)"),
+                    (Value::Map(_), _) => {
+                        err(&e.span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option (D267)")
+                    }
+                    (Value::Str(_), _) => {
+                        err(&e.span, "strings aren't indexed: use `.get`, `.chars` or `.bytes` (D91)")
+                    }
                     (other, _) => err(&e.span, format!("can't index into a {}", other.type_name())),
                 }
             }
@@ -882,7 +924,9 @@ impl<'a> Interp<'a> {
             ExprKind::Struct { name, fields } => self.eval_struct(name, fields, env, &e.span),
             ExprKind::RecordUpdate { base, fields } => {
                 let b = self.eval(base, env)?;
-                let Value::Struct(o) = &b else { return err(&e.span, format!("`with` needs a struct, found {}", b.type_name())) };
+                let Value::Struct(o) = &b else {
+                    return err(&e.span, format!("`with` needs a struct, found {}", b.type_name()));
+                };
                 let TypeKind::Struct { fields: names } = &o.ty.kind else { unreachable!() };
                 let mut vals: Vec<Value> = o.fields.borrow().iter().map(|v| v.copied()).collect();
                 for (fname, fe) in fields {
@@ -893,7 +937,9 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Struct(Rc::new(Obj { ty: o.ty.clone(), fields: RefCell::new(vals) })))
             }
-            ExprKind::Closure { params, unit, body, .. } => Ok(Value::Func(Rc::new(Func::Closure { params, unit: *unit, body, env: env.clone() }))),
+            ExprKind::Closure { params, unit, body, .. } => {
+                Ok(Value::Func(Rc::new(Func::Closure { params, unit: *unit, body, env: env.clone() })))
+            }
             ExprKind::Function(arms) => Ok(Value::Func(Rc::new(Func::Function { arms, env: env.clone() }))),
             ExprKind::OpRef(op) => Ok(Value::Func(Rc::new(Func::Op(*op)))),
             ExprKind::If { cond, then, else_ } => {
@@ -939,7 +985,9 @@ impl<'a> Interp<'a> {
                 let b = self.eval(end, env)?;
                 match (a, b) {
                     (Value::Int(a), Value::Int(b)) => Ok(Value::Range(a, if *inclusive { b + 1 } else { b })),
-                    (a, b) => err(&e.span, format!("a range needs integers, found {} and {}", a.type_name(), b.type_name())),
+                    (a, b) => {
+                        err(&e.span, format!("a range needs integers, found {} and {}", a.type_name(), b.type_name()))
+                    }
                 }
             }
             ExprKind::Todo => err(&e.span, "reached an unfinished part of the program (`...` or `???`)"),
@@ -960,7 +1008,14 @@ impl<'a> Interp<'a> {
         Ok(last)
     }
 
-    fn eval_arms(&mut self, arms: &'a [Arm], v: &Value<'a>, mutable: bool, env: &Env<'a>, span: &Span) -> R<'a, Value<'a>> {
+    fn eval_arms(
+        &mut self,
+        arms: &'a [Arm],
+        v: &Value<'a>,
+        mutable: bool,
+        env: &Env<'a>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
         for arm in arms {
             let mut binds = Vec::new();
             if !self.match_pat(&arm.pat, v, None, mutable, &mut binds)? {
@@ -1095,7 +1150,13 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn eval_struct(&mut self, name: &'a [String], fields: &'a [(String, Expr)], env: &Env<'a>, span: &Span) -> R<'a, Value<'a>> {
+    fn eval_struct(
+        &mut self,
+        name: &'a [String],
+        fields: &'a [(String, Expr)],
+        env: &Env<'a>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
         if let Some(vname) = name[0].strip_prefix('.') {
             // A record variant: `.Rect { x: 0.0, … }`.
             let Some((ty, idx)) = self.variant_named(vname, span) else {
@@ -1105,10 +1166,17 @@ impl<'a> Interp<'a> {
             let names = variants[idx].record.clone().unwrap_or_default();
             let mut vals = vec![Value::Unit; names.len()];
             for (f, fe) in fields {
-                let Some(i) = names.iter().position(|n| n == f) else { return err(&fe.span, format!("`.{vname}` has no field `{f}`")) };
+                let Some(i) = names.iter().position(|n| n == f) else {
+                    return err(&fe.span, format!("`.{vname}` has no field `{f}`"));
+                };
                 vals[i] = self.eval(fe, env)?.copied();
             }
-            return Ok(Value::Variant(Rc::new(VariantVal { ty: Some(ty.clone()), name: vname.to_string(), fields: RefCell::new(vals), field_names: Some(names) })));
+            return Ok(Value::Variant(Rc::new(VariantVal {
+                ty: Some(ty.clone()),
+                name: vname.to_string(),
+                fields: RefCell::new(vals),
+                field_names: Some(names),
+            })));
         }
         let tname = name.last().unwrap();
         let ty = if tname == "Self" {
@@ -1122,10 +1190,14 @@ impl<'a> Interp<'a> {
                 None => return err(span, format!("no struct named `{tname}`")),
             }
         };
-        let TypeKind::Struct { fields: names } = &ty.kind else { return err(span, format!("`{tname}` isn't a struct")) };
+        let TypeKind::Struct { fields: names } = &ty.kind else {
+            return err(span, format!("`{tname}` isn't a struct"));
+        };
         let mut vals: Vec<Option<Value>> = vec![None; names.len()];
         for (f, fe) in fields {
-            let Some(i) = names.iter().position(|n| n == f) else { return err(&fe.span, format!("`{}` has no field `{f}`", ty.name)) };
+            let Some(i) = names.iter().position(|n| n == f) else {
+                return err(&fe.span, format!("`{}` has no field `{f}`", ty.name));
+            };
             vals[i] = Some(self.eval(fe, env)?.copied());
         }
         let mut out = Vec::with_capacity(names.len());
@@ -1138,7 +1210,10 @@ impl<'a> Interp<'a> {
         // The library's destructors only free memory, which happens anyway.
         let destructor = ty.methods.borrow().get("drop").copied();
         if destructor.is_some_and(|d| !self.library.iter().any(|r| r.contains(&d.span.start))) {
-            return err(span, format!("`{}` has a destructor, which `nozomi run` can't run yet; `nozomi build` can", ty.name));
+            return err(
+                span,
+                format!("`{}` has a destructor, which `nozomi run` can't run yet; `nozomi build` can", ty.name),
+            );
         }
         Ok(Value::Struct(Rc::new(Obj { ty: ty.clone(), fields: RefCell::new(out) })))
     }
@@ -1266,9 +1341,18 @@ impl<'a> Interp<'a> {
             let TypeKind::Enum { variants } = &ty.kind else { unreachable!() };
             let info = &variants[idx];
             if info.arity == 0 {
-                return Ok(Value::Variant(Rc::new(VariantVal { ty: Some(ty.clone()), name: name.to_string(), fields: RefCell::new(vec![]), field_names: None })));
+                return Ok(Value::Variant(Rc::new(VariantVal {
+                    ty: Some(ty.clone()),
+                    name: name.to_string(),
+                    fields: RefCell::new(vec![]),
+                    field_names: None,
+                })));
             }
-            return Ok(Value::Func(Rc::new(Func::VariantCtor { ty: Some(ty.clone()), name: name.to_string(), arity: info.arity })));
+            return Ok(Value::Func(Rc::new(Func::VariantCtor {
+                ty: Some(ty.clone()),
+                name: name.to_string(),
+                arity: info.arity,
+            })));
         }
         match name {
             "Some" | "Ok" | "Err" => Ok(ctor(name, 1)),
@@ -1330,7 +1414,12 @@ impl<'a> Interp<'a> {
         if let Some(ty) = &ty {
             let method = ty.methods.borrow().get(name).copied();
             if let Some(def) = method {
-                let f = Rc::new(Func::User { def, env: self.globals.clone(), fallible: fn_is_fallible(def), self_ty: Some(ty.clone()) });
+                let f = Rc::new(Func::User {
+                    def,
+                    env: self.globals.clone(),
+                    fallible: fn_is_fallible(def),
+                    self_ty: Some(ty.clone()),
+                });
                 if def.receiver.is_none() {
                     return err(span, format!("`{name}` has no `self`: call it as `{}.{name}`", ty.name));
                 }
@@ -1347,7 +1436,12 @@ impl<'a> Interp<'a> {
     fn associated(&mut self, t: Rc<TypeInfo<'a>>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         let method = t.methods.borrow().get(name).copied();
         if let Some(def) = method {
-            let f = Value::Func(Rc::new(Func::User { def, env: self.globals.clone(), fallible: fn_is_fallible(def), self_ty: Some(t.clone()) }));
+            let f = Value::Func(Rc::new(Func::User {
+                def,
+                env: self.globals.clone(),
+                fallible: fn_is_fallible(def),
+                self_ty: Some(t.clone()),
+            }));
             if def.params.is_empty() && def.receiver.is_none() {
                 return self.apply(&f, vec![], span);
             }
@@ -1356,9 +1450,18 @@ impl<'a> Interp<'a> {
         if let TypeKind::Enum { variants } = &t.kind {
             if let Some(info) = variants.iter().find(|v| v.name == name) {
                 if info.arity == 0 {
-                    return Ok(Value::Variant(Rc::new(VariantVal { ty: Some(t.clone()), name: name.to_string(), fields: RefCell::new(vec![]), field_names: None })));
+                    return Ok(Value::Variant(Rc::new(VariantVal {
+                        ty: Some(t.clone()),
+                        name: name.to_string(),
+                        fields: RefCell::new(vec![]),
+                        field_names: None,
+                    })));
                 }
-                return Ok(Value::Func(Rc::new(Func::VariantCtor { ty: Some(t.clone()), name: name.to_string(), arity: info.arity })));
+                return Ok(Value::Func(Rc::new(Func::VariantCtor {
+                    ty: Some(t.clone()),
+                    name: name.to_string(),
+                    arity: info.arity,
+                })));
             }
         }
         builtins::associated(self, &t.name, name, span)
@@ -1366,12 +1469,23 @@ impl<'a> Interp<'a> {
 
     // ------------------------------------------------------------- calls
 
-    pub fn apply(&mut self, callee: &Value<'a>, args: Vec<(Option<String>, Value<'a>)>, span: &Span) -> R<'a, Value<'a>> {
+    pub fn apply(
+        &mut self,
+        callee: &Value<'a>,
+        args: Vec<(Option<String>, Value<'a>)>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
         let Value::Func(f) = callee else {
             if args.is_empty() {
                 return Ok(callee.clone());
             }
-            return err(span, format!("a {} can't be called; to call a function value in a field, write `(x.f) arg`", callee.type_name()));
+            return err(
+                span,
+                format!(
+                    "a {} can't be called; to call a function value in a field, write `(x.f) arg`",
+                    callee.type_name()
+                ),
+            );
         };
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -1386,11 +1500,20 @@ impl<'a> Interp<'a> {
         r
     }
 
-    fn apply_inner(&mut self, f: Rc<Func<'a>>, args: Vec<(Option<String>, Value<'a>)>, span: &Span) -> R<'a, Value<'a>> {
+    fn apply_inner(
+        &mut self,
+        f: Rc<Func<'a>>,
+        args: Vec<(Option<String>, Value<'a>)>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
         match &*f {
-            Func::User { def, env, fallible, self_ty } => self.call_user(def, env, *fallible, self_ty.clone(), None, args, span),
+            Func::User { def, env, fallible, self_ty } => {
+                self.call_user(def, env, *fallible, self_ty.clone(), None, args, span)
+            }
             Func::Bound { recv, method } => match &**method {
-                Func::User { def, env, fallible, self_ty } => self.call_user(def, env, *fallible, self_ty.clone(), Some(recv.clone()), args, span),
+                Func::User { def, env, fallible, self_ty } => {
+                    self.call_user(def, env, *fallible, self_ty.clone(), Some(recv.clone()), args, span)
+                }
                 Func::Builtin { name, .. } => builtins::call(self, name, Some(recv.clone()), args, span),
                 _ => err(span, "bad bound method"),
             },
@@ -1405,12 +1528,18 @@ impl<'a> Interp<'a> {
                     }
                 }
                 if args.len() != params.len() {
-                    return err(span, format!("this closure takes {} argument(s), but {} were given", params.len(), args.len()));
+                    return err(
+                        span,
+                        format!("this closure takes {} argument(s), but {} were given", params.len(), args.len()),
+                    );
                 }
                 for (p, (_, v)) in params.iter().zip(args) {
                     let mut binds = Vec::new();
                     if !self.match_pat(p, &v, None, false, &mut binds)? {
-                        return err(&p.span, format!("the argument {} doesn't match this pattern", builtins::debug(&v)));
+                        return err(
+                            &p.span,
+                            format!("the argument {} doesn't match this pattern", builtins::debug(&v)),
+                        );
                     }
                     for (n, s) in binds {
                         scope.define(&n, s);
@@ -1433,7 +1562,12 @@ impl<'a> Interp<'a> {
                 if args.len() != *arity {
                     return err(span, format!("`.{name}` holds {arity} value(s), but {} were given", args.len()));
                 }
-                Ok(Value::Variant(Rc::new(VariantVal { ty: ty.clone(), name: name.clone(), fields: RefCell::new(args.into_iter().map(|a| a.1).collect()), field_names: None })))
+                Ok(Value::Variant(Rc::new(VariantVal {
+                    ty: ty.clone(),
+                    name: name.clone(),
+                    fields: RefCell::new(args.into_iter().map(|a| a.1).collect()),
+                    field_names: None,
+                })))
             }
             Func::Op(op) => {
                 if args.len() != 2 {
@@ -1532,9 +1666,10 @@ impl<'a> Interp<'a> {
             t => lends(t),
         };
         let result = match self.eval(&def.body, &scope) {
-            Ok(v) | Err(Ctrl::Return(v)) if lends_result && !lendable(&v) => {
-                err(span, format!("`nozomi run` can't return a `&mut` to this value ({}) yet; `nozomi build` can", v.type_name()))
-            }
+            Ok(v) | Err(Ctrl::Return(v)) if lends_result && !lendable(&v) => err(
+                span,
+                format!("`nozomi run` can't return a `&mut` to this value ({}) yet; `nozomi build` can", v.type_name()),
+            ),
             Ok(v) => Ok(v),
             Err(Ctrl::Return(v)) => Ok(v),
             Err(Ctrl::Break) | Err(Ctrl::Next) => err(span, "`break` or `next` outside a loop"),
@@ -1573,7 +1708,18 @@ fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
 }
 
 fn is_item(s: &Stmt) -> bool {
-    matches!(s, Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_))
+    matches!(
+        s,
+        Stmt::Fns { .. }
+            | Stmt::Struct(_)
+            | Stmt::Enum(_)
+            | Stmt::Impl(_)
+            | Stmt::Trait(_)
+            | Stmt::Decl { .. }
+            | Stmt::Mod { .. }
+            | Stmt::Use { .. }
+            | Stmt::Val(_)
+    )
 }
 
 pub fn type_last_name(t: &Type) -> Option<String> {
@@ -1587,7 +1733,9 @@ pub fn type_last_name(t: &Type) -> Option<String> {
 /// Can a function return this as a `&mut`, or would it be a copy?
 fn lendable(v: &Value) -> bool {
     match v {
-        Value::Variant(o) if matches!(o.name.as_str(), "Some" | "None") => o.fields.borrow().iter().all(|v| v.is_shared()),
+        Value::Variant(o) if matches!(o.name.as_str(), "Some" | "None") => {
+            o.fields.borrow().iter().all(|v| v.is_shared())
+        }
         v => v.is_shared(),
     }
 }
@@ -1621,10 +1769,10 @@ fn arg_hint(p: &Param) -> ArgHint {
 
 fn type_hint(t: Option<&Type>) -> ArgHint {
     match t.and_then(type_last_name).unwrap_or_default().as_str() {
-            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => ArgHint::Int,
-            "f32" | "f64" => ArgHint::Float,
-            "bool" => ArgHint::Bool,
-            _ => ArgHint::Str,
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => ArgHint::Int,
+        "f32" | "f64" => ArgHint::Float,
+        "bool" => ArgHint::Bool,
+        _ => ArgHint::Str,
     }
 }
 
@@ -1632,7 +1780,9 @@ fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
     match hint {
         ArgHint::Int => text.parse::<i64>().map(Value::Int).map_err(|_| format!("`{text}` is not a whole number")),
         ArgHint::Float => text.parse::<f64>().map(Value::Float).map_err(|_| format!("`{text}` is not a number")),
-        ArgHint::Bool => text.parse::<bool>().map(Value::Bool).map_err(|_| format!("`{text}` is not `true` or `false`")),
+        ArgHint::Bool => {
+            text.parse::<bool>().map(Value::Bool).map_err(|_| format!("`{text}` is not `true` or `false`"))
+        }
         ArgHint::Str => Ok(Value::str(text)),
     }
 }
@@ -1646,15 +1796,25 @@ fn expr_fallible(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Try { .. } => true,
         ExprKind::Closure { .. } | ExprKind::Function(_) => false,
-        ExprKind::Field(a, _) | ExprKind::Unary(_, a) | ExprKind::Move(a) | ExprKind::Unsafe(a) | ExprKind::Await(a) => expr_fallible(a),
+        ExprKind::Field(a, _)
+        | ExprKind::Unary(_, a)
+        | ExprKind::Move(a)
+        | ExprKind::Unsafe(a)
+        | ExprKind::Await(a) => expr_fallible(a),
         ExprKind::Ref { expr, .. } => expr_fallible(expr),
         ExprKind::Call(f, args) => expr_fallible(f) || args.iter().any(|a| expr_fallible(&a.value)),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_fallible(a) || expr_fallible(b),
         ExprKind::Range { start, end, .. } => expr_fallible(start) || expr_fallible(end),
         ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().any(expr_fallible),
-        ExprKind::Struct { fields, .. } | ExprKind::RecordUpdate { fields, .. } => fields.iter().any(|(_, e)| expr_fallible(e)),
-        ExprKind::If { cond, then, else_ } => expr_fallible(cond) || expr_fallible(then) || else_.as_ref().is_some_and(|e| expr_fallible(e)),
-        ExprKind::IfLet { value, then, else_, .. } => expr_fallible(value) || expr_fallible(then) || else_.as_ref().is_some_and(|e| expr_fallible(e)),
+        ExprKind::Struct { fields, .. } | ExprKind::RecordUpdate { fields, .. } => {
+            fields.iter().any(|(_, e)| expr_fallible(e))
+        }
+        ExprKind::If { cond, then, else_ } => {
+            expr_fallible(cond) || expr_fallible(then) || else_.as_ref().is_some_and(|e| expr_fallible(e))
+        }
+        ExprKind::IfLet { value, then, else_, .. } => {
+            expr_fallible(value) || expr_fallible(then) || else_.as_ref().is_some_and(|e| expr_fallible(e))
+        }
         ExprKind::Match { scrutinee, arms } => expr_fallible(scrutinee) || arms.iter().any(|a| expr_fallible(&a.body)),
         ExprKind::Block(stmts) => stmts.iter().any(stmt_fallible),
         ExprKind::Str(parts) => parts.iter().any(|p| matches!(p, StrPart::Hole { expr, .. } if expr_fallible(expr))),
@@ -1669,7 +1829,9 @@ fn stmt_fallible(s: &Stmt) -> bool {
         Stmt::Assign { target, value, .. } => expr_fallible(target) || expr_fallible(value),
         Stmt::For { iter, body, .. } => expr_fallible(iter) || expr_fallible(body),
         Stmt::While { cond, body, .. } => expr_fallible(cond) || expr_fallible(body),
-        Stmt::Return { value, guard, .. } => value.as_ref().is_some_and(expr_fallible) || guard.as_ref().is_some_and(expr_fallible),
+        Stmt::Return { value, guard, .. } => {
+            value.as_ref().is_some_and(expr_fallible) || guard.as_ref().is_some_and(expr_fallible)
+        }
         Stmt::Expr(e) => expr_fallible(e),
         _ => false,
     }

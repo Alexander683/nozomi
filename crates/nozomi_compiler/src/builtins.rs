@@ -34,9 +34,31 @@ pub fn is_prelude_fn(n: &str) -> bool {
 pub fn is_builtin_type(n: &str) -> bool {
     matches!(
         n,
-        "Vector" | "Map" | "String" | "List" | "Atomic" | "Ptr" | "Intrinsics" | "Fs" | "Io" | "Option" | "Result"
-            | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize"
-            | "f32" | "f64" | "char" | "bool"
+        "Vector"
+            | "Map"
+            | "String"
+            | "List"
+            | "Atomic"
+            | "Ptr"
+            | "Intrinsics"
+            | "Fs"
+            | "Io"
+            | "Option"
+            | "Result"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "u8"
+            | "u16"
+            | "u32"
+            | "u64"
+            | "usize"
+            | "isize"
+            | "f32"
+            | "f64"
+            | "char"
+            | "bool"
     )
 }
 
@@ -84,7 +106,12 @@ pub fn debug(v: &Value) -> String {
         Value::List(l) => format!("[{}]", l.borrow().iter().map(debug).collect::<Vec<_>>().join(", ")),
         Value::Map(m) => format!(
             "{{{}}}",
-            m.borrow().entries.iter().map(|(k, v)| format!("{}: {}", debug(k), debug(v))).collect::<Vec<_>>().join(", ")
+            m.borrow()
+                .entries
+                .iter()
+                .map(|(k, v)| format!("{}: {}", debug(k), debug(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         Value::Range(a, b) => format!("{a}..{b}"),
         Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
@@ -92,13 +119,15 @@ pub fn debug(v: &Value) -> String {
         Value::Struct(o) => {
             let TypeKind::Struct { fields } = &o.ty.kind else { return o.ty.name.clone() };
             let vals = o.fields.borrow();
-            let inner: Vec<String> = fields.iter().zip(vals.iter()).map(|(n, v)| format!("{n}: {}", debug(v))).collect();
+            let inner: Vec<String> =
+                fields.iter().zip(vals.iter()).map(|(n, v)| format!("{n}: {}", debug(v))).collect();
             format!("{} {{ {} }}", crate::link::short_name(&o.ty.name), inner.join(", "))
         }
         Value::Variant(var) => {
             let vals = var.fields.borrow();
             if let Some(names) = &var.field_names {
-                let inner: Vec<String> = names.iter().zip(vals.iter()).map(|(n, v)| format!("{n}: {}", debug(v))).collect();
+                let inner: Vec<String> =
+                    names.iter().zip(vals.iter()).map(|(n, v)| format!("{n}: {}", debug(v))).collect();
                 return format!("{} {{ {} }}", var.name, inner.join(", "));
             }
             let mut s = var.name.clone();
@@ -277,7 +306,10 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
         }
         (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
         (x, y) if x.type_name() != y.type_name() => {
-            return err(span, format!("`==` needs the same type on both sides: {} and {}", x.type_name(), y.type_name()))
+            return err(
+                span,
+                format!("`==` needs the same type on both sides: {} and {}", x.type_name(), y.type_name()),
+            )
         }
         (x, _) => return err(span, format!("a {} can't be compared with `==`", x.type_name())),
     })
@@ -387,7 +419,10 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
                 Some(n) => Ok(Value::Int(n)),
                 None => {
                     let t = it.int_ops.get(span).map(|t| format!(" on `{t}`")).unwrap_or_default();
-                    err(span, format!("integer overflow in `{}`{t} (it traps, always; `{}%` wraps)", op.text(), op.text()))
+                    err(
+                        span,
+                        format!("integer overflow in `{}`{t} (it traps, always; `{}%` wraps)", op.text(), op.text()),
+                    )
                 }
             }
         }
@@ -415,18 +450,68 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
 // ------------------------------------------------------------- methods
 
 const ZERO_ARG: &[&str] = &[
-    "str.len", "str.is_empty", "str.lower", "str.upper", "str.trim", "str.lines", "str.words", "str.chars", "str.bytes",
-    "str.parse", "str.clone", "str.share",
-    "list.len", "list.is_empty", "list.pop", "list.first", "list.last", "list.clone", "list.share", "list.sum",
-    "list.count", "list.max", "list.min", "list.reverse", "list.sort", "list.enumerate", "list.iter",
-    "map.len", "map.is_empty", "map.keys", "map.values", "map.clone", "map.share",
-    "int.abs", "float.sqrt", "float.abs", "float.floor", "float.ceil", "float.round",
-    "char.is_digit", "char.is_alphabetic", "char.is_whitespace", "char.is_uppercase", "char.is_lowercase",
-    "char.to_digit", "char.lower", "char.upper",
-    "opt.is_some", "opt.is_none", "opt.unwrap", "res.is_ok", "res.is_err", "res.unwrap",
-    "range.len", "range.sum", "range.enumerate", "range.count",
-    "any.clone", "any.share",
-    "ptr.read", "ptr.is_null", "ptr.as_const",
+    "str.len",
+    "str.is_empty",
+    "str.lower",
+    "str.upper",
+    "str.trim",
+    "str.lines",
+    "str.words",
+    "str.chars",
+    "str.bytes",
+    "str.parse",
+    "str.clone",
+    "str.share",
+    "list.len",
+    "list.is_empty",
+    "list.pop",
+    "list.first",
+    "list.last",
+    "list.clone",
+    "list.share",
+    "list.sum",
+    "list.count",
+    "list.max",
+    "list.min",
+    "list.reverse",
+    "list.sort",
+    "list.enumerate",
+    "list.iter",
+    "map.len",
+    "map.is_empty",
+    "map.keys",
+    "map.values",
+    "map.clone",
+    "map.share",
+    "int.abs",
+    "float.sqrt",
+    "float.abs",
+    "float.floor",
+    "float.ceil",
+    "float.round",
+    "char.is_digit",
+    "char.is_alphabetic",
+    "char.is_whitespace",
+    "char.is_uppercase",
+    "char.is_lowercase",
+    "char.to_digit",
+    "char.lower",
+    "char.upper",
+    "opt.is_some",
+    "opt.is_none",
+    "opt.unwrap",
+    "res.is_ok",
+    "res.is_err",
+    "res.unwrap",
+    "range.len",
+    "range.sum",
+    "range.enumerate",
+    "range.count",
+    "any.clone",
+    "any.share",
+    "ptr.read",
+    "ptr.is_null",
+    "ptr.as_const",
 ];
 
 fn kind_prefix(v: &Value) -> &'static str {
@@ -489,17 +574,62 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
 }
 
 const WITH_ARGS: &[&str] = &[
-    "str.push_str", "str.push", "str.contains", "str.starts_with", "str.ends_with", "str.split", "str.replace",
-    "str.repeat", "str.find",
-    "list.push", "list.get", "list.contains", "list.insert", "list.remove", "list.map", "list.filter", "list.fold",
-    "list.any", "list.all", "list.find", "list.join", "list.zip", "list.sort_by", "list.extend", "list.take", "list.skip",
-    "map.get", "map.insert", "map.remove", "map.contains_key",
-    "int.pow", "int.min", "int.max", "float.ieee_eq", "float.min", "float.max", "float.total_cmp",
-    "opt.expect", "opt.unwrap_or", "opt.unwrap_or_else", "opt.map",
-    "res.expect", "res.unwrap_or", "res.map", "res.map_err",
-    "range.map", "range.filter", "range.fold",
-    "atomic.load", "atomic.store", "atomic.swap", "atomic.fetch_add", "atomic.fetch_sub",
-    "ptr.write", "ptr.add", "ptr.copy_from",
+    "str.push_str",
+    "str.push",
+    "str.contains",
+    "str.starts_with",
+    "str.ends_with",
+    "str.split",
+    "str.replace",
+    "str.repeat",
+    "str.find",
+    "list.push",
+    "list.get",
+    "list.contains",
+    "list.insert",
+    "list.remove",
+    "list.map",
+    "list.filter",
+    "list.fold",
+    "list.any",
+    "list.all",
+    "list.find",
+    "list.join",
+    "list.zip",
+    "list.sort_by",
+    "list.extend",
+    "list.take",
+    "list.skip",
+    "map.get",
+    "map.insert",
+    "map.remove",
+    "map.contains_key",
+    "int.pow",
+    "int.min",
+    "int.max",
+    "float.ieee_eq",
+    "float.min",
+    "float.max",
+    "float.total_cmp",
+    "opt.expect",
+    "opt.unwrap_or",
+    "opt.unwrap_or_else",
+    "opt.map",
+    "res.expect",
+    "res.unwrap_or",
+    "res.map",
+    "res.map_err",
+    "range.map",
+    "range.filter",
+    "range.fold",
+    "atomic.load",
+    "atomic.store",
+    "atomic.swap",
+    "atomic.fetch_add",
+    "atomic.fetch_sub",
+    "ptr.write",
+    "ptr.add",
+    "ptr.copy_from",
 ];
 
 /// 32 bits nobody can predict, for seeding `Random`.
@@ -533,17 +663,34 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("String", "from") => "String.from".to_string(),
         ("Atomic", "new") => "Atomic.new".to_string(),
         ("Fs", "read" | "write") => format!("Fs.{name}"),
-        (t, "from" | "try_from") if int_bounds(t).is_some() || matches!(t, "f32" | "f64" | "char") => format!("{t}.{name}"),
-        ("String", m) if ZERO_ARG.contains(&format!("str.{m}").as_str()) || WITH_ARGS.contains(&format!("str.{m}").as_str()) => {
+        (t, "from" | "try_from") if int_bounds(t).is_some() || matches!(t, "f32" | "f64" | "char") => {
+            format!("{t}.{name}")
+        }
+        ("String", m)
+            if ZERO_ARG.contains(&format!("str.{m}").as_str()) || WITH_ARGS.contains(&format!("str.{m}").as_str()) =>
+        {
             format!("str.{m}")
         }
-        ("Vector", m) if ZERO_ARG.contains(&format!("list.{m}").as_str()) || WITH_ARGS.contains(&format!("list.{m}").as_str()) => {
+        ("Vector", m)
+            if ZERO_ARG.contains(&format!("list.{m}").as_str())
+                || WITH_ARGS.contains(&format!("list.{m}").as_str()) =>
+        {
             format!("list.{m}")
         }
-        ("f32" | "f64", m) if WITH_ARGS.contains(&format!("float.{m}").as_str()) || ZERO_ARG.contains(&format!("float.{m}").as_str()) => {
+        ("f32" | "f64", m)
+            if WITH_ARGS.contains(&format!("float.{m}").as_str())
+                || ZERO_ARG.contains(&format!("float.{m}").as_str()) =>
+        {
             format!("float.{m}")
         }
-        _ => return err(span, format!("`{ty}.{name}` isn't available in the interpreter yet (the standard library is still to be written)")),
+        _ => {
+            return err(
+                span,
+                format!(
+                "`{ty}.{name}` isn't available in the interpreter yet (the standard library is still to be written)"
+            ),
+            )
+        }
     };
     Ok(Value::Func(Rc::new(Func::Builtin { name: full, recv: None })))
 }
@@ -580,7 +727,13 @@ fn items_of<'a>(v: &Value<'a>, span: &Span) -> R<'a, Vec<Value<'a>>> {
 
 /// Call the built-in `name`. A method gets its receiver in `recv`; called
 /// as a function value (`String.trim`), the receiver is the first argument.
-pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut args: Vec<(Option<String>, Value<'a>)>, span: &Span) -> R<'a, Value<'a>> {
+pub fn call<'a>(
+    it: &mut Interp<'a>,
+    name: &str,
+    recv: Option<Value<'a>>,
+    mut args: Vec<(Option<String>, Value<'a>)>,
+    span: &Span,
+) -> R<'a, Value<'a>> {
     let needs_recv = ["str.", "list.", "map.", "atomic.", "ptr.", "int.", "float.", "opt.", "res.", "range.", "any."]
         .iter()
         .any(|p| name.starts_with(p))
@@ -666,9 +819,13 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             let sep = as_str(&a(0)?, span)?;
             Ok(Value::list(s.split(sep.as_str()).map(Value::str).collect()))
         }
-        "str.replace" => Ok(Value::str(as_str(&r, span)?.replace(as_str(&a(0)?, span)?.as_str(), as_str(&a(1)?, span)?.as_str()))),
+        "str.replace" => {
+            Ok(Value::str(as_str(&r, span)?.replace(as_str(&a(0)?, span)?.as_str(), as_str(&a(1)?, span)?.as_str())))
+        }
         "str.repeat" => Ok(Value::str(as_str(&r, span)?.repeat(as_int(&a(0)?, span)?.max(0) as usize))),
-        "str.find" => Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64)))),
+        "str.find" => {
+            Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64))))
+        }
         "String.from" => {
             let v = a(0)?;
             Ok(Value::str(display(&v)))
@@ -694,7 +851,9 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             *cell.borrow_mut() = new;
             Ok(if name == "atomic.store" { Value::Unit } else { old })
         }
-        "Intrinsics.alloc" => Ok(Value::Ptr(Some(Rc::new(RefCell::new(vec![None; as_int(&a(0)?, span)?.max(0) as usize]))), 0)),
+        "Intrinsics.alloc" => {
+            Ok(Value::Ptr(Some(Rc::new(RefCell::new(vec![None; as_int(&a(0)?, span)?.max(0) as usize]))), 0))
+        }
         "Intrinsics.debug_check" => match a(0)? {
             Value::Bool(true) => Ok(Value::Unit),
             _ => err(span, "an unsafe operation was used outside its rules"),
@@ -704,7 +863,9 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             slots.borrow_mut().clear();
             Ok(Value::Unit)
         }
-        "Ptr.from_mut" | "Ptr.from_ref" | "Intrinsics.replace" | "Intrinsics.hash" => err(span, format!("`nozomi run` doesn't have `{name}` yet; `nozomi build` does")),
+        "Ptr.from_mut" | "Ptr.from_ref" | "Intrinsics.replace" | "Intrinsics.hash" => {
+            err(span, format!("`nozomi run` doesn't have `{name}` yet; `nozomi build` does"))
+        }
         "ptr.is_null" => Ok(Value::Bool(matches!(r, Value::Ptr(None, _)))),
         "ptr.as_const" => Ok(r),
         "ptr.add" => {
@@ -782,10 +943,12 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             let Value::List(l) = &r else { unreachable!() };
             let mut items = l.borrow().clone();
             let mut failure = None;
-            items.sort_by(|x, y| compare(x, y, span).unwrap_or_else(|e| {
-                failure.get_or_insert(e);
-                Ordering::Equal
-            }));
+            items.sort_by(|x, y| {
+                compare(x, y, span).unwrap_or_else(|e| {
+                    failure.get_or_insert(e);
+                    Ordering::Equal
+                })
+            });
             if let Some(e) = failure {
                 return Err(e);
             }
@@ -802,10 +965,12 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
                 keyed.push((k, item));
             }
             let mut failure = None;
-            keyed.sort_by(|x, y| compare(&x.0, &y.0, span).unwrap_or_else(|e| {
-                failure.get_or_insert(e);
-                Ordering::Equal
-            }));
+            keyed.sort_by(|x, y| {
+                compare(&x.0, &y.0, span).unwrap_or_else(|e| {
+                    failure.get_or_insert(e);
+                    Ordering::Equal
+                })
+            });
             if let Some(e) = failure {
                 return Err(e);
             }
@@ -813,7 +978,11 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             Ok(Value::Unit)
         }
         "list.enumerate" | "range.enumerate" => Ok(Value::list(
-            items_of(&r, span)?.into_iter().enumerate().map(|(i, v)| Value::tuple(vec![Value::Int(i as i64), v])).collect(),
+            items_of(&r, span)?
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| Value::tuple(vec![Value::Int(i as i64), v]))
+                .collect(),
         )),
         "list.sum" | "range.sum" => {
             let items = items_of(&r, span)?;
@@ -834,7 +1003,12 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
                     None => x,
                     Some(b) => {
                         let o = compare(&x, &b, span)?;
-                        if (name == "list.max" && o == Ordering::Greater) || (name == "list.min" && o == Ordering::Less) { x } else { b }
+                        if (name == "list.max" && o == Ordering::Greater) || (name == "list.min" && o == Ordering::Less)
+                        {
+                            x
+                        } else {
+                            b
+                        }
                     }
                 });
             }
@@ -870,7 +1044,9 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             let f = a(0)?;
             let want_any = name == "list.any";
             for x in items_of(&r, span)? {
-                let Value::Bool(b) = it.apply(&f, vec![(None, x)], span)? else { return err(span, "the function must return a bool") };
+                let Value::Bool(b) = it.apply(&f, vec![(None, x)], span)? else {
+                    return err(span, "the function must return a bool");
+                };
                 if b == want_any {
                     return Ok(Value::Bool(want_any));
                 }
@@ -910,9 +1086,12 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
         }
 
         // ---- maps
-        "map.len" | "map.is_empty" | "map.keys" | "map.values" | "map.get" | "map.insert" | "map.remove" | "map.contains_key" => {
+        "map.len" | "map.is_empty" | "map.keys" | "map.values" | "map.get" | "map.insert" | "map.remove"
+        | "map.contains_key" => {
             let Value::Map(m) = &r else { unreachable!() };
-            let key = |v: &Value<'a>| v.key().ok_or(()).or_else(|_| err(span, format!("a {} can't be a map key", v.type_name())));
+            let key = |v: &Value<'a>| {
+                v.key().ok_or(()).or_else(|_| err(span, format!("a {} can't be a map key", v.type_name())))
+            };
             match name {
                 "map.len" => Ok(Value::Int(m.borrow().entries.len() as i64)),
                 "map.is_empty" => Ok(Value::Bool(m.borrow().entries.is_empty())),
@@ -941,15 +1120,25 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
         }
 
         // ---- numbers and chars
-        "int.abs" => as_int(&r, span)?.checked_abs().map(Value::Int).ok_or(()).or_else(|_| err(span, "integer overflow in `abs`")),
+        "int.abs" => as_int(&r, span)?
+            .checked_abs()
+            .map(Value::Int)
+            .ok_or(())
+            .or_else(|_| err(span, "integer overflow in `abs`")),
         "int.pow" => {
             let e = as_int(&a(0)?, span)?;
             let b = as_int(&r, span)?;
-            u32::try_from(e).ok().and_then(|e| b.checked_pow(e)).map(Value::Int).ok_or(()).or_else(|_| err(span, "integer overflow in `pow`"))
+            u32::try_from(e)
+                .ok()
+                .and_then(|e| b.checked_pow(e))
+                .map(Value::Int)
+                .ok_or(())
+                .or_else(|_| err(span, "integer overflow in `pow`"))
         }
         "int.min" => Ok(Value::Int(as_int(&r, span)?.min(as_int(&a(0)?, span)?))),
         "int.max" => Ok(Value::Int(as_int(&r, span)?.max(as_int(&a(0)?, span)?))),
-        "float.sqrt" | "float.abs" | "float.floor" | "float.ceil" | "float.round" | "float.ieee_eq" | "float.min" | "float.max" | "float.total_cmp" => {
+        "float.sqrt" | "float.abs" | "float.floor" | "float.ceil" | "float.round" | "float.ieee_eq" | "float.min"
+        | "float.max" | "float.total_cmp" => {
             let Value::Float(x) = r else { return err(span, format!("`{}` needs a float", &name[6..])) };
             let other = || match a(0) {
                 Ok(Value::Float(y)) => Ok(y),
@@ -972,7 +1161,8 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
                 }),
             })
         }
-        "char.is_digit" | "char.is_alphabetic" | "char.is_whitespace" | "char.is_uppercase" | "char.is_lowercase" | "char.to_digit" | "char.lower" | "char.upper" => {
+        "char.is_digit" | "char.is_alphabetic" | "char.is_whitespace" | "char.is_uppercase" | "char.is_lowercase"
+        | "char.to_digit" | "char.lower" | "char.upper" => {
             let Value::Char(c) = r else { return err(span, "expected a char") };
             Ok(match name {
                 "char.is_digit" => Value::Bool(c.is_ascii_digit()),
@@ -1015,7 +1205,11 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             };
             let fits = n >= lo && n <= hi;
             if try_ {
-                Ok(if fits { Value::ok(Value::Int(n as i64)) } else { Value::err(Value::str(format!("{n} doesn't fit in {ty}"))) })
+                Ok(if fits {
+                    Value::ok(Value::Int(n as i64))
+                } else {
+                    Value::err(Value::str(format!("{n} doesn't fit in {ty}")))
+                })
             } else if fits {
                 Ok(Value::Int(n as i64))
             } else {
@@ -1038,7 +1232,8 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             if matches!(v.name.as_str(), "Some" | "Ok") {
                 return Ok(v.fields.borrow()[0].clone());
             }
-            let msg = if name.ends_with("expect") { display(&a(0)?) } else { format!("called `unwrap` on {}", debug(&r)) };
+            let msg =
+                if name.ends_with("expect") { display(&a(0)?) } else { format!("called `unwrap` on {}", debug(&r)) };
             err(span, msg)
         }
         "opt.unwrap_or" | "res.unwrap_or" => {

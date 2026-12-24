@@ -6,8 +6,8 @@
 
 pub mod ast;
 pub mod format;
-pub mod lexer;
 pub mod layout;
+pub mod lexer;
 pub mod parser;
 pub mod tree;
 
@@ -27,20 +27,12 @@ mod tests {
     /// Every fixture must parse with no errors and reconstruct byte-for-byte.
     fn check(source: &str) {
         let parse = parse(source);
-        assert!(
-            parse.errors.is_empty(),
-            "errors in fixture:\n{source}\n{:?}",
-            parse.errors
-        );
+        assert!(parse.errors.is_empty(), "errors in fixture:\n{source}\n{:?}", parse.errors);
         assert_eq!(parse.tree.to_text(), source, "not lossless:\n{source}");
     }
 
     fn has_kind(tree: &tree::Tree, id: u32, kind: tree::NodeKind) -> bool {
-        tree.node(id).kind == kind
-            || tree
-                .child_ids(id)
-                .iter()
-                .any(|&c| has_kind(tree, c, kind))
+        tree.node(id).kind == kind || tree.child_ids(id).iter().any(|&c| has_kind(tree, c, kind))
     }
 
     #[test]
@@ -60,11 +52,7 @@ mod tests {
         assert!(has_kind(&parsed.tree, root, tree::NodeKind::Def));
         assert!(has_kind(&parsed.tree, root, tree::NodeKind::LetStmt));
         assert!(has_kind(&parsed.tree, root, tree::NodeKind::ForStmt));
-        assert!(has_kind(
-            &parsed.tree,
-            root,
-            tree::NodeKind::TuplePattern
-        ));
+        assert!(has_kind(&parsed.tree, root, tree::NodeKind::TuplePattern));
     }
 
     #[test]

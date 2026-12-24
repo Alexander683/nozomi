@@ -35,9 +35,13 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Ref { inner, .. } => self.conv_type(inner, params, span),
-            Type::Ptr { mutable, inner } => Ty::Con(if *mutable { "MutPtr" } else { "ConstPtr" }.into(), vec![self.conv_type(inner, params, span)]),
+            Type::Ptr { mutable, inner } => {
+                Ty::Con(if *mutable { "MutPtr" } else { "ConstPtr" }.into(), vec![self.conv_type(inner, params, span)])
+            }
             Type::Tuple(items) => Ty::Tuple(items.iter().map(|a| self.conv_type(a, params, span)).collect()),
-            Type::Array { elem, .. } | Type::Slice(elem) => Ty::Con("Vector".into(), vec![self.conv_type(elem, params, span)]),
+            Type::Array { elem, .. } | Type::Slice(elem) => {
+                Ty::Con("Vector".into(), vec![self.conv_type(elem, params, span)])
+            }
             Type::Option(inner) => Ty::Con("Option".into(), vec![self.conv_type(inner, params, span)]),
             Type::Fn { params: ps, ret } => {
                 let ps: Vec<Ty> = ps.iter().map(|p| self.conv_type(p, params, span)).collect();
@@ -63,7 +67,6 @@ impl<'a> Checker<'a> {
         }
         self.conv_type(&t, &map, span)
     }
-
 
     pub(super) fn check(&mut self, file: &'a File) {
         self.interfaces = &file.interfaces;
@@ -107,7 +110,10 @@ impl<'a> Checker<'a> {
         self.check_impls();
         for n in 0..self.free_fns.len() {
             let def = self.free_fns[n];
-            self.scopes[0].insert(def.name.clone(), Binding { scheme: Scheme::mono(Ty::Error), auto_call: def.unit_param && def.params.is_empty() });
+            self.scopes[0].insert(
+                def.name.clone(),
+                Binding { scheme: Scheme::mono(Ty::Error), auto_call: def.unit_param && def.params.is_empty() },
+            );
         }
         for group in self.sccs(&nodes) {
             for &n in &group {
@@ -124,7 +130,16 @@ impl<'a> Checker<'a> {
         // Top-level statements, in order.
         for item in &file.items {
             match item {
-                Stmt::Fns { .. } | Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) | Stmt::Const { .. } => {}
+                Stmt::Fns { .. }
+                | Stmt::Struct(_)
+                | Stmt::Enum(_)
+                | Stmt::Impl(_)
+                | Stmt::Trait(_)
+                | Stmt::Decl { .. }
+                | Stmt::Mod { .. }
+                | Stmt::Use { .. }
+                | Stmt::Val(_)
+                | Stmt::Const { .. } => {}
                 other => {
                     self.ret.push(RetCtx { ret: Ty::Error });
                     self.stmt(other);
@@ -140,7 +155,13 @@ impl<'a> Checker<'a> {
         for item in items {
             match item {
                 Stmt::Struct(s) => {
-                    self.structs.insert(s.name.clone(), StructInfo { params: s.generics.clone(), fields: s.fields.iter().map(|(n, t)| (n.clone(), t)).collect() });
+                    self.structs.insert(
+                        s.name.clone(),
+                        StructInfo {
+                            params: s.generics.clone(),
+                            fields: s.fields.iter().map(|(n, t)| (n.clone(), t)).collect(),
+                        },
+                    );
                 }
                 Stmt::Enum(e) => {
                     let variants = e
@@ -251,7 +272,11 @@ impl<'a> Checker<'a> {
     pub(super) fn agree_with_val(&mut self, vt: &Ty, t: &Ty, v: &'a ValDef, def: &'a FnDef) {
         let (Ty::Fn(vp, _), Ty::Fn(dp, _)) = (vt, t) else { return };
         if vp.len() != dp.len() {
-            let e = self.error("type-mismatch", &def.span, format!("`{}` takes {} parameter(s), but its `val` line lists {}", def.name, dp.len(), vp.len()));
+            let e = self.error(
+                "type-mismatch",
+                &def.span,
+                format!("`{}` takes {} parameter(s), but its `val` line lists {}", def.name, dp.len(), vp.len()),
+            );
             e.notes.push((v.span.clone(), "the `val` line".into()));
             return;
         }
@@ -287,19 +312,31 @@ impl<'a> Checker<'a> {
     pub(super) fn check_impls(&mut self) {
         for imp in self.impl_defs.clone() {
             let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
-            let provided: Vec<&FnDef> = imp.items.iter().filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns.iter()) } else { None }).flatten().collect();
+            let provided: Vec<&FnDef> = imp
+                .items
+                .iter()
+                .filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns.iter()) } else { None })
+                .flatten()
+                .collect();
             let Some(info) = self.traits.get(&tr) else {
                 if !STD_TRAITS.contains(&tr.as_str()) {
                     self.error("unknown-name", &imp.span, format!("no trait named `{tr}`"));
                 }
                 continue;
             };
-            let required: Vec<String> = info.vals.iter().filter(|v| !v.default && !info.bodies.iter().any(|b| b.name == v.name)).map(|v| v.name.clone()).collect();
-            let listed: Vec<String> = info.vals.iter().map(|v| v.name.clone()).chain(info.bodies.iter().map(|b| b.name.clone())).collect();
+            let required: Vec<String> = info
+                .vals
+                .iter()
+                .filter(|v| !v.default && !info.bodies.iter().any(|b| b.name == v.name))
+                .map(|v| v.name.clone())
+                .collect();
+            let listed: Vec<String> =
+                info.vals.iter().map(|v| v.name.clone()).chain(info.bodies.iter().map(|b| b.name.clone())).collect();
             let tname = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
             for m in required {
                 if !provided.iter().any(|f| f.name == m) {
-                    let e = self.error("missing-method", &imp.span, format!("`impl {tr} for {tname}` is missing `{m}`"));
+                    let e =
+                        self.error("missing-method", &imp.span, format!("`impl {tr} for {tname}` is missing `{m}`"));
                     e.help = Some(format!("`{tr}` requires `{m}`; add `let {m} …` to the impl"));
                 }
             }
@@ -329,7 +366,11 @@ impl<'a> Checker<'a> {
                     Some(true) => {}
                 }
             }
-            if unknown { None } else { Some(true) }
+            if unknown {
+                None
+            } else {
+                Some(true)
+            }
         };
         let int_traits = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default"];
         let float_traits = ["Copy", "Clone", "Debug", "Display", "Default"];
@@ -403,11 +444,16 @@ impl<'a> Checker<'a> {
             Ty::Con(n, _) if self.enums.contains_key(n) => Some(("enum", n.clone())),
             _ => None,
         };
-        let is_float = matches!(&rt, Ty::Con(n, _) if FLOATS.contains(&n.as_str())) || matches!(&rt, Ty::Var(v) if self.vars[*v as usize].kind == Kind::Float);
+        let is_float = matches!(&rt, Ty::Con(n, _) if FLOATS.contains(&n.as_str()))
+            || matches!(&rt, Ty::Var(v) if self.vars[*v as usize].kind == Kind::Float);
         let is_param = matches!(rt, Ty::Param(_));
         if let Some(p) = param {
             let pname = self.params[p as usize].name.clone();
-            let e = self.error("missing-impl", span, format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"));
+            let e = self.error(
+                "missing-impl",
+                span,
+                format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"),
+            );
             if let Some((_, n)) = user {
                 e.help = Some(format!("add `impl {tr} for {n}`"));
             }
@@ -456,11 +502,16 @@ impl<'a> Checker<'a> {
             NodeId::Default(i) => self.trait_self[&self.default_defs[i].0].clone(),
             NodeId::Method(i) => {
                 let tname = self.method_defs[i].0.clone();
-                let nparams = self.structs.get(&tname).map(|s| s.params.len()).or_else(|| self.enums.get(&tname).map(|e| e.params.len())).unwrap_or(match tname.as_str() {
-                    "Vector" | "Option" => 1,
-                    "Map" | "Result" => 2,
-                    _ => 0,
-                });
+                let nparams = self
+                    .structs
+                    .get(&tname)
+                    .map(|s| s.params.len())
+                    .or_else(|| self.enums.get(&tname).map(|e| e.params.len()))
+                    .unwrap_or(match tname.as_str() {
+                        "Vector" | "Option" => 1,
+                        "Map" | "Result" => 2,
+                        _ => 0,
+                    });
                 let names = self.impl_params(i);
                 let imp = self.method_impls[i];
                 let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
@@ -593,7 +644,9 @@ pub(super) fn collect_letters(t: &Type, f: &mut impl FnMut(&str)) {
             }
             args.iter().for_each(|a| collect_letters(a, f));
         }
-        Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => collect_letters(inner, f),
+        Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => {
+            collect_letters(inner, f)
+        }
         Type::Array { elem, .. } => collect_letters(elem, f),
         Type::Tuple(items) => items.iter().for_each(|a| collect_letters(a, f)),
         Type::Fn { params, ret } => {
@@ -643,7 +696,8 @@ pub(super) fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
             s.out.push(comp);
         }
     }
-    let mut s = St { edges, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: vec![], next: 0, out: vec![] };
+    let mut s =
+        St { edges, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: vec![], next: 0, out: vec![] };
     for v in 0..n {
         if s.index[v].is_none() {
             visit(&mut s, v);
