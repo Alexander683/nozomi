@@ -9,7 +9,7 @@ codegen-units = 1
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0 WITH LLVM-exception"
 
 [workspace.dependencies]
 nozomi_syntax = { path = "crates/nozomi_syntax" }

@@ -169,3 +169,8 @@ More programs are in [`examples/`](examples).
 | `tests` | Nozomi programs with the output or errors they must give |
 
 `cargo test` runs every test.
+
+## Licence
+
+[Apache 2.0 with the LLVM exception](LICENSE). Programs you build with Nozomi
+are yours: you don't have to mention Nozomi or ship its licence with them.
