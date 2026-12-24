@@ -813,8 +813,7 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
 /// (the mutable borrow) and `move` (the consume) are the canonical spellings
 /// and stay. When the first non-trivia child after the `match` token of a
 /// `MatchExpr` is a `Prefix` whose operator token is `&` not followed by
-/// `mut`, the `&` token and the same-line gap between it and the operand are
-/// removed (`match &x` becomes `match x`, never `match  x`). A nested
+/// `mut`, the `&` token and the spaces after it are removed (`match &x` becomes `match x`, never `match  x`). A nested
 /// `&&x` loses its outer `&` in this pass and its inner one in the next
 /// format round, so the result is idempotent. The rewrite is a token-range
 /// edit, so it works on broken code too.
@@ -875,23 +874,12 @@ pub(super) fn match_borrow_removal(source: &str) -> String {
         if mut_kept {
             continue;
         }
-        // Remove the `&` and the same-line gap between it and the operand,
-        // keeping the gap between `match` and `&` (which becomes the one
-        // space before the operand).
-        let operand = pre_children
-            .iter()
-            .skip(amp_idx + 1)
-            .find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)))
-            .copied();
-        let amp = pre_children[amp_idx];
-        let mut end = tree.node(amp).range.end;
-        if let Some(operand) = operand {
-            let gap = &tree.source[tree.node(amp).range.end..tree.node(operand).range.start];
-            if gap.chars().all(|c| c == ' ' || c == '\t') {
-                end = tree.node(operand).range.start;
-            }
-        }
-        edits.push((tree.node(amp).range.start, end, ""));
+        // The gap between `match` and `&` stays, as the one space before the
+        // operand.
+        let amp = &tree.node(pre_children[amp_idx]).range;
+        let after = &source[amp.end..];
+        let end = source.len() - after.trim_start_matches([' ', '\t']).len();
+        edits.push((amp.start, end, ""));
     }
     apply_edits(source, dedupe_by_range(edits))
 }

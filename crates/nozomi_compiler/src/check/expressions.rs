@@ -87,8 +87,7 @@ impl<'a> Checker<'a> {
             ExprKind::Call(f, args) => {
                 self.variant_args = if matches!(f.kind, ExprKind::Variant(_)) { args.len() } else { 0 };
                 let ft = self.infer(f);
-                let argv: Vec<(Option<String>, Ty, Span)> =
-                    args.iter().map(|a| (a.label.clone(), self.infer(&a.value), a.value.span.clone())).collect();
+                let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
                 self.call(&ft, argv, span)
             }
@@ -199,10 +198,12 @@ impl<'a> Checker<'a> {
                 if *u {
                     ps.push(unit());
                 }
+                let mut wanted = std::mem::take(&mut self.closure_params).into_iter();
                 for (p, ty) in params.iter().zip(types) {
+                    let wanted = wanted.next();
                     let t = match ty {
                         Some(ty) => self.conv_type(ty, &HashMap::new(), &p.span),
-                        None => self.fresh(Kind::Any, &p.span),
+                        None => wanted.unwrap_or_else(|| self.fresh(Kind::Any, &p.span)),
                     };
                     let mut binds = Vec::new();
                     self.pat(p, &t, &mut binds);
@@ -215,6 +216,7 @@ impl<'a> Checker<'a> {
                 self.ret.push(RetCtx { ret: r.clone() });
                 let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
                 let bt = self.infer(body);
+                self.no_last_return(body);
                 self.jumps = jumps;
                 self.expect(&r, &bt, &body.span);
                 self.ret.pop();
@@ -228,7 +230,13 @@ impl<'a> Checker<'a> {
                 fn_ty(vec![p], r)
             }
             ExprKind::OpRef(op) => {
-                let a = self.fresh(Kind::Any, span);
+                let a = match std::mem::take(&mut self.closure_params).into_iter().next() {
+                    Some(a) => a,
+                    None => self.fresh(Kind::Any, span),
+                };
+                if let Some(t) = self.lanes_operator(*op, &a, &a, span) {
+                    return fn_ty(vec![a.clone(), a], t);
+                }
                 match op {
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         fn_ty(vec![a.clone(), a], con("bool"))
@@ -291,6 +299,9 @@ impl<'a> Checker<'a> {
                     }
                     self.stmt(s);
                 }
+                if stmts.last().is_some_and(always_jumps) {
+                    last = self.fresh(Kind::Any, span);
+                }
                 self.scopes.pop();
                 last
             }
@@ -311,6 +322,56 @@ impl<'a> Checker<'a> {
                 self.holes.push((span.clone(), t.clone()));
                 t
             }
+        }
+    }
+
+    /// The types of a call's arguments. Closures come last: by then the other
+    /// arguments may have told what the closures take.
+    fn arguments(&mut self, f: &Ty, piped: Option<(&Ty, &Span)>, args: &'a [Arg]) -> Vec<(Option<String>, Ty, Span)> {
+        let is_closure = |a: &Arg| matches!(a.value.kind, ExprKind::Closure { .. } | ExprKind::OpRef(_));
+        let mut types: Vec<Option<Ty>> = args.iter().map(|a| (!is_closure(a)).then(|| self.infer(&a.value))).collect();
+        if args.iter().any(is_closure) {
+            if self.is_open(f) {
+                self.solve(false);
+            }
+            let params = match self.resolve(f) {
+                Ty::Fn(params, _) => params,
+                _ => Vec::new(),
+            };
+            let mut places = params.iter().filter(|p| p.label.is_none());
+            if let (Some((t, span)), Some(p)) = (piped, piped.and_then(|_| places.next())) {
+                let _ = self.unify(&p.ty, t, span);
+            }
+            let wanted: Vec<Option<&FnParam>> = args
+                .iter()
+                .map(|a| if a.label.is_none() { places.next() } else { params.iter().find(|p| p.label == a.label) })
+                .collect();
+            // `call` reports what doesn't fit.
+            for ((a, t), p) in args.iter().zip(&types).zip(&wanted) {
+                if let (Some(t), Some(p)) = (t, p) {
+                    let _ = self.unify(&p.ty, t, &a.value.span);
+                }
+            }
+            for ((a, t), p) in args.iter().zip(&mut types).zip(&wanted) {
+                if t.is_none() {
+                    if let Some(Ty::Fn(ps, _)) = p.map(|p| self.resolve(&p.ty)) {
+                        self.closure_params = ps.into_iter().map(|p| p.ty).collect();
+                    }
+                    *t = Some(self.infer(&a.value));
+                }
+            }
+        }
+        args.iter().zip(types).map(|(a, t)| (a.label.clone(), t.unwrap_or(Ty::Error), a.value.span.clone())).collect()
+    }
+
+    pub(super) fn no_last_return(&mut self, body: &'a Expr) {
+        let mut found = Vec::new();
+        last_returns(body, &mut found);
+        for (span, has_value) in found {
+            self.error("last-return", span, "`return` is only for leaving early").help = Some(match has_value {
+                true => "write the value alone: the last expression is the result".into(),
+                false => "nothing comes after this: leave it out, or write `()`".into(),
+            });
         }
     }
 
@@ -439,7 +500,12 @@ impl<'a> Checker<'a> {
             let (ft, mut argv) = match &step.kind {
                 ExprKind::Call(f, args) => {
                     let ft = self.infer(f);
-                    (ft, args.iter().map(|x| (x.label.clone(), self.infer(&x.value), x.value.span.clone())).collect())
+                    let argv = self.arguments(&ft, Some((&lt, &a.span)), args);
+                    (ft, argv)
+                }
+                ExprKind::Closure { .. } => {
+                    self.closure_params = vec![lt.clone()];
+                    (self.infer(step), Vec::new())
                 }
                 _ => (self.infer(step), Vec::new()),
             };
@@ -712,6 +778,37 @@ impl<'a> Checker<'a> {
 
     pub(super) fn lookup_is_global(&self, n: &str) -> bool {
         !self.scopes[1..].iter().any(|s| s.contains_key(n))
+    }
+}
+
+/// Code after such a statement never runs, so its block fits any type.
+fn always_jumps(s: &Stmt) -> bool {
+    matches!(
+        s,
+        Stmt::Return { guard: None, .. }
+            | Stmt::Fail { guard: None, .. }
+            | Stmt::Next { guard: None, .. }
+            | Stmt::Break { guard: None, .. }
+    )
+}
+
+/// The `return`s that a function ends with: the last expression is the result
+/// anyway (D40).
+pub(super) fn last_returns<'a>(e: &'a Expr, out: &mut Vec<(&'a Span, bool)>) {
+    match &e.kind {
+        ExprKind::Block(stmts) => match stmts.last() {
+            Some(Stmt::Return { value, guard: None, span }) => out.push((span, value.is_some())),
+            Some(Stmt::Expr(e)) => last_returns(e, out),
+            _ => {}
+        },
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            last_returns(then, out);
+            if let Some(e) = else_ {
+                last_returns(e, out);
+            }
+        }
+        ExprKind::Match { arms, .. } => arms.iter().for_each(|a| last_returns(&a.body, out)),
+        _ => {}
     }
 }
 

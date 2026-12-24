@@ -172,16 +172,10 @@ pub(super) fn optional_type_round(source: &str) -> String {
             _ => continue,
         }
 
-        // A line or doc comment inside the span keeps the author's spelling:
-        // the rewrite would eat it. Block comments are tokens until task 19
-        // makes them trivia, and survive inside the replacement.
-        let has_comment = zone.iter().any(|&c| {
-            matches!(
-                tree.node(c).kind,
-                NodeKind::Trivia(crate::lexer::TriviaKind::LineComment)
-                    | NodeKind::Trivia(crate::lexer::TriviaKind::DocComment)
-            )
-        });
+        // A comment inside the span keeps the author's spelling: the rewrite
+        // would eat it.
+        let has_comment =
+            zone.iter().any(|&c| matches!(tree.node(c).kind, NodeKind::Trivia(kind) if kind.is_comment()));
         if has_comment {
             continue;
         }
@@ -342,11 +336,8 @@ pub(super) fn where_clause_removal(source: &str) -> String {
         while gap_end < bytes.len() && (bytes[gap_end] == b' ' || bytes[gap_end] == b'\t') {
             gap_end += 1;
         }
-        let commented = lexed.trivia.iter().any(|t| {
-            matches!(t.kind, TriviaKind::LineComment | TriviaKind::DocComment)
-                && t.range.start < gap_end
-                && region_start < t.range.end
-        });
+        let commented =
+            lexed.trivia.iter().any(|t| t.kind.is_comment() && t.range.start < gap_end && region_start < t.range.end);
         if commented {
             continue;
         }
@@ -461,9 +452,7 @@ pub(super) fn where_clause_removal(source: &str) -> String {
             // A comment inside the generics list keeps the author's
             // spelling (the rebuild would eat it).
             let generics_commented = lexed.trivia.iter().any(|t| {
-                matches!(t.kind, TriviaKind::LineComment | TriviaKind::DocComment)
-                    && t.range.start < tokens[gt].range.end
-                    && tokens[lt].range.start < t.range.end
+                t.kind.is_comment() && t.range.start < tokens[gt].range.end && tokens[lt].range.start < t.range.end
             });
             if generics_commented {
                 continue;

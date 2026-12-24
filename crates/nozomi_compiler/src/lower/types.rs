@@ -69,7 +69,7 @@ impl<'a> Lowerer<'a> {
             "f64" => Ty::Float("f64"),
             "String" | "str" => Ty::Str,
             "Error" | "Io.Error" => Ty::Error,
-            "Vector" | "Vec" | "List" => Ty::Vector(next()),
+            "Vector" => Ty::Vector(next()),
             "Map" => {
                 self.named(crate::link::CORE_MAP, args);
                 Ty::Map(next(), next())
@@ -222,7 +222,7 @@ impl<'a> Lowerer<'a> {
             Type::Path { segments, args } => {
                 let n = segments.join(".");
                 match n.as_str() {
-                    "Vector" | "Vec" | "List" | "Map" => false,
+                    "Vector" | "Map" => false,
                     "Option" | "Result" | "Box" => args.iter().any(|a| self.written_contains(a, target, seen)),
                     _ => {
                         self.contains(&Ty::Named(n, vec![]), target, seen)

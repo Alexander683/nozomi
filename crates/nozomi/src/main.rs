@@ -37,8 +37,26 @@ mod bench;
 
 use std::process::ExitCode;
 
+const USAGE: &str = "\
+usage:
+nozomi run <file.nz> [args…]    run a program
+nozomi build <file.nz>          make a program: -o <path> names it, --debug
+                                checks memory, --rust prints the Rust code
+nozomi check <file.nz>          look for syntax errors, and with --canonical
+                                for what `nozomi fmt` would change
+nozomi types <file.nz>          look for type errors
+nozomi fmt <file.nz>            format the file
+nozomi bench [name…]            time the benchmarks: --against <commit>
+                                compares with an older version";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // What follows the file of `nozomi run` is for the program.
+    let own = if args.first().is_some_and(|a| a == "run") { 2 } else { args.len() };
+    if args.iter().take(own).any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens" | "types")) {
         return compiler_command(&args);
     }
@@ -57,7 +75,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi build <file.nz> [-o <program>] | nozomi bench [name…] | nozomi types <file.nz>");
+            eprintln!("{USAGE}");
             return ExitCode::FAILURE;
         }
     };

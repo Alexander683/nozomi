@@ -18,13 +18,13 @@ impl<'a> Checker<'a> {
                     "str" | "String" => con("String"),
                     // A box is transparent to the checker: `.Add (.Num 1) …`.
                     "Box" | "Rc" | "Arc" if args.len() == 1 => args[0].clone(),
-                    "Vec" | "List" => Ty::Con("Vector".into(), args),
                     _ => {
                         let n = if let Some(e) = self.enums.get(&name) {
                             e.params.len()
                         } else if let Some(s) = self.structs.get(&name) {
                             s.params.len()
                         } else {
+                            self.known_type(&name, span);
                             args.len()
                         };
                         let mut args = args;
@@ -53,6 +53,39 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is there a type called this, that the program doesn't declare?
+    fn known_type(&mut self, name: &str, span: &Span) {
+        let known = crate::builtins::is_builtin_type(name) || name.contains('.');
+        if !known && !matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering") {
+            let message = format!("there is no type `{name}`");
+            if !self.errors.iter().any(|e| e.message == message) {
+                self.error("unknown-type", span, message);
+            }
+        }
+    }
+
+    /// Do the types that structs and enums hold exist?
+    fn check_fields(&mut self, items: &'a [Stmt]) {
+        for item in items {
+            let (generics, types, span): (_, Vec<&Type>, _) = match item {
+                Stmt::Struct(s) => (&s.generics, s.fields.iter().map(|f| &f.1).collect(), &s.span),
+                Stmt::Enum(e) => {
+                    let types = e.variants.iter().flat_map(|v| match &v.payload {
+                        VariantPayload::None => vec![],
+                        VariantPayload::Tuple(types) => types.iter().collect(),
+                        VariantPayload::Record(fields) => fields.iter().map(|f| &f.1).collect(),
+                    });
+                    (&e.generics, types.collect(), &e.span)
+                }
+                _ => continue,
+            };
+            let params = generics.iter().map(|g| (g.clone(), Ty::Error)).collect();
+            for t in types {
+                self.conv_type(t, &params, span);
+            }
+        }
+    }
+
     /// A built-in signature, with each single capital letter a fresh type
     /// variable: `Vector<T> -> (T -> U) -> Vector<U>`.
     pub(super) fn sig(&mut self, s: &str, span: &Span) -> Ty {
@@ -75,6 +108,7 @@ impl<'a> Checker<'a> {
         self.unnamed = Some(&file.unnamed);
         self.shapes = Some(&file.shapes);
         self.collect(&file.items);
+        self.check_fields(&file.items);
         for (i, f) in self.free_fns.iter().enumerate() {
             if let Some(key) = operator_key(&f.name) {
                 self.operators.entry(key).or_default().push(NodeId::Free(i));
@@ -228,7 +262,7 @@ impl<'a> Checker<'a> {
                     let Some(tname) = crate::eval::type_last_name(&imp.ty) else { continue };
                     let tr = imp.trait_name.as_ref().and_then(crate::eval::type_last_name);
                     if let Some(t) = &tr {
-                        self.impls.entry(builtin_alias(&tname)).or_default().push(t.clone());
+                        self.impls.entry(tname.clone()).or_default().push(t.clone());
                     }
                     self.impl_defs.push(imp);
                     for it in &imp.items {
@@ -544,7 +578,7 @@ impl<'a> Checker<'a> {
                 while args.len() < nparams {
                     args.push(self.fresh(Kind::Any, span));
                 }
-                Ty::Con(builtin_alias(&tname), args)
+                Ty::Con(tname, args)
             }
         }
     }
@@ -647,6 +681,7 @@ impl<'a> Checker<'a> {
         let fallible = crate::eval::fn_is_fallible(def);
         self.ret.push(RetCtx { ret: ret.clone() });
         let body = self.infer(&def.body);
+        self.no_last_return(&def.body);
         // D318: a fallible body that ends in a statement ends with `Ok ()`.
         if fallible && matches!(self.resolve(&body), Ty::Tuple(ref t) if t.is_empty()) {
             let e = self.fresh(Kind::Any, &def.span);

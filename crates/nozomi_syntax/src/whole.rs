@@ -15,6 +15,20 @@ impl Whole {
     pub fn is_negative(self) -> bool {
         self.is_negative
     }
+    /// Without what is after the point, unless it's too large for any type.
+    pub fn truncated(n: f64) -> Option<Whole> {
+        let size = n.abs().trunc();
+        let fits = size < u128::MAX as f64;
+        fits.then(|| Whole { is_negative: n < 0.0 && size > 0.0, size: size as u128 })
+    }
+    /// As the computer stores it.
+    pub fn bits(self) -> u128 {
+        if self.is_negative {
+            self.size.wrapping_neg()
+        } else {
+            self.size
+        }
+    }
     pub fn to_f64(self) -> f64 {
         let size = self.size as f64;
         if self.is_negative {

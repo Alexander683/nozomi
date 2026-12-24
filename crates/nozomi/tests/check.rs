@@ -41,6 +41,15 @@ fn missing_file_exits_one() {
 }
 
 #[test]
+fn help_prints_usage() {
+    for args in [&["--help"][..], &["build", "--help"], &["fmt", "-h"], &["help"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().expect("run nozomi");
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("usage:"));
+    }
+}
+
+#[test]
 fn no_arguments_prints_usage() {
     let (code, _stdout, stderr) = check(&[]);
     assert_eq!(code, Some(1));

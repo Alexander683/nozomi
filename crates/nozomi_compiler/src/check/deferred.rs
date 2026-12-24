@@ -20,6 +20,22 @@ impl<'a> Checker<'a> {
         if !final_pass {
             return;
         }
+        // A number with a point is an `f64`, if nothing says otherwise.
+        let floats: Vec<(Ty, Span)> = self
+            .deferred
+            .iter()
+            .filter_map(|d| match d {
+                Deferred::Member { recv, span, .. } => match self.resolve(recv) {
+                    Ty::Var(v) if self.vars[v as usize].kind == Kind::Float => Some((recv.clone(), span.clone())),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        for (t, span) in floats {
+            self.expect(&con("f64"), &t, &span);
+        }
+        self.solve(false);
         // Converts with an open target: the function's error type is the
         // error it passes on.
         let pending = std::mem::take(&mut self.deferred);

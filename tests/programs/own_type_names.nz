@@ -1,0 +1,38 @@
+// A program's own type wins over the language's type of the same name.
+struct List
+  size: u32
+
+struct Box<T>
+  item: T
+
+impl Box<T>
+  let open &self : &T = &self.item
+
+enum Error
+  | Empty
+  | Odd u32
+
+struct Range
+  low: u32
+  high: u32
+
+impl Range
+  let has &self (n: u32) : bool = n >= self.low && n <= self.high
+
+let half (n: u32) : Result<u32, Error> =
+  fail .Empty if n == 0
+  fail .Odd n if n % 2 == 1
+  Ok (n / 2)
+
+let main () =
+  let lists: Vector<List> = [List { size: 1 }, List { size: 2 }]
+  print "#{lists.len} #{lists[1].size}"
+  let b = Box { item: "tea" }
+  print b.open
+  let r = Range { low: 2, high: 4 }
+  print "#{r.has 3} #{r.has 5}"
+  for n in [0, 3, 4]
+    match half n with
+      | Ok n -> print "#{n}"
+      | Err (.Odd n) -> print "#{n} is odd"
+      | Err .Empty -> print "empty"

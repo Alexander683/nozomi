@@ -1,0 +1,12 @@
+/* a note */
+/* two
+   lines /* nested */ here */
+let add (a: u32) (b: u32 /* the second */) : u32 = /* sum */ a + b
+
+/* before */ let main () =
+  let x = add 1 /* one */ 2
+  /* inside */
+  /* and */ print "#{x}"
+  if x > 2 then /* why */
+    print "big" // yes
+  print "/* text */"

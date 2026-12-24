@@ -44,7 +44,6 @@ pub fn is_builtin_type(n: &str) -> bool {
             "Vector"
                 | "Map"
                 | "String"
-                | "List"
                 | "Atomic"
                 | "Ptr"
                 | "Intrinsics"
@@ -686,7 +685,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
     }
     let full = match (ty, name) {
         (_, "all" | "load" | "from") if lanes(ty).is_some() => format!("{ty}.{name}"),
-        ("Vector" | "List", "new") => return Ok(Value::list(vec![])),
+        ("Vector", "new") => return Ok(Value::list(vec![])),
         ("Map", "new") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
         ("String", "new") => return Ok(Value::str("")),
         ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
@@ -696,13 +695,14 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         }
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
-        ("Vector" | "List", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
+        ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from") => "String.from".to_string(),
         ("Atomic", "new") => "Atomic.new".to_string(),
         ("Fs", "read" | "write") => format!("Fs.{name}"),
         (t, "from" | "try_from") if INTS.contains(&t) || matches!(t, "f32" | "f64" | "char") => {
             format!("{t}.{name}")
         }
+        (t, "truncate_from") if INTS.contains(&t) => format!("{t}.{name}"),
         ("String", m)
             if ZERO_ARG.contains(&format!("str.{m}").as_str()) || WITH_ARGS.contains(&format!("str.{m}").as_str()) =>
         {
@@ -1231,6 +1231,22 @@ pub fn call<'a>(
                 "char.lower" => Value::Char(c.to_ascii_lowercase()),
                 _ => Value::Char(c.to_ascii_uppercase()),
             })
+        }
+        n if n.ends_with(".truncate_from") => {
+            let ty = n.split('.').next().unwrap();
+            let whole = match a(0)? {
+                Value::Int(i) => Whole::from(i),
+                Value::Large(n) => *n,
+                Value::Float(f) => {
+                    let whole = Whole::truncated(f).filter(|n| by_int_type!(ty, T => T::try_from(*n).is_ok()));
+                    return match whole {
+                        Some(n) => Ok(Value::whole(n)),
+                        None => err(span, format!("{f} doesn't fit in {ty}")),
+                    };
+                }
+                other => return err(span, format!("`{n}` can't take a {}", other.type_name())),
+            };
+            Ok(Value::whole(by_int_type!(ty, T => Whole::from(whole.bits() as T))))
         }
         n if n.ends_with(".from") || n.ends_with(".try_from") => {
             let ty = n.split('.').next().unwrap();

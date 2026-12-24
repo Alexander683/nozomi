@@ -1,0 +1,13 @@
+let main () =
+  let price = 2.9
+  print "#{u32.truncate_from price} #{u32.truncate_from price.round} #{i32.truncate_from (-price)}"
+  let small: f32 = -0.5
+  print "#{u8.truncate_from small} #{i8.truncate_from (-128.9)} #{u64.truncate_from 1e19}"
+  print "#{u128.truncate_from 3e38} #{i128.truncate_from (-1e30)}"
+  let n: i64 = -1
+  print "#{u8.truncate_from n} #{u128.truncate_from n} #{i16.truncate_from n}"
+  let big: u32 = 70000
+  print "#{u16.truncate_from big} #{i8.truncate_from big} #{u8.truncate_from (u128.MAX)}"
+  let parts: Vector<u8> = [1.5, 2.5].map u8.truncate_from
+  print "#{parts.len} #{parts[1]}"
+  print "#{u32.from 'a'} #{u8.from true} #{f64.from big}"

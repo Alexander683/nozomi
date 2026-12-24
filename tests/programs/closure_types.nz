@@ -1,0 +1,18 @@
+let largest (xs: &Vector<f32>) : f32 =
+  xs.fold 0.0 (fun a b -> if a > b then a else b)
+
+let main () =
+  let xs = [f32x4.all 1.0, f32x4.all 2.5]
+  let total = xs.fold (f32x4.all 0.0) (fun a b -> b + a)
+  print "#{total:?}"
+  let pairs = [(1, 2), (3, 4)]
+  let n: u32 = pairs.fold 0 (fun sum (a, b) -> sum + a * b)
+  print "#{n}"
+  let sums = xs.map (fun x -> x * x)
+  print "#{sums:?}"
+  print "#{largest (&[1.0, 3.0, 2.0])}"
+  let all = xs |> .map (fun x -> x + x)
+  print "#{all:?}"
+  print "#{xs.fold (f32x4.all 1.0) (*):?}"
+  let price = 2.75
+  print "#{price.round} #{price.floor}"

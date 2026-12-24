@@ -1,0 +1,7 @@
+let main () =
+  let half = 2.5
+  let small = u8.try_from half
+  print "#{u32.from half} #{u32.from 2.9}"
+  print "#{u32.from "12"}"
+  print "#{f64.from 'a'}"
+  print "#{char.from half}"

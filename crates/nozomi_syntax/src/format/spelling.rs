@@ -223,7 +223,11 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
             if span.contains("//") || span.contains("/*") {
                 continue;
             }
-            edits.push((span_start, end, format!("({})", text(&op_tok.range))));
+            // `f (fun a b -> a + b)` has the parentheses already.
+            let has_parens = (source[..span_start].ends_with(" (") || source[..span_start].ends_with("\n("))
+                && source[end..].starts_with(')');
+            let around = usize::from(has_parens);
+            edits.push((span_start - around, end + around, format!("({})", text(&op_tok.range))));
         }
     }
     apply_edits(source, dedupe_by_range(edits))

@@ -346,7 +346,7 @@ impl<'a> Lowerer<'a> {
         let float = matches!(tn, "f32" | "f64");
         let std = |kind| ex(kind, ty.clone(), span);
         match (tn, name) {
-            ("Vector" | "List", "new") => return std(Kind::Vector(vec![])),
+            ("Vector", "new") => return std(Kind::Vector(vec![])),
             ("Map", "new") => return self.core_map("new", vec![], ty, span),
             ("String", "new") => return std(Kind::Str(String::new())),
             ("Ptr", "null_mut") => return std(Kind::Std("ptr.null_mut", vec![])),
@@ -424,7 +424,7 @@ impl<'a> Lowerer<'a> {
                 let (items, at) = (self.borrow(items), self.arg_as(&args[1].1, &usize_));
                 std(Kind::Std("lanes.load", vec![items, at]))
             }
-            ("Vector" | "List", "from") => {
+            ("Vector", "from") => {
                 let x = self.arg(&args[0].1, Some(&ty));
                 self.own_as(x, &ty)
             }
@@ -436,12 +436,12 @@ impl<'a> Lowerer<'a> {
                 let x = self.arg_as(&args[0].1, t);
                 std(Kind::Std("atomic.new", vec![x]))
             }
-            ("Vector" | "List", "filled") => {
+            ("Vector", "filled") => {
                 let Ty::Vector(t) = &ty else { return unit(span) };
                 let (n, x) = (self.arg_as(&args[0].1, &usize_), self.arg_as(&args[1].1, t));
                 self.core_vector("filled", vec![n, x], ty, span)
             }
-            ("Vector" | "List", "with_capacity") => {
+            ("Vector", "with_capacity") => {
                 let n = self.arg_as(&args[0].1, &usize_);
                 self.core_vector("with_capacity", vec![n], ty, span)
             }
@@ -461,15 +461,19 @@ impl<'a> Lowerer<'a> {
                 let text = ex(Kind::Format(vec![Part::Hole(x, None)]), Ty::Str, span);
                 std(Kind::Std("fs.write", vec![p, text]))
             }
-            (_, "from" | "try_from") if int || float || tn == "char" => {
+            (_, "from" | "try_from" | "truncate_from") if int || float || tn == "char" => {
                 let x = self.arg(&args[0].1, None);
                 let t = x.ty.strip().clone();
                 let x = self.own_as(x, &t);
+                if int && name != "truncate_from" && matches!(t, Ty::Float(_)) {
+                    self.error("type-mismatch", span, format!("`{tn}.{name}` can't take a float"));
+                }
                 std(Kind::Std(
                     match (tn, name) {
                         ("char", "from") => "char.from",
                         ("char", _) => "char.try_from",
                         (_, "try_from") => "int.try_from",
+                        (_, "truncate_from") => "int.truncate_from",
                         _ if float => "float.from",
                         _ => "int.from",
                     },

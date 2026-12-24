@@ -52,6 +52,8 @@ struct Printer<'a> {
     /// Vector's own length and address alone, and would read them every time.
     borrowed: HashSet<String>,
     lent: Vec<(Span, Span)>,
+    /// The labels of the loops around this code.
+    loops: Vec<String>,
 }
 
 /// The type of a struct's field.
@@ -75,6 +77,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         copied,
         borrowed: HashSet::new(),
         lent: Vec::new(),
+        loops: Vec::new(),
     };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
@@ -510,9 +513,10 @@ impl nz::Show for {name} {{
             Stmt::For { par: true, pat, iter, body } => self.par_for(pat, iter, body),
             Stmt::For { pat, iter, body, .. } => {
                 let v = self.fresh("item_");
+                let label = self.fresh("'loop_");
                 let ty = match iter {
                     Iter::Range(a, b, inclusive) => {
-                        put!(self, "for {v} in ");
+                        put!(self, "{label}: for {v} in ");
                         self.expr(a);
                         put!(self, "{}", if *inclusive { "..=" } else { ".." });
                         self.expr(b);
@@ -520,10 +524,18 @@ impl nz::Show for {name} {{
                         a.ty.clone()
                     }
                     Iter::Items(x) => {
-                        put!(self, "for {v} in ");
+                        put!(self, "{label}: for {v} in ");
                         let start = self.out.len();
                         put!(self, "(");
-                        self.expr(x);
+                        match &x.kind {
+                            // `for x in [a, b]` needs no memory of its own.
+                            Kind::Vector(xs) if !xs.is_empty() => {
+                                put!(self, "[");
+                                self.list(xs);
+                                put!(self, "]");
+                            }
+                            _ => self.expr(x),
+                        }
                         let (how, ty) = match (&x.ty, x.ty.strip()) {
                             (Ty::Ref(_), Ty::Vector(t)) => (".iter()", (**t).clone().by_ref()),
                             (Ty::RefMut(_), Ty::Vector(t)) => (".iter_mut()", Ty::RefMut(t.clone())),
@@ -538,14 +550,14 @@ impl nz::Show for {name} {{
                         ty
                     }
                     Iter::Rust(x, item) => {
-                        put!(self, "for {v} in ");
+                        put!(self, "{label}: for {v} in ");
                         self.expr(x);
                         let converted = self.take(&v, item);
                         put!(self, " {{\nlet {v} = {converted};\n");
                         Ty::Unit
                     }
                     Iter::Parts(x) => {
-                        put!(self, "for {v}_part in ");
+                        put!(self, "{label}: for {v}_part in ");
                         self.expr(x);
                         put!(self, " {{\nlet {v}: &String = &{v}_part;\n");
                         Ty::Str.by_ref()
@@ -554,20 +566,25 @@ impl nz::Show for {name} {{
                         let it = self.fresh("iter_");
                         put!(self, "let mut {it} = ");
                         self.expr(x);
-                        put!(self, ";\nwhile let Some({v}) = {next}(&mut {it}) {{\n");
+                        put!(self, ";\n{label}: while let Some({v}) = {next}(&mut {it}) {{\n");
                         Ty::Unit
                     }
                 };
                 let (held, _) = held(&ty, &v);
                 self.binds(pat, held, &v);
+                self.loops.push(label);
                 self.expr(body);
+                self.loops.pop();
                 put!(self, ";\n}}\n");
             }
             Stmt::While(c, b) => {
-                put!(self, "while ");
+                let label = self.fresh("'loop_");
+                put!(self, "{label}: while ");
                 self.expr(c);
                 put!(self, " {{\n");
+                self.loops.push(label);
                 self.expr(b);
+                self.loops.pop();
                 put!(self, ";\n}}\n");
             }
             Stmt::Expr(e) => {
@@ -1186,8 +1203,8 @@ impl nz::Show for {name} {{
                 put!(self, "return ");
                 self.expr(x);
             }
-            Kind::Break => put!(self, "break"),
-            Kind::Next => put!(self, "continue"),
+            Kind::Break => put!(self, "break {}", self.loops.last().expect("a loop around `break`")),
+            Kind::Next => put!(self, "continue {}", self.loops.last().expect("a loop around `next`")),
             Kind::Rust(f, xs) => self.rust_call(f, xs, false, &e.span),
             Kind::FromRust(t, x) => {
                 let v = self.fresh("r");
@@ -1324,7 +1341,7 @@ impl nz::Show for {name} {{
                     ("alloc" | "ptr.null" | "ptr.null_mut", Ty::Ptr(t, _)) => format!("::<{}>", self.ty(t)),
                     ("lanes.all" | "lanes.load", Ty::Lanes(of, n)) => format!("::<{of}, {n}>"),
                     ("lanes.from", Ty::Lanes(of, _)) => format!("::<{of}, _, _>"),
-                    ("int.from", t) => format!("::<{}>", self.ty(t)),
+                    ("int.from" | "int.truncate_from", t) => format!("::<{}>", self.ty(t)),
                     ("int.try_from", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
                     _ => String::new(),
                 };
@@ -1347,6 +1364,7 @@ impl nz::Show for {name} {{
                         | "int.abs"
                         | "int.pow"
                         | "int.from"
+                        | "int.truncate_from"
                         | "char.from"
                         | "option.unwrap"
                         | "atomic.fetch_add"
