@@ -79,6 +79,10 @@ impl<'a> Checker<'a> {
                 return self.val_member(v, &rt, span);
             }
         }
+        if let Some(sig) = lanes::method(tn, name) {
+            let Ty::Fn(params, ret) = self.sig(&sig, span) else { return Ty::Error };
+            return if params.len() == 1 { *ret } else { Ty::Fn(params[1..].to_vec(), ret) };
+        }
         let key = builtin_key(tn);
         if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name)) {
             if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
@@ -206,6 +210,9 @@ impl<'a> Checker<'a> {
                 Some((p, _)) => fn_ty(p, t),
                 None => Ty::Error,
             };
+        }
+        if let Some(sig) = lanes::function(&tn, name) {
+            return self.sig(&sig, span);
         }
         if let Some(sig) = builtin_static(&tn, name) {
             if (tn.as_str(), name) == ("Intrinsics", "free") {

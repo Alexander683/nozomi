@@ -1,0 +1,24 @@
+/// Compares `find` with a search one place at a time, for texts around the
+/// sizes at which it takes another way.
+let slow_find (text: &Vector<u8>) (part: &Vector<u8>) : usize? =
+  for at in 0..text.len + 1
+    return None if at + part.len > text.len
+    let mut same = true
+    for i in 0..part.len
+      if text[at + i] != part[i] then same = false
+    return Some at if same
+  None
+
+let main () =
+  let mut searches: usize = 0
+  let mut wrong: usize = 0
+  let sizes: Vector<usize> = [0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64, 65, 79, 80, 81, 130, 200]
+  for size in sizes
+    for part in "x xy xyz yabcabx xyxyxyxyxyxyxyxyxyxz".words
+      for at in 0..size + 1
+        let text = "#{"abxay".repeat (at / 5)}#{"z".repeat (at % 5)}#{part}#{"ab".repeat ((size - at) / 2)}"
+        let nearly = text.replace part "xax"
+        for one in [text, nearly]
+          searches += 1
+          if one.find part != slow_find one.bytes part.bytes then wrong += 1
+  print "#{searches} searches, #{wrong} wrong"

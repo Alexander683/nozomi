@@ -8,6 +8,7 @@
 use crate::ast::BinOp;
 use crate::check::{by_int_type, int_range, INTS};
 use crate::eval::{err, Interp, R};
+use crate::lanes::lanes;
 use crate::value::*;
 use crate::Whole;
 use std::cell::RefCell;
@@ -34,36 +35,37 @@ pub fn is_prelude_fn(n: &str) -> bool {
 }
 
 pub fn is_builtin_type(n: &str) -> bool {
-    matches!(
-        n,
-        "Vector"
-            | "Map"
-            | "String"
-            | "List"
-            | "Atomic"
-            | "Ptr"
-            | "Intrinsics"
-            | "Fs"
-            | "Io"
-            | "Option"
-            | "Result"
-            | "i8"
-            | "i16"
-            | "i32"
-            | "i64"
-            | "i128"
-            | "u8"
-            | "u16"
-            | "u32"
-            | "u64"
-            | "u128"
-            | "usize"
-            | "isize"
-            | "f32"
-            | "f64"
-            | "char"
-            | "bool"
-    )
+    lanes(n).is_some()
+        || matches!(
+            n,
+            "Vector"
+                | "Map"
+                | "String"
+                | "List"
+                | "Atomic"
+                | "Ptr"
+                | "Intrinsics"
+                | "Fs"
+                | "Io"
+                | "Option"
+                | "Result"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "usize"
+                | "isize"
+                | "f32"
+                | "f64"
+                | "char"
+                | "bool"
+        )
 }
 
 /// `a op b` on numbers of this type, unless it overflows.

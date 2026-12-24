@@ -22,6 +22,8 @@ pub enum Ty {
     Char,
     Int(&'static str),
     Float(&'static str),
+    /// `f32x8`: what one lane holds, and how many there are.
+    Lanes(&'static str, usize),
     Str,
     /// `Error` and `Io.Error`: a message.
     Error,

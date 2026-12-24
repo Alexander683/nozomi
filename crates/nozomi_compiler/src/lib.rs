@@ -9,6 +9,7 @@ pub mod check;
 pub mod core;
 pub mod eval;
 mod json;
+pub mod lanes;
 pub mod link;
 pub mod lower;
 pub mod print;

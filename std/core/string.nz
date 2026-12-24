@@ -181,45 +181,50 @@ impl String
     return Some start if text.is_empty
     let (first, last) = (text.bytes[0], text.bytes[text.len - 1])
     let (to_last, places) = (text.len - 1, self.len - text.len + 1)
-    return self.find_in_few start places text if start + 8 > places
+    return self.find_in_few start places text if start + 16 > places
     let mut at = start
     let mut effort: usize = 0
     while true
       while at + 64 <= places && !(self.may_start at to_last first last)
         at += 64
-      // The last 8 places may overlap the ones before them.
-      at = at.min (places - 8)
-      let firsts = Eight.equal (Intrinsics.eight_bytes self.bytes at) (u64.from first)
-      let lasts = Eight.equal (Intrinsics.eight_bytes self.bytes (at + to_last)) (u64.from last)
-      let mut maybe = firsts && lasts
-      while maybe != 0
-        let place = at + Eight.first maybe
-        let same = self.same_at place text
-        return Some place if same == text.len
+      // The last 16 places may overlap the ones before them.
+      at = at.min (places - 16)
+      let firsts = (u8x16.load self.bytes at).equal (u8x16.all first)
+      let lasts = (u8x16.load self.bytes (at + to_last)).equal (u8x16.all last)
+      for i in (firsts && lasts).places
+        let same = self.same_at (at + i) text
+        return Some (at + i) if same == text.len
         effort += same
-        maybe = Eight.without_first maybe
-      break if at + 8 == places
-      at += 8
+      break if at + 16 == places
+      at += 16
       return self.find_steadily at text if effort > at - start + 1000
     None
 
   let find_in_few &self (start: usize) (places: usize) (text: &Self) : usize? =
+    return self.find_in_some start places text if start + 8 <= places
     for at in start..places
       return Some at if self.has_at at text
     None
 
+  /// For 8 to 15 places. The last 8 may overlap the first 8.
+  let find_in_some &self (start: usize) (places: usize) (text: &Self) : usize? =
+    let (first, last) = (text.bytes[0], text.bytes[text.len - 1])
+    let mut at = start
+    while true
+      let firsts = (u8x8.load self.bytes at).equal (u8x8.all first)
+      let lasts = (u8x8.load self.bytes (at + text.len - 1)).equal (u8x8.all last)
+      for i in (firsts && lasts).places
+        return Some (at + i) if self.has_at (at + i) text
+      return None if at + 8 == places
+      at = places - 8
+    None
+
   /// Is `first` at one of the 64 places from `at` on, with `last` this many
-  /// bytes after it? The loop always runs to its end, so that it becomes a few
-  /// vector instructions.
+  /// bytes after it?
   let may_start &self (at: usize) (to_last: usize) (first: u8) (last: u8) =
-    let firsts = Ptr.from_ref self.bytes[at]
-    let lasts = Ptr.from_ref self.bytes[at + to_last]
-    let mut nearest: u8 = 255
-    for i in 0..64
-      // SAFETY: the caller checks that the text fits at all 64 places.
-      let (a, b) = unsafe ((firsts.add i).read, (lasts.add i).read)
-      nearest = nearest.min ((a ^ first) || (b ^ last))
-    nearest == 0
+    let firsts = (u8x64.load self.bytes at).equal (u8x64.all first)
+    let lasts = (u8x64.load self.bytes (at + to_last)).equal (u8x64.all last)
+    (firsts && lasts).any
 
   /// Never goes back to a byte it has seen (Knuth, Morris and Pratt). Slower,
   /// except when the text nearly matches in many places.

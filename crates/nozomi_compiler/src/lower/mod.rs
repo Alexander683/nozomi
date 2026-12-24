@@ -27,6 +27,7 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
+use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use patterns::alternatives;
 use rust_calls::{is_rust, lent_items, starts_in_rust};

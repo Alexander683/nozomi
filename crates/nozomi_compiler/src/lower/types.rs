@@ -5,9 +5,15 @@ use super::*;
 impl<'a> Lowerer<'a> {
     pub(super) fn is_copy(&self, t: &Ty) -> bool {
         match t {
-            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) | Ty::Ptr(..) => {
-                true
-            }
+            Ty::Unit
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Int(_)
+            | Ty::Float(_)
+            | Ty::Lanes(..)
+            | Ty::Range(_)
+            | Ty::Ref(_)
+            | Ty::Ptr(..) => true,
             Ty::Option(t) => self.is_copy(t),
             Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
             Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t)),
@@ -78,6 +84,9 @@ impl<'a> Lowerer<'a> {
             _ => {
                 if let Some(i) = INTS.iter().find(|i| **i == n) {
                     return Ty::Int(i);
+                }
+                if let Some((of, count)) = lanes(n) {
+                    return Ty::Lanes(of, count);
                 }
                 let t = Ty::Named(n.to_string(), args);
                 if !self.types.contains(&t) {

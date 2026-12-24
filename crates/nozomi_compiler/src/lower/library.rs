@@ -131,6 +131,17 @@ impl<'a> Lowerer<'a> {
                     _ => self.no_std(name, span),
                 }
             }
+            Ty::Lanes(..) => {
+                let n = match name {
+                    "equal" => "lanes.equal",
+                    "any" => "lanes.any",
+                    "places" => "lanes.places",
+                    _ => return self.no_std(name, span),
+                };
+                let mut xs = vec![self.own_as(recv, &base)];
+                xs.extend(args.iter().map(|x| self.arg_as(&x.1, &base)));
+                std(n, xs, ty)
+            }
             Ty::Int(_) | Ty::Float(_) | Ty::Char => {
                 let n = match (&base, name) {
                     (Ty::Int(_), "abs") => "int.abs",
@@ -367,6 +378,9 @@ impl<'a> Lowerer<'a> {
 
     /// What a String gives as a Vector, one at a time: `text.chars`.
     pub(super) fn one_by_one(e: &Expr) -> Option<Expr> {
+        if let Kind::Std("lanes.places", xs) = &e.kind {
+            return Some(ex(Kind::Std("lanes.each_place", xs.clone()), e.ty.clone(), &e.span));
+        }
         let Kind::Call(name, xs) = &e.kind else { return None };
         let each = match name.as_str() {
             "string_chars" => "string.each_char",
