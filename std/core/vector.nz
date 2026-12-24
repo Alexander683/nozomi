@@ -1,0 +1,146 @@
+use Nozomi.Block
+
+/// The first `count` slots of `block` are filled, and the rest are empty.
+struct Vector<T>
+  block: Block<T>
+  count: usize
+
+impl Vector<T>
+  let new () = Self.with_capacity 0
+  let with_capacity size = Self { block: Block.new size, count: 0 }
+
+  let len &self = self.count
+  let is_empty &self = self.count == 0
+
+  let push &mut self item =
+    if self.count == self.block.len then self.reserve 1
+    // SAFETY: there is room, and the first slot after the items is empty.
+    unsafe self.block.write self.count item
+    self.count += 1
+
+  /// Makes room for this many more items. The size at least doubles, so
+  /// pushing one item at a time stays cheap.
+  let reserve &mut self (more: usize) =
+    let needed = self.count + more
+    return () if needed <= self.block.len
+    self.block.resize (needed.max (self.block.len * 2) |> .max 4)
+
+  let pop &mut self =
+    return None if self.is_empty
+    self.count -= 1
+    // SAFETY: the slot was filled, and `count` no longer covers it.
+    Some (unsafe self.block.take self.count)
+
+  /// The caller checks that `i` is at most `len`.
+  unsafe let insert &mut self i item =
+    self.reserve 1
+    // SAFETY: there is room to move the items from `i` on up by one, which
+    // empties the slot at `i`.
+    unsafe
+      self.block.shift i (i + 1) (self.count - i)
+      self.block.write i item
+    self.count += 1
+
+  /// The caller checks that `i` is less than `len`.
+  unsafe let remove &mut self i =
+    self.count -= 1
+    // SAFETY: taking the item empties its slot, and the ones after it close
+    // the gap.
+    unsafe
+      let item = self.block.take i
+      self.block.shift (i + 1) i (self.count - i)
+      item
+
+  let reverse &mut self =
+    for i in 0..self.count / 2
+      let j = self.count - 1 - i
+      // SAFETY: `i` is less than `j`, both slots are filled, and both are
+      // filled again.
+      unsafe
+        let item = self.block.take i
+        self.block.write i (self.block.take j)
+        self.block.write j item
+
+  let extend &mut self (more: &mut Self) = more.move_end 0 (&mut self)
+
+  /// Cuts off the items from `start` on.
+  let split_off &mut self start =
+    let mut end = Self.new
+    self.move_end start (&mut end)
+    end
+
+  let move_end &mut self start (to: &mut Self) =
+    to.reserve (self.count - start)
+    for i in start..self.count
+      // SAFETY: each item is taken once, and `count` stops covering them all
+      // below.
+      unsafe to.block.write to.count (self.block.take i)
+      to.count += 1
+    self.count = start
+
+  /// Moves the items out, for a loop that takes them one by one.
+  let items &mut self =
+    let end = self.count
+    self.count = 0
+    Items { block: Intrinsics.replace (&mut self.block) (Block.new 0), start: 0, end }
+
+impl<T: Clone> Vector<T>
+  let filled count (item: T) =
+    let mut all = Self.with_capacity count
+    for i in 0..count
+      // SAFETY: there is room for `count` items, and this slot is empty.
+      unsafe all.block.write i item.clone
+    all.count = count
+    all
+
+  /// The caller checks that both ends are inside the Vector.
+  unsafe let slice &self (start: usize) (end: usize) : Self =
+    let mut part = Self.with_capacity (end - start)
+    for i in start..end
+      // SAFETY: the item is there, and `part` has an empty slot for it.
+      unsafe part.block.write (i - start) (self.block.at i).clone
+    part.count = end - start
+    part
+
+impl<T: Eq> Vector<T>
+  let contains &self (item: &T) =
+    for i in 0..self.count
+      // SAFETY: every slot below `count` is filled.
+      return true if (unsafe self.block.at i) == item
+    false
+
+impl<T: Clone> Clone for Vector<T>
+  // SAFETY: this is the whole Vector.
+  let clone &self = unsafe self.slice 0 self.count
+
+impl Drop for Vector<T>
+  let drop &mut self =
+    for i in 0..self.count
+      // SAFETY: every slot below `count` is filled, and none is used again.
+      drop (unsafe self.block.take i)
+
+/// What is left of a Vector that a loop takes apart: the slots from `start` up
+/// to `end`.
+struct Items<T>
+  block: Block<T>
+  start: usize
+  end: usize
+
+impl Items<T>
+  let next &mut self =
+    return None if self.start == self.end
+    self.start += 1
+    // SAFETY: the slot was filled, and the rest no longer covers it.
+    Some (unsafe self.block.take (self.start - 1))
+
+  let next_back &mut self =
+    return None if self.start == self.end
+    self.end -= 1
+    // SAFETY: as in `next`.
+    Some (unsafe self.block.take self.end)
+
+impl Drop for Items<T>
+  let drop &mut self =
+    for i in self.start..self.end
+      // SAFETY: every slot that is left is filled, and none is used again.
+      drop (unsafe self.block.take i)

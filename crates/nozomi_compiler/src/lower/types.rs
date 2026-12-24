@@ -1,0 +1,262 @@
+//! What the checker's types are in the core, and which type arguments a call uses.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    pub(super) fn is_copy(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Range(_) | Ty::Ref(_) | Ty::Ptr(..) => {
+                true
+            }
+            Ty::Option(t) => self.is_copy(t),
+            Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
+            Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t)),
+            Ty::Named(n, _) => self.derives(n, "Copy"),
+            _ => false,
+        }
+    }
+    pub(super) fn deriving(&self, name: &str) -> &[String] {
+        match (self.structs.get(name), self.enums.get(name)) {
+            (Some(s), _) => &s.deriving,
+            (_, Some(e)) => &e.deriving,
+            _ => &[],
+        }
+    }
+    pub(super) fn derives(&self, name: &str, tr: &str) -> bool {
+        self.deriving(name).iter().any(|d| d == tr)
+    }
+
+    /// A checker type under the current type arguments.
+    pub(super) fn ty(&mut self, t: &check::Ty) -> Ty {
+        let subst = std::mem::take(&mut self.cx.subst);
+        let r = self.ty_with(t, &subst);
+        self.cx.subst = subst;
+        r
+    }
+    pub(super) fn ty_with(&mut self, t: &check::Ty, s: &Subst) -> Ty {
+        match t {
+            check::Ty::Var(v) => s.vars.get(v).cloned().unwrap_or(Ty::Unit),
+            check::Ty::Param(p) => s.params.get(p).cloned().unwrap_or(Ty::Unit),
+            check::Ty::Error => Ty::Unit,
+            check::Ty::Tuple(ts) if ts.is_empty() => Ty::Unit,
+            check::Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.ty_with(t, s)).collect()),
+            check::Ty::Fn(ps, r) => {
+                let mut ps: Vec<Ty> = ps.iter().map(|p| self.ty_with(&p.ty, s)).collect();
+                if ps == [Ty::Unit] {
+                    ps.clear();
+                }
+                Ty::Fn(ps, bx(self.ty_with(r, s)))
+            }
+            check::Ty::Con(n, args) => {
+                let args = args.iter().map(|a| self.ty_with(a, s)).collect();
+                self.named(n, args)
+            }
+        }
+    }
+    pub(super) fn named(&mut self, n: &str, args: Vec<Ty>) -> Ty {
+        let mut a = args.clone().into_iter().map(bx);
+        let mut next = || a.next().unwrap_or(bx(Ty::Unit));
+        match n {
+            "bool" => Ty::Bool,
+            "char" => Ty::Char,
+            "f32" => Ty::Float("f32"),
+            "f64" => Ty::Float("f64"),
+            "String" | "str" => Ty::Str,
+            "Error" | "Io.Error" => Ty::Error,
+            "Vector" | "Vec" | "List" => Ty::Vector(next()),
+            "Map" => {
+                self.named(crate::link::CORE_MAP, args);
+                Ty::Map(next(), next())
+            }
+            "Range" => Ty::Range(next()),
+            "Atomic" => Ty::Atomic(next()),
+            "MutPtr" => Ty::Ptr(next(), true),
+            "ConstPtr" => Ty::Ptr(next(), false),
+            "Option" => Ty::Option(next()),
+            "Result" => Ty::Result(next(), next()),
+            "Box" => *next(),
+            _ => {
+                if let Some(i) = INTS.iter().find(|i| **i == n) {
+                    return Ty::Int(i);
+                }
+                let t = Ty::Named(n.to_string(), args);
+                if !self.types.contains(&t) {
+                    self.types.push(t.clone());
+                    // Find the types its fields use.
+                    self.variants(&t);
+                }
+                t
+            }
+        }
+    }
+    /// A written type, for the fields of `Ty::Named`.
+    pub(super) fn written(&mut self, t: &Type, generics: &HashMap<String, Ty>) -> Ty {
+        match t {
+            Type::Path { segments, args } => {
+                let n = segments.join(".");
+                if let Some(t) = generics.get(&n) {
+                    return t.clone();
+                }
+                let args = args.iter().map(|a| self.written(a, generics)).collect();
+                if matches!(n.as_str(), "Rc" | "Arc") {
+                    self.unsupported(&(0..0), "`Rc` and `Arc`");
+                }
+                self.named(&n, args)
+            }
+            Type::Ref { .. } => {
+                self.unsupported(&(0..0), "a borrow stored in a struct or an enum");
+                Ty::Unit
+            }
+            Type::Ptr { mutable, inner } => Ty::Ptr(bx(self.written(inner, generics)), *mutable),
+            Type::Tuple(ts) if ts.is_empty() => Ty::Unit,
+            Type::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.written(t, generics)).collect()),
+            Type::Array { elem, .. } | Type::Slice(elem) => vector(self.written(elem, generics)),
+            Type::Option(t) => option(self.written(t, generics)),
+            Type::Fn { .. } | Type::Infer => {
+                self.unsupported(&(0..0), "a function stored in a struct or an enum");
+                Ty::Unit
+            }
+        }
+    }
+    /// The variants of an enum type, or a struct as one variant.
+    pub(super) fn variants(&mut self, t: &Ty) -> Vec<Variant> {
+        let one = |name: &str, t: &Ty| Variant {
+            name: name.into(),
+            record: false,
+            fields: vec![Field { name: "0".into(), ty: t.clone(), boxed: false }],
+        };
+        match t {
+            Ty::Option(x) => {
+                return vec![one("Some", x), Variant { name: "None".into(), record: false, fields: vec![] }]
+            }
+            Ty::Result(x, y) => return vec![one("Ok", x), one("Err", y)],
+            _ => {}
+        }
+        let Ty::Named(n, args) = t else { return vec![] };
+        let raw: Vec<(String, bool, Vec<(String, &'a Type)>)>;
+        let generics: Vec<String>;
+        if let Some(s) = self.structs.get(n) {
+            let s: &'a StructDef = s;
+            generics = s.generics.clone();
+            raw = vec![(n.clone(), true, s.fields.iter().map(|(n, t)| (n.clone(), t)).collect())];
+        } else if let Some(e) = self.enums.get(n) {
+            let e: &'a EnumDef = e;
+            generics = e.generics.clone();
+            raw = e
+                .variants
+                .iter()
+                .map(|v| match &v.payload {
+                    VariantPayload::None => (v.name.clone(), false, vec![]),
+                    VariantPayload::Tuple(ts) => {
+                        (v.name.clone(), false, ts.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect())
+                    }
+                    VariantPayload::Record(fs) => {
+                        (v.name.clone(), true, fs.iter().map(|(n, t)| (n.clone(), t)).collect())
+                    }
+                })
+                .collect();
+        } else {
+            return vec![];
+        }
+        let map: HashMap<String, Ty> = generics.into_iter().zip(args.iter().cloned()).collect();
+        raw.into_iter()
+            .map(|(name, record, fields)| Variant {
+                name,
+                record,
+                fields: fields
+                    .into_iter()
+                    .map(|(name, ft)| {
+                        let ty = self.written(ft, &map);
+                        let boxed = self.contains(&ty, n, &mut HashSet::new());
+                        Field { name, ty, boxed }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+    /// Does a value of type `t` hold a `target` inline?
+    pub(super) fn contains(&self, t: &Ty, target: &str, seen: &mut HashSet<String>) -> bool {
+        match t {
+            Ty::Option(t) => self.contains(t, target, seen),
+            Ty::Result(a, b) => self.contains(a, target, seen) || self.contains(b, target, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.contains(t, target, seen)),
+            Ty::Named(n, args) => {
+                if n == target {
+                    return true;
+                }
+                if !seen.insert(n.clone()) {
+                    return false;
+                }
+                let mut fields: Vec<&Type> = Vec::new();
+                if let Some(s) = self.structs.get(n) {
+                    fields.extend(s.fields.iter().map(|f| &f.1));
+                } else if let Some(e) = self.enums.get(n) {
+                    for v in &e.variants {
+                        match &v.payload {
+                            VariantPayload::None => {}
+                            VariantPayload::Tuple(ts) => fields.extend(ts),
+                            VariantPayload::Record(fs) => fields.extend(fs.iter().map(|f| &f.1)),
+                        }
+                    }
+                }
+                args.iter().any(|a| self.contains(a, target, seen))
+                    || fields.iter().any(|f| self.written_contains(f, target, seen))
+            }
+            _ => false,
+        }
+    }
+    pub(super) fn written_contains(&self, t: &Type, target: &str, seen: &mut HashSet<String>) -> bool {
+        match t {
+            Type::Path { segments, args } => {
+                let n = segments.join(".");
+                match n.as_str() {
+                    "Vector" | "Vec" | "List" | "Map" => false,
+                    "Option" | "Result" | "Box" => args.iter().any(|a| self.written_contains(a, target, seen)),
+                    _ => {
+                        self.contains(&Ty::Named(n, vec![]), target, seen)
+                            || args.iter().any(|a| self.written_contains(a, target, seen))
+                    }
+                }
+            }
+            Type::Tuple(ts) => ts.iter().any(|t| self.written_contains(t, target, seen)),
+            Type::Option(t) => self.written_contains(t, target, seen),
+            _ => false,
+        }
+    }
+
+    /// Learn type arguments by comparing a function's type with an actual one.
+    pub(super) fn learn(&self, scheme: &check::Ty, actual: &Ty, s: &mut Subst) {
+        match (scheme, actual) {
+            (check::Ty::Var(v), a) => {
+                s.vars.entry(*v).or_insert_with(|| a.strip().clone());
+            }
+            (check::Ty::Param(p), a) => {
+                s.params.entry(*p).or_insert_with(|| a.strip().clone());
+            }
+            (_, Ty::Ref(a) | Ty::RefMut(a)) => self.learn(scheme, a, s),
+            (check::Ty::Con(_, args), a) => {
+                let actual: Vec<&Ty> = match a {
+                    Ty::Vector(t) | Ty::Range(t) | Ty::Option(t) | Ty::Ptr(t, _) => vec![t],
+                    Ty::Map(a, b) | Ty::Result(a, b) => vec![a, b],
+                    Ty::Named(_, ts) => ts.iter().collect(),
+                    _ => vec![],
+                };
+                for (x, y) in args.iter().zip(actual) {
+                    self.learn(x, y, s);
+                }
+            }
+            (check::Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).for_each(|(x, y)| self.learn(x, y, s)),
+            (check::Ty::Fn(ps, r), Ty::Fn(qs, q)) => {
+                ps.iter().zip(qs).for_each(|(p, q)| self.learn(&p.ty, q, s));
+                self.learn(r, q, s);
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn type_of(&mut self, e: E<'a>) -> Ty {
+        match self.t.exprs.get(&(e as *const _)).cloned() {
+            Some(t) => self.ty(&t),
+            None => Ty::Unit,
+        }
+    }
+}

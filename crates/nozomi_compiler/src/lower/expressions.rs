@@ -1,0 +1,515 @@
+//! Expressions, operators and closures.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    /// A number, a bool or a char, by value.
+    pub(super) fn scalar(&mut self, e: E<'a>) -> Expr {
+        let x = self.expr(e, None);
+        let t = x.ty.strip().clone();
+        self.own_as(x, &t)
+    }
+
+    /// Lower an expression. The result is a place (not read yet) or a value.
+    /// `want` guides closures and branches; it isn't enforced here.
+    pub(super) fn expr(&mut self, e: E<'a>, want: Option<&Ty>) -> Expr {
+        let span = &e.span;
+        match &e.kind {
+            ExprKind::Unit => unit(span),
+            ExprKind::Bool(b) => ex(Kind::Bool(*b), Ty::Bool, span),
+            ExprKind::Int(n) => ex(Kind::Int(*n), self.type_of(e), span),
+            ExprKind::Float(f) => {
+                let ty = match self.type_of(e) {
+                    Ty::Unit => Ty::Float("f64"),
+                    t => t,
+                };
+                ex(Kind::Float(*f), ty, span)
+            }
+            ExprKind::Char(c) => ex(Kind::Char(*c), Ty::Char, span),
+            ExprKind::Str(parts) => self.string(parts, span),
+            ExprKind::Bytes(b) => {
+                let items = b.iter().map(|b| ex(Kind::Int(*b as i128), Ty::Int("u8"), span)).collect();
+                ex(Kind::Vector(items), vector(Ty::Int("u8")), span)
+            }
+            ExprKind::Tagged { .. } => {
+                self.unsupported(span, "a tagged string");
+                unit(span)
+            }
+            ExprKind::Await(_) => {
+                self.unsupported(span, "`await`");
+                unit(span)
+            }
+            ExprKind::Name(_) | ExprKind::Variant(_) | ExprKind::Field(..) => self.apply(e, vec![], None, e, want),
+            ExprKind::Call(f, args) => {
+                let args = args.iter().map(|a| (a.label.clone(), Arg::Ast(&a.value))).collect();
+                self.apply(f, args, None, e, want)
+            }
+            ExprKind::Binary(op, a, b) => self.binary(*op, a, b, e, want),
+            ExprKind::Unary(op, a) => match op {
+                UnOp::Neg => {
+                    if let ExprKind::Int(n) = &a.kind {
+                        return ex(Kind::Int(-*n), self.type_of(a), span);
+                    }
+                    let x = self.scalar(a);
+                    let t = x.ty.clone();
+                    ex(Kind::Neg(bx(x)), t, span)
+                }
+                UnOp::Not => {
+                    let x = self.scalar(a);
+                    let t = x.ty.clone();
+                    ex(Kind::Not(bx(x)), t, span)
+                }
+                UnOp::Deref => {
+                    let x = self.expr(a, None);
+                    if let Ty::Ptr(t, mutable) = x.ty.strip().clone() {
+                        let x = self.own_as(x, &Ty::Ptr(t.clone(), mutable));
+                        let ty = if mutable { Ty::RefMut(t) } else { Ty::Ref(t) };
+                        return deref(ex(
+                            Kind::Std(if mutable { "ptr.place_mut" } else { "ptr.place" }, vec![x]),
+                            ty,
+                            span,
+                        ));
+                    }
+                    deref(x)
+                }
+            },
+            ExprKind::Ref { mutable, expr } => {
+                let x = self.expr(expr, None);
+                if *mutable {
+                    self.borrow_mut(x)
+                } else {
+                    self.borrow(x)
+                }
+            }
+            ExprKind::Unsafe(x) => self.expr(x, want),
+            ExprKind::Move(x) => {
+                let x = self.expr(x, None);
+                let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { deref_all(x) } else { x };
+                self.take(x)
+            }
+            ExprKind::Index(base, idx) => {
+                let b = self.expr(base, None);
+                let b = deref_all(b);
+                let i = self.scalar(idx);
+                let Ty::Vector(t) = b.ty.clone() else {
+                    self.unsupported(span, "this index");
+                    return unit(span);
+                };
+                if let Ty::Range(_) = i.ty {
+                    if !self.is_copy(&t) {
+                        self.unsupported(span, "a slice of values that can't be copied");
+                    }
+                    let b = self.borrow(b);
+                    return ex(Kind::Std("vector.slice", vec![b, i]), Ty::Vector(t), span);
+                }
+                if is_place(&b) {
+                    return ex(Kind::Index(bx(b), bx(i)), *t, span);
+                }
+                // An element of a temporary.
+                ex(Kind::Std("vector.remove", vec![self.temp_mut(b), i]), *t, span)
+            }
+            ExprKind::Tuple(items) => {
+                let xs: Vec<Expr> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| {
+                        let w = match want {
+                            Some(Ty::Tuple(ts)) => ts.get(i).cloned(),
+                            _ => None,
+                        };
+                        let y = self.expr(x, w.as_ref());
+                        match w {
+                            Some(w) => self.own_as(y, &w),
+                            None => self.take(y),
+                        }
+                    })
+                    .collect();
+                let ty = Ty::Tuple(xs.iter().map(|x| x.ty.clone()).collect());
+                ex(Kind::Tuple(xs), ty, span)
+            }
+            ExprKind::Array(items) => {
+                let elem = match want {
+                    Some(Ty::Vector(t)) => (**t).clone(),
+                    _ => match self.type_of(e) {
+                        Ty::Vector(t) => *t,
+                        _ => Ty::Unit,
+                    },
+                };
+                let xs = items.iter().map(|i| self.tail(i, &elem)).collect();
+                ex(Kind::Vector(xs), vector(elem), span)
+            }
+            ExprKind::Struct { name, fields } => {
+                let ty = self.type_of(e);
+                let vs = self.variants(&ty);
+                let variant = name[0].strip_prefix('.');
+                let Some(def) = vs.into_iter().find(|v| variant.is_none_or(|n| v.name == n)) else { return unit(span) };
+                let mut out = Vec::new();
+                for (f, fe) in fields {
+                    let Some(fd) = def.fields.iter().find(|d| d.name == *f) else { continue };
+                    let x = self.tail(fe, &fd.ty);
+                    out.push((f.clone(), x));
+                }
+                if variant.is_none() {
+                    return ex(Kind::Struct(out), ty, span);
+                }
+                // Evaluate in the order written, store in the order declared.
+                let mut stmts = Vec::new();
+                let mut names = HashMap::new();
+                for (f, x) in out {
+                    let n = self.fresh("field");
+                    self.cx.vars.insert(n.clone(), Var { ty: x.ty.clone(), mutable: false, param: None });
+                    stmts.push(Stmt::Let { pat: Pat::Bind(n.clone(), x.ty.clone(), false), value: x, else_: None });
+                    names.insert(f, n);
+                }
+                let mut payload = Vec::new();
+                for f in &def.fields {
+                    let Some(n) = names.get(&f.name) else {
+                        self.error("type-mismatch", span, format!("the field `{}` is missing", f.name));
+                        return unit(span);
+                    };
+                    let p = self.local(n, span);
+                    payload.push(self.take(p));
+                }
+                let v = ex(Kind::Variant(def.name.clone(), payload), ty.clone(), span);
+                ex(Kind::Block(stmts, Some(bx(v))), ty, span)
+            }
+            ExprKind::RecordUpdate { base, fields } => {
+                let b = self.expr(base, None);
+                let ty = b.ty.strip().clone();
+                let b = self.own_as(b, &ty);
+                let def = self.variants(&ty).into_iter().next();
+                let mut out = Vec::new();
+                for (f, fe) in fields {
+                    let Some(fd) = def.as_ref().and_then(|d| d.fields.iter().find(|d| d.name == *f)) else { continue };
+                    let x = self.tail(fe, &fd.ty);
+                    out.push((f.clone(), x));
+                }
+                ex(Kind::Update(bx(b), out), ty, span)
+            }
+            ExprKind::Closure { params, body, .. } => self.closure(e, want, |l, ps, ret| {
+                let mut stmts = Vec::new();
+                for (p, x) in params.iter().zip(ps) {
+                    let value = l.take(x);
+                    let pat = l.pat(p, &value.ty.clone());
+                    stmts.push(Stmt::Let { pat, value, else_: None });
+                }
+                let b = l.tail(body, ret);
+                ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &body.span)
+            }),
+            ExprKind::Function(arms) => self.closure(e, want, |l, mut ps, ret| {
+                let subject = l.take(ps.remove(0));
+                l.arms(subject, arms, ret, span)
+            }),
+            ExprKind::OpRef(op) => self.closure(e, want, |l, mut ps, _| {
+                let b = ps.remove(1);
+                let a = ps.remove(0);
+                l.operate(*op, a, b, span)
+            }),
+            ExprKind::If { cond, then, else_ } => {
+                let ty = self.branch_type(e, want);
+                let c = self.scalar(cond);
+                let t = self.tail(then, &ty);
+                let el = else_.as_ref().map(|x| bx(self.tail(x, &ty)));
+                ex(Kind::If(bx(c), bx(t), el), ty, span)
+            }
+            ExprKind::IfLet { pat, value, then, else_ } => {
+                let ty = self.branch_type(e, want);
+                let subject = self.subject(value);
+                let mut arms = Vec::new();
+                for p in alternatives(pat) {
+                    let sty = subject.ty.clone();
+                    arms.push(self.scoped(|l| {
+                        let pat = l.pat(&p, &sty);
+                        crate::core::Arm { pat, guard: None, body: l.tail(then, &ty) }
+                    }));
+                }
+                let body = match else_ {
+                    Some(x) => self.tail(x, &ty),
+                    None => unit(span),
+                };
+                arms.push(crate::core::Arm { pat: Pat::Wild, guard: None, body });
+                ex(Kind::Match(bx(subject), arms), ty, span)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let ty = self.branch_type(e, want);
+                let subject = self.subject(scrutinee);
+                self.arms(subject, arms, &ty, span)
+            }
+            ExprKind::Block(stmts) => {
+                let ty = self.branch_type(e, want);
+                self.block(stmts, &ty, span)
+            }
+            ExprKind::Try { expr, label } => {
+                let x = self.expr(expr, None);
+                self.try_(x, label.as_ref(), span)
+            }
+            ExprKind::Range { start, end, inclusive } => {
+                let (a, b) = (self.scalar(start), self.scalar(end));
+                let t = a.ty.clone();
+                ex(Kind::Range(bx(a), bx(b), *inclusive), Ty::Range(bx(t)), span)
+            }
+            ExprKind::Todo => ex(Kind::Todo, want.cloned().unwrap_or(Ty::Unit), span),
+        }
+    }
+
+    pub(super) fn branch_type(&mut self, e: E<'a>, want: Option<&Ty>) -> Ty {
+        match want {
+            Some(t) => t.clone(),
+            None => self.type_of(e),
+        }
+    }
+
+    /// The value of a `match`: a place is borrowed, `&mut` and `move` do as
+    /// they say (D275).
+    pub(super) fn subject(&mut self, e: E<'a>) -> Expr {
+        if let ExprKind::Tuple(items) = &e.kind {
+            let xs: Vec<Expr> = items.iter().map(|i| self.subject(i)).collect();
+            let ty = Ty::Tuple(xs.iter().map(|x| x.ty.clone()).collect());
+            return ex(Kind::Tuple(xs), ty, &e.span);
+        }
+        let x = self.expr(e, None);
+        self.borrow_place(x)
+    }
+
+    pub(super) fn temp_mut(&mut self, e: Expr) -> Expr {
+        let (ty, span) = (Ty::RefMut(bx(e.ty.clone())), e.span.clone());
+        ex(Kind::RefMut(bx(e)), ty, &span)
+    }
+
+    pub(super) fn string(&mut self, parts: &'a [StrPart], span: &Span) -> Expr {
+        match parts {
+            [] => return ex(Kind::Str(String::new()), Ty::Str, span),
+            [StrPart::Text(s)] => return ex(Kind::Str(s.clone()), Ty::Str, span),
+            _ => {}
+        }
+        let mut out = Vec::new();
+        for p in parts {
+            match p {
+                StrPart::Text(s) => out.push(Part::Text(s.clone())),
+                StrPart::Hole { expr, spec } => {
+                    let x = self.expr(expr, None);
+                    let x = if spec.as_deref().is_some_and(|s| s.ends_with('?')) {
+                        self.borrow(x)
+                    } else {
+                        self.displayed(x)
+                    };
+                    if let Some(s) = spec {
+                        if parse_spec(s).is_none() {
+                            self.error("format-spec", &expr.span, format!("`{s}` is not a format spec"));
+                        }
+                    }
+                    out.push(Part::Hole(x, spec.clone()));
+                }
+            }
+        }
+        ex(Kind::Format(out), Ty::Str, span)
+    }
+
+    /// A borrow of something with a built-in text form: a type with its own
+    /// `Display` is turned into a string first.
+    pub(super) fn displayed(&mut self, x: Expr) -> Expr {
+        if let Ty::Named(n, _) = x.ty.strip().clone() {
+            let def = self
+                .t
+                .methods
+                .get(&n)
+                .and_then(|ms| ms.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display")))
+                .map(|m| m.0);
+            if let Some(def) = def {
+                let span = x.span.clone();
+                let t = x.ty.strip().clone();
+                let (name, _, ret) = self.instance(def, Some(n), None, vec![t], None);
+                let arg = self.borrow(x);
+                let s = ex(Kind::Call(name, vec![arg]), ret, &span);
+                return self.borrow(s);
+            }
+        }
+        self.borrow(x)
+    }
+
+    // ------------------------------------------------------------- operators
+
+    pub(super) fn operate(&mut self, op: BinOp, a: Expr, b: Expr, span: &Span) -> Expr {
+        use BinOp::*;
+        match op {
+            Eq | Ne | Lt | Le | Gt | Ge => {
+                let (a, b) = (self.borrow(a), self.borrow(b));
+                ex(Kind::Compare(op, bx(a), bx(b)), Ty::Bool, span)
+            }
+            _ => {
+                let t = a.ty.strip().clone();
+                let (a, b) = (self.own_as(a, &t), self.own_as(b, &t));
+                match op {
+                    And if t == Ty::Bool => ex(Kind::And(bx(a), bx(b)), t, span),
+                    Or if t == Ty::Bool => ex(Kind::Or(bx(a), bx(b)), t, span),
+                    _ => ex(Kind::Arith(op, bx(a), bx(b)), t, span),
+                }
+            }
+        }
+    }
+
+    pub(super) fn binary(&mut self, op: BinOp, a: E<'a>, b: E<'a>, e: E<'a>, want: Option<&Ty>) -> Expr {
+        let span = &e.span;
+        if op == BinOp::Pipe {
+            let (step, label) = match &b.kind {
+                ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
+                _ => (b, None),
+            };
+            // `x |> f a` is `f x a` (D149).
+            let (f, mut args): (E<'a>, Args<'a>) = match &step.kind {
+                ExprKind::Call(f, args) => (f, args.iter().map(|x| (x.label.clone(), Arg::Ast(&x.value))).collect()),
+                _ => (step, vec![]),
+            };
+            args.insert(0, (None, Arg::Ast(a)));
+            return match label {
+                Some(l) => {
+                    let r = self.apply(f, args, None, b, None);
+                    self.try_(r, l, span)
+                }
+                None => self.apply(f, args, None, e, want),
+            };
+        }
+        if matches!(op, BinOp::Shr | BinOp::Compose) && matches!(self.type_of(e), Ty::Fn(..)) {
+            // `f >> g` is `fun x -> g (f x)` (D322).
+            let Ty::Fn(_, mid) = self.type_of(a) else { return unit(span) };
+            return self.closure(e, want, |l, mut ps, ret| {
+                let m = l.apply(a, vec![(None, Arg::Core(ps.remove(0)))], Some((*mid).clone()), a, None);
+                let r = l.apply(b, vec![(None, Arg::Core(m))], Some(ret.clone()), b, None);
+                l.own_as(r, ret)
+            });
+        }
+        let x = self.expr(a, None);
+        let y = self.expr(b, None);
+        self.operate(op, x, y, span)
+    }
+
+    pub(super) fn try_(&mut self, x: Expr, label: Option<&'a TryLabel>, span: &Span) -> Expr {
+        let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { deref_all(x) } else { x };
+        let x = self.take(x);
+        let ret = self.cx.ret.last().cloned().unwrap_or(Ty::Unit);
+        let (good, bad, ok, failure) = match &x.ty {
+            Ty::Option(t) => ("Some", "None", (**t).clone(), None),
+            Ty::Result(t, e) => ("Ok", "Err", (**t).clone(), Some((**e).clone())),
+            _ => {
+                self.unsupported(span, "this `try`");
+                return unit(span);
+            }
+        };
+        let vs = self.variants(&x.ty);
+        let variant = |n: &str| vs.iter().find(|v| v.name == n).unwrap().clone();
+        let value = self.fresh("value");
+        let error = self.fresh("error");
+        let good_arm = crate::core::Arm {
+            pat: Pat::Variant(x.ty.clone(), variant(good), vec![Pat::Bind(value.clone(), ok.clone(), false)]),
+            guard: None,
+            body: ex(Kind::Move(bx(ex(Kind::Local(value), ok.clone(), span))), ok.clone(), span),
+        };
+        let err_value = failure
+            .as_ref()
+            .map(|t| ex(Kind::Move(bx(ex(Kind::Local(error.clone()), t.clone(), span))), t.clone(), span));
+        let target = match &ret {
+            Ty::Result(_, e) => (**e).clone(),
+            _ => Ty::Unit,
+        };
+        let returned = match (label, err_value) {
+            (None, None) => ex(Kind::Variant("None".into(), vec![]), ret.clone(), span),
+            (None, Some(e)) => {
+                let e = self.convert_error(e, &target, span);
+                ex(Kind::Variant("Err".into(), vec![e]), ret.clone(), span)
+            }
+            (Some(TryLabel::Context(c)), e) => {
+                let c = self.expr(c, Some(&Ty::Str));
+                let mut parts = vec![Part::Hole(self.displayed(c), None)];
+                if let Some(e) = e {
+                    parts.push(Part::Text(": ".into()));
+                    parts.push(Part::Hole(self.displayed(e), None));
+                }
+                let m = ex(Kind::Format(parts), Ty::Str, span);
+                let e = ex(Kind::Std("error.new", vec![m]), Ty::Error, span);
+                ex(Kind::Variant("Err".into(), vec![e]), ret.clone(), span)
+            }
+            (Some(TryLabel::Variant { name, payload }), e) => {
+                let def = self.variants(&target).into_iter().find(|v| v.name == *name);
+                let field = def.and_then(|d| d.fields.first().map(|f| f.ty.clone()));
+                let payload = match (payload, e, field) {
+                    (Some(p), _, Some(t)) => vec![self.tail(p, &t)],
+                    (None, Some(e), _) => vec![e],
+                    _ => vec![],
+                };
+                let v = ex(Kind::Variant(name.clone(), payload), target.clone(), span);
+                ex(Kind::Variant("Err".into(), vec![v]), ret.clone(), span)
+            }
+        };
+        let subs = failure.map(|t| vec![Pat::Bind(error, t, false)]).unwrap_or_default();
+        let bad_arm = crate::core::Arm {
+            pat: Pat::Variant(x.ty.clone(), variant(bad), subs),
+            guard: None,
+            body: ex(Kind::Return(bx(returned)), ok.clone(), span),
+        };
+        ex(Kind::Match(bx(x), vec![good_arm, bad_arm]), ok, span)
+    }
+
+    /// `try` turns an error into the function's error type (D259).
+    pub(super) fn convert_error(&mut self, e: Expr, target: &Ty, span: &Span) -> Expr {
+        if &e.ty == target {
+            return e;
+        }
+        if *target == Ty::Error {
+            let shown = self.displayed(e);
+            let m = ex(Kind::Format(vec![Part::Hole(shown, None)]), Ty::Str, span);
+            return ex(Kind::Std("error.new", vec![m]), Ty::Error, span);
+        }
+        if let Ty::Named(n, _) = target {
+            let froms: Vec<String> = self
+                .enums
+                .get(n)
+                .map(|d| d.variants.iter().filter(|v| v.from).map(|v| v.name.clone()).collect())
+                .unwrap_or_default();
+            let vs = self.variants(target);
+            if let Some(v) =
+                vs.iter().find(|v| froms.contains(&v.name) && v.fields.first().is_some_and(|f| f.ty == e.ty))
+            {
+                return ex(Kind::Variant(v.name.clone(), vec![e]), target.clone(), span);
+            }
+        }
+        self.unsupported(span, "this error conversion");
+        e
+    }
+
+    // ------------------------------------------------------------- closures
+
+    /// A closure of the type wanted, or the type the checker found.
+    pub(super) fn closure(
+        &mut self,
+        e: E<'a>,
+        want: Option<&Ty>,
+        body: impl FnOnce(&mut Self, Vec<Expr>, &Ty) -> Expr,
+    ) -> Expr {
+        let found = self.type_of(e);
+        let want = want.map(|t| t.strip().clone()).filter(|t| matches!(t, Ty::Fn(..))).unwrap_or(found);
+        let Ty::Fn(ps, ret) = want.clone() else {
+            self.unsupported(&e.span, "this function value");
+            return unit(&e.span);
+        };
+        let names: Vec<(String, Ty)> = ps.into_iter().map(|t| (self.fresh("arg"), t)).collect();
+        self.cx.ret.push((*ret).clone());
+        let b = self.scoped(|l| {
+            for (n, t) in &names {
+                l.cx.vars.insert(n.clone(), Var { ty: t.clone(), mutable: true, param: None });
+            }
+            let args = names.iter().map(|(n, _)| l.local(n, &e.span)).collect();
+            let b = body(l, args, &ret);
+            l.own_as(b, &ret)
+        });
+        self.cx.ret.pop();
+        ex(Kind::Closure(names, bx(b)), want, &e.span)
+    }
+
+    /// A named function used as a value.
+    pub(super) fn function_value(&mut self, f: E<'a>, want: Option<&Ty>) -> Expr {
+        self.closure(f, want, |l, ps, ret| {
+            let args = ps.into_iter().map(|p| (None, Arg::Core(p))).collect();
+            l.apply(f, args, Some(ret.clone()), f, None)
+        })
+    }
+}

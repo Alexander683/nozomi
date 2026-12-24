@@ -1,0 +1,320 @@
+//! The program: one copy of each function for each set of argument types.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    pub(super) fn program(&mut self, main: &'a FnDef) -> Program {
+        let sig = self.t.fns[&(main as *const _)].clone();
+        let check::Ty::Fn(ps, _) = &sig else { unreachable!() };
+        self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
+        let mut args = Vec::new();
+        // An argument whose type nothing fixes is text, as in `nozomi run`.
+        let text = |t: Ty| if t == Ty::Unit { Ty::Str } else { t };
+        let tys: Vec<Ty> = ps.iter().map(|p| text(self.ty(&p.ty))).collect();
+        for (p, ty) in main.params.iter().zip(&tys) {
+            let default = p.default.as_ref().map(|d| {
+                let e = self.expr(d, Some(ty));
+                self.own_as(e, ty)
+            });
+            let name = p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat));
+            args.push(MainArg { name, ty: ty.clone(), flag: p.label.is_some(), default });
+        }
+        let (name, _, _) = self.instance(main, None, None, tys, None);
+        // All of the core Vector, since the runtime uses it too.
+        for (tn, def) in self.core_vector_methods() {
+            self.generic(tn, def);
+        }
+        let mut p = Program { main: name, args, ..Program::default() };
+        let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
+        loop {
+            while let Some(job) = self.jobs.pop() {
+                let f = self.function(job);
+                p.fns.push(f);
+            }
+            for ty in self.types.clone().into_iter().skip(glue.len()) {
+                let of = ["Drop", "Clone"].map(|tr| self.trait_fn(&ty, tr));
+                glue.insert(ty, of);
+            }
+            if self.jobs.is_empty() && glue.len() == self.types.len() {
+                break;
+            }
+        }
+        p.fns.reverse();
+        let mut i = 0;
+        while i < self.types.len() {
+            let ty = self.types[i].clone();
+            i += 1;
+            let Ty::Named(n, _) = &ty else { continue };
+            let vs = self.variants(&ty);
+            let kind = if self.structs.contains_key(n) {
+                TypeKind::Struct(vs.into_iter().next().unwrap().fields)
+            } else if self.enums.contains_key(n) {
+                TypeKind::Enum(vs)
+            } else {
+                self.unsupported(&(0..0), &format!("the type `{n}`"));
+                continue;
+            };
+            let (copy, deriving) = (self.derives(n, "Copy"), self.deriving(n).to_vec());
+            let [drop, clone] = glue.remove(&ty).unwrap_or_default();
+            p.types.push(TypeDef { ty, copy, deriving, kind, drop, clone });
+        }
+        p
+    }
+
+    /// The one method of `impl Drop for …` or `impl Clone for …`.
+    pub(super) fn trait_fn(&mut self, ty: &Ty, tr: &str) -> Option<String> {
+        let Ty::Named(n, _) = ty else { return None };
+        let def = self.t.methods.get(n)?.iter().find(|m| m.1.as_deref() == Some(tr))?.0;
+        Some(self.instance(def, Some(n.clone()), None, vec![ty.clone()], None).0)
+    }
+
+    /// The methods of the types in `std/core/vector.nz`, with those types.
+    fn core_vector_methods(&self) -> Vec<(String, &'a FnDef)> {
+        let mut types: Vec<&String> =
+            self.t.methods.keys().filter(|n| n.starts_with(crate::link::CORE_VECTOR)).collect();
+        types.sort();
+        types.into_iter().flat_map(|n| self.t.methods[n].iter().map(|(def, _)| (n.clone(), *def))).collect()
+    }
+    /// The one instance of a method that works for every type: its name.
+    pub(super) fn generic(&mut self, tn: String, def: &'a FnDef) -> String {
+        let params = self.t.params.iter().enumerate();
+        let params = params.map(|(i, (name, _))| (i as u32, Ty::Param(name.clone()))).collect();
+        let any = Subst { params, ..Subst::default() };
+        let check::Ty::Fn(ps, r) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
+        let actual = ps.iter().map(|p| self.ty_with(&p.ty, &any)).collect();
+        let ret = self.ty_with(&r, &any);
+        self.instance(def, Some(tn), None, actual, Some(&ret)).0
+    }
+    /// The type parameters of an instance, with their bounds.
+    fn generics(&self, actual: &[Ty], ret: &Ty, subst: &Subst) -> Vec<(String, Vec<String>)> {
+        let mut names = Vec::new();
+        actual.iter().chain([ret]).for_each(|t| t.params(&mut names));
+        let bounds = |name: &String| {
+            let ids = subst.params.iter().filter(|(_, t)| matches!(t, Ty::Param(p) if p == name));
+            let mut all: Vec<String> = ids.flat_map(|(id, _)| self.t.params[*id as usize].1.clone()).collect();
+            all.sort();
+            all.dedup();
+            all
+        };
+        names.into_iter().map(|n| (n.clone(), bounds(&n))).collect()
+    }
+
+    /// The copy of `def` for these argument types: its name, the types its
+    /// parameters are passed as, and its result.
+    pub(super) fn instance(
+        &mut self,
+        def: &'a FnDef,
+        self_name: Option<String>,
+        local: Option<&LocalFn<'a>>,
+        actual: Vec<Ty>,
+        hint: Option<&Ty>,
+    ) -> (String, Vec<Ty>, Ty) {
+        let sig = self.t.fns[&(def as *const _)].clone();
+        let check::Ty::Fn(ps, r) = &sig else { unreachable!() };
+        // A local function shares the type arguments of the function around it.
+        let mut subst = if local.is_some() { self.cx.subst.clone() } else { Subst::default() };
+        let mut actual: Vec<Ty> = actual.iter().map(|t| t.strip().clone()).collect();
+        // `(key: &T -> K)`: the function is lent its arguments.
+        let first = def.receiver.is_some() as usize;
+        for (p, a) in def.params.iter().zip(actual.iter_mut().skip(first)) {
+            if let (Some(Type::Fn { params, .. }), Ty::Fn(ps, _)) = (&p.ty, a) {
+                for (t, p) in params.iter().zip(ps) {
+                    if matches!(t, Type::Ref { mutable: false, .. }) && !matches!(p, Ty::Ref(_)) && !self.is_copy(p) {
+                        *p = p.clone().by_ref();
+                    }
+                }
+            }
+        }
+        for (p, a) in ps.iter().zip(&actual) {
+            self.learn(&p.ty, a, &mut subst);
+        }
+        if let Some(h) = hint {
+            self.learn(r, h, &mut subst);
+        }
+        let ret = self.ty_with(r, &subst);
+        let key: Key = (def, actual.clone(), ret.clone());
+        // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
+        let ret = match (&def.ret, ret) {
+            // `&Entry?`: maybe a borrowed one.
+            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t))
+                if matches!(**inner, Type::Option(_)) && !self.is_copy(&t) =>
+            {
+                Ty::Option(bx(t.by_ref()))
+            }
+            (Some(Type::Ref { mutable: false, .. }), t) if !self.is_copy(&t) => t.by_ref(),
+            (Some(Type::Option(inner)), Ty::Option(t))
+                if matches!(**inner, Type::Ref { mutable: false, .. }) && !self.is_copy(&t) =>
+            {
+                Ty::Option(bx(t.by_ref()))
+            }
+            (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
+            (_, t) => t,
+        };
+        if holds_borrow(&ret)
+            && def.receiver.is_none()
+            && def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() != 1
+        {
+            self.unsupported(&def.span, "a function that returns a borrow of one of several parameters");
+        }
+        // How each parameter is passed: as written, or as inferred.
+        let mut written: Vec<Option<Mode>> = Vec::new();
+        if let Some(r) = def.receiver {
+            written.push(Some(match r {
+                Receiver::Ref => Mode::Read,
+                Receiver::RefMut => Mode::Mut,
+                Receiver::Value => Mode::Own,
+            }));
+        }
+        for p in &def.params {
+            written.push(p.ty.as_ref().map(|t| match t {
+                Type::Ref { mutable: true, .. } => Mode::Mut,
+                Type::Ref { .. } | Type::Slice(_) => Mode::Read,
+                _ => Mode::Own,
+            }));
+        }
+        if def.name == "main" {
+            written.iter_mut().for_each(|w| *w = Some(Mode::Own));
+        }
+        let inferred = self.modes.entry(key.clone()).or_insert_with(|| vec![Mode::Read; actual.len()]).clone();
+        let params: Vec<Ty> = actual
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let mode = written.get(i).copied().flatten().unwrap_or(inferred[i]);
+                match mode {
+                    _ if matches!(t, Ty::Fn(..)) => t.clone().by_ref(),
+                    Mode::Mut => Ty::RefMut(bx(t.clone())),
+                    Mode::Read if !self.is_copy(t) => t.clone().by_ref(),
+                    _ => t.clone(),
+                }
+            })
+            .collect();
+        if let Some(name) = self.names.get(&key) {
+            return (name.clone(), params, ret);
+        }
+        let generics = self.generics(&key.1, &key.2, &subst);
+        let name = match &self_name {
+            // `vector_push`: there is only one, and the runtime calls it.
+            Some(tn) if !generics.is_empty() => {
+                format!("{}_{}", crate::link::short_name(tn).to_lowercase(), def.name)
+            }
+            _ => self.fresh(&def.name),
+        };
+        self.names.insert(key.clone(), name.clone());
+        self.jobs.push(Job {
+            key,
+            name: name.clone(),
+            def,
+            params: params.clone(),
+            ret: ret.clone(),
+            subst,
+            generics,
+            self_name,
+            local: local.cloned(),
+        });
+        (name, params, ret)
+    }
+
+    pub(super) fn function(&mut self, job: Job<'a>) -> Function {
+        let def = job.def;
+        self.cx = Ctx {
+            key: Some(job.key),
+            scopes: vec![HashMap::new()],
+            subst: job.subst,
+            ret: vec![job.ret.clone()],
+            self_name: job.self_name,
+            ..Ctx::default()
+        };
+        let mut params = Vec::new();
+        let mut stmts = Vec::new();
+        let mut tys = job.params.iter().cloned();
+        let mut i = 0;
+        if def.receiver.is_some() {
+            let ty = tys.next().unwrap();
+            let name = self.declare("self", ty.clone(), false, None);
+            params.push((name, ty));
+            i = 1;
+        }
+        for p in &def.params {
+            let ty = tys.next().unwrap();
+            match &p.pat.kind {
+                PatKind::Bind { name, mutable } => {
+                    let inferred = p.ty.is_none() && def.name != "main";
+                    // A parameter the body takes over may also be changed.
+                    let owned = inferred && !self.is_copy(&ty) && !matches!(ty, Ty::Ref(_) | Ty::RefMut(_));
+                    let name = self.declare(name, ty.clone(), *mutable || owned, inferred.then_some((i, false)));
+                    params.push((name, ty));
+                }
+                _ => {
+                    let name = self.fresh("param");
+                    self.cx.vars.insert(
+                        name.clone(),
+                        Var { ty: ty.clone(), mutable: false, param: p.ty.is_none().then_some((i, false)) },
+                    );
+                    let e = ex(Kind::Local(name.clone()), ty.clone(), &p.pat.span);
+                    let value = self.borrow_place(e);
+                    let pat = self.pat(&p.pat, &value.ty.clone());
+                    stmts.push(Stmt::Let { pat, value, else_: None });
+                    params.push((name, ty));
+                }
+            }
+            i += 1;
+        }
+        if let Some(l) = &job.local {
+            for (source, core) in &l.captures {
+                let ty = tys.next().unwrap();
+                self.cx.vars.insert(core.clone(), Var { ty: ty.clone(), mutable: false, param: Some((i, true)) });
+                self.cx.scopes[0].entry(source.clone()).or_insert(Entry::Var(core.clone()));
+                params.push((core.clone(), ty));
+                i += 1;
+            }
+            for (name, def) in &l.fns {
+                let f = LocalFn { def, ..l.clone() };
+                self.cx.scopes[0].insert(name.clone(), Entry::Fn(f));
+            }
+        }
+        let ret = job.ret;
+        let implicit_ok = matches!(&ret, Ty::Result(ok, _) if **ok == Ty::Unit)
+            && crate::eval::fn_is_fallible(def)
+            && self.type_of(&def.body) == Ty::Unit;
+        let body = if implicit_ok {
+            let b = self.tail(&def.body, &Ty::Unit);
+            stmts.push(Stmt::Expr(b));
+            let ok = ex(Kind::Variant("Ok".into(), vec![unit(&def.span)]), ret.clone(), &def.span);
+            ex(Kind::Block(stmts, Some(bx(ok))), ret.clone(), &def.span)
+        } else {
+            let b = self.tail(&def.body, &ret);
+            if stmts.is_empty() {
+                b
+            } else {
+                ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span)
+            }
+        };
+        let lent = def
+            .receiver
+            .is_none()
+            .then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. }))))
+            .flatten();
+        let lends = holds_borrow(&ret).then_some(lent.unwrap_or(0));
+        Function { name: job.name, generics: job.generics, params, ret, body, span: def.span.clone(), lends }
+    }
+
+    pub(super) fn declare(&mut self, name: &str, ty: Ty, mutable: bool, param: Option<(usize, bool)>) -> String {
+        let core = self.fresh(name);
+        self.cx.vars.insert(core.clone(), Var { ty, mutable, param });
+        self.cx.scopes.last_mut().unwrap().insert(name.to_string(), Entry::Var(core.clone()));
+        core
+    }
+    pub(super) fn lookup(&self, name: &str) -> Option<Entry<'a>> {
+        self.cx.scopes.iter().rev().find_map(|s| s.get(name)).cloned()
+    }
+    pub(super) fn local(&self, core: &str, span: &Span) -> Expr {
+        ex(Kind::Local(core.to_string()), self.cx.vars[core].ty.clone(), span)
+    }
+    pub(super) fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.cx.scopes.push(HashMap::new());
+        let r = f(self);
+        self.cx.scopes.pop();
+        r
+    }
+}

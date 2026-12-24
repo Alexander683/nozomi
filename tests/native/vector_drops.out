@@ -1,0 +1,41 @@
+growing
+pop
+  bye f
+remove
+  bye b
+insert
+replace
+  bye a
+reverse, extend
+truncate
+  bye y
+  bye x
+loop that stops
+  see e
+  bye e
+  see d
+  bye d
+  see c
+  bye c
+  bye new
+  bye first
+pattern
+  got p
+  bye p
+  bye q
+  bye r
+last
+  bye s
+  bye t
+take
+  bye w
+assign
+  bye old
+empty: 0, two: 2
+nested
+  bye 1
+  bye 2
+  bye 3
+end
+  bye u
+  bye v

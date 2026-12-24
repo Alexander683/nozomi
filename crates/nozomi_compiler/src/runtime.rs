@@ -3,6 +3,7 @@
 // `builtins.rs` has them for the interpreter. The owner's standard library
 // replaces the stand-ins.
 
+use super::{Items, Vector};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
@@ -137,7 +138,7 @@ impl Args {
         }
     }
     /// Every argument that is left, for a `Vector` parameter.
-    pub fn rest<T: FromArg>(&mut self) -> Vec<T> {
+    pub fn rest<T: FromArg>(&mut self) -> Vector<T> {
         let texts: Vec<String> = self.positional.by_ref().collect();
         texts.iter().map(|x| self.parse(x)).collect()
     }
@@ -383,7 +384,7 @@ fn list<T: Show>(items: impl Iterator<Item = T>, out: &mut String) {
         x.debug(out);
     }
 }
-impl<T: Show> Show for Vec<T> {
+impl<T: Show> Show for Vector<T> {
     fn debug(&self, out: &mut String) { out.push('['); list(self.iter(), out); out.push(']') }
 }
 /// What `{:?}` shows of a `Map`.
@@ -443,6 +444,67 @@ impl Show for Error {
 }
 pub fn error_new(text: String) -> Error { Error(text) }
 
+// ---- Vector: what Rust needs to know about `std/core/vector.nz`
+
+impl<T> std::ops::Deref for Vector<T> {
+    type Target = [T];
+    #[inline(always)]
+    fn deref(&self) -> &[T] { unsafe { std::slice::from_raw_parts(self.f_block.f_start, self.f_count) } }
+}
+impl<T> std::ops::DerefMut for Vector<T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [T] { unsafe { std::slice::from_raw_parts_mut(self.f_block.f_start, self.f_count) } }
+}
+/// It owns its items, so it is as safe to send and to share as they are.
+unsafe impl<T: Send> Send for Vector<T> {}
+unsafe impl<T: Sync> Sync for Vector<T> {}
+
+impl<T: PartialEq> PartialEq for Vector<T> { fn eq(&self, o: &Self) -> bool { **self == **o } }
+impl<T: Eq> Eq for Vector<T> {}
+impl<T: PartialOrd> PartialOrd for Vector<T> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { (**self).partial_cmp(&**o) } }
+impl<T: Ord> Ord for Vector<T> { fn cmp(&self, o: &Self) -> Ordering { (**self).cmp(&**o) } }
+impl<T: Hash> Hash for Vector<T> { fn hash<H: std::hash::Hasher>(&self, h: &mut H) { (**self).hash(h) } }
+impl<T> Default for Vector<T> { fn default() -> Self { super::vector_new() } }
+
+/// The Vector a literal makes.
+pub fn vector<T, const N: usize>(items: [T; N]) -> Vector<T> {
+    let mut v: Vector<T> = super::vector_with_capacity(N);
+    unsafe { v.f_block.f_start.cast::<[T; N]>().write(items) }
+    v.f_count = N;
+    v
+}
+impl<T> FromIterator<T> for Vector<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        let mut items = items.into_iter();
+        let known = items.size_hint().0;
+        let mut v: Vector<T> = super::vector_with_capacity(known);
+        // There is room for the ones that were announced, so they need no check.
+        let (start, mut count) = (v.f_block.f_start, 0);
+        items.by_ref().take(known).for_each(|x| {
+            unsafe { start.add(count).write(x) }
+            count += 1;
+        });
+        v.f_count = count;
+        items.for_each(|x| super::vector_push(&mut v, x));
+        v
+    }
+}
+impl<T> IntoIterator for Vector<T> {
+    type Item = T;
+    type IntoIter = Items<T>;
+    fn into_iter(mut self) -> Items<T> { super::vector_items(&mut self) }
+}
+impl<T> Iterator for Items<T> {
+    type Item = T;
+    #[inline]
+    fn next(&mut self) -> Option<T> { super::items_next(self) }
+    fn size_hint(&self) -> (usize, Option<usize>) { let n = self.f_end - self.f_start; (n, Some(n)) }
+}
+impl<T> DoubleEndedIterator for Items<T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<T> { super::items_next_back(self) }
+}
+
 // ---- standard library stand-ins
 
 pub fn clone<T: Clone>(x: &T) -> T { x.clone() }
@@ -453,10 +515,10 @@ pub fn string_is_empty(s: &String) -> bool { s.is_empty() }
 pub fn string_lower(s: &String) -> String { s.to_lowercase() }
 pub fn string_upper(s: &String) -> String { s.to_uppercase() }
 pub fn string_trim(s: &String) -> String { s.trim().into() }
-pub fn string_lines(s: &String) -> Vec<String> { s.lines().map(String::from).collect() }
-pub fn string_words(s: &String) -> Vec<String> { s.split_whitespace().map(String::from).collect() }
-pub fn string_chars(s: &String) -> Vec<char> { s.chars().collect() }
-pub fn string_bytes(s: &String) -> Vec<u8> { s.bytes().collect() }
+pub fn string_lines(s: &String) -> Vector<String> { s.lines().map(String::from).collect() }
+pub fn string_words(s: &String) -> Vector<String> { s.split_whitespace().map(String::from).collect() }
+pub fn string_chars(s: &String) -> Vector<char> { s.chars().collect() }
+pub fn string_bytes(s: &String) -> Vector<u8> { s.bytes().collect() }
 pub fn string_parse<T: std::str::FromStr>(s: &String) -> Result<T, String> {
     s.trim().parse().map_err(|_| format!("`{s}` is not a number"))
 }
@@ -465,7 +527,7 @@ pub fn string_push(s: &mut String, c: char) { s.push(c) }
 pub fn string_contains(s: &String, x: &String) -> bool { s.contains(x.as_str()) }
 pub fn string_starts_with(s: &String, x: &String) -> bool { s.starts_with(x.as_str()) }
 pub fn string_ends_with(s: &String, x: &String) -> bool { s.ends_with(x.as_str()) }
-pub fn string_split(s: &String, x: &String) -> Vec<String> { s.split(x.as_str()).map(String::from).collect() }
+pub fn string_split(s: &String, x: &String) -> Vector<String> { s.split(x.as_str()).map(String::from).collect() }
 pub fn string_replace(s: &String, a: &String, b: &String) -> String { s.replace(a.as_str(), b) }
 pub fn string_repeat(s: &String, n: usize) -> String { s.repeat(n) }
 pub fn string_find(s: &String, x: &String) -> Option<usize> { s.find(x.as_str()) }
@@ -490,27 +552,22 @@ fn out_of_bounds(i: usize, len: usize, at: &str) -> ! {
     trap(&format!("index {i} is out of bounds for length {len}"), at)
 }
 #[inline(always)]
-pub fn at<'a, T>(v: &'a Vec<T>, i: usize, at: &str) -> &'a T { &v[index(i, v.len(), at)] }
+pub fn at<'a, T>(v: &'a Vector<T>, i: usize, at: &str) -> &'a T { &v[index(i, v.len(), at)] }
 #[inline(always)]
-pub fn at_mut<'a, T>(v: &'a mut Vec<T>, i: usize, at: &str) -> &'a mut T { let i = index(i, v.len(), at); &mut v[i] }
-pub fn vector_len<T>(v: &Vec<T>) -> usize { v.len() }
-pub fn vector_is_empty<T>(v: &Vec<T>) -> bool { v.is_empty() }
-pub fn vector_push<T>(v: &mut Vec<T>, x: T) { v.push(x) }
-pub fn vector_pop<T>(v: &mut Vec<T>) -> Option<T> { v.pop() }
-pub fn vector_insert<T>(v: &mut Vec<T>, i: usize, x: T, at: &str) {
+pub fn at_mut<'a, T>(v: &'a mut Vector<T>, i: usize, at: &str) -> &'a mut T { let i = index(i, v.len(), at); &mut v[i] }
+pub fn vector_insert<T>(v: &mut Vector<T>, i: usize, x: T, at: &str) {
     if i > v.len() { trap(&format!("insert index {i} is out of bounds for length {}", v.len()), at) }
-    v.insert(i, x)
+    super::vector_insert(v, i, x)
 }
-pub fn vector_remove<T>(v: &mut Vec<T>, i: usize, at: &str) -> T { v.remove(index(i, v.len(), at)) }
-pub fn vector_slice<T: Copy>(v: &Vec<T>, r: Range<usize>, at: &str) -> Vec<T> {
-    match v.get(r.start..r.end) {
-        Some(s) => s.to_vec(),
-        None => trap(&format!("the slice {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at),
+pub fn vector_remove<T>(v: &mut Vector<T>, i: usize, at: &str) -> T { let i = index(i, v.len(), at); super::vector_remove(v, i) }
+pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
+    if r.start > r.end || r.end > v.len() {
+        trap(&format!("the range {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at)
     }
+    super::vector_slice(v, r.start, r.end)
 }
-pub fn vector_reverse<T>(v: &mut Vec<T>) { v.reverse() }
-pub fn vector_sort<T: Ord>(v: &mut Vec<T>) { v.sort() }
-pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vec<T>, mut key: impl FnMut(&T) -> K) {
+pub fn vector_sort<T: Ord>(v: &mut Vector<T>) { v.sort() }
+pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vector<T>, mut key: impl FnMut(&T) -> K) {
     v.sort_by_cached_key(|x| ByOrder(key(x)))
 }
 /// Orders keys as `<` does; a NaN traps, as it does there.
@@ -519,11 +576,7 @@ impl<K: PartialOrd> PartialEq for ByOrder<K> { fn eq(&self, o: &Self) -> bool { 
 impl<K: PartialOrd> Eq for ByOrder<K> {}
 impl<K: PartialOrd> PartialOrd for ByOrder<K> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
 impl<K: PartialOrd> Ord for ByOrder<K> { fn cmp(&self, o: &Self) -> Ordering { order(&self.0, &o.0, "a sort key") } }
-pub fn vector_extend<T>(v: &mut Vec<T>, more: Vec<T>) { v.extend(more) }
-pub fn vector_contains<T: PartialEq>(v: &Vec<T>, x: &T) -> bool { v.contains(x) }
-pub fn vector_filled<T: Clone>(n: usize, x: T) -> Vec<T> { vec![x; n] }
-pub fn vector_with_capacity<T>(n: usize) -> Vec<T> { Vec::with_capacity(n) }
-pub fn range_to_vector<T: Int>(r: &Range<T>) -> Vec<T> { r.iter().collect() }
+pub fn range_to_vector<T: Int>(r: &Range<T>) -> Vector<T> { r.iter().collect() }
 
 pub fn items_count(it: impl Iterator) -> usize { it.count() }
 pub fn items_sum<T: Num>(it: impl Iterator<Item = T>, at: &str) -> T { it.fold(T::zero(), |a, x| a.add(x, at)) }
@@ -536,10 +589,10 @@ pub fn items_min<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option
 pub fn items_first<T>(mut it: impl Iterator<Item = T>) -> Option<T> { it.next() }
 pub fn items_last<T>(mut it: impl DoubleEndedIterator<Item = T>) -> Option<T> { it.next_back() }
 pub fn items_get<T>(mut it: impl Iterator<Item = T>, i: usize) -> Option<T> { it.nth(i) }
-pub fn items_enumerate<T>(it: impl Iterator<Item = T>) -> Vec<(usize, T)> { it.enumerate().collect() }
-pub fn items_take<T>(it: impl Iterator<Item = T>, n: usize) -> Vec<T> { it.take(n).collect() }
-pub fn items_skip<T>(it: impl Iterator<Item = T>, n: usize) -> Vec<T> { it.skip(n).collect() }
-pub fn items_zip<T, U>(a: impl Iterator<Item = T>, b: impl Iterator<Item = U>) -> Vec<(T, U)> { a.zip(b).collect() }
+pub fn items_enumerate<T>(it: impl Iterator<Item = T>) -> Vector<(usize, T)> { it.enumerate().collect() }
+pub fn items_take<T>(it: impl Iterator<Item = T>, n: usize) -> Vector<T> { it.take(n).collect() }
+pub fn items_skip<T>(it: impl Iterator<Item = T>, n: usize) -> Vector<T> { it.skip(n).collect() }
+pub fn items_zip<T, U>(a: impl Iterator<Item = T>, b: impl Iterator<Item = U>) -> Vector<(T, U)> { a.zip(b).collect() }
 pub fn items_join<T: Show>(it: impl Iterator<Item = T>, sep: &String) -> String {
     let mut s = String::new();
     for (i, x) in it.enumerate() {
@@ -548,9 +601,9 @@ pub fn items_join<T: Show>(it: impl Iterator<Item = T>, sep: &String) -> String 
     }
     s
 }
-pub fn items_map<T, U>(it: impl Iterator<Item = T>, f: impl FnMut(T) -> U) -> Vec<U> { it.map(f).collect() }
-pub fn items_filter<T>(it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Vec<T> { it.filter(f).collect() }
-pub fn items_filter_copied<T: Copy>(it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Vec<T> { it.filter(|x| f(*x)).collect() }
+pub fn items_map<T, U>(it: impl Iterator<Item = T>, f: impl FnMut(T) -> U) -> Vector<U> { it.map(f).collect() }
+pub fn items_filter<T>(it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Vector<T> { it.filter(f).collect() }
+pub fn items_filter_copied<T: Copy>(it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Vector<T> { it.filter(|x| f(*x)).collect() }
 pub fn items_find<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Option<T> { it.find(f) }
 pub fn items_find_copied<T: Copy>(mut it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Option<T> { it.find(|x| f(*x)) }
 pub fn items_any<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(T) -> bool) -> bool { it.any(f) }
@@ -678,10 +731,10 @@ impl<'a, T: Send> Work for &'a mut [T] {
     }
     fn run(self, f: impl FnMut(&'a mut T)) { self.iter_mut().for_each(f) }
 }
-impl<T: Send> Work for Vec<T> {
+impl<T: Send> Work for Vector<T> {
     type Item = T;
-    fn len(&self) -> usize { Vec::len(self) }
-    fn cut(&mut self, n: usize) -> Self { self.split_off(Vec::len(self) - n) }
+    fn len(&self) -> usize { super::vector_len(self) }
+    fn cut(&mut self, n: usize) -> Self { let start = self.f_count - n; super::vector_split_off(self, start) }
     fn run(self, f: impl FnMut(T)) { self.into_iter().for_each(f) }
 }
 

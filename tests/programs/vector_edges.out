@@ -1,0 +1,9 @@
+[] 0 None None None
+0 0 None true []
+5 Some () [(), (), (), ()]
+[Point { name: "b!?", at: (2, 0) }, Point { name: "a!", at: (7, 7) }, Point { name: "c!", at: (0, 0) }]
+b! false true
+[[0, 0], [5, 0], [0, 0, 9]] 7
+["ana", "eva"] 2 ana to eva nothing only x
+ana ["ivo", "eva"]
+390

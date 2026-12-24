@@ -86,11 +86,20 @@ pub struct Linked {
     pub errors: Vec<CheckError>,
 }
 
-/// Read a program that starts at the file `path`.
 /// The type `nozomi build` uses for `Map`. `nozomi run` has its own.
 pub const CORE_MAP: &str = "Nozomi.Core.Map";
-const CORE: &[(&str, &str, &str)] = &[(CORE_MAP, "std/core/map.nz", include_str!("../../../std/core/map.nz"))];
+/// The same for `Vector`.
+pub const CORE_VECTOR: &str = "Nozomi.Core.Vector";
+const CORE: &[(&str, &str, &str)] = &[
+    (CORE_MAP, "std/core/map.nz", include_str!("../../../std/core/map.nz")),
+    (CORE_VECTOR, "std/core/vector.nz", include_str!("../../../std/core/vector.nz")),
+];
+/// The modules of `std/core`, which only the library itself can name.
+pub fn core_files() -> impl Iterator<Item = &'static str> {
+    CORE.iter().map(|c| c.0)
+}
 
+/// Read a program that starts at the file `path`.
 pub fn link(path: &str, source: &str) -> Linked {
     link_with(path, source, &[])
 }

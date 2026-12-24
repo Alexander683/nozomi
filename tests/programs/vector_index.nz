@@ -1,0 +1,4 @@
+let main () =
+  let xs: Vector<u32> = [1, 2, 3]
+  let at = xs.len
+  print "#{xs[at]}"

@@ -1,0 +1,44 @@
+/// Every item is dropped once, and in order, however it leaves a Vector.
+struct Noisy
+  name: String
+
+impl Drop for Noisy
+  let drop &mut self = print "  bye #{self.name}"
+
+let some names = names.map (fun name -> Noisy { name: name.clone })
+
+let main () =
+  print "growing"
+  let mut list = some ["a", "b", "c", "d", "e", "f"]
+  print "pop"
+  drop list.pop
+  print "remove"
+  drop (list.remove 1)
+  print "insert"
+  list.insert 1 Noisy { name: "new" }
+  print "replace"
+  list[0] = Noisy { name: "first" }
+  print "reverse, extend"
+  list.reverse
+  list.extend (some ["x", "y"])
+  print "truncate"
+  list.truncate 5
+  print "loop that stops"
+  for item in move list
+    print "  see #{item.name}"
+    break if item.name == "c"
+  print "pattern"
+  match some ["p", "q", "r"] with
+    | [one, ..] -> print "  got #{one.name}"
+    | _ -> print "  empty"
+  print "last"
+  drop (some ["s", "t"]).last
+  print "take"
+  let two = (some ["u", "v", "w"]).take 2
+  print "assign"
+  let mut other = some ["old"]
+  other = some []
+  print "empty: #{other.len}, two: #{two.len}"
+  print "nested"
+  drop [some ["1", "2"], some [], some ["3"]]
+  print "end"
