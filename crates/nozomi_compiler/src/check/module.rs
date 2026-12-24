@@ -393,7 +393,7 @@ impl<'a> Checker<'a> {
                     Kind::Float => Some(false),
                     _ => None,
                 },
-                Ty::Con(n, _) => Some(n == "bool" || INTS.contains(&n.as_str())),
+                Ty::Con(n, _) => Some(n == "bool" || INTS.contains(&n.as_str()) && !n.ends_with("128")),
                 _ => Some(false),
             };
         }

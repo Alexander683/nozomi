@@ -28,7 +28,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Char(c) => ex(Kind::Char(*c), Ty::Char, span),
             ExprKind::Str(parts) => self.string(parts, span),
             ExprKind::Bytes(b) => {
-                let items = b.iter().map(|b| ex(Kind::Int(*b as i128), Ty::Int("u8"), span)).collect();
+                let items = b.iter().map(|b| ex(Kind::Int((*b).into()), Ty::Int("u8"), span)).collect();
                 ex(Kind::Vector(items), vector(Ty::Int("u8")), span)
             }
             ExprKind::Tagged { .. } => {

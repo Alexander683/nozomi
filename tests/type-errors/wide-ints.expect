@@ -1,0 +1,4 @@
+error[atomic-type]: an `Atomic` can't hold a `u128`
+error[type-mismatch]: `170141183460469231731687303715884105728` doesn't fit in a `i128`
+error[type-mismatch]: `-1` doesn't fit in a `u128`
+error[type-mismatch]: expected `u64`, found `i128`

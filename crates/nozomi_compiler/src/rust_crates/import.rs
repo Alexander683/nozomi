@@ -355,7 +355,6 @@ impl Importer {
             "primitive" => match data.str().unwrap_or("") {
                 "str" => RustTy::Text(Text::Str),
                 "never" => return Err("it never returns".into()),
-                p @ ("i128" | "u128") => RustTy::Wide(p.into()),
                 p @ ("f16" | "f128") => return Err(format!("Nozomi has no `{p}`")),
                 p => RustTy::Prim(p.into()),
             },
@@ -1539,7 +1538,6 @@ fn written_type(t: &RustTy) -> Type {
     match t {
         RustTy::Unit => Type::Tuple(vec![]),
         RustTy::Prim(p) | RustTy::Param(p) => path(p, vec![]),
-        RustTy::Wide(p) => path(narrow(p), vec![]),
         RustTy::Text(_) => path("String", vec![]),
         RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => {
             path("Vector", vec![written_type(t)])

@@ -112,6 +112,7 @@ impl<'a> Checker<'a> {
                         if !matches!(self.resolve(&t), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
                             self.expect(&con("bool"), &t, &a.span);
                         }
+                        self.int_ops.push((span.clone(), t.clone()));
                     }
                     UnOp::Deref => {
                         if self.is_open(&t) {

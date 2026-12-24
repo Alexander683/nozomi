@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::lower::INTS;
-use crate::rust_crates::{narrow, Path, RustFn, Text};
+use crate::rust_crates::{Path, RustFn, Text};
 
 /// Text, a list or anything else that has to be put back after a call that
 /// changes it.
@@ -25,7 +25,6 @@ fn owned(t: &RustTy) -> Ty {
             "f64" => Ty::Float("f64"),
             p => INTS.iter().find(|i| **i == p).map_or(Ty::Unit, |i| Ty::Int(i)),
         },
-        RustTy::Wide(p) => Ty::Int(narrow(p)),
         RustTy::Text(_) => Ty::Str,
         RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => Ty::Vector(one(t)),
         RustTy::Option(t) => Ty::Option(one(t)),
@@ -56,7 +55,7 @@ impl Printer<'_> {
         let all = |ts: &[RustTy]| ts.iter().map(one).collect::<Vec<_>>();
         match t {
             RustTy::Unit => "()".into(),
-            RustTy::Prim(p) | RustTy::Wide(p) => p.clone(),
+            RustTy::Prim(p) => p.clone(),
             RustTy::Text(t) => match t {
                 Text::Str => "str",
                 Text::String => "::std::string::String",
@@ -336,7 +335,6 @@ impl Printer<'_> {
         }
         let each = |t: &RustTy| self.give("x", t);
         match t {
-            RustTy::Wide(p) => format!("({x} as {p})"),
             RustTy::Text(Text::Cow) => format!("::std::borrow::Cow::Owned(nz::rust_text({x}))"),
             RustTy::Text(Text::PathBuf) => format!("::std::path::PathBuf::from(nz::rust_text({x}))"),
             RustTy::Text(Text::OsString) => format!("::std::ffi::OsString::from(nz::rust_text({x}))"),
@@ -435,7 +433,6 @@ impl Printer<'_> {
         match t {
             RustTy::Ref(m, t) => match (RustTy::behind(*m, t), &**t) {
                 (RustTy::Ref(false, _), RustTy::Prim(_)) => format!("(*{x})"),
-                (RustTy::Ref(..), wide @ RustTy::Wide(_)) => self.take(&format!("(*{x})"), wide),
                 (RustTy::Ref(..), RustTy::Text(text)) => match text {
                     Text::Str | Text::String | Text::Cow => {
                         format!("nz::text_from(::std::string::String::from(&{x}[..]))")
@@ -474,7 +471,6 @@ impl Printer<'_> {
                 (RustTy::Unit, _) => "()".into(),
                 (inside, _) => self.take(&format!("(*{x})"), &inside),
             },
-            RustTy::Wide(p) => format!("nz::narrow::<_, {}>({x})", narrow(p)),
             RustTy::Text(text) => match text {
                 Text::Str | Text::String => format!("nz::text_from({x})"),
                 Text::Cow => format!("nz::text_from({x}.into_owned())"),

@@ -3,6 +3,7 @@
 //! `tree` keeps every byte for the formatter; this keeps only meaning. Every node that can fail at run time or
 //! in the checker carries a `Span`, a byte range in its file.
 
+use crate::whole::Whole;
 use std::collections::{HashMap, HashSet};
 
 pub type Span = std::ops::Range<usize>;
@@ -377,7 +378,7 @@ pub enum TryLabel {
 pub enum ExprKind {
     Unit,
     Bool(bool),
-    Int(i128),
+    Int(Whole),
     Float(f64),
     Char(char),
     Str(Vec<StrPart>),

@@ -5,7 +5,7 @@
 //! prints the conversions.
 
 use super::*;
-use crate::rust_crates::{narrow, Path, RustFn, Text, TextAs, INDEX, INDEX_MUT, ITEM, LENT_ITEM};
+use crate::rust_crates::{Path, RustFn, Text, TextAs, INDEX, INDEX_MUT, ITEM, LENT_ITEM};
 
 pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
@@ -41,7 +41,7 @@ pub(super) fn lent_items(e: &Expr) -> Option<(Expr, RustTy)> {
 fn has_default(t: &RustTy) -> bool {
     match t {
         RustTy::Text(Text::String | Text::PathBuf | Text::OsString) => true,
-        RustTy::Vec(_) | RustTy::Map(..) | RustTy::Option(_) | RustTy::Prim(_) | RustTy::Wide(_) => true,
+        RustTy::Vec(_) | RustTy::Map(..) | RustTy::Option(_) | RustTy::Prim(_) => true,
         RustTy::Tuple(ts) => ts.iter().all(has_default),
         _ => false,
     }
@@ -91,7 +91,6 @@ impl<'a> Lowerer<'a> {
         match t {
             RustTy::Unit => Ty::Unit,
             RustTy::Prim(n) => self.named(n, vec![]),
-            RustTy::Wide(p) => Ty::Int(narrow(p)),
             RustTy::Text(_) => Ty::Str,
             RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => vector(self.plain(t, span)),
             RustTy::Option(t) => option(self.plain(t, span)),

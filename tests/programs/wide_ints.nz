@@ -1,0 +1,62 @@
+struct Reading deriving Eq, Debug
+  nanos: u128
+  change: i128
+
+/// One step of a hash: a 128-bit product folded into 64 bits.
+let fold (a: u64) (b: u64) : u64 =
+  let product = u128.from a * u128.from b
+  u64.from (product >> 64) ^ u64.from (product && 18446744073709551615)
+
+let name (n: u128) =
+  match n with
+    | 0 -> "nothing"
+    | 340282366920938463463374607431768211455 -> "the largest"
+    | _ -> "something"
+
+let factorial (n: u128) : u128 = if n < 2 then 1 else n * factorial (n - 1)
+
+let main () =
+  print u128.MAX
+  print "#{i128.MIN} #{i128.MAX}"
+  print (factorial 34)
+  print (fold 0x9E3779B97F4A7C15 0xD6E8FEB86659FD93)
+
+  let big: u128 = 0xffff
+  print "#{big} #{big:x} #{big % 1000} #{big / 3}"
+  print "#{big +% big} #{big *% 3} #{1 -% big} #{big << 0}"
+  let low: i128 = -170141183460469231731687303715884105728
+  print "#{low} #{low / 7} #{low % 7} #{low +% -1} #{-(low + 1)}"
+  print "#{big > 5} #{big == big} #{low < 0} #{big.max 3} #{low.min 3}"
+
+  let base: u128 = 3
+  let small: i128 = -5
+  print "#{base.pow 80} #{small.pow 3} #{small.abs}"
+
+  print "#{u64.try_from big:?} #{i128.try_from u128.MAX:?} #{u128.try_from small:?}"
+  print "#{f64.from big}"
+  let parsed: Result<u128, String> = "340282366920938463463374607431768211455".parse
+  let refused: Result<u128, String> = "340282366920938463463374607431768211456".parse
+  print "#{parsed:?} #{refused:?}"
+
+  let reading = Reading { nanos: big, change: -1 }
+  print "#{reading:?} #{reading == Reading { nanos: big, change: -1 }}"
+  let mut seen = Map.new
+  seen.insert big "big"
+  seen.insert 1 "one"
+  print "#{seen.get big:?} #{seen.get 1:?} #{seen.get 2:?}"
+  let xs: Vector<u128> = [big, 1, 2]
+  print "#{xs.sum} #{xs.max:?} #{name xs[0]} #{name 0} #{name u128.MAX}"
+
+  let from: u128 = 5
+  let mut total: u128 = 0
+  for n in from..=8
+    total += n
+  par for n in from..8
+    let _ = n
+  print total
+
+  // The largest `u64` was too large for `nozomi run`.
+  let top: u64 = 18446744073709551615
+  print "#{top} #{top / 3} #{top == u64.MAX} #{top *% 7} #{!top} #{top >> 60}"
+  let count: u8 = 7
+  print "#{!count} #{u128.from count + 1}"

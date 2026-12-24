@@ -8,7 +8,9 @@
 
 use crate::ast::*;
 use crate::builtins;
+use crate::check::INTS;
 use crate::value::*;
+use crate::Whole;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -50,8 +52,8 @@ pub struct Interp<'a> {
     pub out: Output,
     pub stdout_buf: String,
     /// The integer type of each arithmetic operation, from the checker:
-    /// a `u8` traps at 256. Values are held as i64.
-    pub int_ops: HashMap<Span, &'static str>,
+    /// a `u8` traps at 256.
+    pub int_ops: HashMap<Span, IntType>,
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
     /// What the function that just returned left in its receiver and its
@@ -81,7 +83,7 @@ pub fn run_checked(
     facts: crate::check::Facts,
 ) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
-    it.int_ops = facts.int_ops;
+    it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
     let result = it.run_file(file, args);
@@ -819,10 +821,7 @@ impl<'a> Interp<'a> {
         match &e.kind {
             ExprKind::Unit => Ok(Value::Unit),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Int(n) => match i64::try_from(*n) {
-                Ok(n) => Ok(Value::Int(n)),
-                Err(_) => err(&e.span, "this integer is too large for the interpreter (64 bits)"),
-            },
+            ExprKind::Int(n) => Ok(Value::whole(*n)),
             ExprKind::Float(f) => Ok(Value::Float(*f)),
             ExprKind::Char(c) => Ok(Value::Char(*c)),
             ExprKind::Str(parts) => Ok(Value::str(self.interpolate(parts, env)?)),
@@ -848,7 +847,9 @@ impl<'a> Interp<'a> {
                     let v = self.eval(&a.value, env)?.copied();
                     argv.push((a.label.clone(), v));
                 }
-                let r = self.apply(&callee, argv, &e.span)?;
+                // `x.pow 2` has its type at `x.pow`.
+                let at = if self.int_ops.contains_key(&f.span) { &f.span } else { &e.span };
+                let r = self.apply(&callee, argv, at)?;
                 let receiver = if let ExprKind::Field(base, _) = &f.kind { Some(&**base) } else { None };
                 self.give_back(receiver, args, env)?;
                 Ok(r)
@@ -856,20 +857,20 @@ impl<'a> Interp<'a> {
             ExprKind::Binary(op, a, b) => self.eval_binary(*op, a, b, env, &e.span),
             ExprKind::Unary(op, a) => {
                 let v = self.eval(a, env)?;
-                match (op, v) {
-                    (UnOp::Neg, Value::Int(n)) => match n.checked_neg() {
-                        Some(m)
-                            if self.int_ops.get(&e.span).is_none_or(|t| crate::check::int_range(t).0 <= m as i128) =>
-                        {
-                            Ok(Value::Int(m))
+                match (op, &v) {
+                    (UnOp::Neg | UnOp::Not, Value::Int(_) | Value::Large(_)) => {
+                        let n = v.as_whole().expect("a whole number");
+                        let ty = self.int_ops.get(&e.span).map_or_else(|| builtins::some_int_type(&[n]), |t| t.name);
+                        let r = if *op == UnOp::Neg { builtins::int_neg(n, ty) } else { builtins::int_not(n, ty) };
+                        match r {
+                            Some(n) => Ok(Value::whole(n)),
+                            None => err(&e.span, "integer overflow in `-`"),
                         }
-                        _ => err(&e.span, "integer overflow in `-`"),
-                    },
+                    }
                     (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
                     (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-                    (UnOp::Not, Value::Int(n)) => Ok(Value::Int(!n)),
-                    (UnOp::Deref, p @ Value::Ptr(..)) => builtins::read_slot(&p, &e.span),
-                    (UnOp::Deref, v) => Ok(v),
+                    (UnOp::Deref, Value::Ptr(..)) => builtins::read_slot(&v, &e.span),
+                    (UnOp::Deref, _) => Ok(v),
                     (op, v) => err(
                         &e.span,
                         format!("`{}` doesn't apply to a {}", if *op == UnOp::Neg { "-" } else { "!" }, v.type_name()),
@@ -984,7 +985,12 @@ impl<'a> Interp<'a> {
                 let a = self.eval(start, env)?;
                 let b = self.eval(end, env)?;
                 match (a, b) {
-                    (Value::Int(a), Value::Int(b)) => Ok(Value::Range(a, if *inclusive { b + 1 } else { b })),
+                    (Value::Int(a), Value::Int(b)) => Ok(Value::Range(a, b.saturating_add(*inclusive as i64))),
+                    // Nobody counts to 2^63: a loop to `u64.MAX` stops earlier.
+                    (Value::Int(a), Value::Large(b)) if !b.is_negative() => Ok(Value::Range(a, i64::MAX)),
+                    (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => {
+                        err(&e.span, "`nozomi run` can't make a range of numbers this large: build the program")
+                    }
                     (a, b) => {
                         err(&e.span, format!("a range needs integers, found {} and {}", a.type_name(), b.type_name()))
                     }
@@ -1769,7 +1775,7 @@ fn arg_hint(p: &Param) -> ArgHint {
 
 fn type_hint(t: Option<&Type>) -> ArgHint {
     match t.and_then(type_last_name).unwrap_or_default().as_str() {
-        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => ArgHint::Int,
+        t if INTS.contains(&t) => ArgHint::Int,
         "f32" | "f64" => ArgHint::Float,
         "bool" => ArgHint::Bool,
         _ => ArgHint::Str,
@@ -1778,7 +1784,10 @@ fn type_hint(t: Option<&Type>) -> ArgHint {
 
 fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
     match hint {
-        ArgHint::Int => text.parse::<i64>().map(Value::Int).map_err(|_| format!("`{text}` is not a whole number")),
+        ArgHint::Int => {
+            let n = text.parse::<i128>().map(Whole::from).or_else(|_| text.parse::<u128>().map(Whole::from));
+            n.map(Value::whole).map_err(|_| format!("`{text}` is not a whole number"))
+        }
         ArgHint::Float => text.parse::<f64>().map(Value::Float).map_err(|_| format!("`{text}` is not a number")),
         ArgHint::Bool => {
             text.parse::<bool>().map(Value::Bool).map_err(|_| format!("`{text}` is not `true` or `false`"))

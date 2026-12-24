@@ -820,7 +820,7 @@ impl nz::Show for {name} {{
             Kind::Bool(b) => put!(self, "{b}"),
             Kind::Int(n) => {
                 let ty = self.ty(&e.ty);
-                if *n < 0 {
+                if n.is_negative() {
                     put!(self, "({n}_{ty})")
                 } else {
                     put!(self, "{n}_{ty}")
