@@ -1,0 +1,13 @@
+Some "HELLO" None
+Ok [1, 2, 3]
+sum 9
+Ok ()
+Err "in \"x\": `x` is not a number"
+collatz 111
+{"ada": 37, "alan": 41} 2 false
+Some 37 ["alan"] [41]
+seen 5
+["pear", "banana"] [4, 3, 6] 3
+[("pear", 1), ("fig", 2), ("banana", 3)]
+41 7
+   é|3.14|   -5|   mid   |

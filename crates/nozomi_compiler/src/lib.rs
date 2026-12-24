@@ -3,11 +3,16 @@
 //! backends are built (roadmap M1–M3).
 
 pub mod ast;
+pub mod build;
 pub mod builtins;
 pub mod check;
+pub mod core;
 pub mod eval;
+mod json;
+pub mod lower;
 pub mod parse;
 pub mod print;
+pub mod rust;
 pub mod value;
 
 /// 1-based line and column of byte `offset` in `source`.

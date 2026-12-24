@@ -2,6 +2,24 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
+State on 2026-12-24 (by Claude, at the owner's request): `nozomi build
+file.nz [-o program] [--debug] [--rust]` makes a native program through
+generated Rust (D341); it needs `rustc`. In `crates/nozomi_compiler`:
+`lower.rs` turns the checked program into the typed core (`core.rs`: one
+copy of a function per set of types, every borrow, copy and move written
+out, borrow modes of private functions inferred per D196), `rust.rs` prints
+the core as Rust and turns `rustc`'s ownership errors into Nozomi errors at
+the Nozomi line, `runtime.rs` is included in every built program, and
+`build.rs` runs it all. Tests: `tests/native.rs` builds every program in
+`tests/programs/` and expects the interpreter's output, and
+`tests/ownership-errors/` holds programs that must not build.
+Known gaps: `nozomi run` and `nozomi types` don't check ownership, so they
+accept programs `build` rejects, and after `let b = a` the interpreter shares
+the value instead of moving it. What the backend can't do yet is reported as
+`unsupported`. Error messages point to `nozomi explain`, which doesn't exist.
+`runtime.rs` has Rust stand-ins for the standard library, like
+`builtins.rs`; the owner's std replaces both.
+
 State on 2026-12-17, later (by Claude, at the owner's request): a second
 crate, `crates/nozomi_compiler`, is the walking skeleton of `nozomi run`:
 its own layout pass and a parser to an AST (`parse.rs`, `ast.rs`), and a
@@ -1540,6 +1558,12 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **`take` and `skip` on a Vector variable.** The docs have them on
+  iterators only. For elements that aren't `Copy`, `nozomi build` lets them
+  consume the Vector. `// DESIGN-Q` in `lower.rs`.
+- **Zero padding and hex in format specs.** The interpreter and `build`
+  accept `#{n:05}` and `#{n:x}`, which D315 doesn't list, and `#{-5:05}`
+  prints `000-5`.
 - **Display's method.** `#{x}` uses `Display` (D94), but the docs don't
   name Display's method. The stand-in is `impl Display for T` with
   `let fmt &self = "…"` returning a String; the interpreter calls it.

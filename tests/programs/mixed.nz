@@ -1,0 +1,50 @@
+/// Maps, Options, `?` inside text, captured variables, `while`, `next`.
+let first_word (line: &String) =
+  let word = line.words.first?
+  Some word.upper
+
+let parse_all text =
+  let mut out: Vector<i32> = Vector.new
+  for part in text.split ","
+    next if part.trim.is_empty
+    let n = part.parse ? "in #{part:?}"
+    out.push n
+  Ok out
+
+let report text =
+  print "sum #{(parse_all text?).sum}"
+
+let collatz (start: u64) =
+  let mut n = start
+  let mut steps: u32 = 0
+  while n != 1
+    n = if n % 2 == 0 then n / 2 else 3 * n + 1
+    steps += 1
+  steps
+
+let main () =
+  print "#{first_word "hello big world":?} #{first_word "  ":?}"
+  print "#{parse_all "1, 2,,3":?}"
+  print "#{report "4,5":?}"
+  print "#{report "4,x":?}"
+  print "collatz #{collatz 27}"
+  let mut ages: Map<String, u32> = Map.new
+  ages["ada"] = 36
+  ages["alan"] = 41
+  ages["ada"] += 1
+  print "#{ages:?} #{ages.len} #{ages.contains_key "bob"}"
+  print "#{ages.remove "ada":?} #{ages.keys:?} #{ages.values:?}"
+  let mut seen: u32 = 0
+  let mut note = fun (n: u32) ->
+    seen += n
+  note 2
+  note 3
+  print "seen #{seen}"
+  let words = ["pear", "fig", "banana"]
+  let long = words.filter (_.len > 3)
+  print "#{long:?} #{words.map .len:?} #{words.len}"
+  let ranks: Vector<u8> = [1, 2, 3]
+  print "#{words.zip ranks:?}"
+  print "#{ages.get "alan" |> .unwrap_or 0} #{(ages.get "x").unwrap_or 7}"
+  let low: i32 = -5
+  print "#{"é":>4}|#{3.14159:.2}|#{low:>5}|#{"mid":^9}|"

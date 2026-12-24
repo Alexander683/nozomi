@@ -36,7 +36,7 @@ let describe (xs: &[i32]) =
 
 let main () =
   let e = .Add (.Mul (.Num 1) (.Num 6)) (.Add (.Num 0) (.Num 7))
-  print "#{eval e} = #{eval (simplify e)}"
+  print "#{eval e} = #{eval (simplify e.clone)}"
   print "#{simplify e:?}"
   let tile = .Rect { x: 0.0, y: 0.0, width: 16.0, height: 4.0 }
   print "#{hit_area tile} #{hit_area (.Circle 2.0)}"

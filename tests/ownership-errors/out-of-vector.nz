@@ -1,0 +1,7 @@
+let main () =
+  let names = ["a", "b"]
+  let mut kept: Vector<String> = Vector.new
+  kept.push names[0]
+  for name in names
+    kept.push name
+  print "#{kept:?}"

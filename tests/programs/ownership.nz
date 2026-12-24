@@ -1,0 +1,43 @@
+/// How private functions take their arguments is inferred (D196): `total`
+/// reads, `add` changes, `keep` takes.
+struct Item
+  name: String
+  price: u32
+
+struct Store
+  items: Vector<Item>
+  notes: Vector<String>
+
+let total items =
+  let mut sum = 0
+  for item in items
+    sum += item.price
+  sum
+
+let add items name price = items.push Item { name, price }
+
+let keep items notes = Store { items, notes }
+
+let longest (store: &Store) =
+  let mut best = 0
+  for (i, item) in store.items.enumerate
+    if item.name.len > store.items[best].name.len then best = i
+  store.items[best].name.clone
+
+let main () =
+  let mut items = [Item { name: "tea", price: 3 }]
+  add &mut items "cake" 5
+  add &mut items "sandwich" 7
+  print "#{total items} for #{items.len}"
+  let last = items.len - 1
+  items[last].price = items[last].price + items[0].price
+  print "#{total items}"
+  let mut store = keep items ["fresh"]
+  store.notes.push "sold: #{store.items.len}"
+  store.items[0].name.push_str "!"
+  print "#{longest store}, #{store.items[0].name}, #{store.notes.join "; "}"
+  let Store { items, notes } = move store
+  print "#{items.len} #{notes.len}"
+  for item in move items
+    let Item { name, price } = move item
+    print "#{name:<10}#{price:>3}"

@@ -1,0 +1,993 @@
+//! The typed core as Rust source.
+//!
+//! The output is one file: the program, then `runtime.rs` as the module
+//! `nz`. Each piece of output remembers the Nozomi code it came from, so an
+//! ownership error `rustc` finds is reported on the Nozomi line
+//! (`translate_error`).
+
+use crate::ast::{BinOp, Span};
+use crate::core::*;
+use crate::lower::{parse_spec, source_name};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+const RUNTIME: &str = include_str!("runtime.rs");
+
+pub struct Output {
+    pub source: String,
+    /// Ranges of `source` and the Nozomi code they came from, inner first.
+    map: Vec<(Span, Span)>,
+}
+
+/// How a matched value is held while it is taken apart.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Own,
+    Ref,
+    Mut,
+}
+
+struct Printer<'a> {
+    out: String,
+    map: Vec<(Span, Span)>,
+    path: &'a str,
+    source: &'a str,
+    /// Rust names of the program's types.
+    names: HashMap<Ty, String>,
+    types: HashMap<Ty, &'a TypeDef>,
+    counter: usize,
+}
+
+pub fn print<'a>(p: &'a Program, path: &'a str, source: &'a str) -> Output {
+    let mut w = Printer { out: String::new(), map: Vec::new(), path, source, names: HashMap::new(), types: HashMap::new(), counter: 0 };
+    for (i, t) in p.types.iter().enumerate() {
+        let Ty::Named(n, _) = &t.ty else { continue };
+        w.names.insert(t.ty.clone(), format!("{n}_{i}"));
+        w.types.insert(t.ty.clone(), t);
+    }
+    w.out.push_str("// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n\n");
+    for t in &p.types {
+        w.type_def(t);
+    }
+    for f in &p.fns {
+        w.function(f);
+    }
+    w.main(p);
+    w.out.push_str("mod nz {\n");
+    w.out.push_str(RUNTIME);
+    w.out.push_str("}\n");
+    Output { source: w.out, map: w.map }
+}
+
+macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
+
+impl<'a> Printer<'a> {
+    fn fresh(&mut self, base: &str) -> String {
+        self.counter += 1;
+        format!("{base}{}", self.counter)
+    }
+    fn at(&self, span: &Span) -> String {
+        let (line, col) = crate::line_col(self.source, span.start);
+        format!("{:?}", format!("{}:{line}:{col}", self.path))
+    }
+
+    // ------------------------------------------------------------- types
+
+    fn ty(&self, t: &Ty) -> String {
+        match t {
+            Ty::Unit => "()".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Char => "char".into(),
+            Ty::Int(n) | Ty::Float(n) => n.to_string(),
+            Ty::Str => "String".into(),
+            Ty::Error => "nz::Error".into(),
+            Ty::Vector(t) => format!("Vec<{}>", self.ty(t)),
+            Ty::Map(k, v) => format!("nz::Map<{}, {}>", self.ty(k), self.ty(v)),
+            Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
+            Ty::Option(t) => format!("Option<{}>", self.ty(t)),
+            Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
+            Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
+            Ty::Named(..) => self.names.get(t).cloned().unwrap_or("()".into()),
+            Ty::Fn(ps, r) => format!("dyn Fn({}) -> {}", ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "), self.ty(r)),
+            Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
+            Ty::Ref(t) => format!("&{}", self.ty(t)),
+            Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
+        }
+    }
+    fn field_ty(&self, f: &Field) -> String {
+        if f.boxed { format!("Box<{}>", self.ty(&f.ty)) } else { self.ty(&f.ty) }
+    }
+
+    fn type_def(&mut self, t: &TypeDef) {
+        let name = self.names[&t.ty].clone();
+        let Ty::Named(source, _) = &t.ty else { return };
+        let mut derives = vec!["Clone"];
+        if t.copy {
+            derives.push("Copy");
+        }
+        for (tr, rust) in [("Eq", "PartialEq"), ("Ord", "PartialOrd"), ("Hash", "Hash")] {
+            if t.deriving.iter().any(|d| d == tr) {
+                derives.push(rust);
+                if tr != "Hash" {
+                    // `Eq` and `Ord` themselves can't hold for floats.
+                    if !self.has_float(t) {
+                        derives.push(if tr == "Eq" { "Eq" } else { "Ord" });
+                    }
+                }
+            }
+        }
+        put!(self, "#[derive({})]\n", derives.join(", "));
+        match &t.kind {
+            TypeKind::Struct(fields) => {
+                put!(self, "struct {name} {{\n");
+                for f in fields {
+                    let ty = self.field_ty(f);
+                    put!(self, "    f_{}: {ty},\n", f.name);
+                }
+                put!(self, "}}\nimpl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
+                self.show_fields(fields, |f| format!("self.f_{}", f.name));
+                put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
+            }
+            TypeKind::Enum(variants) => {
+                put!(self, "enum {name} {{\n");
+                for v in variants {
+                    let tys: Vec<String> = v.fields.iter().map(|f| self.field_ty(f)).collect();
+                    let payload = if tys.is_empty() { String::new() } else { format!("({})", tys.join(", ")) };
+                    put!(self, "    V_{}{payload},\n", v.name);
+                }
+                put!(self, "}}\nimpl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{\n        match self {{\n");
+                for v in variants {
+                    let names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
+                    let payload = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
+                    put!(self, "        {name}::V_{}{payload} => {{\n        out.push_str(\"{}\");\n", v.name, v.name);
+                    if v.record {
+                        put!(self, "        out.push_str(\" {{ \");\n");
+                        let mut i = 0;
+                        self.show_fields(&v.fields, |_| {
+                            i += 1;
+                            format!("p{}", i - 1)
+                        });
+                        put!(self, "        out.push_str(\" }}\");\n");
+                    } else {
+                        for n in names {
+                            put!(self, "        nz::payload({n}, out);\n");
+                        }
+                    }
+                    put!(self, "        }}\n");
+                }
+                let compound: Vec<String> = variants.iter().filter(|v| !v.record && !v.fields.is_empty()).map(|v| format!("{name}::V_{}(..)", v.name)).collect();
+                let compound = if compound.is_empty() { "false".to_string() } else { format!("matches!(self, {})", compound.join(" | ")) };
+                put!(self, "        }}\n    }}\n    fn compound(&self) -> bool {{ {compound} }}\n}}\n\n");
+            }
+        }
+    }
+    fn has_float(&self, t: &TypeDef) -> bool {
+        fn float(t: &Ty) -> bool {
+            match t {
+                Ty::Float(_) => true,
+                Ty::Vector(t) | Ty::Option(t) | Ty::Range(t) => float(t),
+                Ty::Map(a, b) | Ty::Result(a, b) => float(a) || float(b),
+                Ty::Tuple(ts) => ts.iter().any(float),
+                _ => false,
+            }
+        }
+        match &t.kind {
+            TypeKind::Struct(fs) => fs.iter().any(|f| float(&f.ty)),
+            TypeKind::Enum(vs) => vs.iter().any(|v| v.fields.iter().any(|f| float(&f.ty))),
+        }
+    }
+    fn show_fields(&mut self, fields: &[Field], mut place: impl FnMut(&Field) -> String) {
+        for (i, f) in fields.iter().enumerate() {
+            let sep = if i == 0 { "" } else { ", " };
+            let p = place(f);
+            put!(self, "        out.push_str(\"{sep}{}: \");\n        {p}.debug(out);\n", f.name);
+        }
+    }
+
+    // ------------------------------------------------------------- functions
+
+    fn function(&mut self, f: &Function) {
+        let start = self.out.len();
+        put!(self, "fn {}(", f.name);
+        for (n, t) in &f.params {
+            let ty = self.ty(t);
+            put!(self, "mut {n}: {ty}, ");
+        }
+        let ret = self.ty(&f.ret);
+        put!(self, ") -> {ret} {{\n");
+        self.expr(&f.body);
+        put!(self, "\n}}\n\n");
+        self.map.push((start..self.out.len(), f.span.clone()));
+    }
+
+    fn main(&mut self, p: &Program) {
+        put!(self, "fn main() {{\n    nz::start(|| {{\n");
+        let spec: Vec<String> = p.args.iter().map(|a| format!("({:?}, {}, {}, {})", a.name, a.flag, a.default.is_some(), a.flag && a.ty == Ty::Bool)).collect();
+        put!(self, "        let mut args = nz::Args::read(&[{}]);\n", spec.join(", "));
+        for (i, a) in p.args.iter().enumerate() {
+            let ty = self.ty(&a.ty);
+            put!(self, "        let a{i}: {ty} = ");
+            match &a.default {
+                Some(d) => {
+                    put!(self, "match args.flag({:?}) {{ Some(x) => x, None => ", a.name);
+                    self.expr(d);
+                    put!(self, " }};\n");
+                }
+                None if a.flag => put!(self, "args.required({:?});\n", a.name),
+                None => put!(self, "args.positional();\n"),
+            }
+        }
+        let args: Vec<String> = (0..p.args.len()).map(|i| format!("a{i}")).collect();
+        let fallible = p.fns.iter().any(|f| f.name == p.main && matches!(f.ret, Ty::Result(..)));
+        let call = format!("{}({})", p.main, args.join(", "));
+        if fallible {
+            put!(self, "        if let Err(e) = {call} {{ nz::fail(&e) }}\n");
+        } else {
+            put!(self, "        {call};\n");
+        }
+        put!(self, "    }});\n}}\n\n");
+    }
+
+    // ------------------------------------------------------------- statements
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { pat: Pat::Bind(n, t, false), value, else_: None } => {
+                put!(self, "let mut {n}");
+                if !matches!(t, Ty::Fn(..)) {
+                    let ty = self.ty(t);
+                    put!(self, ": {ty}");
+                }
+                put!(self, " = ");
+                self.expr(value);
+                put!(self, ";\n");
+            }
+            Stmt::Let { pat, value, else_ } => {
+                let v = self.fresh("let_");
+                put!(self, "let mut {v} = ");
+                self.expr(value);
+                put!(self, ";\n");
+                let (held, look) = held(&value.ty, &v);
+                if let Some(e) = else_ {
+                    let test = self.test(pat, &look);
+                    put!(self, "if !({test}) {{ ");
+                    self.expr(e);
+                    put!(self, " }}\n");
+                }
+                self.binds(pat, held, &v);
+            }
+            Stmt::Assign(place, value) => {
+                // The new value first: it may read the place.
+                let v = self.fresh("new_");
+                put!(self, "let {v} = ");
+                self.expr(value);
+                put!(self, ";\n");
+                self.place_mut(place);
+                put!(self, " = {v};\n");
+            }
+            Stmt::Update(place, op, value, span) => {
+                let v = self.fresh("by_");
+                put!(self, "let {v} = ");
+                self.expr(value);
+                put!(self, ";\n");
+                let p = self.fresh("place_");
+                put!(self, "let {p} = &mut ");
+                self.place_mut(place);
+                let (before, between, after) = self.arith(*op, span);
+                put!(self, ";\n*{p} = {before}*{p}{between}{v}{after};\n");
+            }
+            Stmt::For { pat, iter, body } => {
+                let v = self.fresh("item_");
+                let ty = match iter {
+                    Iter::Range(a, b, inclusive) => {
+                        put!(self, "for {v} in ");
+                        self.expr(a);
+                        put!(self, "{}", if *inclusive { "..=" } else { ".." });
+                        self.expr(b);
+                        put!(self, " {{\n");
+                        a.ty.clone()
+                    }
+                    Iter::Items(x) => {
+                        put!(self, "for {v} in ");
+                        let start = self.out.len();
+                        put!(self, "(");
+                        self.expr(x);
+                        let (how, ty) = match (&x.ty, x.ty.strip()) {
+                            (Ty::Ref(_), Ty::Vector(t)) => (".iter()", (**t).clone().by_ref()),
+                            (Ty::RefMut(_), Ty::Vector(t)) => (".iter_mut()", Ty::RefMut(t.clone())),
+                            (Ty::Ref(_), Ty::Map(..)) => (".iter()", Ty::Unit),
+                            (Ty::RefMut(_), Ty::Map(..)) => (".iter_mut()", Ty::Unit),
+                            (_, Ty::Range(t)) => (".iter()", (**t).clone()),
+                            _ => (".into_iter()", Ty::Unit),
+                        };
+                        put!(self, "){how}");
+                        self.map.push((start..self.out.len(), x.span.clone()));
+                        put!(self, " {{\n");
+                        ty
+                    }
+                    Iter::User(x, next) => {
+                        let it = self.fresh("iter_");
+                        put!(self, "let mut {it} = ");
+                        self.expr(x);
+                        put!(self, ";\nwhile let Some({v}) = {next}(&mut {it}) {{\n");
+                        Ty::Unit
+                    }
+                };
+                let (held, _) = held(&ty, &v);
+                self.binds(pat, held, &v);
+                self.expr(body);
+                put!(self, ";\n}}\n");
+            }
+            Stmt::While(c, b) => {
+                put!(self, "while ");
+                self.expr(c);
+                put!(self, " {{\n");
+                self.expr(b);
+                put!(self, ";\n}}\n");
+            }
+            Stmt::Expr(e) => {
+                self.expr(e);
+                put!(self, ";\n");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- patterns
+
+    /// Rust code that tests a pattern, given code for a `&` to the value.
+    fn test(&mut self, p: &Pat, r: &str) -> String {
+        match p {
+            Pat::Wild | Pat::Bind(..) => "true".into(),
+            Pat::Bool(b) => format!("*({r}) == {b}"),
+            Pat::Int(n) => format!("*({r}) == {n}"),
+            Pat::Char(c) => format!("*({r}) == {c:?}"),
+            Pat::Str(s) => format!("({r}).as_str() == {s:?}"),
+            Pat::Deref(_, p) => self.test(p, &format!("&**({r})")),
+            Pat::As(p, _) => self.test(p, r),
+            Pat::Tuple(ps) => self.all(ps.iter().enumerate().map(|(i, p)| (p, format!("&({r}).{i}"))).collect()),
+            Pat::Struct(_, fs) => self.all(fs.iter().map(|(f, p)| (p, if f.boxed { format!("&*({r}).f_{}", f.name) } else { format!("&({r}).f_{}", f.name) })).collect()),
+            Pat::Variant(ty, v, ps) => {
+                let names: Vec<String> = ps.iter().map(|_| self.fresh("t")).collect();
+                let inner = self.all(
+                    ps.iter()
+                        .zip(&names)
+                        .zip(&v.fields)
+                        .map(|((p, n), f)| (p, if f.boxed { format!("&**{n}") } else { n.clone() }))
+                        .collect(),
+                );
+                let path = self.variant_path(ty, &v.name);
+                let payload = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
+                let guard = if inner == "true" { String::new() } else { format!(" if {inner}") };
+                format!("matches!({r}, {path}{payload}{guard})")
+            }
+            Pat::Slice { before, open, after, .. } => {
+                let n = before.len() + after.len();
+                let mut parts = vec![format!("({r}).len() {} {n}", if *open { ">=" } else { "==" })];
+                for (i, p) in before.iter().enumerate() {
+                    parts.push(self.test(p, &format!("&({r})[{i}]")));
+                }
+                for (i, p) in after.iter().enumerate() {
+                    parts.push(self.test(p, &format!("&({r})[({r}).len() - {}]", after.len() - i)));
+                }
+                parts.retain(|p| p != "true");
+                parts.join(" && ")
+            }
+        }
+    }
+    fn all(&mut self, parts: Vec<(&Pat, String)>) -> String {
+        let tests: Vec<String> = parts.into_iter().map(|(p, r)| self.test(p, &r)).filter(|t| t != "true").collect();
+        if tests.is_empty() { "true".into() } else { tests.join(" && ") }
+    }
+
+    /// `let`s for a pattern that is known to match `v`, which is a value or
+    /// a reference as `held` says.
+    fn binds(&mut self, p: &Pat, held: Held, v: &str) {
+        match p {
+            Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
+            Pat::Bind(n, _, copy) => put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" }),
+            Pat::Deref(mutable, p) => match (held, mutable) {
+                (Held::Own, true) => self.binds(p, Held::Mut, v),
+                (Held::Own, false) => self.binds(p, Held::Ref, v),
+                (_, true) => self.binds(p, Held::Mut, &format!("(&mut **{v})")),
+                _ => self.binds(p, Held::Ref, &format!("(*{v})")),
+            },
+            Pat::As(p, b) => {
+                self.binds(p, held, v);
+                self.binds(b, held, v);
+            }
+            Pat::Tuple(ps) => {
+                let names: Vec<String> = ps.iter().map(|_| self.fresh("b")).collect();
+                put!(self, "let ({},) = {v};\n", names.join(", "));
+                for (p, n) in ps.iter().zip(names) {
+                    self.binds(p, held, &n);
+                }
+            }
+            Pat::Struct(ty, fs) => {
+                let name = self.names[ty].clone();
+                let names: Vec<String> = fs.iter().map(|_| self.fresh("b")).collect();
+                let fields: Vec<String> = fs.iter().zip(&names).map(|((f, _), n)| format!("f_{}: {n}", f.name)).collect();
+                put!(self, "let {name} {{ {} .. }} = {v};\n", fields.iter().map(|f| format!("{f},")).collect::<String>());
+                for ((f, p), n) in fs.iter().zip(names) {
+                    self.binds(p, held, &unbox(f, held, n));
+                }
+            }
+            Pat::Variant(ty, var, ps) => {
+                if ps.iter().all(|p| !binds_any(p)) {
+                    return;
+                }
+                let names: Vec<String> = ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect();
+                let path = self.variant_path(ty, &var.name);
+                put!(self, "let {path}({}) = {v} else {{ unreachable!() }};\n", names.join(", "));
+                for ((p, n), f) in ps.iter().zip(names).zip(&var.fields) {
+                    if n != "_" {
+                        self.binds(p, held, &unbox(f, held, n));
+                    }
+                }
+            }
+            Pat::Slice { before, rest, after, .. } => {
+                if held == Held::Own {
+                    let it = self.fresh("b");
+                    put!(self, "let mut {it} = {v}.into_iter();\n");
+                    for p in before {
+                        let n = self.fresh("b");
+                        put!(self, "let {n} = {it}.next().unwrap();\n");
+                        self.binds(p, held, &n);
+                    }
+                    for p in after.iter().rev() {
+                        let n = self.fresh("b");
+                        put!(self, "let {n} = {it}.next_back().unwrap();\n");
+                        self.binds(p, held, &n);
+                    }
+                    if let Some(p) = rest {
+                        let n = self.fresh("b");
+                        put!(self, "let {n} = {it}.collect::<Vec<_>>();\n");
+                        self.binds(p, held, &n);
+                    }
+                    return;
+                }
+                for (i, p) in before.iter().enumerate() {
+                    self.binds(p, held, &format!("(&{v}[{i}])"));
+                }
+                for (i, p) in after.iter().enumerate() {
+                    self.binds(p, held, &format!("(&{v}[{v}.len() - {}])", after.len() - i));
+                }
+            }
+        }
+    }
+
+    fn variant_path(&self, ty: &Ty, v: &str) -> String {
+        match ty {
+            Ty::Named(..) => format!("{}::V_{v}", self.names[ty]),
+            _ => v.to_string(),
+        }
+    }
+
+    // ------------------------------------------------------------- expressions
+
+    /// The code before, between and after the two operands.
+    fn arith(&self, op: BinOp, span: &Span) -> (String, &'static str, String) {
+        use BinOp::*;
+        let f = match op {
+            Add => "add",
+            Sub => "sub",
+            Mul => "mul",
+            Div => "div",
+            Rem => "rem",
+            WrapAdd => "wrap_add",
+            WrapSub => "wrap_sub",
+            WrapMul => "wrap_mul",
+            Shl => "shl",
+            Shr | Compose => "shr",
+            Xor => return ("(".into(), " ^ ", ")".into()),
+            And => return ("(".into(), " & ", ")".into()),
+            Or => return ("(".into(), " | ", ")".into()),
+            _ => unreachable!("not arithmetic: {}", op.text()),
+        };
+        let of = if matches!(op, Add | Sub | Mul | Div | Rem) { "Num" } else { "Int" };
+        (format!("nz::{of}::{f}("), ", ", format!(", {})", self.at(span)))
+    }
+
+    fn list(&mut self, xs: &[Expr]) {
+        for x in xs {
+            self.expr(x);
+            put!(self, ", ");
+        }
+    }
+
+    /// A call's arguments. When the first one is borrowed mutably, the
+    /// others are worked out before it: `xs.push xs.len`.
+    fn call(&mut self, f: &str, xs: &[Expr], at: Option<&Span>) {
+        let simple = |x: &Expr| match &x.kind {
+            Kind::Int(_) | Kind::Bool(_) | Kind::Char(_) | Kind::Float(_) | Kind::Closure(..) => true,
+            Kind::Copy(p) | Kind::Move(p) => matches!(p.kind, Kind::Local(_)),
+            _ => false,
+        };
+        let early = xs.first().is_some_and(|x| matches!(x.kind, Kind::RefMut(_))) && !xs[1..].iter().all(simple);
+        if !early {
+            put!(self, "{f}(");
+            self.list(xs);
+        } else {
+            put!(self, "{{ ");
+            let names: Vec<String> = xs[1..].iter().map(|_| self.fresh("a")).collect();
+            for (x, n) in xs[1..].iter().zip(&names) {
+                put!(self, "let {n} = ");
+                self.expr(x);
+                put!(self, "; ");
+            }
+            put!(self, "{f}(");
+            self.expr(&xs[0]);
+            put!(self, ", {}", names.iter().map(|n| format!("{n}, ")).collect::<String>());
+        }
+        if let Some(span) = at {
+            let at = self.at(span);
+            put!(self, "{at}");
+        }
+        put!(self, "){}", if early { " }" } else { "" });
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        let start = self.out.len();
+        self.kind(e);
+        self.map.push((start..self.out.len(), e.span.clone()));
+    }
+
+    /// A place that is about to be changed.
+    fn place_mut(&mut self, e: &Expr) {
+        let start = self.out.len();
+        match &e.kind {
+            Kind::Index(b, i) => {
+                // The index first: it may read the Vector.
+                let n = self.fresh("i");
+                put!(self, "(*{{ let {n} = ");
+                self.expr(i);
+                put!(self, "; nz::at_mut(&mut ");
+                self.place_mut(b);
+                let at = self.at(&e.span);
+                put!(self, ", {n}, {at}) }})");
+            }
+            Kind::Field(b, n, boxed) => {
+                let f = if matches!(b.ty, Ty::Tuple(_)) { n.clone() } else { format!("f_{n}") };
+                put!(self, "({}", if *boxed { "*" } else { "" });
+                self.place_mut(b);
+                put!(self, ".{f})");
+            }
+            Kind::Deref(b) => {
+                put!(self, "(*");
+                self.place_mut(b);
+                put!(self, ")");
+            }
+            _ => return self.expr(e),
+        }
+        self.map.push((start..self.out.len(), e.span.clone()));
+    }
+
+    fn kind(&mut self, e: &Expr) {
+        match &e.kind {
+            Kind::Unit => put!(self, "()"),
+            Kind::Bool(b) => put!(self, "{b}"),
+            Kind::Int(n) => {
+                let ty = self.ty(&e.ty);
+                if *n < 0 { put!(self, "({n}_{ty})") } else { put!(self, "{n}_{ty}") }
+            }
+            Kind::Float(f) => {
+                let ty = self.ty(&e.ty);
+                put!(self, "({f:?}_f64 as {ty})")
+            }
+            Kind::Char(c) => put!(self, "{c:?}"),
+            Kind::Str(s) => put!(self, "String::from({s:?})"),
+            Kind::Local(n) => put!(self, "{n}"),
+            Kind::Field(b, n, boxed) => {
+                let f = if matches!(b.ty, Ty::Tuple(_)) { n.clone() } else { format!("f_{n}") };
+                put!(self, "({}", if *boxed { "*" } else { "" });
+                self.expr(b);
+                put!(self, ".{f})");
+            }
+            Kind::Index(b, i) => {
+                put!(self, "(*nz::at(&");
+                self.expr(b);
+                put!(self, ", ");
+                self.expr(i);
+                let at = self.at(&e.span);
+                put!(self, ", {at}))");
+            }
+            Kind::Deref(b) => {
+                put!(self, "(*");
+                self.expr(b);
+                put!(self, ")");
+            }
+            Kind::Copy(p) | Kind::Move(p) => self.expr(p),
+            Kind::Ref(p) => {
+                put!(self, "(&");
+                self.expr(p);
+                put!(self, ")");
+            }
+            Kind::RefMut(p) => {
+                put!(self, "(&mut ");
+                self.place_mut(p);
+                put!(self, ")");
+            }
+            Kind::Arith(op, a, b) => {
+                let (before, between, after) = self.arith(*op, &e.span);
+                put!(self, "{before}");
+                self.expr(a);
+                put!(self, "{between}");
+                self.expr(b);
+                put!(self, "{after}");
+            }
+            Kind::Compare(op, a, b) => {
+                use BinOp::*;
+                let float = matches!(a.ty.strip(), Ty::Float(_));
+                if float && matches!(op, Lt | Le | Gt | Ge) {
+                    put!(self, "(nz::order(*");
+                    self.expr(a);
+                    put!(self, ", *");
+                    self.expr(b);
+                    let at = self.at(&e.span);
+                    let test = match op {
+                        Lt => "is_lt",
+                        Le => "is_le",
+                        Gt => "is_gt",
+                        _ => "is_ge",
+                    };
+                    put!(self, ", {at}).{test}())");
+                    return;
+                }
+                put!(self, "(*");
+                self.expr(a);
+                put!(self, " {} *", op.text());
+                self.expr(b);
+                put!(self, ")");
+            }
+            Kind::And(a, b) | Kind::Or(a, b) => {
+                put!(self, "(");
+                self.expr(a);
+                put!(self, "{}", if matches!(e.kind, Kind::And(..)) { " && " } else { " || " });
+                self.expr(b);
+                put!(self, ")");
+            }
+            Kind::Not(a) => {
+                put!(self, "(!");
+                self.expr(a);
+                put!(self, ")");
+            }
+            Kind::Neg(a) => {
+                put!(self, "nz::Num::neg(");
+                self.expr(a);
+                let at = self.at(&e.span);
+                put!(self, ", {at})");
+            }
+            Kind::Call(f, xs) => self.call(f, xs, None),
+            Kind::CallValue(f, xs) => {
+                put!(self, "(");
+                self.expr(f);
+                put!(self, ")(");
+                self.list(xs);
+                put!(self, ")");
+            }
+            Kind::Std(n, xs) => self.std(n, xs, e),
+            Kind::Limit(n) => match &e.ty {
+                Ty::Float(t) => put!(self, "std::{t}::consts::{n}"),
+                t => {
+                    let ty = self.ty(t);
+                    put!(self, "{ty}::{n}")
+                }
+            },
+            Kind::Closure(ps, body) => {
+                put!(self, "(|");
+                for (n, t) in ps {
+                    let ty = self.ty(t);
+                    put!(self, "mut {n}: {ty}, ");
+                }
+                let Ty::Fn(_, ret) = &e.ty else { unreachable!() };
+                let ret = self.ty(ret);
+                put!(self, "| -> {ret} {{ ");
+                self.expr(body);
+                put!(self, " }})");
+            }
+            Kind::Tuple(xs) => {
+                put!(self, "(");
+                self.list(xs);
+                put!(self, ")");
+            }
+            Kind::Vector(xs) => {
+                let Ty::Vector(t) = &e.ty else { return put!(self, "()") };
+                if xs.is_empty() {
+                    let ty = self.ty(t);
+                    put!(self, "Vec::<{ty}>::new()");
+                } else {
+                    put!(self, "vec![");
+                    self.list(xs);
+                    put!(self, "]");
+                }
+            }
+            Kind::Range(a, b, inclusive) => {
+                put!(self, "nz::Range::new(");
+                self.expr(a);
+                put!(self, ", ");
+                self.expr(b);
+                let at = self.at(&e.span);
+                put!(self, ", {inclusive}, {at})");
+            }
+            Kind::Struct(fields) => {
+                let name = self.names[&e.ty].clone();
+                put!(self, "{name} {{ ");
+                for (n, x) in fields {
+                    put!(self, "f_{n}: ");
+                    let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
+                    self.field(x, f);
+                    put!(self, ", ");
+                }
+                put!(self, "}}");
+            }
+            Kind::Variant(v, xs) => {
+                match &e.ty {
+                    Ty::Named(..) => {
+                        let path = self.variant_path(&e.ty, v);
+                        put!(self, "{path}");
+                    }
+                    t => {
+                        // `Ok::<T, E>`: the other type may not be visible.
+                        let ty = self.ty(t);
+                        put!(self, "<{ty}>::{v}");
+                    }
+                }
+                if !xs.is_empty() {
+                    put!(self, "(");
+                    for (i, x) in xs.iter().enumerate() {
+                        let f = self.fields_of(&e.ty, Some(v)).get(i);
+                        self.field(x, f);
+                        put!(self, ", ");
+                    }
+                    put!(self, ")");
+                }
+            }
+            Kind::Update(base, fields) => {
+                put!(self, "{{ let mut base = ");
+                self.expr(base);
+                put!(self, "; ");
+                for (n, x) in fields {
+                    put!(self, "let u_{n} = ");
+                    let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
+                    self.field(x, f);
+                    put!(self, "; ");
+                }
+                for (n, _) in fields {
+                    put!(self, "base.f_{n} = u_{n}; ");
+                }
+                put!(self, "base }}");
+            }
+            Kind::Format(parts) => {
+                put!(self, "{{ let mut whole = String::new(); let text = &mut whole; ");
+                self.parts(parts);
+                put!(self, "whole }}");
+            }
+            Kind::If(c, t, f) => {
+                put!(self, "(if ");
+                self.expr(c);
+                put!(self, " {{ ");
+                self.expr(t);
+                put!(self, " }}");
+                if let Some(f) = f {
+                    put!(self, " else {{ ");
+                    self.expr(f);
+                    put!(self, " }}");
+                }
+                put!(self, ")");
+            }
+            Kind::Match(subject, arms) => {
+                let label = self.fresh("'m");
+                let v = self.fresh("on_");
+                put!(self, "{label}: {{ let mut {v} = ");
+                self.expr(subject);
+                put!(self, ";\n");
+                let (held, look) = held(&subject.ty, &v);
+                for arm in arms {
+                    let test = self.test(&arm.pat, &look);
+                    put!(self, "if {test} {{\n");
+                    if let Some((pat, guard)) = &arm.guard {
+                        put!(self, "if {{\n");
+                        let r = self.fresh("on_");
+                        put!(self, "let {r} = {look};\n");
+                        self.binds(pat, Held::Ref, &r);
+                        self.expr(guard);
+                        put!(self, "\n}} {{\n");
+                    }
+                    self.binds(&arm.pat, held, &v);
+                    put!(self, "break {label} ");
+                    self.expr(&arm.body);
+                    put!(self, ";\n}}\n");
+                    if arm.guard.is_some() {
+                        put!(self, "}}\n");
+                    }
+                }
+                put!(self, "unreachable!() }}");
+            }
+            Kind::Block(stmts, tail) => {
+                put!(self, "{{\n");
+                for s in stmts {
+                    self.stmt(s);
+                }
+                if let Some(t) = tail {
+                    self.expr(t);
+                }
+                put!(self, "\n}}");
+            }
+            Kind::Return(x) => {
+                put!(self, "return ");
+                self.expr(x);
+            }
+            Kind::Break => put!(self, "break"),
+            Kind::Next => put!(self, "continue"),
+            Kind::Todo => {
+                let at = self.at(&e.span);
+                put!(self, "nz::trap(\"this isn't written yet\", {at})");
+            }
+        }
+    }
+
+    /// A field's new value, in a box if the type is recursive there.
+    fn field(&mut self, x: &Expr, f: Option<&Field>) {
+        if f.is_some_and(|f| f.boxed) {
+            put!(self, "Box::new(");
+            self.expr(x);
+            put!(self, ")");
+        } else {
+            self.expr(x);
+        }
+    }
+    fn fields_of(&self, ty: &Ty, variant: Option<&str>) -> &'a [Field] {
+        match self.types.get(ty).map(|t| &t.kind) {
+            Some(TypeKind::Struct(fs)) => fs,
+            Some(TypeKind::Enum(vs)) => vs.iter().find(|v| Some(v.name.as_str()) == variant).map(|v| v.fields.as_slice()).unwrap_or_default(),
+            None => &[],
+        }
+    }
+
+    fn parts(&mut self, parts: &[Part]) {
+        for p in parts {
+            match p {
+                Part::Text(s) => put!(self, "text.push_str({s:?}); "),
+                Part::Hole(x, spec) => {
+                    put!(self, "{{ let v = ");
+                    self.expr(x);
+                    let show = |out: &str, debug: bool| format!("nz::Show::{}(v, {out})", if debug { "debug" } else { "display" });
+                    let Some(spec) = spec else {
+                        put!(self, "; {}; }} ", show("text", false));
+                        continue;
+                    };
+                    let s = parse_spec(spec).expect("checked while lowering");
+                    let numeric = matches!(x.ty.strip(), Ty::Int(_) | Ty::Float(_));
+                    let align = s.align.unwrap_or(if numeric { '>' } else { '<' });
+                    let body = match (s.kind, s.precision) {
+                        (Some('?'), _) => show("out", true),
+                        (Some(_), _) => "out.push_str(&format!(\"{:x}\", *v))".into(),
+                        (None, Some(p)) => format!("out.push_str(&format!(\"{{:.{p}}}\", *v))"),
+                        _ => show("out", false),
+                    };
+                    put!(self, "; nz::pad(text, {:?}, {align:?}, {}, |out| {body}); }} ", s.fill, s.width);
+                }
+            }
+        }
+    }
+
+    fn std(&mut self, n: &str, xs: &[Expr], e: &Expr) {
+        match n {
+            "print" | "eprint" | "log" => {
+                put!(self, "{{ let mut whole = nz::line(); let text = &mut whole; ");
+                match &xs[0].kind {
+                    Kind::Ref(x) if matches!(x.kind, Kind::Format(_)) => {
+                        let Kind::Format(parts) = &x.kind else { unreachable!() };
+                        self.parts(parts);
+                    }
+                    _ => {
+                        put!(self, "nz::Show::display(");
+                        self.expr(&xs[0]);
+                        put!(self, ", text); ");
+                    }
+                }
+                put!(self, "nz::{n}(whole) }}");
+            }
+            "float.from" => {
+                let ty = self.ty(&e.ty);
+                put!(self, "(nz::Number::to_f64(");
+                self.expr(&xs[0]);
+                put!(self, ") as {ty})");
+            }
+            "items.owned" => self.method(&xs[0], ".into_iter()"),
+            "items.copied" => self.method(&xs[0], ".iter().copied()"),
+            "items.borrowed" => self.method(&xs[0], ".iter()"),
+            "items.range" => self.method(&xs[0], ".iter()"),
+            _ => {
+                let turbofish = match (n, &e.ty) {
+                    ("string.parse", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
+                    ("int.from", t) => format!("::<{}>", self.ty(t)),
+                    ("int.try_from", Ty::Result(t, _)) => format!("::<{}>", self.ty(t)),
+                    _ => String::new(),
+                };
+                let traps = matches!(
+                    n,
+                    "vector.insert" | "vector.remove" | "vector.slice" | "items.sum" | "items.max" | "items.min" | "int.abs" | "int.pow" | "int.from" | "char.from"
+                        | "option.unwrap" | "option.expect" | "result.unwrap" | "result.expect"
+                );
+                let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
+                self.call(&f, xs, traps.then_some(&e.span));
+            }
+        }
+    }
+    fn method(&mut self, x: &Expr, m: &str) {
+        put!(self, "(");
+        self.expr(x);
+        put!(self, "){m}");
+    }
+}
+
+fn held(ty: &Ty, v: &str) -> (Held, String) {
+    match ty {
+        Ty::Ref(_) => (Held::Ref, v.to_string()),
+        Ty::RefMut(_) => (Held::Mut, format!("(&*{v})")),
+        _ => (Held::Own, format!("(&{v})")),
+    }
+}
+/// A recursive field's value out of its box.
+fn unbox(f: &Field, held: Held, n: String) -> String {
+    match held {
+        _ if !f.boxed => n,
+        Held::Own => format!("(*{n})"),
+        Held::Ref => format!("(&**{n})"),
+        Held::Mut => format!("(&mut **{n})"),
+    }
+}
+fn binds_any(p: &Pat) -> bool {
+    match p {
+        Pat::Bind(..) | Pat::As(..) => true,
+        Pat::Deref(_, p) => binds_any(p),
+        Pat::Tuple(ps) | Pat::Variant(_, _, ps) => ps.iter().any(binds_any),
+        Pat::Struct(_, fs) => fs.iter().any(|f| binds_any(&f.1)),
+        Pat::Slice { before, rest, after, .. } => rest.is_some() || before.iter().chain(after).any(binds_any),
+        _ => false,
+    }
+}
+
+// ------------------------------------------------------------- rustc's errors
+
+/// One error `rustc` found, as a Nozomi error. `code` is Rust's (`E0382`);
+/// the spans are byte ranges of the generated source with their labels.
+pub fn translate_error(out: &Output, code: &str, message: &str, primary: &Span, others: &[(Span, String)]) -> crate::check::CheckError {
+    let place = |s: &Span| out.nozomi_span(s);
+    let span = place(primary).unwrap_or(0..0);
+    // rustc names the variable: "borrow of moved value: `cart_12`".
+    let name = message.split('`').nth(1).map(|n| source_name(n.trim_start_matches('*')).to_string());
+    let named = |fallback: &str| name.as_ref().filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
+    let note = |needle: &str, text: &str| -> Vec<(Span, String)> {
+        others.iter().filter(|(_, l)| l.contains(needle)).filter_map(|(s, _)| Some((place(s)?, text.to_string()))).filter(|(s, _)| *s != span).take(1).collect()
+    };
+    let (code, message, notes, help) = match code {
+        "E0382" | "E0381" => (
+            "use-after-move",
+            format!("{} was moved, so it can't be used here", named("this value")),
+            note("value moved", "it was moved here"),
+            Some("copy it with `.clone` where it is moved, or borrow it instead".to_string()),
+        ),
+        "E0499" | "E0502" | "E0505" | "E0506" | "E0503" => (
+            "borrow-conflict",
+            format!("{} is still borrowed, so it can't be changed or moved here", named("this value")),
+            note("borrow", "it is borrowed here"),
+            Some("finish using the borrow first, or copy what you need with `.clone`".to_string()),
+        ),
+        "E0597" | "E0716" | "E0515" | "E0521" | "E0373" => ("borrow-outlives-value", format!("{} doesn't live long enough for this borrow", named("this value")), vec![], None),
+        _ => (
+            "backend",
+            format!("`nozomi build` made Rust code that doesn't compile: {message}"),
+            vec![],
+            Some("this is a bug in the compiler, not in your program; `nozomi run` can still run it".to_string()),
+        ),
+    };
+    crate::check::CheckError { code, message, span, label: None, notes, help }
+}
+
+impl Output {
+    /// The Nozomi code the smallest piece around `span` came from.
+    fn nozomi_span(&self, span: &Span) -> Option<Span> {
+        self.map.iter().filter(|(o, s)| o.start <= span.start && o.end >= span.end && !s.is_empty()).min_by_key(|(o, _)| o.len()).map(|m| m.1.clone())
+    }
+}

@@ -171,6 +171,26 @@ pub struct Facts {
     pub int_ops: HashMap<Span, &'static str>,
 }
 
+/// Every type the checker found, for the backends (`lower.rs`). Nodes are
+/// keyed by address, so the `File` must not move while this is used.
+#[derive(Default)]
+pub struct Typed<'a> {
+    /// The type of each expression.
+    pub exprs: HashMap<*const Expr, Ty>,
+    /// The type of each function, method and local function; a receiver is
+    /// the first parameter.
+    pub fns: HashMap<*const FnDef, Ty>,
+    pub free_fns: HashMap<String, &'a FnDef>,
+    /// Methods by type name, with the trait they implement.
+    pub methods: HashMap<String, Vec<(&'a FnDef, Option<String>)>>,
+    /// Default methods by trait name.
+    pub defaults: HashMap<String, Vec<&'a FnDef>>,
+    /// The type parameter that stands for `Self` in each trait.
+    pub trait_self: HashMap<String, Ty>,
+    /// Type name -> the traits it implements.
+    pub impls: HashMap<String, Vec<String>>,
+}
+
 pub struct Checker<'a> {
     params: Vec<ParamInfo>,
     traits: HashMap<String, TraitInfo<'a>>,
@@ -201,6 +221,8 @@ pub struct Checker<'a> {
     holes: Vec<(Span, Ty)>,
     ret: Vec<RetCtx>,
     self_ty: Vec<Ty>,
+    expr_types: Vec<(*const Expr, Ty)>,
+    local_fns: Vec<(*const FnDef, Ty)>,
     pub errors: Vec<CheckError>,
 }
 
@@ -211,8 +233,15 @@ pub fn check_file(file: &File) -> Vec<CheckError> {
 
 /// Check a whole file; also return the facts the interpreter uses.
 pub fn check_file_facts(file: &File) -> (Vec<CheckError>, Facts) {
+    let (errors, facts, _) = check_file_typed(file);
+    (errors, facts)
+}
+
+/// Check a whole file and keep every type, for the backends.
+pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
     let mut c = Checker::new();
     c.check(file);
+    let typed = c.typed();
     let mut facts = Facts::default();
     for (span, t) in std::mem::take(&mut c.int_ops) {
         if let Ty::Con(n, _) = c.resolve(&t) {
@@ -223,7 +252,7 @@ pub fn check_file_facts(file: &File) -> (Vec<CheckError>, Facts) {
     }
     let mut errors = c.errors;
     errors.sort_by_key(|e| e.span.start);
-    (errors, facts)
+    (errors, facts, typed)
 }
 
 /// The range of an integer type, as i128.
@@ -266,6 +295,8 @@ impl<'a> Checker<'a> {
             holes: Vec::new(),
             ret: Vec::new(),
             self_ty: Vec::new(),
+            expr_types: Vec::new(),
+            local_fns: Vec::new(),
             errors: Vec::new(),
         };
         let t = |s: &str| parse_type(s).unwrap();
@@ -290,6 +321,35 @@ impl<'a> Checker<'a> {
             },
         );
         c
+    }
+
+    fn typed(&mut self) -> Typed<'a> {
+        // A float nothing fixes is an `f64`, as the interpreter has it.
+        for v in &mut self.vars {
+            if v.link.is_none() && v.kind == Kind::Float {
+                v.link = Some(con("f64"));
+            }
+        }
+        let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        for (e, ty) in std::mem::take(&mut self.expr_types) {
+            t.exprs.insert(e, self.zonk(&ty));
+        }
+        for (f, ty) in std::mem::take(&mut self.local_fns) {
+            t.fns.insert(f, self.zonk(&ty));
+        }
+        for (id, s) in &self.node_ty {
+            t.fns.insert(self.node_def(*id), self.zonk(&s.ty));
+        }
+        for f in &self.free_fns {
+            t.free_fns.insert(f.name.clone(), f);
+        }
+        for (ty, f, tr) in &self.method_defs {
+            t.methods.entry(ty.clone()).or_default().push((f, tr.clone()));
+        }
+        for (tr, f) in &self.default_defs {
+            t.defaults.entry(tr.clone()).or_default().push(f);
+        }
+        t
     }
 
     fn error(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
@@ -1356,6 +1416,7 @@ impl<'a> Checker<'a> {
                 for f in fns {
                     let t = self.def_mono_type(f);
                     self.scopes.last_mut().unwrap().insert(f.name.clone(), Binding { scheme: Scheme::mono(t.clone()), auto_call: f.unit_param && f.params.is_empty() });
+                    self.local_fns.push((f, t.clone()));
                     types.push(t);
                 }
                 for (f, t) in fns.iter().zip(types) {
@@ -1621,6 +1682,12 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------- expressions
 
     fn infer(&mut self, e: &'a Expr) -> Ty {
+        let t = self.infer_kind(e);
+        self.expr_types.push((e, t.clone()));
+        t
+    }
+
+    fn infer_kind(&mut self, e: &'a Expr) -> Ty {
         let span = &e.span;
         match &e.kind {
             ExprKind::Unit => unit(),
@@ -1727,8 +1794,12 @@ impl<'a> Checker<'a> {
             ExprKind::RecordUpdate { base, fields } => {
                 let bt = self.infer(base);
                 for (f, fe) in fields {
-                    let ft = self.field_type(&bt, f, &fe.span);
                     let vt = self.infer(fe);
+                    if let Ty::Var(_) = self.resolve(&bt) {
+                        self.deferred.push(Deferred::Member { recv: bt.clone(), name: f.clone(), result: vt, span: fe.span.clone() });
+                        continue;
+                    }
+                    let ft = self.field_type(&bt, f, &fe.span);
                     self.expect(&ft, &vt, &fe.span);
                 }
                 bt
@@ -1963,6 +2034,10 @@ impl<'a> Checker<'a> {
             };
             argv.insert(0, (None, lt, a.span.clone()));
             let r = self.call(&ft, argv, span);
+            if label.is_some() {
+                // `x |> f?`: the type before the `?`.
+                self.expr_types.push((b, r.clone()));
+            }
             return match label {
                 Some(l) => self.try_type(&r, l, span),
                 None => r,
@@ -2590,6 +2665,12 @@ fn last_expr_span(e: &Expr) -> Span {
         }
     }
     e.span.clone()
+}
+
+/// The names an expression mentions, for finding what a local function
+/// captures.
+pub fn names_in(e: &Expr, names: &mut Vec<String>) {
+    refs_expr(e, names, &mut Vec::new());
 }
 
 /// Names and member names an expression mentions, for the call graph.

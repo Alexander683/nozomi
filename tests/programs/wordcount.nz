@@ -8,7 +8,7 @@ let tally words =
 
 let top counts n =
   let mut pairs = Vector.new
-  for (word, count) in counts
+  for (word, count) in move counts
     pairs.push (word, count)
   pairs.sort_by fun (_, count) -> u32.MAX - count
   pairs.take n

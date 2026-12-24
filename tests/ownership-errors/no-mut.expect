@@ -1,0 +1,2 @@
+5: error[not-mutable]: `xs` can't be changed
+7: error[missing-mut-borrow]: `grow` changes this argument

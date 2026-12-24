@@ -1,0 +1,5 @@
+let main () =
+  let mut xs: Vector<i64> = [1, 2]
+  for x in xs
+    xs.push x
+  print "#{xs:?}"

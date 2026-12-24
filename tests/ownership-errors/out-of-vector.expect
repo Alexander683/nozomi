@@ -1,0 +1,2 @@
+4: error[move-out-of-borrow]: this would move an element out of `names`
+6: error[move-out-of-borrow]: `name` is borrowed here, so its value can't be moved

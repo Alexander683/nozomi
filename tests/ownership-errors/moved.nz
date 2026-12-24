@@ -1,0 +1,5 @@
+let main () =
+  let mut a: Vector<i64> = [1]
+  let b = a
+  a.push 2
+  print "a=#{a.len} b=#{b.len}"

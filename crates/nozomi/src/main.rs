@@ -21,6 +21,10 @@
 //! (`nozomi_compiler::check`). This becomes part of `check` once `check`
 //! uses the compiler's parser; until then `check` reports syntax only.
 //!
+//! `nozomi build <file.nz> [-o <program>] [--debug]` — compile a program to a
+//! native binary, next to the file unless `-o` names a place. It goes through
+//! Rust, so it needs `rustc` (D341). `--rust` prints the Rust instead.
+//!
 //! A diagnostic is a declared data structure with an owner ("## Diagnostics"
 //! in `toolchain.md`), but no type errors exist yet, so M0 only prints what
 //! the parser reports.
@@ -31,6 +35,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens" | "types")) {
         return compiler_command(&args);
+    }
+    if args.first().is_some_and(|a| a == "build") {
+        return build_command(&args[1..]);
     }
     // `--canonical` is a flag on `check`; strip it before matching.
     let canonical = args.iter().any(|arg| arg == "--canonical");
@@ -44,7 +51,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
         [path] => ("check", path),
         _ => {
-            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi types <file.nz>");
+            eprintln!("usage: nozomi check [--canonical] <file.nz> | nozomi fmt <file.nz> | nozomi run <file.nz> [args…] | nozomi build <file.nz> [-o <program>] | nozomi types <file.nz>");
             return ExitCode::FAILURE;
         }
     };
@@ -190,6 +197,59 @@ fn compiler_command(args: &[String]) -> ExitCode {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
         Err(_) => ExitCode::FAILURE,
+    }
+}
+
+fn build_command(args: &[String]) -> ExitCode {
+    use nozomi_compiler::build::{build, to_rust, BuildError};
+    let (mut path, mut out, mut debug, mut rust) = (None, None, false, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" => out = it.next().map(std::path::PathBuf::from),
+            "--debug" => debug = true,
+            "--rust" => rust = true,
+            _ => path = Some(a),
+        }
+    }
+    let Some(path) = path else {
+        eprintln!("usage: nozomi build <file.nz> [-o <program>] [--debug] [--rust]");
+        return ExitCode::FAILURE;
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("{path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = if rust {
+        to_rust(path, &source).map(|o| print!("{}", o.source))
+    } else {
+        let out = out.unwrap_or_else(|| std::path::Path::new(path).with_extension(""));
+        if out == std::path::Path::new(path) {
+            eprintln!("the program would overwrite {path}: name it with `-o`");
+            return ExitCode::FAILURE;
+        }
+        let work = std::env::temp_dir().join(format!("nozomi-build-{}", std::process::id()));
+        let result = build(path, &source, &work, &out, !debug);
+        let _ = std::fs::remove_dir_all(&work);
+        result
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(BuildError::Tool(m)) => {
+            eprintln!("error: {m}");
+            ExitCode::FAILURE
+        }
+        Err(BuildError::Program(errors)) => {
+            for e in &errors {
+                print_check_error(path, &source, e);
+            }
+            let n = errors.len();
+            eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
+            ExitCode::FAILURE
+        }
     }
 }
 

@@ -1,0 +1,1 @@
+4: error[use-after-move]: `a` was moved, so it can't be used here

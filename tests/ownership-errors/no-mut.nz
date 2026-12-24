@@ -1,0 +1,7 @@
+let grow xs = xs.push 1
+
+let main () =
+  let xs: Vector<i64> = []
+  grow &mut xs
+  let mut ys: Vector<i64> = []
+  grow ys

@@ -1,0 +1,651 @@
+// What a program built by `nozomi build` needs at run time: traps, text,
+// the command line, and the Rust stand-ins for the standard library, as
+// `builtins.rs` has them for the interpreter. The owner's standard library
+// replaces the stand-ins.
+
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::hash::{BuildHasher, Hash, RandomState};
+use std::io::{IsTerminal, Write};
+
+// ---- output and traps
+
+struct Out {
+    text: String,
+    terminal: bool,
+}
+thread_local! {
+    static OUT: RefCell<Out> = RefCell::new(Out { text: String::new(), terminal: std::io::stdout().is_terminal() });
+}
+fn flush_out(o: &mut Out) {
+    let ok = std::io::stdout().write_all(o.text.as_bytes()).and_then(|_| std::io::stdout().flush());
+    o.text.clear();
+    if ok.is_err() {
+        std::process::exit(1);
+    }
+}
+pub fn flush() {
+    OUT.with(|o| flush_out(&mut o.borrow_mut()));
+}
+pub fn line() -> String {
+    String::with_capacity(64)
+}
+pub fn print(text: String) {
+    OUT.with(|o| {
+        let o = &mut *o.borrow_mut();
+        o.text.push_str(&text);
+        o.text.push('\n');
+        if o.terminal || o.text.len() > 1 << 16 {
+            flush_out(o);
+        }
+    });
+}
+pub fn eprint(text: String) {
+    flush();
+    eprintln!("{text}");
+}
+pub fn log(text: String) {
+    flush();
+    eprintln!("[log] {text}");
+}
+#[cold]
+#[inline(never)]
+pub fn trap(message: &str, at: &str) -> ! {
+    flush();
+    eprintln!("error: {message}\n --> {at}");
+    std::process::exit(1)
+}
+pub fn fail(e: &impl Show) -> ! {
+    flush();
+    let mut s = String::new();
+    e.display(&mut s);
+    eprintln!("error: {s}");
+    std::process::exit(1)
+}
+/// Run the program on a thread with a large stack, for deep recursion.
+pub fn start(main: impl FnOnce() + Send + 'static) {
+    let t = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        main();
+        flush();
+    });
+    if t.expect("cannot start the program's thread").join().is_err() {
+        std::process::exit(101);
+    }
+}
+
+// ---- the command line (D317)
+
+pub struct Args {
+    spec: &'static [(&'static str, bool, bool, bool)],
+    positional: std::vec::IntoIter<String>,
+    flags: Vec<(String, Option<String>)>,
+}
+fn usage(spec: &[(&str, bool, bool, bool)]) -> String {
+    let mut u = String::from("usage: main");
+    for (name, flag, default, _) in spec {
+        let dashed = name.replace('_', "-");
+        u.push_str(&match (flag, default) {
+            (true, true) => format!(" [--{dashed}]"),
+            (true, false) => format!(" --{dashed} VALUE"),
+            _ => format!(" {}", name.to_uppercase()),
+        });
+    }
+    u
+}
+impl Args {
+    pub fn read(spec: &'static [(&'static str, bool, bool, bool)]) -> Args {
+        let all: Vec<String> = std::env::args().skip(1).collect();
+        let mut a = Args { spec, positional: vec![].into_iter(), flags: vec![] };
+        if spec.is_empty() {
+            return a;
+        }
+        if all.iter().any(|a| a == "--help") {
+            a.stop("");
+        }
+        let mut positional = vec![];
+        let mut it = all.into_iter();
+        while let Some(x) = it.next() {
+            match x.strip_prefix("--") {
+                Some(name) => {
+                    let name = name.replace('-', "_");
+                    let switch = spec.iter().any(|s| s.0 == name && s.3);
+                    let value = if switch { None } else { Some(it.next().unwrap_or_default()) };
+                    a.flags.push((name, value));
+                }
+                None => positional.push(x),
+            }
+        }
+        a.positional = positional.into_iter();
+        a
+    }
+    fn stop(&self, message: &str) -> ! {
+        if !message.is_empty() {
+            eprintln!("{message}");
+        }
+        eprintln!("{}", usage(self.spec));
+        std::process::exit(2)
+    }
+    fn parse<T: FromArg>(&self, text: &str) -> T {
+        T::from_arg(text).unwrap_or_else(|| self.stop(&format!("`{text}` is not {}", T::WHAT)))
+    }
+    pub fn positional<T: FromArg>(&mut self) -> T {
+        match self.positional.next() {
+            Some(x) => self.parse(&x),
+            None => self.stop(""),
+        }
+    }
+    pub fn flag<T: FromArg>(&mut self, name: &str) -> Option<T> {
+        let (_, v) = self.flags.iter().rev().find(|f| f.0 == name)?;
+        Some(self.parse(v.as_deref().unwrap_or("true")))
+    }
+    pub fn required<T: FromArg>(&mut self, name: &str) -> T {
+        self.flag(name).unwrap_or_else(|| self.stop(""))
+    }
+}
+pub trait FromArg: Sized {
+    const WHAT: &'static str;
+    fn from_arg(s: &str) -> Option<Self>;
+}
+macro_rules! from_arg { ($what:literal: $($t:ty)*) => { $(impl FromArg for $t {
+    const WHAT: &'static str = $what;
+    fn from_arg(s: &str) -> Option<Self> { s.parse().ok() }
+})* } }
+from_arg!("a whole number": i8 i16 i32 i64 u8 u16 u32 u64 usize isize);
+from_arg!("a number": f32 f64);
+from_arg!("`true` or `false`": bool);
+from_arg!("text": String);
+
+// ---- numbers
+
+pub trait Num: Copy {
+    fn add(self, o: Self, at: &str) -> Self;
+    fn sub(self, o: Self, at: &str) -> Self;
+    fn mul(self, o: Self, at: &str) -> Self;
+    fn div(self, o: Self, at: &str) -> Self;
+    fn rem(self, o: Self, at: &str) -> Self;
+    fn neg(self, at: &str) -> Self;
+    fn zero() -> Self;
+}
+pub trait Int: Num {
+    fn wrap_add(self, o: Self, at: &str) -> Self;
+    fn wrap_sub(self, o: Self, at: &str) -> Self;
+    fn wrap_mul(self, o: Self, at: &str) -> Self;
+    fn shl(self, o: Self, at: &str) -> Self;
+    fn shr(self, o: Self, at: &str) -> Self;
+    fn abs(self, at: &str) -> Self;
+    fn pow(self, e: u32, at: &str) -> Self;
+    fn narrow(n: i128) -> Option<Self>;
+    fn wide(self) -> i128;
+    const NAME: &'static str;
+}
+#[cold]
+#[inline(never)]
+fn overflow(op: &str, ty: &str, at: &str) -> ! {
+    trap(&format!("integer overflow in `{op}` on `{ty}` (it traps, always; `{op}%` wraps)"), at)
+}
+macro_rules! checked { ($a:expr, $f:ident, $b:expr, $op:literal, $t:ty, $at:expr) => {
+    match $a.$f($b) { Some(x) => x, None => overflow($op, stringify!($t), $at) }
+} }
+macro_rules! ints { ($($t:ident)*) => { $(
+    impl Num for $t {
+        #[inline(always)] fn add(self, o: Self, at: &str) -> Self { checked!(self, checked_add, o, "+", $t, at) }
+        #[inline(always)] fn sub(self, o: Self, at: &str) -> Self { checked!(self, checked_sub, o, "-", $t, at) }
+        #[inline(always)] fn mul(self, o: Self, at: &str) -> Self { checked!(self, checked_mul, o, "*", $t, at) }
+        #[inline(always)] fn div(self, o: Self, at: &str) -> Self {
+            if o == 0 { trap("division by zero", at) }
+            checked!(self, checked_div, o, "/", $t, at)
+        }
+        #[inline(always)] fn rem(self, o: Self, at: &str) -> Self {
+            if o == 0 { trap("remainder by zero", at) }
+            checked!(self, checked_rem, o, "%", $t, at)
+        }
+        #[inline(always)] fn neg(self, at: &str) -> Self {
+            match self.checked_neg() { Some(x) => x, None => overflow("-", stringify!($t), at) }
+        }
+        #[inline(always)] fn zero() -> Self { 0 }
+    }
+    impl Int for $t {
+        #[inline(always)] fn wrap_add(self, o: Self, _: &str) -> Self { self.wrapping_add(o) }
+        #[inline(always)] fn wrap_sub(self, o: Self, _: &str) -> Self { self.wrapping_sub(o) }
+        #[inline(always)] fn wrap_mul(self, o: Self, _: &str) -> Self { self.wrapping_mul(o) }
+        #[inline(always)] fn shl(self, o: Self, at: &str) -> Self {
+            // A bit shifted out is an overflow.
+            let r = u32::try_from(o).ok().and_then(|n| self.checked_shl(n).filter(|r| r >> n == self));
+            match r { Some(x) => x, None => overflow("<<", stringify!($t), at) }
+        }
+        #[inline(always)] fn shr(self, o: Self, at: &str) -> Self {
+            match u32::try_from(o).ok().and_then(|n| self.checked_shr(n)) { Some(x) => x, None => overflow(">>", stringify!($t), at) }
+        }
+        fn abs(self, at: &str) -> Self { if self < Self::zero() { Num::neg(self, at) } else { self } }
+        fn pow(self, e: u32, at: &str) -> Self {
+            match self.checked_pow(e) { Some(x) => x, None => trap("integer overflow in `pow`", at) }
+        }
+        fn narrow(n: i128) -> Option<Self> { n.try_into().ok() }
+        fn wide(self) -> i128 { self as i128 }
+        const NAME: &'static str = stringify!($t);
+    }
+    impl Number for $t { fn to_i128(self) -> i128 { self as i128 } fn to_f64(self) -> f64 { self as f64 } }
+    impl Show for $t {
+        fn debug(&self, out: &mut String) { use std::fmt::Write; write!(out, "{self}").unwrap() }
+        fn compound(&self) -> bool { (*self as i128) < 0 }
+    }
+)* } }
+macro_rules! floats { ($($t:ident)*) => { $(
+    impl Num for $t {
+        #[inline(always)] fn add(self, o: Self, _: &str) -> Self { self + o }
+        #[inline(always)] fn sub(self, o: Self, _: &str) -> Self { self - o }
+        #[inline(always)] fn mul(self, o: Self, _: &str) -> Self { self * o }
+        #[inline(always)] fn div(self, o: Self, _: &str) -> Self { self / o }
+        #[inline(always)] fn rem(self, o: Self, _: &str) -> Self { self % o }
+        #[inline(always)] fn neg(self, _: &str) -> Self { -self }
+        #[inline(always)] fn zero() -> Self { 0.0 }
+    }
+    impl Number for $t { fn to_i128(self) -> i128 { self as i128 } fn to_f64(self) -> f64 { self as f64 } }
+    impl Show for $t {
+        fn debug(&self, out: &mut String) {
+            use std::fmt::Write;
+            if self.is_finite() && self.fract() == 0.0 && self.abs() < 1e15 { write!(out, "{self:.1}") } else { write!(out, "{self}") }.unwrap()
+        }
+        fn compound(&self) -> bool { *self < 0.0 }
+    }
+)* } }
+ints!(i8 i16 i32 i64 u8 u16 u32 u64 usize isize);
+floats!(f32 f64);
+
+/// Anything `u32.from` or `f64.from` takes.
+pub trait Number: Copy {
+    fn to_i128(self) -> i128;
+    fn to_f64(self) -> f64;
+}
+impl Number for char {
+    fn to_i128(self) -> i128 { self as i128 }
+    fn to_f64(self) -> f64 { self as u32 as f64 }
+}
+impl Number for bool {
+    fn to_i128(self) -> i128 { self as i128 }
+    fn to_f64(self) -> f64 { self as u8 as f64 }
+}
+#[inline(always)]
+pub fn int_from<T: Int>(x: impl Number, at: &str) -> T {
+    let n = x.to_i128();
+    match T::narrow(n) {
+        Some(x) => x,
+        None => trap(&format!("{n} doesn't fit in {}: use `{}.try_from`", T::NAME, T::NAME), at),
+    }
+}
+pub fn int_try_from<T: Int>(x: impl Number) -> Result<T, String> {
+    let n = x.to_i128();
+    T::narrow(n).ok_or_else(|| format!("{n} doesn't fit in {}", T::NAME))
+}
+fn to_char(n: i128) -> Option<char> { u32::try_from(n).ok().and_then(char::from_u32) }
+pub fn char_from(x: impl Number, at: &str) -> char {
+    let n = x.to_i128();
+    to_char(n).unwrap_or_else(|| trap(&format!("{n} is not a character"), at))
+}
+pub fn char_try_from(x: impl Number) -> Result<char, String> {
+    let n = x.to_i128();
+    to_char(n).ok_or_else(|| format!("{n} is not a character"))
+}
+pub fn int_abs<T: Int>(x: T, at: &str) -> T { x.abs(at) }
+pub fn int_pow<T: Int>(x: T, e: u32, at: &str) -> T { x.pow(e, at) }
+pub fn int_min<T: Ord>(a: T, b: T) -> T { a.min(b) }
+pub fn int_max<T: Ord>(a: T, b: T) -> T { a.max(b) }
+macro_rules! float_fns { ($($name:ident $f:ident)*) => { $(pub fn $name<T: Float>(x: T) -> T { T::of(x.f64().$f()) })* } }
+pub trait Float: Copy { fn f64(self) -> f64; fn of(x: f64) -> Self; }
+impl Float for f64 { fn f64(self) -> f64 { self } fn of(x: f64) -> f64 { x } }
+impl Float for f32 { fn f64(self) -> f64 { self as f64 } fn of(x: f64) -> f32 { x as f32 } }
+float_fns!(float_sqrt sqrt float_abs abs float_floor floor float_ceil ceil float_round round);
+pub fn float_min<T: Float>(a: T, b: T) -> T { T::of(a.f64().min(b.f64())) }
+pub fn float_max<T: Float>(a: T, b: T) -> T { T::of(a.f64().max(b.f64())) }
+pub fn float_ieee_eq<T: Float>(a: T, b: T) -> bool { a.f64() == b.f64() }
+pub fn float_total_cmp<T: Float>(a: T, b: T) -> i32 { a.f64().total_cmp(&b.f64()) as i32 }
+#[inline(always)]
+pub fn order<T: PartialOrd>(a: T, b: T, at: &str) -> Ordering {
+    match a.partial_cmp(&b) {
+        Some(o) => o,
+        None => trap("a NaN can't be ordered: use `total_cmp`", at),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Range<T> { start: T, end: T }
+impl<T: Int> Range<T> {
+    pub fn new(start: T, end: T, inclusive: bool, at: &str) -> Self {
+        let end = match T::narrow(end.wide() + inclusive as i128) {
+            Some(end) => end,
+            None => trap("this range ends past the largest value of its type", at),
+        };
+        Range { start, end }
+    }
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = T> {
+        (self.start.wide()..self.end.wide()).map(|n| T::narrow(n).unwrap())
+    }
+}
+
+// ---- text
+
+/// The text of a value: `display` for `#{x}`, `debug` for `#{x:?}`.
+pub trait Show {
+    fn debug(&self, out: &mut String);
+    fn display(&self, out: &mut String) { self.debug(out) }
+    /// Needs parentheses inside a variant: `Some (Some 1)`.
+    fn compound(&self) -> bool { false }
+}
+pub fn payload(x: &impl Show, out: &mut String) {
+    out.push(' ');
+    if x.compound() {
+        out.push('(');
+        x.debug(out);
+        out.push(')');
+    } else {
+        x.debug(out);
+    }
+}
+impl<T: Show + ?Sized> Show for &T {
+    fn debug(&self, out: &mut String) { (**self).debug(out) }
+    fn display(&self, out: &mut String) { (**self).display(out) }
+    fn compound(&self) -> bool { (**self).compound() }
+}
+impl<T: Show> Show for Box<T> {
+    fn debug(&self, out: &mut String) { (**self).debug(out) }
+    fn compound(&self) -> bool { (**self).compound() }
+}
+impl Show for () { fn debug(&self, out: &mut String) { out.push_str("()") } }
+impl Show for bool { fn debug(&self, out: &mut String) { out.push_str(if *self { "true" } else { "false" }) } }
+impl Show for char {
+    fn debug(&self, out: &mut String) { out.push_str(&format!("{self:?}")) }
+    fn display(&self, out: &mut String) { out.push(*self) }
+}
+impl Show for String {
+    fn debug(&self, out: &mut String) { out.push_str(&format!("{self:?}")) }
+    fn display(&self, out: &mut String) { out.push_str(self) }
+}
+fn list<T: Show>(items: impl Iterator<Item = T>, out: &mut String) {
+    for (i, x) in items.enumerate() {
+        if i > 0 { out.push_str(", ") }
+        x.debug(out);
+    }
+}
+impl<T: Show> Show for Vec<T> {
+    fn debug(&self, out: &mut String) { out.push('['); list(self.iter(), out); out.push(']') }
+}
+impl<K: Show, V: Show> Show for Map<K, V> {
+    fn debug(&self, out: &mut String) {
+        out.push('{');
+        for (i, (k, v)) in self.iter().enumerate() {
+            if i > 0 { out.push_str(", ") }
+            k.debug(out);
+            out.push_str(": ");
+            v.debug(out);
+        }
+        out.push('}')
+    }
+}
+impl<T: Show> Show for Range<T> {
+    fn debug(&self, out: &mut String) { self.start.debug(out); out.push_str(".."); self.end.debug(out) }
+}
+impl<T: Show> Show for Option<T> {
+    fn debug(&self, out: &mut String) {
+        match self { Some(x) => { out.push_str("Some"); payload(x, out) } None => out.push_str("None") }
+    }
+    fn compound(&self) -> bool { self.is_some() }
+}
+impl<T: Show, E: Show> Show for Result<T, E> {
+    fn debug(&self, out: &mut String) {
+        match self { Ok(x) => { out.push_str("Ok"); payload(x, out) } Err(x) => { out.push_str("Err"); payload(x, out) } }
+    }
+    fn compound(&self) -> bool { true }
+}
+macro_rules! tuples { ($(($($t:ident $i:tt)*))*) => { $(impl<$($t: Show),*> Show for ($($t,)*) {
+    fn debug(&self, out: &mut String) {
+        out.push('(');
+        $( if $i > 0 { out.push_str(", ") } self.$i.debug(out); )*
+        out.push(')')
+    }
+})* } }
+tuples!((A 0) (A 0 B 1) (A 0 B 1 C 2) (A 0 B 1 C 2 D 3) (A 0 B 1 C 2 D 3 E 4) (A 0 B 1 C 2 D 3 E 4 F 5));
+
+pub fn pad(out: &mut String, fill: char, align: char, width: usize, body: impl FnOnce(&mut String)) {
+    let mut s = String::new();
+    body(&mut s);
+    let gap = width.saturating_sub(s.chars().count());
+    let left = match align { '<' => 0, '>' => gap, _ => gap / 2 };
+    out.extend(std::iter::repeat_n(fill, left));
+    out.push_str(&s);
+    out.extend(std::iter::repeat_n(fill, gap - left));
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Error(String);
+impl Show for Error {
+    fn debug(&self, out: &mut String) { self.0.debug(out) }
+    fn display(&self, out: &mut String) { out.push_str(&self.0) }
+}
+pub fn error_new(text: String) -> Error { Error(text) }
+
+// ---- standard library stand-ins
+
+pub fn clone<T: Clone>(x: &T) -> T { x.clone() }
+pub fn drop<T>(_: T) {}
+
+pub fn string_len(s: &String) -> usize { s.len() }
+pub fn string_is_empty(s: &String) -> bool { s.is_empty() }
+pub fn string_lower(s: &String) -> String { s.to_lowercase() }
+pub fn string_upper(s: &String) -> String { s.to_uppercase() }
+pub fn string_trim(s: &String) -> String { s.trim().into() }
+pub fn string_lines(s: &String) -> Vec<String> { s.lines().map(String::from).collect() }
+pub fn string_words(s: &String) -> Vec<String> { s.split_whitespace().map(String::from).collect() }
+pub fn string_chars(s: &String) -> Vec<char> { s.chars().collect() }
+pub fn string_bytes(s: &String) -> Vec<u8> { s.bytes().collect() }
+pub fn string_parse<T: std::str::FromStr>(s: &String) -> Result<T, String> {
+    s.trim().parse().map_err(|_| format!("`{s}` is not a number"))
+}
+pub fn string_push_str(s: &mut String, x: &String) { s.push_str(x) }
+pub fn string_push(s: &mut String, c: char) { s.push(c) }
+pub fn string_contains(s: &String, x: &String) -> bool { s.contains(x.as_str()) }
+pub fn string_starts_with(s: &String, x: &String) -> bool { s.starts_with(x.as_str()) }
+pub fn string_ends_with(s: &String, x: &String) -> bool { s.ends_with(x.as_str()) }
+pub fn string_split(s: &String, x: &String) -> Vec<String> { s.split(x.as_str()).map(String::from).collect() }
+pub fn string_replace(s: &String, a: &String, b: &String) -> String { s.replace(a.as_str(), b) }
+pub fn string_repeat(s: &String, n: usize) -> String { s.repeat(n) }
+pub fn string_find(s: &String, x: &String) -> Option<usize> { s.find(x.as_str()) }
+
+pub fn char_is_digit(c: char) -> bool { c.is_ascii_digit() }
+pub fn char_is_alphabetic(c: char) -> bool { c.is_alphabetic() }
+pub fn char_is_whitespace(c: char) -> bool { c.is_whitespace() }
+pub fn char_is_uppercase(c: char) -> bool { c.is_uppercase() }
+pub fn char_is_lowercase(c: char) -> bool { c.is_lowercase() }
+pub fn char_to_digit(c: char) -> Option<u32> { c.to_digit(10) }
+pub fn char_lower(c: char) -> char { c.to_ascii_lowercase() }
+pub fn char_upper(c: char) -> char { c.to_ascii_uppercase() }
+
+#[inline(always)]
+pub fn index(i: usize, len: usize, at: &str) -> usize {
+    if i >= len { out_of_bounds(i, len, at) }
+    i
+}
+#[cold]
+#[inline(never)]
+fn out_of_bounds(i: usize, len: usize, at: &str) -> ! {
+    trap(&format!("index {i} is out of bounds for length {len}"), at)
+}
+#[inline(always)]
+pub fn at<'a, T>(v: &'a Vec<T>, i: usize, at: &str) -> &'a T { &v[index(i, v.len(), at)] }
+#[inline(always)]
+pub fn at_mut<'a, T>(v: &'a mut Vec<T>, i: usize, at: &str) -> &'a mut T { let i = index(i, v.len(), at); &mut v[i] }
+pub fn vector_len<T>(v: &Vec<T>) -> usize { v.len() }
+pub fn vector_is_empty<T>(v: &Vec<T>) -> bool { v.is_empty() }
+pub fn vector_push<T>(v: &mut Vec<T>, x: T) { v.push(x) }
+pub fn vector_pop<T>(v: &mut Vec<T>) -> Option<T> { v.pop() }
+pub fn vector_insert<T>(v: &mut Vec<T>, i: usize, x: T, at: &str) {
+    if i > v.len() { trap(&format!("insert index {i} is out of bounds for length {}", v.len()), at) }
+    v.insert(i, x)
+}
+pub fn vector_remove<T>(v: &mut Vec<T>, i: usize, at: &str) -> T { v.remove(index(i, v.len(), at)) }
+pub fn vector_slice<T: Copy>(v: &Vec<T>, r: Range<usize>, at: &str) -> Vec<T> {
+    match v.get(r.start..r.end) {
+        Some(s) => s.to_vec(),
+        None => trap(&format!("the slice {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at),
+    }
+}
+pub fn vector_reverse<T>(v: &mut Vec<T>) { v.reverse() }
+pub fn vector_sort<T: Ord>(v: &mut Vec<T>) { v.sort() }
+pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vec<T>, mut key: impl FnMut(&T) -> K) {
+    v.sort_by_cached_key(|x| ByOrder(key(x)))
+}
+/// Orders keys as `<` does; a NaN traps, as it does there.
+struct ByOrder<K>(K);
+impl<K: PartialOrd> PartialEq for ByOrder<K> { fn eq(&self, o: &Self) -> bool { self.cmp(o).is_eq() } }
+impl<K: PartialOrd> Eq for ByOrder<K> {}
+impl<K: PartialOrd> PartialOrd for ByOrder<K> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
+impl<K: PartialOrd> Ord for ByOrder<K> { fn cmp(&self, o: &Self) -> Ordering { order(&self.0, &o.0, "a sort key") } }
+pub fn vector_extend<T>(v: &mut Vec<T>, more: Vec<T>) { v.extend(more) }
+pub fn vector_contains<T: PartialEq>(v: &Vec<T>, x: &T) -> bool { v.contains(x) }
+pub fn vector_filled<T: Clone>(n: usize, x: T) -> Vec<T> { vec![x; n] }
+pub fn vector_with_capacity<T>(n: usize) -> Vec<T> { Vec::with_capacity(n) }
+pub fn range_to_vector<T: Int>(r: &Range<T>) -> Vec<T> { r.iter().collect() }
+
+pub fn items_count(it: impl Iterator) -> usize { it.count() }
+pub fn items_sum<T: Num>(it: impl Iterator<Item = T>, at: &str) -> T { it.fold(T::zero(), |a, x| a.add(x, at)) }
+pub fn items_max<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option<T> {
+    it.reduce(|a, x| if order(&x, &a, at).is_gt() { x } else { a })
+}
+pub fn items_min<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option<T> {
+    it.reduce(|a, x| if order(&x, &a, at).is_lt() { x } else { a })
+}
+pub fn items_first<T>(mut it: impl Iterator<Item = T>) -> Option<T> { it.next() }
+pub fn items_last<T>(mut it: impl DoubleEndedIterator<Item = T>) -> Option<T> { it.next_back() }
+pub fn items_get<T>(mut it: impl Iterator<Item = T>, i: usize) -> Option<T> { it.nth(i) }
+pub fn items_enumerate<T>(it: impl Iterator<Item = T>) -> Vec<(usize, T)> { it.enumerate().collect() }
+pub fn items_take<T>(it: impl Iterator<Item = T>, n: usize) -> Vec<T> { it.take(n).collect() }
+pub fn items_skip<T>(it: impl Iterator<Item = T>, n: usize) -> Vec<T> { it.skip(n).collect() }
+pub fn items_zip<T, U>(a: impl Iterator<Item = T>, b: impl Iterator<Item = U>) -> Vec<(T, U)> { a.zip(b).collect() }
+pub fn items_join<T: Show>(it: impl Iterator<Item = T>, sep: &String) -> String {
+    let mut s = String::new();
+    for (i, x) in it.enumerate() {
+        if i > 0 { s.push_str(sep) }
+        x.display(&mut s);
+    }
+    s
+}
+pub fn items_map<T, U>(it: impl Iterator<Item = T>, f: impl FnMut(T) -> U) -> Vec<U> { it.map(f).collect() }
+pub fn items_filter<T>(it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Vec<T> { it.filter(f).collect() }
+pub fn items_filter_copied<T: Copy>(it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Vec<T> { it.filter(|x| f(*x)).collect() }
+pub fn items_find<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Option<T> { it.find(f) }
+pub fn items_find_copied<T: Copy>(mut it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Option<T> { it.find(|x| f(*x)) }
+pub fn items_any<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(T) -> bool) -> bool { it.any(f) }
+pub fn items_all<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(T) -> bool) -> bool { it.all(f) }
+pub fn items_fold<T, A>(it: impl Iterator<Item = T>, a: A, f: impl FnMut(A, T) -> A) -> A { it.fold(a, f) }
+
+pub fn option_is_some<T>(x: &Option<T>) -> bool { x.is_some() }
+pub fn option_is_none<T>(x: &Option<T>) -> bool { x.is_none() }
+pub fn option_unwrap<T>(x: Option<T>, at: &str) -> T { x.unwrap_or_else(|| trap("called `unwrap` on None", at)) }
+pub fn option_expect<T>(x: Option<T>, m: &String, at: &str) -> T { x.unwrap_or_else(|| trap(m, at)) }
+pub fn option_unwrap_or<T>(x: Option<T>, d: T) -> T { x.unwrap_or(d) }
+pub fn option_unwrap_or_else<T>(x: Option<T>, f: impl FnOnce() -> T) -> T { x.unwrap_or_else(f) }
+pub fn option_map<T, U>(x: Option<T>, f: impl FnOnce(T) -> U) -> Option<U> { x.map(f) }
+pub fn result_is_ok<T, E>(x: &Result<T, E>) -> bool { x.is_ok() }
+pub fn result_is_err<T, E>(x: &Result<T, E>) -> bool { x.is_err() }
+pub fn result_unwrap<T, E: Show>(x: Result<T, E>, at: &str) -> T {
+    x.unwrap_or_else(|e| {
+        let mut s = String::from("called `unwrap` on Err");
+        payload(&e, &mut s);
+        trap(&s, at)
+    })
+}
+pub fn result_expect<T, E>(x: Result<T, E>, m: &String, at: &str) -> T { x.unwrap_or_else(|_| trap(m, at)) }
+pub fn result_unwrap_or<T, E>(x: Result<T, E>, d: T) -> T { x.unwrap_or(d) }
+pub fn result_map<T, U, E>(x: Result<T, E>, f: impl FnOnce(T) -> U) -> Result<U, E> { x.map(f) }
+pub fn result_map_err<T, E, F>(x: Result<T, E>, f: impl FnOnce(E) -> F) -> Result<T, F> { x.map_err(f) }
+
+/// A hash map that keeps insertion order (D267): the entries in a row, and
+/// a table of their positions.
+#[derive(Clone)]
+pub struct Map<K, V> {
+    entries: Vec<(u64, K, V)>,
+    /// Position + 1 of an entry, or 0; the length is a power of two.
+    table: Vec<u32>,
+    hasher: RandomState,
+}
+impl<K, V> Map<K, V> {
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> { self.entries.iter().map(|e| (&e.1, &e.2)) }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> { self.entries.iter_mut().map(|e| (&e.1, &mut e.2)) }
+    pub fn into_iter(self) -> impl Iterator<Item = (K, V)> { self.entries.into_iter().map(|e| (e.1, e.2)) }
+    fn rebuild(&mut self) {
+        let size = (self.entries.len() * 2 + 2).next_power_of_two().max(8);
+        self.table = vec![0; size];
+        for (i, e) in self.entries.iter().enumerate() {
+            let mut slot = e.0 as usize & (size - 1);
+            while self.table[slot] != 0 { slot = (slot + 1) & (size - 1) }
+            self.table[slot] = i as u32 + 1;
+        }
+    }
+}
+impl<K: Hash + Eq, V> Map<K, V> {
+    /// The entry with this key, or its hash and the free slot for it.
+    fn find(&self, k: &K) -> Result<usize, (u64, usize)> {
+        let hash = self.hasher.hash_one(k);
+        if self.table.is_empty() { return Err((hash, 0)) }
+        let mask = self.table.len() - 1;
+        let mut slot = hash as usize & mask;
+        loop {
+            match self.table[slot] {
+                0 => return Err((hash, slot)),
+                i => {
+                    let e = &self.entries[i as usize - 1];
+                    if e.0 == hash && e.1 == *k { return Ok(i as usize - 1) }
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    fn add(&mut self, (hash, slot): (u64, usize), k: K, v: V) {
+        self.entries.push((hash, k, v));
+        if self.entries.len() * 4 > self.table.len() * 3 {
+            self.rebuild();
+        } else {
+            self.table[slot] = self.entries.len() as u32;
+        }
+    }
+}
+pub fn map_new<K, V>() -> Map<K, V> { Map { entries: vec![], table: vec![], hasher: RandomState::new() } }
+pub fn map_len<K, V>(m: &Map<K, V>) -> usize { m.entries.len() }
+pub fn map_is_empty<K, V>(m: &Map<K, V>) -> bool { m.entries.is_empty() }
+pub fn map_keys<K, V>(m: &Map<K, V>) -> Vec<&K> { m.iter().map(|e| e.0).collect() }
+pub fn map_keys_copied<K: Copy, V>(m: &Map<K, V>) -> Vec<K> { m.iter().map(|e| *e.0).collect() }
+pub fn map_values<K, V>(m: &Map<K, V>) -> Vec<&V> { m.iter().map(|e| e.1).collect() }
+pub fn map_values_copied<K, V: Copy>(m: &Map<K, V>) -> Vec<V> { m.iter().map(|e| *e.1).collect() }
+pub fn map_get<'a, K: Hash + Eq, V>(m: &'a Map<K, V>, k: &K) -> Option<&'a V> { m.find(k).ok().map(|i| &m.entries[i].2) }
+pub fn map_get_copied<K: Hash + Eq, V: Copy>(m: &Map<K, V>, k: &K) -> Option<V> { map_get(m, k).copied() }
+pub fn map_contains_key<K: Hash + Eq, V>(m: &Map<K, V>, k: &K) -> bool { m.find(k).is_ok() }
+pub fn map_insert<K: Hash + Eq, V>(m: &mut Map<K, V>, k: K, v: V) -> Option<V> {
+    match m.find(&k) {
+        Ok(i) => Some(std::mem::replace(&mut m.entries[i].2, v)),
+        Err(free) => { m.add(free, k, v); None }
+    }
+}
+pub fn map_remove<K: Hash + Eq, V>(m: &mut Map<K, V>, k: &K) -> Option<V> {
+    let i = m.find(k).ok()?;
+    let e = m.entries.remove(i);
+    m.rebuild();
+    Some(e.2)
+}
+pub fn map_entry<'a, K: Hash + Eq + Clone, V: Default>(m: &'a mut Map<K, V>, k: &K) -> &'a mut V {
+    let i = match m.find(k) {
+        Ok(i) => i,
+        Err(free) => { m.add(free, k.clone(), V::default()); m.entries.len() - 1 }
+    };
+    &mut m.entries[i].2
+}
+
+pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(path).map_err(|e| Error(e.to_string())) }
+pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(path, text).map_err(|e| Error(e.to_string())) }
+pub fn io_read_line() -> Option<String> {
+    flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) => None,
+        Ok(_) => Some(line.trim_end_matches(['\n', '\r']).into()),
+        Err(e) => trap(&e.to_string(), "standard input"),
+    }
+}

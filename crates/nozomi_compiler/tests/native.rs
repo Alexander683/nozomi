@@ -1,0 +1,86 @@
+//! `nozomi build` on the same programs the interpreter runs: a native
+//! program must print exactly what the interpreter does (D244). And the
+//! programs in `tests/ownership-errors/`, which the interpreter accepts,
+//! must fail to build with the errors in `x.expect`, one
+//! `line: error[code]: message` per line.
+//!
+//! These need `rustc`. Builds aren't optimized here, to keep them fast.
+
+use nozomi_compiler::build::{build, BuildError};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+/// Run `check` on every `.nz` file in a folder, a few at a time.
+fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String> + Sync) {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root().join(folder)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "nz")).collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                while let Some(p) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+                    let work = std::env::temp_dir().join(format!("nozomi-test-{}-{name}", std::process::id()));
+                    let result = check(p, &work);
+                    let _ = std::fs::remove_dir_all(&work);
+                    if let Err(e) = result {
+                        failures.lock().unwrap().push(format!("== {name}\n{e}"));
+                    }
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    assert!(failures.is_empty(), "{} of {} programs failed:\n{}", failures.len(), paths.len(), failures.join("\n"));
+}
+
+fn show(e: BuildError, source: &str) -> String {
+    match e {
+        BuildError::Tool(m) => m,
+        BuildError::Program(errors) => {
+            let lines: Vec<String> = errors.iter().map(|e| format!("{}: error[{}]: {}", nozomi_compiler::line_col(source, e.span.start).0, e.code, e.message)).collect();
+            lines.join("\n")
+        }
+    }
+}
+
+#[test]
+fn native_programs_print_what_the_interpreter_does() {
+    each_program("tests/programs", |path, work| {
+        let source = std::fs::read_to_string(path).unwrap();
+        let program = work.join("program");
+        build(&path.to_string_lossy(), &source, work, &program, false).map_err(|e| show(e, &source))?;
+        let args = std::fs::read_to_string(path.with_extension("args")).unwrap_or_default();
+        let out = Command::new(&program).args(args.split_whitespace()).current_dir(root()).output().map_err(|e| e.to_string())?;
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if let Ok(expected) = std::fs::read_to_string(path.with_extension("err")) {
+            let got = stderr.lines().next().unwrap_or("").trim_start_matches("error: ");
+            return if got == expected.trim() && out.status.code() == Some(1) { Ok(()) } else { Err(format!("expected the error\n  {}\ngot\n  {stderr}", expected.trim())) };
+        }
+        let expected = std::fs::read_to_string(path.with_extension("out")).unwrap_or_default();
+        if stdout == expected && out.status.success() { Ok(()) } else { Err(format!("--- expected\n{expected}--- got ({})\n{stdout}{stderr}", out.status)) }
+    });
+}
+
+#[test]
+fn ownership_mistakes_get_the_right_errors() {
+    each_program("tests/ownership-errors", |path, work| {
+        let source = std::fs::read_to_string(path).unwrap();
+        let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
+            Ok(()) => "no error".to_string(),
+            Err(e) => show(e, &source),
+        };
+        let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
+        if got == expected.trim() { Ok(()) } else { Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim())) }
+    });
+}

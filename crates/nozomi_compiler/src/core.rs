@@ -1,0 +1,234 @@
+//! The typed core: what every backend compiles.
+//!
+//! `lower.rs` turns the AST and the checker's types into this small
+//! language. Nothing is implicit any more: every type is concrete (generic
+//! functions are copied once per set of types), every copy, move and borrow
+//! is written out, methods and pipes are plain calls, and local functions
+//! are top-level functions that take what they captured as parameters.
+//! `rust.rs` prints it as Rust; a native backend will read the same tree.
+
+use crate::ast::{BinOp, Span};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Ty {
+    Unit,
+    Bool,
+    Char,
+    Int(&'static str),
+    Float(&'static str),
+    Str,
+    /// `Error` and `Io.Error`: a message.
+    Error,
+    Vector(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Range(Box<Ty>),
+    Option(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    Tuple(Vec<Ty>),
+    /// A struct or an enum: its name and type arguments. `Program::types`
+    /// has its definition.
+    Named(String, Vec<Ty>),
+    Fn(Vec<Ty>, Box<Ty>),
+    Ref(Box<Ty>),
+    RefMut(Box<Ty>),
+}
+
+impl Ty {
+    /// The type behind any references.
+    pub fn strip(&self) -> &Ty {
+        match self {
+            Ty::Ref(t) | Ty::RefMut(t) => t.strip(),
+            t => t,
+        }
+    }
+    pub fn by_ref(self) -> Ty {
+        Ty::Ref(Box::new(self))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Program {
+    pub types: Vec<TypeDef>,
+    pub fns: Vec<Function>,
+    /// The function `main` became, and how to fill its parameters from the
+    /// command line.
+    pub main: String,
+    pub args: Vec<MainArg>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MainArg {
+    pub name: String,
+    pub ty: Ty,
+    pub flag: bool,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug)]
+pub struct TypeDef {
+    /// `Ty::Named(..)`
+    pub ty: Ty,
+    pub copy: bool,
+    pub deriving: Vec<String>,
+    pub kind: TypeKind,
+}
+
+#[derive(Debug)]
+pub enum TypeKind {
+    Struct(Vec<Field>),
+    Enum(Vec<Variant>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub name: String,
+    pub ty: Ty,
+    /// The type contains itself through this field, so it is stored in a
+    /// box (D278).
+    pub boxed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Variant {
+    pub name: String,
+    pub record: bool,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug)]
+pub struct Function {
+    pub name: String,
+    pub params: Vec<(String, Ty)>,
+    pub ret: Ty,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: Kind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Kind {
+    Unit,
+    Bool(bool),
+    Int(i128),
+    Float(f64),
+    Char(char),
+    Str(String),
+
+    // Places: a value's home. Reading one is always a `Copy`, a `Move` or a
+    // borrow.
+    Local(String),
+    /// A field of a struct place, or an element of a tuple place.
+    Field(Box<Expr>, String, bool),
+    /// An element of a Vector place; out of bounds traps.
+    Index(Box<Expr>, Box<Expr>),
+    /// What a reference points to.
+    Deref(Box<Expr>),
+
+    Copy(Box<Expr>),
+    Move(Box<Expr>),
+    Ref(Box<Expr>),
+    RefMut(Box<Expr>),
+
+    /// Arithmetic on two numbers of one type; overflow traps (D75).
+    Arith(BinOp, Box<Expr>, Box<Expr>),
+    /// Both operands are references.
+    Compare(BinOp, Box<Expr>, Box<Expr>),
+    And(Box<Expr>, Box<Expr>),
+    Or(Box<Expr>, Box<Expr>),
+    Not(Box<Expr>),
+    Neg(Box<Expr>),
+
+    Call(String, Vec<Expr>),
+    CallValue(Box<Expr>, Vec<Expr>),
+    /// A stand-in for the standard library, by name: `vector.push`.
+    Std(&'static str, Vec<Expr>),
+    /// The largest or smallest value of an integer type, or `PI`.
+    Limit(&'static str),
+    Closure(Vec<(String, Ty)>, Box<Expr>),
+
+    Tuple(Vec<Expr>),
+    Vector(Vec<Expr>),
+    Range(Box<Expr>, Box<Expr>, bool),
+    Struct(Vec<(String, Expr)>),
+    /// A variant of `Expr::ty`, with its payload in order.
+    Variant(String, Vec<Expr>),
+    /// The base by value, and the fields that change.
+    Update(Box<Expr>, Vec<(String, Expr)>),
+
+    /// The string a literal with holes builds.
+    Format(Vec<Part>),
+    If(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+    Match(Box<Expr>, Vec<Arm>),
+    Block(Vec<Stmt>, Option<Box<Expr>>),
+    /// `return`, `fail` and the failing side of `?`.
+    Return(Box<Expr>),
+    Break,
+    Next,
+    /// `...`
+    Todo,
+}
+
+#[derive(Debug, Clone)]
+pub enum Part {
+    Text(String),
+    /// A borrowed value and its format spec.
+    Hole(Expr, Option<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: Pat,
+    /// Runs before anything is moved, so it has its own pattern that only
+    /// borrows from the matched value.
+    pub guard: Option<(Pat, Expr)>,
+    pub body: Expr,
+}
+
+/// A pattern. How it binds follows from the matched value: a value is taken
+/// apart, a reference gives references (and copies of `Copy` values, D276).
+#[derive(Debug, Clone)]
+pub enum Pat {
+    Wild,
+    /// Bind a name of this type; `true` copies the value out of a borrow.
+    Bind(String, Ty, bool),
+    Bool(bool),
+    Int(i128),
+    Char(char),
+    Str(String),
+    Tuple(Vec<Pat>),
+    Struct(Ty, Vec<(Field, Pat)>),
+    Variant(Ty, Variant, Vec<Pat>),
+    Slice { before: Vec<Pat>, rest: Option<Box<Pat>>, open: bool, after: Vec<Pat> },
+    /// The value here is itself a reference (`true`: a mutable one).
+    Deref(bool, Box<Pat>),
+    As(Box<Pat>, Box<Pat>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    /// `else_` runs, and leaves the block, when the pattern doesn't match.
+    Let { pat: Pat, value: Expr, else_: Option<Expr> },
+    Assign(Expr, Expr),
+    /// `place op= value`
+    Update(Expr, BinOp, Expr, Span),
+    For { pat: Pat, iter: Iter, body: Expr },
+    While(Expr, Expr),
+    Expr(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub enum Iter {
+    /// A range: start, end, inclusive.
+    Range(Expr, Expr, bool),
+    /// A Vector or Map: borrowed, borrowed mutably or consumed, as its
+    /// type says.
+    Items(Expr),
+    /// A user iterator, by value, and its `next`.
+    User(Expr, String),
+}

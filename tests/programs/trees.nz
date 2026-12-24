@@ -1,0 +1,62 @@
+/// Recursive types, guards, nested patterns, and local functions that
+/// change what they capture.
+enum Tree
+  | Leaf
+  | Node Tree i64 Tree
+
+let rec insert tree value =
+  match move tree with
+    | .Leaf -> .Node .Leaf value .Leaf
+    | .Node left x right when value < x -> .Node (insert left value) x right
+    | .Node left x right when value > x -> .Node left x (insert right value)
+    | same -> same
+
+let rec depth tree =
+  match tree with
+    | .Leaf -> 0
+    | .Node l _ r ->
+      let (a, b): (u32, u32) = (depth l, depth r)
+      1 + a.max b
+
+let rec contains tree value =
+  match tree with
+    | .Leaf -> false
+    | .Node _ x _ when x == value -> true
+    | .Node l x r -> if value < x then contains l value else contains r value
+
+let to_vector tree =
+  let mut out: Vector<i64> = Vector.new
+  let rec walk t =
+    match t with
+      | .Leaf -> ()
+      | .Node l x r ->
+        walk l
+        out.push x
+        walk r
+  walk tree
+  out
+
+struct Chain
+  value: i64
+  next: Chain?
+
+let rec chain_sum (c: &Chain) =
+  match c.next with
+    | Some rest -> c.value + chain_sum rest
+    | None -> c.value
+
+let kind (pair: (i32, i32)) =
+  match pair with
+    | (0, _) | (_, 0) -> "zero"
+    | (a, b) when a == b -> "same"
+    | (1, b) -> "one and #{b}"
+    | _ -> "other"
+
+let main () =
+  let mut tree = Tree.Leaf
+  for x in [5, 2, 8, 1, 9, 3, 5]
+    tree = insert tree x
+  print "#{to_vector tree:?} depth #{depth tree} #{contains tree 8} #{contains tree 7}"
+  let c = Chain { value: 1, next: Some (Chain { value: 2, next: None }) }
+  print "#{chain_sum c} #{c:?}"
+  print "#{kind (0, 4)}, #{kind (3, 3)}, #{kind (1, 5)}, #{kind (4, 5)}"
