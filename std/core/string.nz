@@ -18,12 +18,10 @@ impl String
     bytes.append self.bytes 0 self.len
     bytes
 
-  /// Makes room for this many more bytes. The size at least doubles, so
-  /// adding a little at a time stays cheap.
-  let reserve &mut self (more: usize) =
-    let needed = self.len + more
-    return () if needed <= self.bytes.capacity
-    let mut grown = Self.with_capacity (needed.max (self.len * 2) |> .max 8)
+  /// Moves to new memory with room for this many more bytes. The size at least
+  /// doubles, so adding a little at a time stays cheap.
+  let grow &mut self (more: usize) =
+    let mut grown = Self.with_capacity ((self.len + more).max (self.len * 2) |> .max 8)
     grown.bytes.append self.bytes 0 self.len
     self = grown
 
@@ -31,18 +29,16 @@ impl String
 
   let push &mut self (c: char) =
     let code = u32.from c
-    if code < 0x80 then
-      self.reserve 1
-      // SAFETY: there is room for it.
-      unsafe self.bytes.fill_next (u8.from code)
-    else
-      self.push_wide code
+    let room = if code < 0x80 then 1 else 4
+    if self.len + room > self.bytes.capacity then self.grow room
+    // SAFETY: there is room.
+    unsafe
+      if code < 0x80 then self.bytes.fill_next (u8.from code) else self.push_wide code
 
-  /// Adds a character of 2 to 4 bytes.
-  let push_wide &mut self (code: u32) =
+  /// Adds a character of 2 to 4 bytes. The caller checks that there is room.
+  unsafe let push_wide &mut self (code: u32) =
     // The low 6 bits, after the bits that mark a later byte.
     let later (bits: u32) = u8.from (bits && 0x3f) || 0x80
-    self.reserve 4
     // SAFETY: there is room for all 4.
     unsafe
       if code < 0x800 then
@@ -95,8 +91,11 @@ impl String
     let mut chars: Vector<char> = Vector.with_capacity self.len
     let mut at: usize = 0
     while at < self.len
-      chars.push (self.char_at at)
-      at += self.width_at at
+      let width = self.width_at at
+      let c = if width == 1 then char.from self.bytes[at] else self.wide_char_at at
+      // SAFETY: there are at least as many bytes as characters.
+      unsafe chars.fill_next c
+      at += width
     chars
 
   /// A copy of the bytes from `start` up to `end`.
@@ -245,7 +244,8 @@ impl String
     all
 
   let push_part &mut self (text: &Self) (start: usize) (end: usize) =
-    self.reserve (end - start)
+    let size = end - start
+    if self.len + size > self.bytes.capacity then self.grow size
     self.bytes.append text.bytes start end
 
   let repeat &self (count: usize) =
