@@ -80,12 +80,13 @@ impl<'a> Checker<'a> {
             }
         }
         let key = builtin_key(tn);
-        if let Some(sig) = builtin_method(key, name) {
+        if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name)) {
             if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
                 self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
             }
             if let (Ty::Con(_, args), "Vector") = (&rt, key) {
                 match name {
+                    "fill_next" => self.need_unsafe(span, "calling `fill_next`"),
                     "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
                     "contains" => self.need(&args[0], "Eq", span),
                     _ => {}
@@ -197,6 +198,22 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
         }
+    }
+
+    /// What only `std/core/string.nz` may ask of the built-in Vector.
+    fn core_method(&self, key: &str, name: &str) -> Option<&'static str> {
+        let in_string = matches!(self.self_ty.last(), Some(Ty::Con(of, _)) if of == crate::link::CORE_STRING);
+        if !in_string || key != "Vector" {
+            return None;
+        }
+        Some(match name {
+            "capacity" => "Vector<T> -> usize",
+            "append" => "Vector<T> -> Vector<T> -> usize -> usize -> ()",
+            "append_own" => "Vector<T> -> usize -> ()",
+            "fill_next" => "Vector<T> -> T -> ()",
+            "forget_items" => "Vector<T> -> ()",
+            _ => return None,
+        })
     }
 
     pub(super) fn elem_type(&mut self, c: &Ty, span: &Span) -> Ty {

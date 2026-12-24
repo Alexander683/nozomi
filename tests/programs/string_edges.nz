@@ -1,0 +1,69 @@
+/// The corners of String: empty text, letters of 1 to 4 bytes, every kind of
+/// space, and literals that grow.
+let show (label: String) (parts: &Vector<String>) = print "#{label}: #{parts.len} #{parts:?}"
+
+let main () =
+  let empty = ""
+  print "#{empty.len} #{empty.is_empty} #{empty:?} #{empty.trim:?} #{empty.clone == empty}"
+  show "no words" empty.words
+  show "no lines" empty.lines
+  show "split of nothing" ((empty.split ","))
+  show "split by nothing" (("aé語😀".split ""))
+  show "nothing by nothing" ((empty.split ""))
+
+  let text = "aé語😀"
+  print "#{text.len} #{text.chars:?} #{text.bytes:?}"
+  let mut built = ""
+  for c in text.chars
+    built.push c
+  print "#{built == text} #{built.bytes == text.bytes}"
+  let codes: Vector<u32> = [0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x10000, 0x10ffff]
+  for c in codes.map char.from
+    let mut one = ""
+    one.push c
+    print "#{one.bytes:?} #{one.chars[0] == c}"
+
+  show "words" "  one\ttwo three　four é \n".words
+  print "#{"　  é x é  \n".trim:?} #{" \t\n ".trim:?} #{"é".trim:?} #{"a ".trim:?}"
+  show "lines" "one\r\ntwo\n\nthree\r".lines
+  show "last line" "one\n".lines
+  show "one break" "\n".lines
+  show "split" (",a,,b,".split ",")
+  show "longer than the text" ("ab".split "abc")
+  show "overlaps" ("aaaaa".split "aa")
+
+  print "#{text.find "語":?} #{text.find "":?} #{text.find "x":?} #{empty.find "":?} #{empty.find "a":?} #{"aab".find "ab":?}"
+  print "#{text.contains "é語"} #{text.contains ""} #{empty.contains "a"} #{"abc".contains "abcd"} #{"abc".contains "abc"}"
+  print "#{text.starts_with "aé"} #{text.starts_with ""} #{text.starts_with "é"} #{empty.starts_with "a"}"
+  print "#{text.ends_with "😀"} #{text.ends_with ""} #{text.ends_with "語"} #{"a".ends_with "ba"}"
+  print "#{"aaa".replace "a" "bb"} #{"aaa".replace "aa" ""} #{"abé".replace "" "-"} #{"abc".replace "x" "y"} #{empty.replace "" "-"}"
+  print "#{"ab".repeat 3} #{"ab".repeat 0:?} #{empty.repeat 5:?} #{"é".repeat 1}"
+  print "#{"Straße ÉΣ".lower} #{"Straße éς".upper} #{"ΟΔΟΣ".lower}"
+
+  let mut title = "Dr. "
+  let same = title.clone
+  title.push_str "Ada"
+  title.push '!'
+  print "#{title} #{same:?} #{"Dr. ".len}"
+  for _ in 0..title.len
+    let mut again = "Dr. "
+    again.push_str same
+    if again.len != 8 then print again
+  let mut twice = "ab"
+  let copy = twice.clone
+  twice.push_str copy
+  print "#{twice} #{copy}"
+
+  print "#{"a" < "b"} #{"a" < "aa"} #{"é" > "z"} #{"" < "a"} #{"abc" == "abd"} #{"Z" < "a"}"
+  let mut words = "pear apple é fig Zoo app".words
+  words.sort
+  print "#{words.join " "} #{words.max:?} #{words.contains "fig"}"
+  print "#{"tab\t \"quoted\" \\ \n é":?}"
+  let number: Result<i32, String> = " 42 ".parse
+  let wrong: Result<i32, String> = "4x".parse
+  print "#{number:?} #{wrong:?}"
+  print "#{"a=b=c".split_once "=":?} #{"prefix".strip_prefix "pre":?} #{"éa".strip_suffix "a":?}"
+  match title with
+    | "" -> print "empty"
+    | "Dr. Ada!" -> print "the doctor"
+    | _ -> print "someone else"

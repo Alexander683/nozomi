@@ -1,0 +1,38 @@
+0 true "" "" true
+no words: 0 []
+no lines: 0 []
+split of nothing: 1 [""]
+split by nothing: 6 ["", "a", "é", "語", "😀", ""]
+nothing by nothing: 2 ["", ""]
+10 ['a', 'é', '語', '😀'] [97, 195, 169, 232, 170, 158, 240, 159, 152, 128]
+true true
+[127] true
+[194, 128] true
+[223, 191] true
+[224, 160, 128] true
+[239, 191, 191] true
+[240, 144, 128, 128] true
+[244, 143, 191, 191] true
+words: 5 ["one", "two", "three", "four", "é"]
+"é x é" "" "é" "a"
+lines: 4 ["one", "two", "", "three\r"]
+last line: 1 ["one"]
+one break: 1 [""]
+split: 5 ["", "a", "", "b", ""]
+longer than the text: 1 ["ab"]
+overlaps: 3 ["", "", "a"]
+Some 3 Some 0 None Some 0 None Some 1
+true true false false true
+true true false false
+true true false false
+bbbbbb a -a-b-é- abc -
+ababab "" "" é
+straße éς STRASSE ÉΣ οδος
+Dr. Ada! "Dr. " 4
+abab ab
+true true true true false true
+Zoo app apple fig pear é Some "é" true
+"tab\t \"quoted\" \\ \n é"
+Ok 42 Err "`4x` is not a number"
+Some ("a", "b=c") Some "fix" Some "é"
+the doctor

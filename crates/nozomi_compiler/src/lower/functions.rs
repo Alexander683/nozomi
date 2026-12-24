@@ -20,8 +20,8 @@ impl<'a> Lowerer<'a> {
             args.push(MainArg { name, ty: ty.clone(), flag: p.label.is_some(), default });
         }
         let (name, _, _) = self.instance(main, None, None, tys, None);
-        // All of the core Vector, since the runtime uses it too.
-        for (tn, def) in self.core_vector_methods() {
+        // All of the core Vector and String, since the runtime uses them too.
+        for (tn, def) in self.core_methods() {
             self.generic(tn, def);
         }
         let mut p = Program { main: name, args, ..Program::default() };
@@ -68,10 +68,10 @@ impl<'a> Lowerer<'a> {
         Some(self.instance(def, Some(n.clone()), None, vec![ty.clone()], None).0)
     }
 
-    /// The methods of the types in `std/core/vector.nz`, with those types.
-    fn core_vector_methods(&self) -> Vec<(String, &'a FnDef)> {
-        let mut types: Vec<&String> =
-            self.t.methods.keys().filter(|n| n.starts_with(crate::link::CORE_VECTOR)).collect();
+    /// The methods of the types in `std/core/vector.nz` and
+    /// `std/core/string.nz`, with those types.
+    fn core_methods(&self) -> Vec<(String, &'a FnDef)> {
+        let mut types: Vec<&String> = self.t.methods.keys().filter(|n| crate::link::is_single(n)).collect();
         types.sort();
         types.into_iter().flat_map(|n| self.t.methods[n].iter().map(|(def, _)| (n.clone(), *def))).collect()
     }
@@ -195,7 +195,7 @@ impl<'a> Lowerer<'a> {
         let generics = self.generics(&key.1, &key.2, &subst);
         let name = match &self_name {
             // `vector_push`: there is only one, and the runtime calls it.
-            Some(tn) if !generics.is_empty() => {
+            Some(tn) if crate::link::is_single(tn) => {
                 format!("{}_{}", crate::link::short_name(tn).to_lowercase(), def.name)
             }
             _ => self.fresh(&def.name),

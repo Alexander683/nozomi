@@ -48,12 +48,9 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources) -> Output {
     };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
-        // The runtime knows the generic ones by name.
-        let name = if generics(&t.ty).is_empty() {
-            format!("{}_{i}", n.replace('.', "_"))
-        } else {
-            crate::link::short_name(n).to_string()
-        };
+        // The runtime knows these by name.
+        let known = !generics(&t.ty).is_empty() || n == crate::link::CORE_STRING;
+        let name = if known { crate::link::short_name(n).to_string() } else { format!("{}_{i}", n.replace('.', "_")) };
         w.names.insert(t.ty.clone(), name);
         w.types.insert(t.ty.clone(), t);
     }
@@ -187,7 +184,7 @@ impl<'a> Printer<'a> {
                     self.map_glue(&name, &kv[0], &kv[1]);
                     return;
                 }
-                if matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_VECTOR) {
+                if matches!(&t.ty, Ty::Named(n, _) if crate::link::is_single(n)) {
                     put!(self, "}}\n\n");
                     return;
                 }
@@ -753,7 +750,7 @@ impl nz::Show for {name} {{
                 put!(self, "({f:?}_f64 as {ty})")
             }
             Kind::Char(c) => put!(self, "{c:?}"),
-            Kind::Str(s) => put!(self, "String::from({s:?})"),
+            Kind::Str(s) => put!(self, "nz::text({s:?})"),
             Kind::Local(n) => put!(self, "{n}"),
             Kind::Field(b, n, boxed) => {
                 let f = if matches!(b.ty, Ty::Tuple(_)) { n.clone() } else { format!("f_{n}") };
@@ -940,7 +937,9 @@ impl nz::Show for {name} {{
                 put!(self, "base }}");
             }
             Kind::Format(parts) => {
-                put!(self, "{{ let mut whole = String::new(); let text = &mut whole; ");
+                // Room for the text around the holes, and a guess for each hole.
+                let room: usize = parts.iter().map(|p| if let Part::Text(s) = p { s.len() } else { 16 }).sum();
+                put!(self, "{{ let mut whole = string_with_capacity({room}); let text = &mut whole; ");
                 self.parts(parts);
                 put!(self, "whole }}");
             }
@@ -1102,6 +1101,7 @@ impl nz::Show for {name} {{
                         | "vector.insert"
                         | "vector.remove"
                         | "vector.slice"
+                        | "vector.append"
                         | "items.sum"
                         | "items.max"
                         | "items.min"

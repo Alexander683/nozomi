@@ -17,26 +17,14 @@ impl<'a> Lowerer<'a> {
         match &base {
             Ty::Str => {
                 // `r` reads, `m` changes, `c` is a char, `n` a usize.
-                let (n, modes) = match name {
-                    "len" => ("string.len", "r"),
-                    "is_empty" => ("string.is_empty", "r"),
-                    "lower" => ("string.lower", "r"),
-                    "upper" => ("string.upper", "r"),
-                    "trim" => ("string.trim", "r"),
-                    "lines" => ("string.lines", "r"),
-                    "words" => ("string.words", "r"),
-                    "chars" => ("string.chars", "r"),
-                    "bytes" => ("string.bytes", "r"),
-                    "parse" => ("string.parse", "r"),
-                    "push_str" => ("string.push_str", "mr"),
-                    "push" => ("string.push", "mc"),
-                    "contains" => ("string.contains", "rr"),
-                    "starts_with" => ("string.starts_with", "rr"),
-                    "ends_with" => ("string.ends_with", "rr"),
-                    "split" => ("string.split", "rr"),
-                    "replace" => ("string.replace", "rrr"),
-                    "repeat" => ("string.repeat", "rn"),
-                    "find" => ("string.find", "rr"),
+                let modes = match name {
+                    "len" | "is_empty" | "trim" | "lines" | "words" | "chars" | "bytes" => "r",
+                    "lower" | "upper" | "parse" => "r",
+                    "push_str" => "mr",
+                    "push" => "mc",
+                    "contains" | "starts_with" | "ends_with" | "split" | "find" => "rr",
+                    "replace" => "rrr",
+                    "repeat" => "rn",
                     _ => return self.no_std(name, span),
                 };
                 let mut xs = vec![if modes.starts_with('m') { self.borrow_mut(recv) } else { self.borrow(recv) }];
@@ -48,7 +36,12 @@ impl<'a> Lowerer<'a> {
                     };
                     xs.push(self.arg_as(&a(i), &t));
                 }
-                std(n, xs, ty)
+                match name {
+                    "lower" => std("string.lower", xs, ty),
+                    "upper" => std("string.upper", xs, ty),
+                    "parse" => std("string.parse", xs, ty),
+                    _ => self.core_string(name, xs, ty, span),
+                }
             }
             Ty::Ptr(t, _) => {
                 let n = match name {
@@ -239,6 +232,25 @@ impl<'a> Lowerer<'a> {
             "len" | "count" | "is_empty" if !range => {
                 let r = self.borrow(recv);
                 return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);
+            }
+            // For `std/core/string.nz` only.
+            "capacity" => {
+                let v = self.borrow(recv);
+                return self.core_vector("capacity", vec![v], ty, span);
+            }
+            "forget_items" | "append_own" | "fill_next" => {
+                let mut xs = vec![self.borrow_mut(recv)];
+                match name {
+                    "append_own" => xs.push(self.arg_as(&a(0), &usize_)),
+                    "fill_next" => xs.push(self.arg_as(&a(0), &t)),
+                    _ => {}
+                }
+                return self.core_vector(name, xs, ty, span);
+            }
+            "append" => {
+                let (v, from) = (self.borrow_mut(recv), self.arg_as(&a(0), &vector(t).by_ref()));
+                let (start, end) = (self.arg_as(&a(1), &usize_), self.arg_as(&a(2), &usize_));
+                return std("vector.append", vec![v, from, start, end], Ty::Unit);
             }
             "push" | "insert" | "remove" | "pop" | "reverse" | "sort" | "extend" | "sort_by" => {
                 let v = self.borrow_mut(recv);

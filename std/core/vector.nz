@@ -10,11 +10,17 @@ impl Vector<T>
   let with_capacity size = Self { block: Block.new size, count: 0 }
 
   let len &self = self.count
+  let capacity &self = self.block.len
   let is_empty &self = self.count == 0
 
   let push &mut self item =
     if self.count == self.block.len then self.reserve 1
-    // SAFETY: there is room, and the first slot after the items is empty.
+    // SAFETY: there is room.
+    unsafe self.fill_next item
+
+  /// Adds an item. The caller checks that there is room.
+  unsafe let fill_next &mut self item =
+    // SAFETY: the first slot after the items is empty.
     unsafe self.block.write self.count item
     self.count += 1
 
@@ -101,6 +107,26 @@ impl<T: Clone> Vector<T>
       unsafe part.block.write (i - start) (self.block.at i).clone
     part.count = end - start
     part
+
+impl<T: Copy> Vector<T>
+  /// Adds copies of `count` items that are somewhere else.
+  unsafe let append &mut self (items: *mut T) (count: usize) =
+    self.reserve count
+    // SAFETY: there is room for them, and the caller vouches for the items.
+    unsafe self.block.copy_from items self.count count
+    self.count += count
+
+  /// Adds copies of its own first `count` items, or of all when it has fewer.
+  let append_own &mut self (count: usize) =
+    let more = count.min self.count
+    self.reserve more
+    // SAFETY: the items are there, and so is room for as many after them.
+    unsafe self.block.shift 0 self.count more
+    self.count += more
+
+  /// Items that are `Copy` need no destructor.
+  let forget_items &mut self =
+    self.count = 0
 
 impl<T: Eq> Vector<T>
   let contains &self (item: &T) =

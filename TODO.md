@@ -11,9 +11,6 @@ being written in Nozomi, in `std/`. The owner allowed Claude to write it, which
 relaxes rule 12 of AGENTS.md for work they ask for. Comments in `std/` say only
 what the name and the code don't.
 
-- [ ] **30. `String` in Nozomi**, on `Vector<u8>`, the way `nozomi build` uses
-  `std/core/vector.nz` (`core_vector` in `lower/calls.rs`, and the `Vector` part
-  of `runtime.rs`).
 - [ ] **31. Rust crates.** `use Rust.…` (D308, `../docs/design/interop.md`).
 - [ ] **19. Block comments.** `/* … */` (D52) isn't lexed: the compiler reports a
   syntax error and `nozomi fmt` writes `/ * … * /`. Make it trivia in `lexer.rs`.
@@ -64,6 +61,11 @@ The language:
 - It needs `rustc`. What it can't do yet is reported as `unsupported`.
 - No `par for` over a user's own iterator, and no shared pool of threads (D100,
   D292): each loop starts its own.
+- `lower`, `upper` and `parse` of a String, the Unicode tables behind
+  `is_whitespace` and the text of a number are Rust's (`runtime.rs`).
+- A growing Vector or String copies to new memory, so it needs up to 3 times its
+  size for a moment. Rust grows in place where it can.
+- `trim` takes about 3 ns longer per call than Rust's.
 - The generated Rust uses one unstable feature, `dropck_eyepatch`, as Rust's own
   `Vec` does (`rust.rs`). A future `rustc` could change it.
 

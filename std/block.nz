@@ -32,6 +32,12 @@ impl Block<T>
     // SAFETY: both ranges are inside the memory, and may overlap.
     unsafe (self.start.add target).copy_from (self.start.add source) count
 
+  unsafe let copy_from &mut self items target count =
+    Intrinsics.debug_check (target + count <= self.size)
+    // SAFETY: the target is inside the memory, and the caller vouches for the
+    // items.
+    unsafe (self.start.add target).copy_from items count
+
   let resize &mut self size =
     let start = Intrinsics.alloc size
     let kept = if size < self.size then size else self.size

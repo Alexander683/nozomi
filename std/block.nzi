@@ -18,5 +18,8 @@ impl Block<T>
   /// Moves `count` items from one place in the Block to another:
   /// `block.shift source target count`.
   unsafe val shift : &mut self -> usize -> usize -> usize -> ()
+  /// Copies `count` items from outside the Block into the slots from `target`
+  /// on: `block.copy_from items target count`.
+  unsafe val copy_from : &mut self -> *mut T -> usize -> usize -> ()
   /// Moves everything to new memory of this size.
   val resize : &mut self -> usize -> ()
