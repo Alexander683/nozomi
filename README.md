@@ -116,6 +116,36 @@ error[non-exhaustive]: this `match` doesn't cover every `Status`
   = help: add the missing arm, with a typed hole for its result: `| .Cancelled -> ???`
 ```
 
+### Rust crates work
+
+List a crate in `package.toml`, next to your program:
+
+```toml
+[package]
+name = "ids"
+
+[rust]
+regex = "1"
+```
+
+Then use it as if it were written in Nozomi:
+
+```nozomi
+use Rust.regex.Regex
+
+/// Finds every `id=…` in a text, with the `regex` crate.
+let find_ids (text: &String) : Result<Vector<String>, Error> =
+  let pattern = try Regex.new r"id=(\d+)"
+  let mut ids = Vector.new
+  for found in pattern.captures_iter text
+    if let Some id = found.get 1 then ids.push id.as_str
+  Ok ids
+```
+
+What goes under `[rust]` is what Cargo has under `[dependencies]`. A
+`package.lock` keeps the versions. Types, borrows and errors are checked as in
+the rest of the program. [Some things are missing](#what-doesnt-work-yet).
+
 ### Nothing happens behind your back
 
 - Whole numbers that overflow stop the program, in every build. To wrap
@@ -142,7 +172,7 @@ target/release/nozomi run examples/orders.nz
 
 | Command | What it does |
 | --- | --- |
-| `nozomi run file.nz` | Checks and runs a program, without compiling it |
+| `nozomi run file.nz` | Checks and runs a program, without compiling it unless it uses Rust crates |
 | `nozomi build file.nz` | Makes a native program |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against Rust |
@@ -152,8 +182,9 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Libraries.** There is no package manager, and Rust crates can't be used
-  yet. They come next.
+- **Rust crates**: operators on their types (`v * 2.0`), macros, constants,
+  async functions, and Rust's own library, such as its `HashMap`.
+- **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
 - **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.
 - **Editors** have no Nozomi plugin yet.

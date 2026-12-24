@@ -1,0 +1,27 @@
+use Rust.shapes.name_of
+use Rust.shapes.text.add
+use Rust.shapes.text.any
+use Rust.shapes.text.first_word
+use Rust.shapes.text.own
+use Rust.shapes.text.shout
+use Rust.shapes.tidy
+
+let main () =
+  let name = "ada lovelace"
+  print (shout name)
+  print (shout "literal")
+  print (first_word name)
+  print (tidy name)
+  print (tidy "short")
+  print (any name.clone " wrote #{name.len}")
+  let mut built = "a"
+  built.push_str "b"
+  add &mut built (Some name)
+  add &mut built None
+  print built
+  match name_of "/tmp/notes.txt" with
+    | .Some file -> print file
+    | .None -> print "no name"
+  print "#{own built} #{own "text"}"
+  let words = ["one", "two"] |> .map shout
+  print "#{words:?}"

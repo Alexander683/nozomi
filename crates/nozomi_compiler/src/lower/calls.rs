@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The `.name args` of `x |> .name args`, which the parser writes as a
+/// function of `_it`.
+fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a str, &'a [ast::Arg])> {
+    let [APat { kind: PatKind::Bind { name: it, .. }, .. }] = params else { return None };
+    let (f, args): (E<'a>, &'a [ast::Arg]) = match &body.kind {
+        ExprKind::Call(f, args) => (f, args),
+        _ => (body, &[]),
+    };
+    let ExprKind::Field(base, name) = &f.kind else { return None };
+    let is_it = it.starts_with('_') && matches!(&base.kind, ExprKind::Name(n) if n == it);
+    is_it.then_some((f, name, args))
+}
+
 impl<'a> Lowerer<'a> {
     pub(super) fn arg(&mut self, a: &Arg<'a>, want: Option<&Ty>) -> Expr {
         let x = match a {
@@ -134,6 +147,17 @@ impl<'a> Lowerer<'a> {
             ExprKind::Closure { params, body, .. } if !args.is_empty() => {
                 // `x |> fun y -> …`: bind the arguments, then the body.
                 let t = result(self);
+                let mut args = args;
+                if let [(_, a)] = args.as_mut_slice() {
+                    // `x |> .iter` on a Rust value: a name for `x` would end
+                    // what the result borrows from too soon.
+                    let x = self.arg(a, None);
+                    if let (true, Some((f, name, rest))) = (is_rust(x.ty.strip()), section(params, body)) {
+                        let rest = rest.iter().map(|a| (a.label.clone(), Arg::Ast(&a.value))).collect();
+                        return self.member(x, name, f, rest, Some(t), body, want);
+                    }
+                    *a = Arg::Core(x);
+                }
                 self.scoped(|l| {
                     let mut stmts = Vec::new();
                     for (p, (_, a)) in params.iter().zip(&args) {
@@ -197,6 +221,9 @@ impl<'a> Lowerer<'a> {
             self.unsupported(span, "this variant");
             return unit(span);
         };
+        if is_rust(&ty) {
+            return self.rust_variant(name, args, ty, span);
+        }
         let xs = args.iter().zip(&v.fields).map(|((_, a), f)| self.arg_as(a, &f.ty)).collect();
         ex(Kind::Variant(name.to_string(), xs), ty, span)
     }
@@ -213,6 +240,9 @@ impl<'a> Lowerer<'a> {
         hint: Option<Ty>,
         span: &Span,
     ) -> Expr {
+        if crate::rust_crates::is_foreign(def) {
+            return self.call_rust(def, self_name, recv, args, hint, span);
+        }
         // Match arguments to parameters.
         let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);
         let given: Vec<Option<Arg<'a>>> = def
@@ -514,6 +544,9 @@ impl<'a> Lowerer<'a> {
                 let field =
                     self.variants(&base).into_iter().next().and_then(|v| v.fields.into_iter().find(|f| f.name == name));
                 if let Some(fd) = field {
+                    if is_rust(&base) {
+                        return self.rust_field(recv, name, fd.ty, &f.span);
+                    }
                     let x = ex(Kind::Field(bx(deref_all(recv)), name.to_string(), fd.boxed), fd.ty, &f.span);
                     return if args.is_empty() { x } else { self.call_value(x, args, span) };
                 }
@@ -531,6 +564,17 @@ impl<'a> Lowerer<'a> {
                 }
                 let t = hint.unwrap_or_else(|| self.type_of(site));
                 return self.call_fn(def, Some(n.clone()), None, Some(recv), args, Some(t), span);
+            }
+            if let Some(item) = self.rust_item(&base) {
+                let recv = self.own_as(recv, &base);
+                let items = vector(self.taken(&item, span));
+                let limit = match (name, args.first()) {
+                    ("take", Some((_, n))) => Some(bx(self.arg_as(n, &Ty::Int("usize")))),
+                    _ => None,
+                };
+                let limited = limit.is_some();
+                let all = ex(Kind::Collect(item, bx(recv), limit), items, span);
+                return if limited { all } else { self.member(all, name, f, args, hint, site, want) };
             }
         }
         let t = hint.unwrap_or_else(|| self.type_of(site));

@@ -13,6 +13,7 @@ pub mod link;
 pub mod lower;
 pub mod print;
 pub mod rust;
+pub mod rust_crates;
 pub mod value;
 
 pub use nozomi_syntax::ast;

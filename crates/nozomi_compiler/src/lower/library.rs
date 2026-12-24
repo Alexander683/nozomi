@@ -11,6 +11,10 @@ impl<'a> Lowerer<'a> {
         let usize_ = Ty::Int("usize");
         let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
         if matches!(name, "clone" | "share") {
+            if !self.cloneable(&base, &mut HashSet::new()) {
+                let e = self.error("missing-impl", span, "this can't be copied");
+                e.help = Some("it holds a value of a Rust type that has no `Clone`".into());
+            }
             let r = self.borrow(recv);
             return std("clone", vec![r], base);
         }
@@ -228,7 +232,7 @@ impl<'a> Lowerer<'a> {
         let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
         let range = matches!(recv.ty.strip(), Ty::Range(_));
         match name {
-            "iter" => return recv,
+            "iter" | "collect" => return recv,
             "len" | "count" | "is_empty" if !range => {
                 let r = self.borrow(recv);
                 return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);

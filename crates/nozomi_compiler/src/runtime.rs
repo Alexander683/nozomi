@@ -547,6 +547,39 @@ impl std::fmt::Write for String {
     fn write_str(&mut self, more: &str) -> std::fmt::Result { Ok(self.push_str(more)) }
 }
 
+// ---- values that go to Rust crates and come back
+
+/// Rust and Nozomi get memory from the same place and describe it to it the
+/// same way, so text and lists change hands without a copy.
+/// Says what type `x` has.
+pub fn typed<T>(x: T) -> T { x }
+pub fn text_from(text: std::string::String) -> String { text.into() }
+pub fn rust_text(text: String) -> std::string::String {
+    // The bytes of a literal belong to the program.
+    if text.f_bytes.f_block.f_size == 0 { return std::string::String::from(&*text) }
+    let mut text = text;
+    // SAFETY: a Nozomi String is UTF-8.
+    unsafe { std::string::String::from_utf8_unchecked(rust_vec(std::mem::take(&mut text.f_bytes))) }
+}
+pub fn vector_from<T>(items: Vec<T>) -> Vector<T> {
+    use std::marker::PhantomData as P;
+    let mut items = std::mem::ManuallyDrop::new(items);
+    let block = super::Block { f_start: items.as_mut_ptr(), f_size: items.capacity(), items: P };
+    Vector { f_block: block, f_count: items.len(), items: P }
+}
+pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
+    let items = std::mem::ManuallyDrop::new(items);
+    // SAFETY: the memory is from the same allocator, with this many slots.
+    unsafe { Vec::from_raw_parts(items.f_block.f_start, items.f_count, items.f_block.f_size) }
+}
+pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
+    let count = items.len();
+    items.try_into().unwrap_or_else(|_| trap(&format!("this Rust function takes {N} items, not {count}"), ""))
+}
+pub fn rust_range<T>(r: Range<T>) -> std::ops::Range<T> { r.start..r.end }
+pub fn range_from<T>(r: std::ops::Range<T>) -> Range<T> { Range { start: r.start, end: r.end } }
+pub fn rust_error(e: Error) -> Box<dyn std::error::Error + Send + Sync> { rust_text(e.0).into() }
+
 // ---- standard library stand-ins
 
 pub fn clone<T: Clone>(x: &T) -> T { x.clone() }

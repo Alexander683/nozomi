@@ -1,0 +1,23 @@
+drawing: a dot and a circle of 2.0
+12.0 false true
+2 shapes: a dot, a circle of 2.0 2 Group([Dot, Circle(2.0)])
+nothing there / the shape is empty
+unknown: square / `square` isn't a shape
+500.0 > 100 / 500 is too big
+3 T-
+3
+2
+1
+0
+[9, 4, 1, 0]
+[1, 2, 3]
+T-
+7 4 false true Id(0)
+longer
+Some 1 Some 10 None
+one=10
+two=2
+42
+invalid digit found in string
+it isn't ok
+5

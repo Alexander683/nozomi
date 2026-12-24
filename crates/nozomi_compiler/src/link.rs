@@ -18,6 +18,7 @@
 
 use crate::ast::*;
 use crate::check::CheckError;
+use crate::rust_crates::{Crates, Found, Importer, Problem};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,8 @@ pub struct Linked {
     pub file: File,
     pub sources: Sources,
     pub errors: Vec<CheckError>,
+    /// The Rust crates it uses.
+    pub crates: Crates,
 }
 
 /// The type `nozomi build` uses for `Map`. `nozomi run` has its own.
@@ -116,7 +119,7 @@ pub fn link_for_build(path: &str, source: &str) -> Linked {
     link_with(path, source, CORE)
 }
 fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
-    let mut l = Linker::default();
+    let mut l = Linker { program: path.to_string(), ..Linker::default() };
     let dir = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
     let main = l.add("", path.to_string(), source, dir, false, None);
     for (name, path, text) in core {
@@ -138,10 +141,13 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
         items.append(&mut m.items);
     }
     items.append(&mut l.modules[main].items);
+    let imported = l.rust.take().map(|rust| rust.finish(&l.members)).unwrap_or_default();
+    items.splice(..0, imported.items);
     let interfaces = l.interfaces();
     let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
     l.errors.sort_by_key(|e| e.span.start);
-    Linked { file: File { items, interfaces, library }, sources: l.sources, errors: l.errors }
+    let file = File { items, interfaces, library, refused: imported.refused };
+    Linked { file, sources: l.sources, errors: l.errors, crates: imported.crates }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -203,6 +209,9 @@ struct Linker {
     loaded_methods: HashSet<&'static str>,
     /// Every `x.name` in the program.
     members: HashSet<String>,
+    /// The file the program starts at.
+    program: String,
+    rust: Option<Importer>,
     // The module being resolved:
     at: usize,
     uses: HashMap<String, Target>,
@@ -630,6 +639,10 @@ impl Linker {
     /// The module or item a dotted path means, and how many names of the
     /// path that took: 2 of the 3 in `Order.Status.Shipped`.
     fn path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
+        if names[0] == "Rust" && names.len() > 1 {
+            let (t, used) = self.rust_path(&names[1..], span)?;
+            return Some((t, used + 1));
+        }
         let Some(mut t) = self.global(names[0]) else {
             self.suggest(names[0], span);
             return None;
@@ -659,6 +672,26 @@ impl Linker {
             used += 1;
         }
         Some((t, used))
+    }
+
+    /// The item of a Rust crate that `regex.Regex.new` starts with.
+    fn rust_path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
+        let found = self.importer().and_then(|rust| rust.resolve(names, span));
+        match found {
+            Ok((Found::Function(full), used)) => Some((Target::Item(full, Item::Value), used)),
+            Ok((Found::Struct(full), used)) => Some((Target::Item(full, Item::Struct), used)),
+            Ok((Found::Type(full), used)) => Some((Target::Item(full, Item::Type), used)),
+            Err((message, help)) => {
+                self.error("rust-crate", span, message, help);
+                None
+            }
+        }
+    }
+    fn importer(&mut self) -> Result<&mut Importer, Problem> {
+        if self.rust.is_none() {
+            self.rust = Some(Importer::new(&self.program)?);
+        }
+        Ok(self.rust.as_mut().unwrap())
     }
 
     /// An unknown name that is a module somewhere: say how to reach it.
@@ -749,7 +782,20 @@ impl Linker {
                     },
                 }
             }
-            "Rust" => return self.error("unsupported", span, "Rust crates can't be used yet".into(), None),
+            "Rust" => {
+                let names: Vec<&str> = path[1..].iter().map(|n| n.as_str()).collect();
+                match self.rust_path(&names, span) {
+                    Some((t, used)) if used == names.len() => t,
+                    Some(_) => {
+                        return bad(
+                            self,
+                            format!("`{last}` is inside a type, which `use` can't take apart"),
+                            "use the type, and write the rest through it",
+                        )
+                    }
+                    None => return,
+                }
+            }
             _ => {
                 return bad(
                     self,

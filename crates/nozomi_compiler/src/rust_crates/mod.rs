@@ -1,0 +1,242 @@
+//! Rust crates, for `use Rust.regex.Regex` (D308).
+//!
+//! `package.toml` lists the crates. `cargo.rs` builds them and asks `rustdoc`
+//! what is in them, `docs.rs` reads its answer, and `import.rs` turns what the
+//! program uses into Nozomi declarations without bodies. The checker treats
+//! those like any others. `lower/rust_calls.rs` and `rust/convert.rs` make
+//! calls to them real calls of the crate.
+
+mod cargo;
+mod docs;
+mod import;
+
+pub use import::{Found, Importer, Problem};
+
+use crate::ast::{Expr, ExprKind, FnDef};
+use crate::core::Ty;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The crates a program uses, and what the backend needs to call them.
+#[derive(Debug, Clone, Default)]
+pub struct Crates {
+    /// Functions and methods, by `Rust.regex.Regex.new`. A conversion like
+    /// `From` has one for each type it takes.
+    pub fns: HashMap<String, Vec<RustFn>>,
+    /// Structs and enums, by `Rust.regex.Regex`.
+    pub types: HashMap<String, RustType>,
+    pub libraries: Libraries,
+}
+
+/// What `rustc` needs to find the built crates.
+#[derive(Debug, Clone, Default)]
+pub struct Libraries {
+    /// `regex` and its `.rlib`.
+    pub crates: Vec<(String, PathBuf)>,
+    /// Folders with the crates those use.
+    pub folders: Vec<PathBuf>,
+    /// Folders and names of libraries in other languages.
+    pub native: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RustFn {
+    /// How Rust calls it.
+    pub path: Path,
+    pub params: Vec<RustTy>,
+    pub ret: RustTy,
+    /// Its own type parameters.
+    pub generics: Vec<Generic>,
+    pub is_unsafe: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Path {
+    Free(String),
+    /// A method: the type, the trait it comes from, and its name.
+    Method(RustTy, Option<(String, Vec<RustTy>)>, String),
+    /// A variant of this enum. It is only called when it holds something.
+    Variant(RustTy, String),
+}
+
+/// A type parameter of a function, and how text is passed for it.
+#[derive(Debug, Clone)]
+pub struct Generic {
+    pub name: String,
+    pub text: TextAs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextAs {
+    /// `&str`
+    Borrowed,
+    /// `String`
+    Owned,
+    /// `str`, for a parameter that Rust itself takes as `&T`.
+    Unsized,
+}
+
+#[derive(Debug, Clone)]
+pub struct RustType {
+    /// `::regex::Regex`
+    pub path: String,
+    /// How many lifetimes it takes: it borrows from something if it has any.
+    pub lifetimes: usize,
+    pub clone: bool,
+    pub debug: bool,
+    pub display: bool,
+    /// Its fields, or those of each variant, by `field` or `Variant.0`.
+    pub fields: HashMap<String, RustTy>,
+}
+
+/// A type in the signature of a Rust function.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RustTy {
+    Unit,
+    /// A number, a `bool` or a `char`.
+    Prim(String),
+    Text(Text),
+    Vec(Box<RustTy>),
+    Slice(Box<RustTy>),
+    Array(Box<RustTy>, String),
+    /// `impl IntoIterator<Item = T>` and `impl Iterator<Item = T>`
+    Iter(Box<RustTy>),
+    Option(Box<RustTy>),
+    Result(Box<RustTy>, Box<RustTy>),
+    Tuple(Vec<RustTy>),
+    Box(Box<RustTy>),
+    Ref(bool, Box<RustTy>),
+    Range(Box<RustTy>),
+    Fn(Vec<RustTy>, Box<RustTy>),
+    /// An error that is only a message in Nozomi: `Box<dyn Error>`.
+    Error,
+    /// A type of a crate, `Rust.regex.Match`, or one of the program.
+    Named(String, Vec<RustTy>),
+    Param(String),
+    /// A type of the program that has no Rust spelling here.
+    Core(Ty),
+}
+
+/// The kinds of text Rust has. Nozomi has one: `String`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Text {
+    Str,
+    String,
+    Cow,
+    Path,
+    PathBuf,
+    OsStr,
+    OsString,
+}
+
+/// The body of every imported function starts here, past the end of any file.
+const FOREIGN: usize = usize::MAX;
+
+/// Is this the declaration of a Rust function?
+pub fn is_foreign(def: &FnDef) -> bool {
+    def.body.span.start == FOREIGN
+}
+fn no_body() -> Expr {
+    Expr { kind: ExprKind::Todo, span: FOREIGN..FOREIGN }
+}
+
+impl RustTy {
+    pub fn boxed(self) -> Box<RustTy> {
+        Box::new(self)
+    }
+    /// Do `f` to each type directly inside.
+    pub fn map(&self, f: &mut impl FnMut(&RustTy) -> RustTy) -> RustTy {
+        use RustTy::*;
+        let mut one = |t: &RustTy| f(t).boxed();
+        match self {
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
+            Vec(t) => Vec(one(t)),
+            Slice(t) => Slice(one(t)),
+            Array(t, n) => Array(one(t), n.clone()),
+            Iter(t) => Iter(one(t)),
+            Option(t) => Option(one(t)),
+            Box(t) => Box(one(t)),
+            Range(t) => Range(one(t)),
+            Ref(m, t) => Ref(*m, one(t)),
+            Result(a, b) => Result(one(a), one(b)),
+            Tuple(ts) => Tuple(ts.iter().map(f).collect()),
+            Named(n, ts) => Named(n.clone(), ts.iter().map(f).collect()),
+            Fn(ps, r) => {
+                let r = one(r);
+                Fn(ps.iter().map(f).collect(), r)
+            }
+        }
+    }
+    /// The types directly inside.
+    pub fn parts(&self) -> Vec<&RustTy> {
+        use RustTy::*;
+        match self {
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
+            Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | Ref(_, t) => vec![t],
+            Result(a, b) => vec![a, b],
+            Tuple(ts) | Named(_, ts) => ts.iter().collect(),
+            Fn(ps, r) => ps.iter().chain([&**r]).collect(),
+        }
+    }
+    pub fn any(&self, test: &impl Fn(&RustTy) -> bool) -> bool {
+        test(self) || self.parts().into_iter().any(|t| t.any(test))
+    }
+    pub fn mentions(&self, param: &str) -> bool {
+        self.any(&|t| matches!(t, RustTy::Param(p) if p == param))
+    }
+    /// Is a value of this type the same in Rust and in Nozomi?
+    pub fn is_same(&self) -> bool {
+        use RustTy::*;
+        match self {
+            Unit | Prim(_) | Named(..) | Core(_) => true,
+            Option(_) | Result(..) | Tuple(_) | Ref(..) => self.parts().into_iter().all(|t| t.is_same()),
+            _ => false,
+        }
+    }
+    /// Does it hold a borrow? Then Nozomi lends a value for it.
+    pub fn holds_borrow(&self) -> bool {
+        !matches!(self, RustTy::Fn(..))
+            && (matches!(self, RustTy::Ref(..)) || self.parts().into_iter().any(|t| t.holds_borrow()))
+    }
+    /// What `&T` gives access to: `Option<&T>` for `&Option<T>`.
+    pub fn behind(mutable: bool, t: &RustTy) -> RustTy {
+        use RustTy::*;
+        let behind = |t: &RustTy| RustTy::behind(mutable, t).boxed();
+        match t {
+            Option(t) => Option(behind(t)),
+            Result(a, b) => Result(behind(a), behind(b)),
+            Tuple(ts) => Tuple(ts.iter().map(|t| RustTy::behind(mutable, t)).collect()),
+            Ref(m, t) => RustTy::behind(mutable && *m, t),
+            Unit => Unit,
+            t => Ref(mutable, t.clone().boxed()),
+        }
+    }
+    /// How a type of the program is spelled inside a Rust type: the `String`
+    /// of an `IndexMap<String, u32>` is Rust's.
+    pub fn inside(t: &Ty) -> RustTy {
+        let one = |t: &Ty| RustTy::inside(t).boxed();
+        match t {
+            Ty::Unit => RustTy::Unit,
+            Ty::Bool => RustTy::Prim("bool".into()),
+            Ty::Char => RustTy::Prim("char".into()),
+            Ty::Int(n) | Ty::Float(n) => RustTy::Prim(n.to_string()),
+            Ty::Str => RustTy::Text(Text::String),
+            Ty::Vector(t) => RustTy::Vec(one(t)),
+            Ty::Option(t) => RustTy::Option(one(t)),
+            Ty::Result(a, b) => RustTy::Result(one(a), one(b)),
+            Ty::Tuple(ts) => RustTy::Tuple(ts.iter().map(RustTy::inside).collect()),
+            Ty::Ref(t) => RustTy::Ref(false, one(t)),
+            Ty::RefMut(t) => RustTy::Ref(true, one(t)),
+            Ty::Named(n, args) if n.starts_with("Rust.") => {
+                RustTy::Named(n.clone(), args.iter().map(RustTy::inside).collect())
+            }
+            t => RustTy::Core(t.clone()),
+        }
+    }
+    pub fn with(&self, types: &HashMap<String, RustTy>) -> RustTy {
+        match self {
+            RustTy::Param(p) => types.get(p).cloned().unwrap_or_else(|| self.clone()),
+            t => t.map(&mut |t| t.with(types)),
+        }
+    }
+}

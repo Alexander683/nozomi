@@ -113,11 +113,28 @@ impl<'a> Checker<'a> {
             }
             return Ty::Fn(rest, ret);
         }
+        let foreign = tn.starts_with("Rust.");
         if (name == "clone" || name == "share") && tn != "Atomic" {
+            if foreign && self.implements(&rt, "Clone") == Some(false) {
+                self.error(
+                    "missing-impl",
+                    span,
+                    format!("a `{tn}` can't be copied: Rust's `Clone` isn't there for it"),
+                );
+            }
             return rt;
         }
+        // A Rust iterator has the methods of the Vector of its items.
+        if foreign && self.has_method(tn, "next") {
+            let items = Ty::Con("Vector".into(), vec![self.elem_type(&rt, span)]);
+            return self.member(&items, name, span);
+        }
         let s = self.show(&rt);
-        self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`"));
+        let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")));
+        match why {
+            Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
+            None => self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")),
+        };
         Ty::Error
     }
 
@@ -170,7 +187,10 @@ impl<'a> Checker<'a> {
         if let Some(sig) = builtin_method(key, name) {
             return self.sig(sig, span);
         }
-        self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined"));
+        match self.refused.and_then(|r| r.get(&format!("{tn}.{name}"))) {
+            Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
+            None => self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined")),
+        };
         Ty::Error
     }
 
@@ -216,6 +236,10 @@ impl<'a> Checker<'a> {
         })
     }
 
+    fn has_method(&self, tn: &str, name: &str) -> bool {
+        self.methods.get(tn).is_some_and(|ms| ms.iter().any(|(m, _)| m == name))
+    }
+
     pub(super) fn elem_type(&mut self, c: &Ty, span: &Span) -> Ty {
         match c {
             Ty::Con(n, args) if n == "Vector" || n == "Range" => args[0].clone(),
@@ -225,7 +249,7 @@ impl<'a> Checker<'a> {
                 e.help = Some("loop over `.chars`, `.bytes`, `.lines` or `.words`".into());
                 Ty::Error
             }
-            Ty::Con(n, _) if self.methods.get(n).is_some_and(|ms| ms.iter().any(|(m, _)| m == "next")) => {
+            Ty::Con(n, _) if self.has_method(n, "next") => {
                 let nt = self.member(c, "next", span);
                 let item = self.fresh(Kind::Any, span);
                 self.expect(&Ty::Con("Option".into(), vec![item.clone()]), &nt, span);
@@ -278,7 +302,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "len" | "count") => "Vector<T> -> usize",
         ("Vector", "is_empty") => "Vector<T> -> bool",
         ("Vector", "pop" | "first" | "last") => "Vector<T> -> T?",
-        ("Vector", "clone" | "share" | "iter") => "Vector<T> -> Vector<T>",
+        ("Vector", "clone" | "share" | "iter" | "collect") => "Vector<T> -> Vector<T>",
         ("Vector", "sum") => "Vector<T> -> T",
         ("Vector", "max" | "min") => "Vector<T> -> T?",
         ("Vector", "reverse" | "sort") => "Vector<T> -> ()",

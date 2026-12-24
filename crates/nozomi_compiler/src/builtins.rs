@@ -476,6 +476,7 @@ const ZERO_ARG: &[&str] = &[
     "list.reverse",
     "list.sort",
     "list.enumerate",
+    "list.collect",
     "list.iter",
     "map.len",
     "map.is_empty",
@@ -888,7 +889,7 @@ pub fn call<'a>(
             Ok(Value::Unit)
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
-        "list.iter" => Ok(r),
+        "list.collect" | "list.iter" => Ok(r),
         "list.len" | "list.count" => Ok(Value::Int(items_of(&r, span)?.len() as i64)),
         "range.len" | "range.count" => Ok(Value::Int(items_of(&r, span)?.len() as i64)),
         "list.is_empty" => Ok(Value::Bool(items_of(&r, span)?.is_empty())),

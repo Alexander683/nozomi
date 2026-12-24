@@ -1,0 +1,120 @@
+//! One crate as `rustdoc` describes it: its items by number, and the public
+//! path of each.
+
+use crate::json::{parse, Json};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub type Id = u64;
+
+pub struct Docs {
+    pub name: String,
+    index: HashMap<Id, Json>,
+    /// Where each item was declared, those of other crates included.
+    declared: HashMap<Id, Declared>,
+    /// The shortest public path of each item: `regex::Regex`.
+    public: HashMap<Id, String>,
+    /// The items at each public path.
+    at: HashMap<String, Vec<Id>>,
+}
+
+pub struct Declared {
+    /// `["core", "str", "traits", "FromStr"]`
+    pub path: Vec<String>,
+    pub kind: String,
+    /// Is it an item of this crate?
+    pub own: bool,
+}
+
+/// What an item is, and the rest `rustdoc` says about it.
+pub fn inner(item: &Json) -> (&str, &Json) {
+    item.get("inner").and_then(Json::only).unwrap_or(("", &Json::Null))
+}
+pub fn name(item: &Json) -> &str {
+    item.get("name").and_then(Json::str).unwrap_or("")
+}
+pub fn id(x: &Json) -> Option<Id> {
+    x.number().map(|n| n as Id)
+}
+pub fn ids(list: Option<&Json>) -> Vec<Id> {
+    list.map(|l| l.items().iter().filter_map(id).collect()).unwrap_or_default()
+}
+
+impl Docs {
+    /// `name` is what the program calls the crate.
+    pub fn read(name: &str, text: &str) -> Option<Docs> {
+        let mut root = None;
+        let (mut index, mut declared) = (HashMap::new(), HashMap::new());
+        for (key, value) in parse(text)?.fields() {
+            let numbered = |v: Json| v.fields().into_iter().filter_map(|(k, v)| Some((k.parse::<Id>().ok()?, v)));
+            match key.as_str() {
+                "root" => root = id(&value),
+                "index" => index = numbered(value).collect(),
+                "paths" => {
+                    for (id, p) in numbered(value) {
+                        let path = p.get("path")?.items().iter().filter_map(|s| s.str().map(String::from)).collect();
+                        let kind = p.get("kind")?.str()?.to_string();
+                        declared.insert(id, Declared { path, kind, own: p.get("crate_id")?.number()? == 0.0 });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut docs = Docs { name: name.into(), index, declared, public: HashMap::new(), at: HashMap::new() };
+        docs.find_paths(root?);
+        Some(docs)
+    }
+
+    fn find_paths(&mut self, root: Id) {
+        let mut modules = VecDeque::from([(root, self.name.clone())]);
+        let mut seen = HashSet::new();
+        while let Some((module, path)) = modules.pop_front() {
+            if !seen.insert((module, path.clone())) || path.matches("::").count() > 8 {
+                continue;
+            }
+            let Some(item) = self.index.get(&module) else { continue };
+            for child in ids(inner(item).1.get("items")) {
+                let Some(item) = self.index.get(&child) else { continue };
+                let (kind, data) = inner(item);
+                let (target, short) = if kind == "use" {
+                    let Some(target) = data.has("id").and_then(id) else { continue };
+                    if data.get("is_glob").is_some_and(Json::is_true) {
+                        modules.push_back((target, path.clone()));
+                        continue;
+                    }
+                    (target, data.get("name").and_then(Json::str).unwrap_or(""))
+                } else {
+                    (child, name(item))
+                };
+                let full = format!("{path}::{short}");
+                if self.index.get(&target).is_some_and(|t| inner(t).0 == "module") {
+                    modules.push_back((target, full.clone()));
+                }
+                self.public.entry(target).or_insert(full.clone());
+                self.at.entry(full).or_default().push(target);
+            }
+        }
+    }
+
+    pub fn item(&self, id: Id) -> Option<&Json> {
+        self.index.get(&id)
+    }
+    pub fn declared(&self, id: Id) -> Option<&Declared> {
+        self.declared.get(&id)
+    }
+    pub fn public(&self, id: Id) -> Option<&str> {
+        self.public.get(&id).map(|p| p.as_str())
+    }
+    /// The items called `path`, as in `regex::Regex`.
+    pub fn at(&self, path: &str) -> &[Id] {
+        self.at.get(path).map(|v| v.as_slice()).unwrap_or_default()
+    }
+    /// What `items` or a module directly in this one is called like.
+    pub fn names_in(&self, path: &str) -> impl Iterator<Item = &str> {
+        let prefix = format!("{path}::");
+        self.at.keys().filter_map(move |p| p.strip_prefix(&prefix)).filter(|n| !n.contains("::"))
+    }
+    /// The item of this crate that was declared at `path`.
+    pub fn find(&self, path: &[String]) -> Option<Id> {
+        self.declared.iter().find(|(_, d)| d.own && d.path == path).map(|(id, _)| *id)
+    }
+}

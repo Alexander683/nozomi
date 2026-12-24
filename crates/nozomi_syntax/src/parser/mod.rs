@@ -36,7 +36,7 @@ pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
     let toks = layout(&source[start..], start, &mut errors);
     let mut p = Parser::new(source, toks, errors);
     let items = p.statements_until_end();
-    (File { items, interfaces: Vec::new(), library: Vec::new() }, p.errors)
+    (File { items, ..File::default() }, p.errors)
 }
 
 /// Parse `source` into a tree that keeps every byte, for the formatter.

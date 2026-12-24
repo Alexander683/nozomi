@@ -13,6 +13,9 @@ pub struct File {
     pub interfaces: Vec<Interface>,
     /// The standard library's part of the text.
     pub library: Vec<Span>,
+    /// Methods of Rust types that can't be used yet, `Rust.regex.Regex.f`,
+    /// and why.
+    pub refused: HashMap<String, String>,
 }
 
 /// What a module's `.nzi` file leaves private about its types (D157). Names

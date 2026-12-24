@@ -1,0 +1,369 @@
+//! Calls of Rust functions, and the conversions around them.
+//!
+//! `give` and `lend` make Rust values from Nozomi ones, and `take` does the
+//! opposite. All three work on Rust source: an expression goes in, and the
+//! converted one comes out. Owned text and lists change hands without a copy.
+
+use super::*;
+use crate::rust_crates::{Path, RustFn, Text};
+
+/// Text, a list or anything else that has to be put back after a call that
+/// changes it.
+fn is_swapped(t: &RustTy) -> bool {
+    matches!(t, RustTy::Ref(true, t) if matches!(**t, RustTy::Text(Text::String) | RustTy::Vec(_)))
+}
+const LIST: &str = "collect::<Vector<_>>()";
+const RUST_LIST: &str = "collect::<::std::vec::Vec<_>>()";
+
+impl Printer<'_> {
+    pub(super) fn rust_ty(&self, t: &RustTy) -> String {
+        let one = |t: &RustTy| self.rust_ty(t);
+        let all = |ts: &[RustTy]| ts.iter().map(one).collect::<Vec<_>>();
+        match t {
+            RustTy::Unit => "()".into(),
+            RustTy::Prim(p) => p.clone(),
+            RustTy::Text(t) => match t {
+                Text::Str => "str",
+                Text::String => "::std::string::String",
+                Text::Cow => "::std::borrow::Cow<'_, str>",
+                Text::Path => "::std::path::Path",
+                Text::PathBuf => "::std::path::PathBuf",
+                Text::OsStr => "::std::ffi::OsStr",
+                Text::OsString => "::std::ffi::OsString",
+            }
+            .into(),
+            RustTy::Vec(t) => format!("::std::vec::Vec<{}>", one(t)),
+            RustTy::Slice(t) => format!("[{}]", one(t)),
+            RustTy::Array(t, n) => format!("[{}; {n}]", one(t)),
+            RustTy::Option(t) => format!("Option<{}>", one(t)),
+            RustTy::Result(a, b) => format!("Result<{}, {}>", one(a), one(b)),
+            RustTy::Tuple(ts) => format!("({},)", all(ts).join(", ")),
+            RustTy::Box(t) => format!("Box<{}>", one(t)),
+            RustTy::Ref(true, t) => format!("&mut {}", one(t)),
+            RustTy::Ref(false, t) => format!("&{}", one(t)),
+            RustTy::Range(t) => format!("::std::ops::Range<{}>", one(t)),
+            RustTy::Named(n, args) => {
+                let Some(t) = self.crates.types.get(n) else { return "_".into() };
+                let mut inside = vec!["'_".to_string(); t.lifetimes];
+                inside.extend(all(args));
+                format!("{}{}", t.path, angled(&inside))
+            }
+            RustTy::Core(t) => self.ty(t),
+            RustTy::Iter(_) | RustTy::Fn(..) | RustTy::Error | RustTy::Param(_) => "_".into(),
+        }
+    }
+    /// A type as it starts a path or a pattern: `::regex::Regex`.
+    pub(super) fn type_path(&self, t: &Ty) -> String {
+        match t {
+            Ty::Named(n, _) if n.starts_with("Rust.") => {
+                self.crates.types.get(n).map(|t| t.path.clone()).unwrap_or_default()
+            }
+            t => self.names[t].clone(),
+        }
+    }
+    /// Does a value of this type hold a borrow that its type names?
+    pub(super) fn borrows(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named(n, args) => {
+                self.crates.types.get(n).is_some_and(|t| t.lifetimes > 0) || args.iter().any(|t| self.borrows(t))
+            }
+            Ty::Vector(t) | Ty::Option(t) => self.borrows(t),
+            Ty::Result(a, b) => self.borrows(a) || self.borrows(b),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.borrows(t)),
+            _ => false,
+        }
+    }
+
+    pub(super) fn show_rust(&mut self, t: &Ty) {
+        let Ty::Named(n, _) = t else { return };
+        let Some(info) = self.crates.types.get(n) else { return };
+        let name = self.ty(t);
+        let short = crate::link::short_name(n);
+        // Rust's `Debug` can't show the program's own types.
+        let own = RustTy::inside(t).any(&|t| matches!(t, RustTy::Core(_)));
+        let as_text = |shown: bool, spec: &str| {
+            if shown && !own {
+                format!("out.push_str(&format!(\"{{{spec}}}\", self))")
+            } else {
+                format!("out.push_str(\"{short}\")")
+            }
+        };
+        let debug = as_text(info.debug, ":?");
+        put!(self, "impl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{ {debug} }}\n");
+        if info.display {
+            let display = as_text(true, "");
+            put!(self, "    fn display(&self, out: &mut String) {{ {display} }}\n");
+        }
+        put!(self, "}}\n\n");
+    }
+
+    // ------------------------------------------------------------- calls
+
+    pub(super) fn rust_call(&mut self, f: &RustFn, xs: &[Expr], span: &Span) {
+        let start = self.out.len();
+        let path = match &f.path {
+            Path::Free(p) => p.clone(),
+            Path::Method(of, None, name) => format!("<{}>::{name}", self.rust_ty(of)),
+            Path::Method(of, Some((tr, args)), name) => {
+                let args: Vec<String> = args.iter().map(|t| self.rust_ty(t)).collect();
+                format!("<{} as {tr}{}>::{name}", self.rust_ty(of), angled(&args))
+            }
+            Path::Variant(of, name) => {
+                let path = match of {
+                    RustTy::Named(n, _) => self.crates.types[n].path.clone(),
+                    _ => String::new(),
+                };
+                if xs.is_empty() {
+                    let of = self.rust_ty(of);
+                    return put!(self, "<{of}>::{name}");
+                }
+                format!("{path}::{name}")
+            }
+        };
+        // The other arguments are worked out before a value is borrowed to be
+        // changed. A `match` keeps what they borrow from until the call ends.
+        let simple = |x: &Expr, t: &RustTy| {
+            matches!(t, RustTy::Fn(..))
+                || is_swapped(t)
+                || match &x.kind {
+                    Kind::Int(_) | Kind::Bool(_) | Kind::Char(_) | Kind::Float(_) | Kind::Str(_) => true,
+                    Kind::Copy(p) | Kind::Move(p) | Kind::Ref(p) => matches!(p.kind, Kind::Local(_) | Kind::Str(_)),
+                    _ => false,
+                }
+        };
+        let changes = xs.first().is_some_and(|x| matches!(x.kind, Kind::RefMut(_)));
+        let early: Vec<usize> = (1..xs.len()).filter(|i| changes && !simple(&xs[*i], &f.params[*i])).collect();
+        // Text and lists that the call changes: Rust gets its own kind, and
+        // what it leaves is put back.
+        let swapped: Vec<usize> = (0..xs.len()).filter(|i| is_swapped(&f.params[*i])).collect();
+        let mut names = HashMap::new();
+        for i in &swapped {
+            let RustTy::Ref(_, inside) = &f.params[*i] else { continue };
+            let v = self.fresh("own");
+            put!(self, "{}let {v}_at = ", if names.is_empty() { "{ " } else { "" });
+            self.expr(&xs[*i]);
+            let given = self.give(&format!("::std::mem::take({v}_at)"), inside);
+            put!(self, "; let mut {v} = {given}; ");
+            names.insert(*i, v);
+        }
+        // Without a block around it, what the result borrows from can live as
+        // long as in Nozomi: to the end of the statement.
+        let hole = "\u{0}";
+        let once = self.take(hole, &f.ret).matches(hole).count() == 1;
+        let result = self.fresh("r");
+        let taken = self.take(if once && swapped.is_empty() { hole } else { &result }, &f.ret);
+        let (before, after) = match taken.split_once(hole) {
+            Some((before, after)) => (format!("({before}"), format!("{after})")),
+            None if swapped.is_empty() => (format!("{{ let {result} = "), format!("; {taken} }}")),
+            None => (format!("let {result} = "), "; ".to_string()),
+        };
+        put!(self, "{before}");
+        if !early.is_empty() {
+            put!(self, "match (");
+            for i in &early {
+                self.argument(&xs[*i], &f.params[*i]);
+                put!(self, ", ");
+                let v = self.fresh("a");
+                names.insert(*i, v);
+            }
+            let early: Vec<&str> = early.iter().map(|i| names[i].as_str()).collect();
+            put!(self, ") {{ ({},) => ", early.join(", "));
+        }
+        // The result may be all that says what a type parameter is.
+        let has_name = !f.ret.any(&|t| matches!(t, RustTy::Iter(_) | RustTy::Fn(..) | RustTy::Error));
+        let typed = !f.generics.is_empty() && has_name;
+        if typed {
+            let ty = self.rust_ty(&f.ret);
+            put!(self, "nz::typed::<{ty}>(");
+        }
+        put!(self, "{}{path}(", if f.is_unsafe { "unsafe { " } else { "" });
+        for (i, (x, t)) in xs.iter().zip(&f.params).enumerate() {
+            match names.get(&i) {
+                Some(v) if is_swapped(t) => put!(self, "&mut {v}"),
+                Some(v) => put!(self, "{v}"),
+                None => self.argument(x, t),
+            }
+            put!(self, ", ");
+        }
+        put!(self, "){}{}", if f.is_unsafe { " }" } else { "" }, if typed { ")" } else { "" });
+        put!(self, "{}{after}", if early.is_empty() { "" } else { " }" });
+        for i in &swapped {
+            let RustTy::Ref(_, inside) = &f.params[*i] else { continue };
+            let v = &names[i];
+            let back = self.take(v, inside);
+            put!(self, "*{v}_at = {back}; ");
+        }
+        if !swapped.is_empty() {
+            put!(self, "{taken} }}");
+        }
+        self.map.push((start..self.out.len(), span.clone()));
+    }
+
+    /// One argument, converted.
+    fn argument(&mut self, x: &Expr, t: &RustTy) {
+        // A literal needs no String around it.
+        if let (Kind::Ref(s), RustTy::Ref(false, t)) = (&x.kind, t) {
+            if let (Kind::Str(s), RustTy::Text(Text::Str)) = (&s.kind, &**t) {
+                return put!(self, "{s:?}");
+            }
+        }
+        if let RustTy::Fn(ps, ret) = t {
+            let names: Vec<String> = ps.iter().map(|_| self.fresh("a")).collect();
+            put!(self, "|{}| {{ let r = (", names.join(", "));
+            self.expr(x);
+            let args: Vec<String> = names.iter().zip(ps).map(|(n, t)| self.take(n, t)).collect();
+            let ret = self.give("r", ret);
+            return put!(self, ")({}); {ret} }}", args.join(", "));
+        }
+        // The conversion goes around the argument's own code.
+        let hole = "\u{0}";
+        let lent = t.holds_borrow();
+        let code = if lent { self.lend(hole, t) } else { self.give(hole, t) };
+        match code.split_once(hole) {
+            Some((before, after)) if !after.contains(hole) => {
+                put!(self, "{before}(");
+                self.expr(x);
+                put!(self, "){after}");
+            }
+            _ => {
+                let v = self.fresh("x");
+                put!(self, "{{ let {v} = ");
+                self.expr(x);
+                let code = code.replace(hole, &v);
+                put!(self, "; {code} }}");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- conversions
+
+    /// An owned Nozomi value as an owned Rust one.
+    fn give(&self, x: &str, t: &RustTy) -> String {
+        if t.is_same() {
+            return x.to_string();
+        }
+        let each = |t: &RustTy| self.give("x", t);
+        match t {
+            RustTy::Text(Text::Cow) => format!("::std::borrow::Cow::Owned(nz::rust_text({x}))"),
+            RustTy::Text(Text::PathBuf) => format!("::std::path::PathBuf::from(nz::rust_text({x}))"),
+            RustTy::Text(Text::OsString) => format!("::std::ffi::OsString::from(nz::rust_text({x}))"),
+            RustTy::Text(_) => format!("nz::rust_text({x})"),
+            RustTy::Vec(t) if t.is_same() => format!("nz::rust_vec({x})"),
+            RustTy::Vec(t) => format!("{x}.into_iter().map(|x| {}).{RUST_LIST}", each(t)),
+            RustTy::Iter(t) => format!("{x}.into_iter().map(|x| {})", each(t)),
+            RustTy::Array(t, n) => {
+                format!("nz::rust_array::<_, {n}>({x}.into_iter().map(|x| {}).{RUST_LIST})", each(t))
+            }
+            RustTy::Option(t) => format!("{x}.map(|x| {})", each(t)),
+            RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
+            RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.give(x, t)),
+            RustTy::Box(t) => format!("Box::new({})", self.give(x, t)),
+            RustTy::Range(_) => format!("nz::rust_range({x})"),
+            RustTy::Error => format!("nz::rust_error({x})"),
+            _ => x.to_string(),
+        }
+    }
+
+    /// A Rust value that borrows from the Nozomi value `x` points to.
+    fn lend(&self, x: &str, t: &RustTy) -> String {
+        let each = |t: &RustTy| self.lend("x", t);
+        match t {
+            RustTy::Ref(false, t) => match &**t {
+                RustTy::Text(Text::Str) => format!("&**{x}"),
+                RustTy::Text(Text::Path) => format!("::std::path::Path::new(&**{x})"),
+                RustTy::Text(Text::OsStr) => format!("::std::ffi::OsStr::new(&**{x})"),
+                RustTy::Slice(t) if t.is_same() && !t.holds_borrow() => format!("&(*{x})[..]"),
+                RustTy::Slice(t) => format!("&{x}.iter().map(|x| {}).{RUST_LIST}[..]", each(t)),
+                t if t.is_same() && !t.holds_borrow() => x.to_string(),
+                t => format!("&{}", self.lend(x, t)),
+            },
+            RustTy::Ref(true, t) => match &**t {
+                RustTy::Slice(_) => format!("&mut (*{x})[..]"),
+                _ => x.to_string(),
+            },
+            RustTy::Text(_) => self.give(&format!("{x}.clone()"), t),
+            RustTy::Vec(t) => format!("{x}.iter().map(|x| {}).{RUST_LIST}", each(t)),
+            RustTy::Iter(t) => format!("{x}.iter().map(|x| {})", each(t)),
+            RustTy::Array(t, n) => format!("nz::rust_array::<_, {n}>({x}.iter().map(|x| {}).{RUST_LIST})", each(t)),
+            RustTy::Option(t) => format!("{x}.as_ref().map(|x| {})", each(t)),
+            RustTy::Result(a, b) => format!("{x}.as_ref().map(|x| {}).map_err(|x| {})", each(a), each(b)),
+            RustTy::Tuple(ts) => {
+                let parts: Vec<String> =
+                    ts.iter().enumerate().map(|(i, t)| self.lend(&format!("(&x.{i})"), t)).collect();
+                format!("{{ let x = {x}; ({},) }}", parts.join(", "))
+            }
+            t => self.give(&format!("(*{x}).clone()"), t),
+        }
+    }
+
+    /// A Rust value as a Nozomi one. `lower/rust_calls.rs` has its type.
+    pub(super) fn take(&self, x: &str, t: &RustTy) -> String {
+        let each = |t: &RustTy| self.take("x", t);
+        match t {
+            RustTy::Ref(m, t) => match (RustTy::behind(*m, t), &**t) {
+                (RustTy::Ref(false, _), RustTy::Prim(_)) => format!("(*{x})"),
+                (RustTy::Ref(..), RustTy::Text(text)) => match text {
+                    Text::Str | Text::String | Text::Cow => {
+                        format!("nz::text_from(::std::string::String::from(&{x}[..]))")
+                    }
+                    Text::Path | Text::PathBuf | Text::OsStr | Text::OsString => {
+                        format!("nz::text_from({x}.to_string_lossy().into_owned())")
+                    }
+                },
+                (RustTy::Ref(..), RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _)) => {
+                    let t = RustTy::Ref(false, t.clone());
+                    format!("{x}.iter().map(|x| {}).{LIST}", each(&t))
+                }
+                (RustTy::Ref(m, _), RustTy::Box(t)) => {
+                    let inside = if m { format!("(&mut **{x})") } else { format!("(&**{x})") };
+                    self.take(&inside, &RustTy::Ref(m, t.clone()))
+                }
+                (RustTy::Ref(..), RustTy::Error) => format!("nz::error_new(nz::text_from({x}.to_string()))"),
+                (RustTy::Ref(..), RustTy::Range(_)) => format!("nz::range_from({x}.clone())"),
+                (RustTy::Ref(..), _) => x.to_string(),
+                // `&Option<T>` is taken as an `Option<&T>`.
+                (inside, RustTy::Option(_) | RustTy::Result(..)) => {
+                    let how = if *m { "as_mut" } else { "as_ref" };
+                    self.take(&format!("{x}.{how}()"), &inside)
+                }
+                (RustTy::Tuple(ts), _) => {
+                    let by = if *m { "&mut " } else { "&" };
+                    let parts: Vec<String> =
+                        ts.iter().enumerate().map(|(i, t)| self.take(&format!("({by}x.{i})"), t)).collect();
+                    format!("{{ let x = {x}; ({},) }}", parts.join(", "))
+                }
+                (RustTy::Unit, _) => "()".into(),
+                (inside, _) => self.take(&format!("(*{x})"), &inside),
+            },
+            RustTy::Text(text) => match text {
+                Text::Str | Text::String => format!("nz::text_from({x})"),
+                Text::Cow => format!("nz::text_from({x}.into_owned())"),
+                _ => format!("nz::text_from({x}.to_string_lossy().into_owned())"),
+            },
+            RustTy::Vec(t) if self.stays(t) => format!("nz::vector_from({x})"),
+            RustTy::Vec(t) | RustTy::Array(t, _) | RustTy::Iter(t) | RustTy::Slice(t) => {
+                format!("{x}.into_iter().map(|x| {}).{LIST}", each(t))
+            }
+            RustTy::Option(a) if self.stays(a) => x.to_string(),
+            RustTy::Option(t) => format!("{x}.map(|x| {})", each(t)),
+            RustTy::Result(a, b) if self.stays(a) && self.stays(b) => x.to_string(),
+            RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
+            RustTy::Tuple(ts) if ts.iter().all(|t| self.stays(t)) => x.to_string(),
+            RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.take(x, t)),
+            RustTy::Box(t) => self.take(&format!("(*{x})"), t),
+            RustTy::Range(_) => format!("nz::range_from({x})"),
+            RustTy::Error => format!("nz::error_new(nz::text_from({x}.to_string()))"),
+            _ => x.to_string(),
+        }
+    }
+    /// Does `take` leave a value of this type as it is?
+    fn stays(&self, t: &RustTy) -> bool {
+        self.take("x", t) == "x"
+    }
+
+    fn tuple(&self, x: &str, ts: &[RustTy], part: impl Fn(&RustTy, &str) -> String) -> String {
+        let names: Vec<String> = (0..ts.len()).map(|i| format!("x{i}")).collect();
+        let parts: Vec<String> = ts.iter().zip(&names).map(|(t, n)| part(t, n)).collect();
+        format!("{{ let ({},) = {x}; ({},) }}", names.join(", "), parts.join(", "))
+    }
+}

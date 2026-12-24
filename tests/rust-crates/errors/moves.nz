@@ -1,0 +1,6 @@
+use Rust.shapes.doubled
+
+let main () =
+  let xs = [1, 2]
+  let ys = doubled xs
+  print "#{xs:?} #{ys:?}"
