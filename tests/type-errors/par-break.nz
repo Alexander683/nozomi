@@ -1,0 +1,6 @@
+let main () =
+  let limit: u32 = 10
+  par for n in 0..limit
+    for m in 0..n
+      break if m > 3
+    break if n > 5

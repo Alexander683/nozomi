@@ -61,6 +61,9 @@ struct Ctx<'a> {
     subst: Subst,
     ret: Vec<Ty>,
     self_name: Option<String>,
+    /// Inside a `par for`: the variables from outside, which its threads
+    /// share.
+    shared: HashSet<String>,
 }
 
 #[derive(Default, Clone)]
@@ -295,6 +298,7 @@ impl<'a> Lowerer<'a> {
             "Vector" | "Vec" | "List" => Ty::Vector(next()),
             "Map" => Ty::Map(next(), next()),
             "Range" => Ty::Range(next()),
+            "Atomic" => Ty::Atomic(next()),
             "Option" => Ty::Option(next()),
             "Result" => Ty::Result(next(), next()),
             "Box" => *next(),
@@ -484,6 +488,12 @@ impl<'a> Lowerer<'a> {
 
     /// Check that a place can be moved out of.
     fn need_own(&mut self, place: &Expr) {
+        if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
+            let name = source_name(n).to_string();
+            let e = self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
+            e.help = Some("copy it with `.clone`".into());
+            return;
+        }
         let mut e = place;
         loop {
             match &e.kind {
@@ -513,6 +523,12 @@ impl<'a> Lowerer<'a> {
 
     /// Check that a place can be changed.
     fn need_mut(&mut self, place: &Expr) {
+        if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
+            let name = source_name(n).to_string();
+            let e = self.error("data-race", &place.span, format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"));
+            e.help = Some(check::RACE_HELP.into());
+            return;
+        }
         match &place.kind {
             Kind::Local(n) => {
                 let v = self.cx.vars[n].clone();
@@ -861,7 +877,7 @@ impl<'a> Lowerer<'a> {
             }
             ast::Stmt::Decl { .. } | ast::Stmt::Val(_) => {}
             ast::Stmt::Assign { target, op, value, span } => self.assign(target, *op, value, span, out),
-            ast::Stmt::For { pat, iter, body, .. } => self.for_loop(pat, iter, body, out),
+            ast::Stmt::For { par, pat, iter, body, .. } => self.for_loop(*par, pat, iter, body, out),
             ast::Stmt::While { cond, body, .. } => {
                 let c = self.scalar(cond);
                 let b = self.tail(body, &Ty::Unit);
@@ -922,14 +938,12 @@ impl<'a> Lowerer<'a> {
         });
     }
 
-    fn for_loop(&mut self, pat: &'a APat, iter: E<'a>, body: E<'a>, out: &mut Vec<Stmt>) {
+    fn for_loop(&mut self, par: bool, pat: &'a APat, iter: E<'a>, body: E<'a>, out: &mut Vec<Stmt>) {
         if let ExprKind::Range { start, end, inclusive } = &iter.kind {
             let (a, b) = (self.scalar(start), self.scalar(end));
             let elem = a.ty.clone();
-            let stmt = self.scoped(|l| {
-                let pat = l.pat(pat, &elem);
-                Stmt::For { pat, iter: Iter::Range(a, b, *inclusive), body: l.tail(body, &Ty::Unit) }
-            });
+            let iter = Iter::Range(a, b, *inclusive);
+            let stmt = self.for_body(par, pat, &elem, iter, body);
             out.push(stmt);
             return;
         }
@@ -953,6 +967,9 @@ impl<'a> Lowerer<'a> {
                 (Iter::Items(x), Ty::Tuple(vec![k, wrap(*v)]))
             }
             ref t @ Ty::Named(ref n, _) => {
+                if par {
+                    return self.unsupported(&iter.span, "a `par for` over your own iterator");
+                }
                 let Some((def, _)) = self.t.methods.get(n).and_then(|ms| ms.iter().find(|(f, _)| f.name == "next")).cloned() else {
                     return self.unsupported(&iter.span, "this loop");
                 };
@@ -963,11 +980,19 @@ impl<'a> Lowerer<'a> {
             }
             _ => return self.unsupported(&iter.span, "this loop"),
         };
-        let stmt = self.scoped(|l| {
-            let pat = l.pat(pat, &elem);
-            Stmt::For { pat, iter, body: l.tail(body, &Ty::Unit) }
-        });
+        let stmt = self.for_body(par, pat, &elem, iter, body);
         out.push(stmt);
+    }
+    fn for_body(&mut self, par: bool, pat: &'a APat, elem: &Ty, iter: Iter, body: E<'a>) -> Stmt {
+        let outside = if par { Some(std::mem::replace(&mut self.cx.shared, self.cx.vars.keys().cloned().collect())) } else { None };
+        let stmt = self.scoped(|l| {
+            let pat = l.pat(pat, elem);
+            Stmt::For { par, pat, iter, body: l.tail(body, &Ty::Unit) }
+        });
+        if let Some(outside) = outside {
+            self.cx.shared = outside;
+        }
+        stmt
     }
 
     /// Local functions: remember them with the variables they capture.
@@ -1924,6 +1949,14 @@ impl<'a> Lowerer<'a> {
                 let x = self.arg(&args[0].1, Some(&ty));
                 self.own_as(x, &ty)
             }
+            ("Atomic", "new") => {
+                let Ty::Atomic(t) = &ty else { return unit(span) };
+                if !matches!(**t, Ty::Int(_) | Ty::Bool) {
+                    self.unsupported(span, "an `Atomic` of anything but an integer or a `bool`");
+                }
+                let x = self.arg_as(&args[0].1, t);
+                std(Kind::Std("atomic.new", vec![x]))
+            }
             ("Vector" | "List", "filled") => {
                 let Ty::Vector(t) = &ty else { return unit(span) };
                 let (n, x) = (self.arg_as(&args[0].1, &usize_), self.arg_as(&args[1].1, t));
@@ -2058,6 +2091,26 @@ impl<'a> Lowerer<'a> {
                     };
                     xs.push(self.arg_as(&a(i), &t));
                 }
+                std(n, xs, ty)
+            }
+            Ty::Atomic(t) => {
+                let n = match name {
+                    "load" => "atomic.load",
+                    "store" => "atomic.store",
+                    "swap" => "atomic.swap",
+                    "fetch_add" => "atomic.fetch_add",
+                    "fetch_sub" => "atomic.fetch_sub",
+                    _ => return self.no_std(name, span),
+                };
+                let Some((_, Arg::Ast(ast::Expr { kind: ExprKind::Variant(order), .. }))) = args.last() else {
+                    self.unsupported(span, "an atomic operation without its memory ordering, such as `.Relaxed`,");
+                    return unit(span);
+                };
+                let mut xs = vec![self.borrow(recv)];
+                if args.len() == 2 {
+                    xs.push(self.arg_as(&a(0), t));
+                }
+                xs.push(ex(Kind::Ordering(order.clone()), Ty::Unit, span));
                 std(n, xs, ty)
             }
             Ty::Vector(t) | Ty::Range(t) => self.vector_method(recv, (**t).clone(), name, args, ty, span),

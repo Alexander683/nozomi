@@ -1,0 +1,5 @@
+let main () =
+  let mut seen: Vector<i64> = []
+  par for n in [1, 2, 3]
+    seen.push n
+  print "#{seen:?}"

@@ -149,6 +149,8 @@ pub enum Value<'a> {
     List(Rc<RefCell<Vec<Value<'a>>>>),
     Map(Rc<RefCell<MapData<'a>>>),
     Range(i64, i64),
+    /// `Atomic<T>`. The interpreter has one thread.
+    Atomic(Rc<RefCell<Value<'a>>>),
     Struct(Rc<Obj<'a>>),
     Variant(Rc<VariantVal<'a>>),
     Func(Rc<Func<'a>>),
@@ -264,6 +266,7 @@ impl<'a> Value<'a> {
                 fields: RefCell::new(v.fields.borrow().iter().map(|f| f.deep_clone()).collect()),
                 field_names: v.field_names.clone(),
             })),
+            Value::Atomic(a) => Value::Atomic(Rc::new(RefCell::new(a.borrow().clone()))),
             other => other.clone(),
         }
     }
@@ -280,6 +283,7 @@ impl<'a> Value<'a> {
             Value::List(_) => "Vector".into(),
             Value::Map(_) => "Map".into(),
             Value::Range(..) => "Range".into(),
+            Value::Atomic(_) => "Atomic".into(),
             Value::Struct(o) => o.ty.name.clone(),
             Value::Variant(v) => match &v.ty {
                 Some(t) => t.name.clone(),

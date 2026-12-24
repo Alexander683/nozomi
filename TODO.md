@@ -2,13 +2,24 @@
 
 Take the first unchecked task. Do only that one (see AGENTS.md).
 
+State on 2026-12-24, last (by Claude, at the owner's request): `par for`
+runs on real threads in `nozomi build` (D68, D100) and `Atomic<T>` exists
+(D131). `nz::par_for` in `runtime.rs` starts scoped threads for each loop, as
+many as the computer has cores, and they take pieces of the work until none is
+left; a `par for` inside another runs in place. The shared pool of D100/D292
+isn't there yet. `break`, `next`, `return`, `fail` and `try` that would leave
+the loop are `jump-in-par-for`; changing a shared variable is `data-race`, found
+by the checker, or while lowering when it goes through a function. Gaps:
+`nozomi run` runs the items one at a time and doesn't see a race that goes
+through a function; `build` has atomics of integers and `bool` only, and no
+`par for` over a user's own iterator; `main (paths: Vector<String>)` doesn't
+build (`FromArg`), and `run` passes only the first argument to it.
+
 State on 2026-12-24, later (by Claude, at the owner's request): `try`
 replaces `?` (D342) in both parsers, the formatter, the checker's messages,
 the test programs and the fixtures. `NodeKind::Question` is now
 `NodeKind::Try`. `let Ok n = …` parses as a pattern in `nozomi_syntax` (it
-was read as a function named `Ok`). Gap: `par for` parses and runs, but one
-item at a time, in `run` and `build`; `async`, tasks and atomics don't exist
-yet.
+was read as a function named `Ok`). Gap: `async` and tasks don't exist yet.
 
 State on 2026-12-24 (by Claude, at the owner's request): `nozomi build
 file.nz [-o program] [--debug] [--rust]` makes a native program through
@@ -1566,6 +1577,11 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **The atomic type.** D131 fixes the orderings but no page names the type
+  or its operations. Built as `Atomic<T>` (from `docs/research`), with
+  `Atomic.new x`, `load`, `store`, `swap`, `fetch_add` and `fetch_sub`.
+  `fetch_add` and `fetch_sub` trap on overflow like `+` (Rust's wrap).
+  `// DESIGN-Q` in `check.rs`.
 - **`take` and `skip` on a Vector variable.** The docs have them on
   iterators only. For elements that aren't `Copy`, `nozomi build` lets them
   consume the Vector. `// DESIGN-Q` in `lower.rs`.

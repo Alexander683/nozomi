@@ -24,6 +24,7 @@ pub const STAND_INS: &[&str] = &[
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
     "Vector.new Vector.from Vector.filled Map.new String.new String.from, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
     "Fs.read Fs.write Io.read_line",
+    "Atomic.new; Atomic: load store swap fetch_add fetch_sub",
 ];
 
 pub fn is_prelude_fn(n: &str) -> bool {
@@ -33,7 +34,7 @@ pub fn is_prelude_fn(n: &str) -> bool {
 pub fn is_builtin_type(n: &str) -> bool {
     matches!(
         n,
-        "Vector" | "Map" | "String" | "List" | "Fs" | "Io" | "Option" | "Result"
+        "Vector" | "Map" | "String" | "List" | "Atomic" | "Fs" | "Io" | "Option" | "Result"
             | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize"
             | "f32" | "f64" | "char" | "bool"
     )
@@ -86,6 +87,7 @@ pub fn debug(v: &Value) -> String {
             m.borrow().entries.iter().map(|(k, v)| format!("{}: {}", debug(k), debug(v))).collect::<Vec<_>>().join(", ")
         ),
         Value::Range(a, b) => format!("{a}..{b}"),
+        Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
         Value::Struct(o) => {
             let TypeKind::Struct { fields } = &o.ty.kind else { return o.ty.name.clone() };
             let vals = o.fields.borrow();
@@ -434,6 +436,7 @@ fn kind_prefix(v: &Value) -> &'static str {
         Value::Float(_) => "float",
         Value::Char(_) => "char",
         Value::Range(..) => "range",
+        Value::Atomic(_) => "atomic",
         Value::Variant(var) if matches!(var.name.as_str(), "Some" | "None") && var.ty.is_none() => "opt",
         Value::Variant(var) if matches!(var.name.as_str(), "Ok" | "Err") && var.ty.is_none() => "res",
         _ => "any",
@@ -466,6 +469,7 @@ const WITH_ARGS: &[&str] = &[
     "opt.expect", "opt.unwrap_or", "opt.unwrap_or_else", "opt.map",
     "res.expect", "res.unwrap_or", "res.map", "res.map_err",
     "range.map", "range.filter", "range.fold",
+    "atomic.load", "atomic.store", "atomic.swap", "atomic.fetch_add", "atomic.fetch_sub",
 ];
 
 /// `Type.name` for a built-in type.
@@ -487,6 +491,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
         ("Vector" | "List", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from") => "String.from".to_string(),
+        ("Atomic", "new") => "Atomic.new".to_string(),
         ("Fs", "read" | "write") => format!("Fs.{name}"),
         (t, "from" | "try_from") if int_bounds(t).is_some() || matches!(t, "f32" | "f64" | "char") => format!("{t}.{name}"),
         ("String", m) if ZERO_ARG.contains(&format!("str.{m}").as_str()) || WITH_ARGS.contains(&format!("str.{m}").as_str()) => {
@@ -536,7 +541,7 @@ fn items_of<'a>(v: &Value<'a>, span: &Span) -> R<'a, Vec<Value<'a>>> {
 /// Call the built-in `name`. A method gets its receiver in `recv`; called
 /// as a function value (`String.trim`), the receiver is the first argument.
 pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut args: Vec<(Option<String>, Value<'a>)>, span: &Span) -> R<'a, Value<'a>> {
-    let needs_recv = ["str.", "list.", "map.", "int.", "float.", "opt.", "res.", "range.", "any."]
+    let needs_recv = ["str.", "list.", "map.", "atomic.", "int.", "float.", "opt.", "res.", "range.", "any."]
         .iter()
         .any(|p| name.starts_with(p))
         || (name.starts_with("char.") && !name.ends_with("from"));
@@ -635,6 +640,19 @@ pub fn call<'a>(it: &mut Interp<'a>, name: &str, recv: Option<Value<'a>>, mut ar
             let n = as_int(&a(0)?, span)?;
             let x = a(1)?;
             Ok(Value::list((0..n.max(0)).map(|_| x.deep_clone()).collect()))
+        }
+        "Atomic.new" => Ok(Value::Atomic(Rc::new(RefCell::new(a(0)?)))),
+        "atomic.load" | "atomic.store" | "atomic.swap" | "atomic.fetch_add" | "atomic.fetch_sub" => {
+            let Value::Atomic(cell) = &r else { return err(span, "expected an Atomic") };
+            let old = cell.borrow().clone();
+            let new = match name {
+                "atomic.load" => return Ok(old),
+                "atomic.fetch_add" => binop(it, BinOp::Add, old.clone(), a(0)?, span)?,
+                "atomic.fetch_sub" => binop(it, BinOp::Sub, old.clone(), a(0)?, span)?,
+                _ => a(0)?,
+            };
+            *cell.borrow_mut() = new;
+            Ok(if name == "atomic.store" { Value::Unit } else { old })
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.iter" => Ok(r),

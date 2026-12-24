@@ -84,11 +84,12 @@ impl<'a> Printer<'a> {
             Ty::Vector(t) => format!("Vec<{}>", self.ty(t)),
             Ty::Map(k, v) => format!("nz::Map<{}, {}>", self.ty(k), self.ty(v)),
             Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
+            Ty::Atomic(t) => format!("nz::Atomic<{}>", self.ty(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
             Ty::Named(..) => self.names.get(t).cloned().unwrap_or("()".into()),
-            Ty::Fn(ps, r) => format!("dyn Fn({}) -> {}", ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "), self.ty(r)),
+            Ty::Fn(ps, r) => format!("dyn Sync + Fn({}) -> {}", ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "), self.ty(r)),
             Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
             Ty::Ref(t) => format!("&{}", self.ty(t)),
             Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
@@ -276,7 +277,8 @@ impl<'a> Printer<'a> {
                 let (before, between, after) = self.arith(*op, span);
                 put!(self, ";\n*{p} = {before}*{p}{between}{v}{after};\n");
             }
-            Stmt::For { pat, iter, body } => {
+            Stmt::For { par: true, pat, iter, body } => self.par_for(pat, iter, body),
+            Stmt::For { pat, iter, body, .. } => {
                 let v = self.fresh("item_");
                 let ty = match iter {
                     Iter::Range(a, b, inclusive) => {
@@ -330,6 +332,45 @@ impl<'a> Printer<'a> {
                 put!(self, ";\n");
             }
         }
+    }
+
+    /// The body becomes a closure that several threads call.
+    fn par_for(&mut self, pat: &Pat, iter: &Iter, body: &Expr) {
+        let v = self.fresh("item_");
+        put!(self, "nz::par_for(");
+        let start = self.out.len();
+        let ty = match iter {
+            Iter::Range(a, b, inclusive) => {
+                put!(self, "nz::Numbers::new(");
+                self.expr(a);
+                put!(self, ", ");
+                self.expr(b);
+                put!(self, ", {inclusive})");
+                a.ty.clone()
+            }
+            Iter::Items(x) => {
+                put!(self, "(");
+                self.expr(x);
+                let (how, ty) = match (&x.ty, x.ty.strip()) {
+                    (Ty::Ref(_), Ty::Vector(t)) => (".as_slice()", (**t).clone().by_ref()),
+                    (Ty::RefMut(_), Ty::Vector(t)) => (".as_mut_slice()", Ty::RefMut(t.clone())),
+                    (Ty::Ref(_), Ty::Map(..)) => (".iter().collect::<Vec<_>>()", Ty::Unit),
+                    (Ty::RefMut(_), Ty::Map(..)) => (".iter_mut().collect::<Vec<_>>()", Ty::Unit),
+                    (_, Ty::Map(..)) => (".into_iter().collect::<Vec<_>>()", Ty::Unit),
+                    (_, Ty::Range(t)) => (".numbers()", (**t).clone()),
+                    _ => ("", Ty::Unit),
+                };
+                put!(self, "){how}");
+                self.map.push((start..self.out.len(), x.span.clone()));
+                ty
+            }
+            Iter::User(..) => unreachable!("reported while lowering"),
+        };
+        put!(self, ", |{v}| {{\n");
+        let (held, _) = held(&ty, &v);
+        self.binds(pat, held, &v);
+        self.expr(body);
+        put!(self, ";\n}});\n");
     }
 
     // ------------------------------------------------------------- patterns
@@ -672,6 +713,7 @@ impl<'a> Printer<'a> {
                     put!(self, "{ty}::{n}")
                 }
             },
+            Kind::Ordering(o) => put!(self, "std::sync::atomic::Ordering::{o}"),
             Kind::Closure(ps, body) => {
                 put!(self, "(|");
                 for (n, t) in ps {
@@ -907,7 +949,7 @@ impl<'a> Printer<'a> {
                 let traps = matches!(
                     n,
                     "vector.insert" | "vector.remove" | "vector.slice" | "items.sum" | "items.max" | "items.min" | "int.abs" | "int.pow" | "int.from" | "char.from"
-                        | "option.unwrap" | "option.expect" | "result.unwrap" | "result.expect"
+                        | "option.unwrap" | "atomic.fetch_add" | "atomic.fetch_sub" | "option.expect" | "result.unwrap" | "result.expect"
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
                 self.call(&f, xs, traps.then_some(&e.span));

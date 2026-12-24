@@ -1,0 +1,1 @@
+error[atomic-ordering]: a `load` can't be `.Release`

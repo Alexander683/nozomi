@@ -1,0 +1,6 @@
+let main () =
+  let mut seen: Vector<u32> = []
+  let note (n: u32) = seen.push n
+  par for n in [1, 2, 3]
+    note n
+  print "#{seen:?}"

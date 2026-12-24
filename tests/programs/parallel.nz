@@ -1,0 +1,80 @@
+struct Body
+  name: String
+  mass: u64
+
+let is_prime (n: u64) =
+  return false if n < 2
+  let mut d = 2
+  while d * d <= n
+    return false if n % d == 0
+    d += 1
+  true
+
+let primes_below (limit: u64) =
+  let found: Atomic<u32> = Atomic.new 0
+  par for n in 0..limit
+    if is_prime n then
+      found.fetch_add 1 .Relaxed
+  found.load .Relaxed
+
+let count_words texts =
+  let total = Atomic.new 0
+  par for text in texts
+    total.fetch_add text.words.len .Relaxed
+  total.load .Relaxed
+
+let main () =
+  print "#{primes_below 20000}"
+  print "#{count_words ["one two", "three", "", "four five six"]}"
+
+  // Each thread changes its own items.
+  let mut squares: Vector<u64> = Vector.filled 1000 7
+  par for mut x in squares
+    *x = *x * *x
+  print "#{squares.sum} #{squares[999]}"
+
+  let mut bodies = [Body { name: "sun", mass: 10 }, Body { name: "moon", mass: 1 }]
+  par for mut b in bodies
+    b.mass *= 2
+    b.name.push '!'
+  for b in bodies
+    print "#{b.name} #{b.mass}"
+
+  // One `par for` inside another, with a loop of its own.
+  let cells: Atomic<u32> = Atomic.new 0
+  par for y in 0..=9
+    par for x in 0..10
+      let mut i = 0
+      while true
+        i += 1
+        break if i > x
+      cells.fetch_add (y * i) .Relaxed
+  print "#{cells.load .Relaxed}"
+
+  let mut ages: Map<String, u32> = Map.new
+  ages["ana"] = 30
+  ages["ivo"] = 12
+  let sum = Atomic.new 0
+  par for (_, age) in ages
+    sum.fetch_add age .SeqCst
+  print "#{sum.load .Acquire}"
+
+  let ready = Atomic.new false
+  ready.store true .Release
+  print "#{ready.swap false .AcqRel} #{ready.load .Acquire}"
+  let left: Atomic<i32> = Atomic.new 5
+  print "#{left.fetch_sub 2 .Relaxed} #{left:?}"
+
+  // Reading shared values, and calling functions, is fine.
+  let names = ["ana", "ivo", "eva"]
+  let twice = fun (n: usize) -> n * 2
+  let long = Atomic.new 0
+  let note (n: usize) = long.fetch_add (twice n) .Relaxed
+  let picks: Range<usize> = 0..300
+  par for i in picks
+    drop (note (names[i % 3].len))
+  print "#{long.load .Relaxed}"
+
+  let none: Range<u8> = 5..5
+  par for x in none
+    print "never #{x}"

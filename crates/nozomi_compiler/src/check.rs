@@ -160,6 +160,16 @@ struct MatchRecord<'a> {
     what: String,
 }
 
+/// Which jumps a `par for` around this code forbids (D100).
+#[derive(Clone, Copy, PartialEq)]
+enum Jumps {
+    Free,
+    /// Right in the body: no jump has a meaning.
+    InPar,
+    /// In a loop inside the body: `break` and `next` leave that loop.
+    InInnerLoop,
+}
+
 struct RetCtx {
     ret: Ty,
 }
@@ -220,6 +230,10 @@ pub struct Checker<'a> {
     matches: Vec<MatchRecord<'a>>,
     holes: Vec<(Span, Ty)>,
     ret: Vec<RetCtx>,
+    /// How many scopes were open where the `par for` around this code
+    /// began: names from those scopes are shared between its threads.
+    par_depth: usize,
+    jumps: Jumps,
     self_ty: Vec<Ty>,
     expr_types: Vec<(*const Expr, Ty)>,
     local_fns: Vec<(*const FnDef, Ty)>,
@@ -280,6 +294,8 @@ impl<'a> Checker<'a> {
             trait_self: HashMap::new(),
             impl_defs: Vec::new(),
             int_ops: Vec::new(),
+            par_depth: 0,
+            jumps: Jumps::Free,
             int_lits: Vec::new(),
             vars: Vec::new(),
             scopes: vec![HashMap::new()],
@@ -1055,6 +1071,8 @@ impl<'a> Checker<'a> {
                         "Ord" | "Hash" if n == "Map" => Some(false),
                         _ => all(self, &args),
                     }
+                } else if n == "Atomic" {
+                    Some(tr == "Debug")
                 } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
                     let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
                     Some(tr == "Debug" || has(tr) || (tr == "Clone" && has("Copy")))
@@ -1182,6 +1200,7 @@ impl<'a> Checker<'a> {
 
     fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
         self.scopes.push(HashMap::new());
+        let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
         let mut i = 0;
         if def.receiver.is_some() {
             let t = params[0].ty.clone();
@@ -1211,8 +1230,87 @@ impl<'a> Checker<'a> {
             let span = last_expr_span(&def.body);
             self.expect(ret, &body, &span);
         }
+        self.jumps = jumps;
         self.ret.pop();
         self.scopes.pop();
+    }
+
+    // ------------------------------------------------------------- `par for`
+
+    /// The name a place starts at, if threads share it.
+    fn shared_root<'e>(&self, mut e: &'e Expr) -> Option<&'e str> {
+        loop {
+            match &e.kind {
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Unary(UnOp::Deref, b) => e = b,
+                ExprKind::Name(n) => {
+                    let depth = self.scopes.iter().rposition(|s| s.contains_key(n))?;
+                    return (0 < depth && depth < self.par_depth).then_some(n);
+                }
+                _ => return None,
+            }
+        }
+    }
+    fn check_race(&mut self, place: &Expr, span: &Span) {
+        let Some(name) = self.shared_root(place).map(str::to_string) else { return };
+        let e = self.error("data-race", span, format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"));
+        e.help = Some(RACE_HELP.into());
+    }
+    fn check_jump(&mut self, what: &str, span: &Span) {
+        let forbidden = match self.jumps {
+            Jumps::Free => false,
+            Jumps::InPar => true,
+            Jumps::InInnerLoop => !matches!(what, "break" | "next"),
+        };
+        if forbidden {
+            let e = self.error("jump-in-par-for", span, format!("`{what}` can't leave a `par for`: its items run at the same time"));
+            e.help = Some(if what == "next" { "put the rest of the body in an `if`".into() } else { "use a plain `for`, or keep the result in an `Atomic`".into() });
+        }
+    }
+    /// A type that is already known.
+    fn known(&self, e: &Expr) -> Option<Ty> {
+        let (_, t) = self.expr_types.iter().rev().find(|(p, _)| std::ptr::eq(*p, e))?;
+        Some(self.resolve(t))
+    }
+    /// Does this method change its receiver?
+    fn changes(&self, t: &Ty, name: &str) -> bool {
+        let Ty::Con(n, _) = t else { return false };
+        if let Some((_, id)) = self.methods.get(n).and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
+            return matches!(self.node_def(*id).receiver, Some(crate::ast::Receiver::RefMut));
+        }
+        match n.as_str() {
+            "Vector" => matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend"),
+            "Map" => matches!(name, "insert" | "remove"),
+            "String" => matches!(name, "push" | "push_str"),
+            _ => false,
+        }
+    }
+    /// `counter.fetch_add 1 .Relaxed`: note the integer type, so it traps
+    /// at its limit, and check that the ordering fits.
+    fn atomic_call(&mut self, f: &Expr, args: &[crate::ast::Arg], span: &Span) {
+        let ExprKind::Field(recv, op) = &f.kind else { return };
+        let Some(Ty::Con(n, of)) = self.known(recv) else { return };
+        if n != "Atomic" {
+            return;
+        }
+        if matches!(op.as_str(), "fetch_add" | "fetch_sub") {
+            self.int_ops.push((span.clone(), of[0].clone()));
+        }
+        let Some(last) = args.last() else { return };
+        let ExprKind::Variant(order) = &last.value.kind else {
+            if matches!(self.known(&last.value), Some(Ty::Con(n, _)) if n == "Ordering") {
+                self.error("atomic-ordering", &last.value.span, "write the memory ordering here, as in `.Relaxed`");
+            }
+            return;
+        };
+        let fits = match op.as_str() {
+            "load" => !matches!(order.as_str(), "Release" | "AcqRel"),
+            "store" => !matches!(order.as_str(), "Acquire" | "AcqRel"),
+            _ => true,
+        };
+        if !fits {
+            let e = self.error("atomic-ordering", &last.value.span, format!("a `{op}` can't be `.{order}`"));
+            e.help = Some(if op == "load" { "use `.Relaxed`, `.Acquire` or `.SeqCst`".into() } else { "use `.Relaxed`, `.Release` or `.SeqCst`".into() });
+        }
     }
 
     fn bind(&mut self, name: &str, t: Ty) {
@@ -1431,6 +1529,7 @@ impl<'a> Checker<'a> {
             }
             Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) => {}
             Stmt::Assign { target, op, value, span } => {
+                self.check_race(target, &target.span);
                 let tt = self.place(target);
                 let vt = self.infer(value);
                 if let Some(op) = op {
@@ -1439,11 +1538,17 @@ impl<'a> Checker<'a> {
                 }
                 self.expect(&tt, &vt, &value.span);
             }
-            Stmt::For { pat, iter, body, .. } => {
+            Stmt::For { par, pat, iter, body, .. } => {
                 let ct = self.infer(iter);
                 let elem = self.fresh(Kind::Any, &iter.span);
                 self.deferred.push(Deferred::Iter { coll: ct, elem: elem.clone(), span: iter.span.clone() });
                 self.solve(false);
+                let outside = (self.par_depth, self.jumps);
+                if *par {
+                    (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
+                } else if self.jumps == Jumps::InPar {
+                    self.jumps = Jumps::InInnerLoop;
+                }
                 self.scopes.push(HashMap::new());
                 let mut binds = Vec::new();
                 self.pat(pat, &elem, &mut binds);
@@ -1452,13 +1557,20 @@ impl<'a> Checker<'a> {
                 }
                 self.infer(body);
                 self.scopes.pop();
+                (self.par_depth, self.jumps) = outside;
             }
             Stmt::While { cond, body, .. } => {
                 let c = self.infer(cond);
                 self.expect(&con("bool"), &c, &cond.span);
+                let jumps = self.jumps;
+                if jumps == Jumps::InPar {
+                    self.jumps = Jumps::InInnerLoop;
+                }
                 self.infer(body);
+                self.jumps = jumps;
             }
             Stmt::Return { value, guard, span } => {
+                self.check_jump("return", span);
                 self.guard(guard);
                 let vt = match value {
                     Some(v) => self.infer(v),
@@ -1468,8 +1580,16 @@ impl<'a> Checker<'a> {
                 let at = value.as_ref().map(|v| v.span.clone()).unwrap_or(span.clone());
                 self.expect(&r, &vt, &at);
             }
-            Stmt::Next { guard, .. } | Stmt::Break { guard, .. } => self.guard(guard),
-            Stmt::Fail { value, guard, .. } => {
+            Stmt::Next { guard, span } => {
+                self.check_jump("next", span);
+                self.guard(guard);
+            }
+            Stmt::Break { guard, span } => {
+                self.check_jump("break", span);
+                self.guard(guard);
+            }
+            Stmt::Fail { value, guard, span } => {
+                self.check_jump("fail", span);
                 self.guard(guard);
                 let vt = self.infer(value);
                 let r = self.ret.last().map(|r| r.ret.clone()).unwrap_or(Ty::Error);
@@ -1723,6 +1843,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Bytes(_) => Ty::Con("Vector".into(), vec![con("u8")]),
             ExprKind::Name(n) => self.name(n, span),
+            ExprKind::Variant(name) if is_ordering(name) && !self.enums.values().any(|e| e.variants.iter().any(|v| v.name == *name)) => con("Ordering"),
             ExprKind::Variant(name) => {
                 let t = self.fresh(Kind::Any, span);
                 match self.variant_payload(name, &t, span) {
@@ -1738,11 +1859,16 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let bt = self.infer(base);
+                let known = self.resolve(&bt);
+                if self.par_depth > 0 && self.changes(&known, name) {
+                    self.check_race(base, &base.span);
+                }
                 self.member(&bt, name, span)
             }
             ExprKind::Call(f, args) => {
                 let ft = self.infer(f);
                 let argv: Vec<(Option<String>, Ty, Span)> = args.iter().map(|a| (a.label.clone(), self.infer(&a.value), a.value.span.clone())).collect();
+                self.atomic_call(f, args, span);
                 self.call(&ft, argv, span)
             }
             ExprKind::Binary(op, a, b) => self.binary(*op, a, b, span),
@@ -1768,7 +1894,13 @@ impl<'a> Checker<'a> {
                 }
                 t
             }
-            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Await(expr) => self.infer(expr),
+            ExprKind::Ref { mutable, expr } => {
+                if *mutable {
+                    self.check_race(expr, span);
+                }
+                self.infer(expr)
+            }
+            ExprKind::Move(expr) | ExprKind::Await(expr) => self.infer(expr),
             ExprKind::Index(base, idx) => {
                 let bt = self.infer(base);
                 let it = self.infer(idx);
@@ -1824,7 +1956,9 @@ impl<'a> Checker<'a> {
                 }
                 let r = self.fresh(Kind::Any, &body.span);
                 self.ret.push(RetCtx { ret: r.clone() });
+                let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
                 let bt = self.infer(body);
+                self.jumps = jumps;
                 self.expect(&r, &bt, &body.span);
                 self.ret.pop();
                 self.scopes.pop();
@@ -1902,6 +2036,7 @@ impl<'a> Checker<'a> {
                 last
             }
             ExprKind::Try { expr, label } => {
+                self.check_jump("try", span);
                 let t = self.infer(expr);
                 self.try_type(&t, label.as_ref(), span)
             }
@@ -2022,7 +2157,10 @@ impl<'a> Checker<'a> {
             // `x |> f a` means `f x a` (D149); `x |> try f` applies, then `try`.
             let lt = self.infer(a);
             let (step, label) = match &b.kind {
-                ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
+                ExprKind::Try { expr, label } => {
+                    self.check_jump("try", &b.span);
+                    (&**expr, Some(label.as_ref()))
+                }
                 _ => (b, None),
             };
             let (ft, mut argv) = match &step.kind {
@@ -2355,13 +2493,16 @@ impl<'a> Checker<'a> {
             if name == "sum" {
                 self.require_kind(&ret, Kind::Num, span, "`sum`");
             }
+            if key == "Atomic" && name.starts_with("fetch_") {
+                self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
+            }
             let rest: Vec<FnParam> = params[1..].to_vec();
             if rest.is_empty() {
                 return *ret;
             }
             return Ty::Fn(rest, ret);
         }
-        if name == "clone" || name == "share" {
+        if (name == "clone" || name == "share") && tn != "Atomic" {
             return rt;
         }
         let s = self.show(&rt);
@@ -2528,6 +2669,13 @@ fn kind_name(k: Kind) -> &'static str {
     }
 }
 
+/// The memory orderings an atomic operation can name (D131).
+pub fn is_ordering(name: &str) -> bool {
+    matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
+}
+
+pub const RACE_HELP: &str = "count in an `Atomic`, or change the item itself with `par for mut`";
+
 fn builtin_alias(n: &str) -> String {
     match n {
         "Vec" | "List" => "Vector".into(),
@@ -2585,6 +2733,12 @@ fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
         ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
+        // DESIGN-Q: D131 names the orderings, but no page names the atomic
+        // type, its operations, or whether `fetch_add` traps on overflow.
+        ("Atomic", "load") => "Atomic<T> -> Ordering -> T",
+        ("Atomic", "store") => "Atomic<T> -> T -> Ordering -> ()",
+        ("Atomic", "swap") => "Atomic<T> -> T -> Ordering -> T",
+        ("Atomic", "fetch_add" | "fetch_sub") => "Atomic<N> -> N -> Ordering -> N",
         ("Map", "len") => "Map<K, V> -> usize",
         ("Map", "is_empty") => "Map<K, V> -> bool",
         ("Map", "keys") => "Map<K, V> -> Vector<K>",
@@ -2626,6 +2780,7 @@ fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Vector" | "List", "filled") => "usize -> T -> Vector<T>",
         ("Vector" | "List", "with_capacity") => "usize -> Vector<T>",
         ("Map", "new") => "Map<K, V>",
+        ("Atomic", "new") => "T -> Atomic<T>",
         ("String", "new") => "String",
         ("String", "from") => "T -> String",
         ("Fs", "read") => "String -> Result<String, Io.Error>",

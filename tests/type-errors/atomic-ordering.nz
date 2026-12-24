@@ -1,0 +1,3 @@
+let main () =
+  let ready = Atomic.new true
+  print "#{ready.load .Release}"

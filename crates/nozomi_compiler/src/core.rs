@@ -22,6 +22,7 @@ pub enum Ty {
     Vector(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
     Range(Box<Ty>),
+    Atomic(Box<Ty>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Tuple(Vec<Ty>),
@@ -150,6 +151,8 @@ pub enum Kind {
     Std(&'static str, Vec<Expr>),
     /// The largest or smallest value of an integer type, or `PI`.
     Limit(&'static str),
+    /// The memory ordering of an atomic operation.
+    Ordering(String),
     Closure(Vec<(String, Ty)>, Box<Expr>),
 
     Tuple(Vec<Expr>),
@@ -217,7 +220,9 @@ pub enum Stmt {
     Assign(Expr, Expr),
     /// `place op= value`
     Update(Expr, BinOp, Expr, Span),
-    For { pat: Pat, iter: Iter, body: Expr },
+    /// `par`: the items run on several threads, in any order. The body has
+    /// no jumps out and changes nothing from outside.
+    For { par: bool, pat: Pat, iter: Iter, body: Expr },
     While(Expr, Expr),
     Expr(Expr),
 }

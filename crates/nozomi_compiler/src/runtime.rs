@@ -3,20 +3,21 @@
 // `builtins.rs` has them for the interpreter. The owner's standard library
 // replaces the stand-ins.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::io::{IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering as Order};
+use std::sync::{Mutex, MutexGuard};
 
 // ---- output and traps
 
 struct Out {
     text: String,
-    terminal: bool,
+    terminal: Option<bool>,
 }
-thread_local! {
-    static OUT: RefCell<Out> = RefCell::new(Out { text: String::new(), terminal: std::io::stdout().is_terminal() });
-}
+/// Shared by all threads, so that lines stay whole.
+static OUT: Mutex<Out> = Mutex::new(Out { text: String::new(), terminal: None });
 fn flush_out(o: &mut Out) {
     let ok = std::io::stdout().write_all(o.text.as_bytes()).and_then(|_| std::io::stdout().flush());
     o.text.clear();
@@ -25,20 +26,18 @@ fn flush_out(o: &mut Out) {
     }
 }
 pub fn flush() {
-    OUT.with(|o| flush_out(&mut o.borrow_mut()));
+    flush_out(&mut OUT.lock().unwrap());
 }
 pub fn line() -> String {
     String::with_capacity(64)
 }
-pub fn print(text: String) {
-    OUT.with(|o| {
-        let o = &mut *o.borrow_mut();
-        o.text.push_str(&text);
-        o.text.push('\n');
-        if o.terminal || o.text.len() > 1 << 16 {
-            flush_out(o);
-        }
-    });
+pub fn print(mut text: String) {
+    text.push('\n');
+    let o = &mut *OUT.lock().unwrap();
+    o.text.push_str(&text);
+    if o.text.len() > 1 << 16 || *o.terminal.get_or_insert_with(|| std::io::stdout().is_terminal()) {
+        flush_out(o);
+    }
 }
 pub fn eprint(text: String) {
     flush();
@@ -51,6 +50,9 @@ pub fn log(text: String) {
 #[cold]
 #[inline(never)]
 pub fn trap(message: &str, at: &str) -> ! {
+    // When several threads trap at once, only the first reports it.
+    static FIRST: Mutex<()> = Mutex::new(());
+    let _first = FIRST.lock().unwrap();
     flush();
     eprintln!("error: {message}\n --> {at}");
     std::process::exit(1)
@@ -176,6 +178,8 @@ pub trait Int: Num {
     fn pow(self, e: u32, at: &str) -> Self;
     fn narrow(n: i128) -> Option<Self>;
     fn wide(self) -> i128;
+    /// Call `f` with every number from `start` up to `end`.
+    fn each(start: i128, end: i128, f: impl FnMut(Self));
     const NAME: &'static str;
 }
 #[cold]
@@ -222,6 +226,14 @@ macro_rules! ints { ($($t:ident)*) => { $(
         }
         fn narrow(n: i128) -> Option<Self> { n.try_into().ok() }
         fn wide(self) -> i128 { self as i128 }
+        #[inline(always)] fn each(start: i128, end: i128, mut f: impl FnMut(Self)) {
+            if start < end {
+                // The last one apart: `end` itself may not fit the type.
+                let last = (end - 1) as $t;
+                for n in start as $t..last { f(n) }
+                f(last)
+            }
+        }
         const NAME: &'static str = stringify!($t);
     }
     impl Number for $t { fn to_i128(self) -> i128 { self as i128 } fn to_f64(self) -> f64 { self as f64 } }
@@ -380,6 +392,10 @@ impl<K: Show, V: Show> Show for Map<K, V> {
         }
         out.push('}')
     }
+}
+impl<T: AtomicValue + Show> Show for Atomic<T> {
+    fn debug(&self, out: &mut String) { out.push_str("Atomic"); payload(&T::load(&self.0, Order::Relaxed), out) }
+    fn compound(&self) -> bool { true }
 }
 impl<T: Show> Show for Range<T> {
     fn debug(&self, out: &mut String) { self.start.debug(out); out.push_str(".."); self.end.debug(out) }
@@ -648,4 +664,154 @@ pub fn io_read_line() -> Option<String> {
         Ok(_) => Some(line.trim_end_matches(['\n', '\r']).into()),
         Err(e) => trap(&e.to_string(), "standard input"),
     }
+}
+
+// ---- threads
+
+/// Work that can be cut in pieces.
+pub trait Work: Send + Sized {
+    type Item;
+    fn len(&self) -> usize;
+    /// Cut off a piece of `n` items, at most `len`.
+    fn cut(&mut self, n: usize) -> Self;
+    fn run(self, f: impl FnMut(Self::Item));
+}
+pub struct Numbers<T> { start: i128, end: i128, of: std::marker::PhantomData<T> }
+impl<T: Int> Numbers<T> {
+    pub fn new(start: T, end: T, inclusive: bool) -> Self {
+        Numbers { start: start.wide(), end: end.wide() + inclusive as i128, of: std::marker::PhantomData }
+    }
+}
+impl<T: Int> Range<T> {
+    pub fn numbers(self) -> Numbers<T> { Numbers::new(self.start, self.end, false) }
+}
+impl<T: Int + Send> Work for Numbers<T> {
+    type Item = T;
+    fn len(&self) -> usize { (self.end - self.start).clamp(0, usize::MAX as i128) as usize }
+    fn cut(&mut self, n: usize) -> Self {
+        let start = self.start;
+        self.start += n as i128;
+        Numbers { start, end: self.start, of: self.of }
+    }
+    #[inline(always)]
+    fn run(self, f: impl FnMut(T)) { T::each(self.start, self.end, f) }
+}
+impl<'a, T: Sync> Work for &'a [T] {
+    type Item = &'a T;
+    fn len(&self) -> usize { <[T]>::len(self) }
+    fn cut(&mut self, n: usize) -> Self {
+        let (piece, rest) = self.split_at(n);
+        *self = rest;
+        piece
+    }
+    fn run(self, f: impl FnMut(&'a T)) { self.iter().for_each(f) }
+}
+impl<'a, T: Send> Work for &'a mut [T] {
+    type Item = &'a mut T;
+    fn len(&self) -> usize { <[T]>::len(self) }
+    fn cut(&mut self, n: usize) -> Self {
+        let (piece, rest) = std::mem::take(self).split_at_mut(n);
+        *self = rest;
+        piece
+    }
+    fn run(self, f: impl FnMut(&'a mut T)) { self.iter_mut().for_each(f) }
+}
+impl<T: Send> Work for Vec<T> {
+    type Item = T;
+    fn len(&self) -> usize { Vec::len(self) }
+    fn cut(&mut self, n: usize) -> Self { self.split_off(Vec::len(self) - n) }
+    fn run(self, f: impl FnMut(T)) { self.into_iter().for_each(f) }
+}
+
+thread_local! {
+    /// Set on the threads of a `par for`: one inside another runs in place.
+    static WORKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `f` on every item, on as many threads as the computer has cores.
+/// Each thread takes a piece, large at first and small towards the end, so
+/// that all of them finish together.
+pub fn par_for<W: Work>(mut work: W, f: impl Fn(W::Item) + Sync) {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = cores.min(work.len());
+    if threads < 2 || WORKING.get() {
+        return work.run(f);
+    }
+    let work = Mutex::new(work);
+    let next = || {
+        let mut work: MutexGuard<W> = work.lock().unwrap();
+        let n = work.len();
+        (n > 0).then(|| work.cut((n / (threads * 4)).max(1)))
+    };
+    let run = || {
+        WORKING.set(true);
+        while let Some(piece) = next() {
+            piece.run(&f);
+        }
+        WORKING.set(false);
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            // If the system has no more threads, the others do the work.
+            let _ = std::thread::Builder::new().stack_size(1 << 28).spawn_scoped(s, &run);
+        }
+        run();
+    });
+}
+
+/// What an `Atomic` can hold.
+pub trait AtomicValue: Copy {
+    type Cell: Send + Sync;
+    fn cell(self) -> Self::Cell;
+    fn load(c: &Self::Cell, o: Order) -> Self;
+    fn store(c: &Self::Cell, x: Self, o: Order);
+    fn swap(c: &Self::Cell, x: Self, o: Order) -> Self;
+}
+pub trait AtomicInt: AtomicValue + Int {
+    fn add_to(c: &Self::Cell, x: Self, o: Order) -> Self;
+    fn sub_from(c: &Self::Cell, x: Self, o: Order) -> Self;
+}
+macro_rules! atomic_value { ($t:ty, $a:ty) => { impl AtomicValue for $t {
+    type Cell = $a;
+    fn cell(self) -> $a { <$a>::new(self) }
+    #[inline(always)] fn load(c: &$a, o: Order) -> $t { c.load(o) }
+    #[inline(always)] fn store(c: &$a, x: $t, o: Order) { c.store(x, o) }
+    #[inline(always)] fn swap(c: &$a, x: $t, o: Order) -> $t { c.swap(x, o) }
+} } }
+macro_rules! atomic_ints { ($($t:ident $a:ident)*) => { $(
+    atomic_value!($t, std::sync::atomic::$a);
+    impl AtomicInt for $t {
+        #[inline(always)] fn add_to(c: &Self::Cell, x: $t, o: Order) -> $t { c.fetch_add(x, o) }
+        #[inline(always)] fn sub_from(c: &Self::Cell, x: $t, o: Order) -> $t { c.fetch_sub(x, o) }
+    }
+)* } }
+atomic_value!(bool, AtomicBool);
+atomic_ints!(i8 AtomicI8 i16 AtomicI16 i32 AtomicI32 i64 AtomicI64 isize AtomicIsize);
+atomic_ints!(u8 AtomicU8 u16 AtomicU16 u32 AtomicU32 u64 AtomicU64 usize AtomicUsize);
+
+pub struct Atomic<T: AtomicValue>(T::Cell);
+/// For a struct that holds one: the copy starts at the value of this moment.
+impl<T: AtomicValue> Clone for Atomic<T> {
+    fn clone(&self) -> Self { Atomic(T::load(&self.0, Order::SeqCst).cell()) }
+}
+pub fn atomic_new<T: AtomicValue>(x: T) -> Atomic<T> { Atomic(x.cell()) }
+#[inline(always)]
+pub fn atomic_load<T: AtomicValue>(a: &Atomic<T>, o: Order) -> T { T::load(&a.0, o) }
+#[inline(always)]
+pub fn atomic_store<T: AtomicValue>(a: &Atomic<T>, x: T, o: Order) { T::store(&a.0, x, o) }
+#[inline(always)]
+pub fn atomic_swap<T: AtomicValue>(a: &Atomic<T>, x: T, o: Order) -> T { T::swap(&a.0, x, o) }
+/// Traps on overflow like `+`. The hardware has already wrapped by then, but
+/// the program ends here.
+#[inline(always)]
+pub fn atomic_fetch_add<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -> T {
+    let old = T::add_to(&a.0, x, o);
+    old.add(x, at);
+    old
+}
+#[inline(always)]
+pub fn atomic_fetch_sub<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -> T {
+    let old = T::sub_from(&a.0, x, o);
+    old.sub(x, at);
+    old
 }

@@ -52,7 +52,7 @@ pub fn stmt(s: &Stmt) -> String {
         Stmt::Assign { target, op, value, .. } => {
             format!("({}= {} {})", op.map(|o| o.text()).unwrap_or(""), expr(target), expr(value))
         }
-        Stmt::For { pat: p, iter, body, .. } => format!("(for {} {} {})", pat(p), expr(iter), expr(body)),
+        Stmt::For { par, pat: p, iter, body, .. } => format!("({} {} {} {})", if *par { "par-for" } else { "for" }, pat(p), expr(iter), expr(body)),
         Stmt::While { cond, body, .. } => format!("(while {} {})", expr(cond), expr(body)),
         Stmt::Return { value, guard, .. } => jump("return", value.as_ref(), guard.as_ref()),
         Stmt::Next { guard, .. } => jump("next", None, guard.as_ref()),

@@ -377,7 +377,8 @@ impl<'a> Interp<'a> {
                 let rhs = self.eval(value, env)?.copied();
                 self.assign(target, *op, rhs, env, span)
             }
-            Stmt::For { pat, iter, body, span } => self.exec_for(pat, iter, body, env, span),
+            // `par for` may run its items in any order (D100), so in order is fine.
+            Stmt::For { pat, iter, body, span, .. } => self.exec_for(pat, iter, body, env, span),
             Stmt::While { cond, body, .. } => {
                 loop {
                     let c = self.eval(cond, env)?;
@@ -1162,6 +1163,7 @@ impl<'a> Interp<'a> {
         match name {
             "Some" | "Ok" | "Err" => Ok(ctor(name, 1)),
             "None" => Ok(Value::none()),
+            n if crate::check::is_ordering(n) => Ok(Value::variant(n, vec![])),
             _ => err(span, format!("no enum in scope has a variant `{name}`")),
         }
     }

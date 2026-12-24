@@ -166,7 +166,8 @@ pub enum Stmt {
     /// in forms not parsed yet (`async`, views): ignored.
     Decl { kind: &'static str, span: Span },
     Assign { target: Expr, op: Option<BinOp>, value: Expr, span: Span },
-    For { pat: Pat, iter: Expr, body: Box<Expr>, span: Span },
+    /// `par`: the items run on several threads (D100).
+    For { par: bool, pat: Pat, iter: Expr, body: Box<Expr>, span: Span },
     While { cond: Expr, body: Box<Expr>, span: Span },
     Return { value: Option<Expr>, guard: Option<Expr>, span: Span },
     Next { guard: Option<Expr>, span: Span },

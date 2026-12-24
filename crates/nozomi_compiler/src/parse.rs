@@ -614,7 +614,7 @@ impl<'s> Parser<'s> {
 
     fn for_statement(&mut self) -> PResult<Stmt> {
         let start = self.peek().span.start;
-        self.eat_kw(Keyword::Par);
+        let par = self.eat_kw(Keyword::Par);
         self.expect_kw(Keyword::For)?;
         let mutable = self.eat_kw(Keyword::Mut);
         let mut pat = self.pattern()?;
@@ -626,7 +626,7 @@ impl<'s> Parser<'s> {
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
         let body = self.block_expr()?;
-        Ok(Stmt::For { pat, iter, body: Box::new(body), span: self.span_from(start) })
+        Ok(Stmt::For { par, pat, iter, body: Box::new(body), span: self.span_from(start) })
     }
 
     /// An indented block after a header line.

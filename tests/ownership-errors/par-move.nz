@@ -1,0 +1,6 @@
+let main () =
+  let name = "ana".clone
+  let count: u32 = 4
+  par for i in 0..count
+    let mine = name
+    print "#{mine} #{i}"

@@ -1,0 +1,1 @@
+error[jump-in-par-for]: `break` can't leave a `par for`: its items run at the same time
