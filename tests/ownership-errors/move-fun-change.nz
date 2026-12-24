@@ -1,0 +1,7 @@
+let main () =
+  let mut count: u32 = 0
+  let names = ["ada", "bob"]
+  let each = move fun (n: u32) ->
+    count += n
+    names.len
+  print "#{each 2} #{count}"

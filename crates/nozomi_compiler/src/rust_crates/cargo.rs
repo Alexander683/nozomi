@@ -187,6 +187,7 @@ impl Package {
         let own = self.own_names.get(id).map_or(name, |n| n.as_str());
         let file = self.dir.join(format!("target/docs/doc/{own}.json"));
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let text = super::docs::slim(&text).ok_or("this version of rustdoc's JSON is unknown")?;
         let _ = std::fs::create_dir_all(self.dir.join("docs"));
         let _ = std::fs::write(&kept, &text).and_then(|_| std::fs::write(&stamp, built));
         Ok(text)
@@ -195,6 +196,72 @@ impl Package {
     fn stamp(&self) -> String {
         std::fs::read_to_string(self.dir.join("built.txt")).unwrap_or_default()
     }
+}
+
+/// What is in `core`, `alloc` or `std`, as JSON. The toolchain has their source,
+/// and reading it takes `rustdoc` a few seconds, so all programs share the
+/// answer.
+pub fn std_docs(name: &str) -> Result<String, String> {
+    let version: String =
+        rustc_version().chars().map(|c| if c.is_alphanumeric() || c == '.' { c } else { '-' }).collect();
+    let dir = cache().join(version);
+    let kept = dir.join(format!("{name}.json"));
+    if let Ok(text) = std::fs::read_to_string(&kept) {
+        return Ok(text);
+    }
+    let sysroot = PathBuf::from(output(Command::new("rustc").args(["--print", "sysroot"]).output())?.trim());
+    let source = sysroot.join("lib/rustlib/src/rust/library").join(name).join("src/lib.rs");
+    if !source.is_file() {
+        return Err("Rust's own library isn't here: add its source with `rustup component add rust-src`".into());
+    }
+    let host = output(Command::new("rustc").args(["--print", "host-tuple"]).output())?;
+    let libraries = sysroot.join("lib/rustlib").join(host.trim()).join("lib");
+    let work = dir.join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&work).map_err(|e| format!("cannot make `{}`: {e}", work.display()))?;
+    let mut rustdoc = Command::new("rustdoc");
+    rustdoc
+        .args(["--crate-name", name, "--edition", "2024", "--cap-lints", "allow", "-Zunstable-options"])
+        .args(["--output-format", "json", "-Zforce-unstable-if-unmarked", "--cfg", "backtrace_in_libstd"])
+        .args(["--cfg", "feature=\"panic-unwind\"", "--cfg", "feature=\"backtrace\"", "-o"])
+        .arg(&work)
+        .arg("-L")
+        .arg(&libraries)
+        .env("RUSTC_BOOTSTRAP", "1")
+        .env("STD_ENV_ARCH", host.split('-').next().unwrap_or(""));
+    if name == "std" {
+        // The crates it is made of.
+        for file in std::fs::read_dir(&libraries).into_iter().flatten().flatten().map(|f| f.path()) {
+            let file_name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let Some(krate) = file_name.strip_prefix("lib").and_then(|n| n.split_once('-')).map(|n| n.0) else {
+                continue;
+            };
+            if file_name.ends_with(".rmeta") && !matches!(krate, "std" | "test") {
+                rustdoc.arg("--extern").arg(format!("{krate}={}", file.display()));
+            }
+        }
+    }
+    output(rustdoc.arg(&source).output())?;
+    let file = work.join(format!("{name}.json"));
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = super::docs::slim(&text).ok_or("this version of rustdoc's JSON is unknown")?;
+    // Another program may be doing the same: the last one wins.
+    let done = std::fs::write(&file, &text).and_then(|_| std::fs::rename(&file, &kept));
+    done.map_err(|e| format!("cannot write `{}`: {e}", kept.display()))?;
+    let _ = std::fs::remove_dir_all(&work);
+    Ok(text)
+}
+
+/// Where this computer keeps what programs can make again.
+fn cache() -> PathBuf {
+    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let found = if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Caches"))
+    } else if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else {
+        var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache")))
+    };
+    found.unwrap_or_else(std::env::temp_dir).join("nozomi")
 }
 
 /// What a command printed, or why it failed.

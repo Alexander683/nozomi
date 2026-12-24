@@ -1,0 +1,60 @@
+use Rust.shapes.nanos
+use Rust.std.cell.RefCell
+use Rust.std.collections.BTreeMap
+use Rust.std.collections.HashSet
+use Rust.std.collections.VecDeque
+use Rust.std.env.var
+use Rust.std.mem.swap
+use Rust.std.net.IpAddr
+use Rust.std.process.Command
+use Rust.std.rc.Rc
+use Rust.std.sync.Arc
+use Rust.std.sync.Mutex
+use Rust.std.thread.spawn
+use Rust.std.time.Duration
+use Rust.std.time.Instant
+
+let main () =
+  let start = Instant.now
+  let d = Duration.from_millis 1500
+  print "#{d:?} #{d.as_secs_f64} #{d + Duration.from_secs 1:?} #{d * 2:?} #{d.as_millis} #{nanos d}"
+  print "#{start.elapsed < Duration.from_secs 60}"
+
+  let mut tree: BTreeMap<String, i32> = BTreeMap.new
+  tree.insert "b" 2
+  tree.insert "a" 1
+  print "#{tree:?} #{tree.get "a":?} #{tree["b"]} #{tree.first_key_value:?}"
+  for (k, v) in tree.iter
+    print "#{k} #{v}"
+  let mut queue: VecDeque<u8> = VecDeque.new
+  queue.push_back 1
+  queue.push_front 2
+  print "#{queue:?} #{queue.pop_back:?} #{queue[0]}"
+  let set: HashSet<String> = HashSet.from_iter ["x", "y", "x"]
+  print "#{set.len} #{set.contains "x"}"
+
+  let shared = Rc.new "shared"
+  let other = shared.clone
+  print "#{other} #{Rc.strong_count &shared}"
+  let cell = RefCell.new [1.5]
+  print "#{cell.borrow.len}"
+  let zero: i32 = 0
+  let count = Arc.new (Mutex.new zero)
+  let theirs = count.clone
+  let thread = spawn move fun () ->
+    let mut held = theirs.lock |> .unwrap
+    held += 5
+  thread.join |> .unwrap
+  let held = count.lock |> .unwrap
+  print "#{*held}"
+
+  let (mut a, mut b) = ("one", "two")
+  swap &mut a &mut b
+  print "#{a} #{b}"
+  let ip = IpAddr.from_str "127.0.0.1" |> .unwrap
+  print "#{ip} #{ip.is_loopback}"
+  match var "NOZOMI_NOT_SET" with
+    | .Ok text -> print text
+    | .Err e -> print "#{e}"
+  let out = Command.new "echo" |> .arg "hi" |> .output |> .unwrap
+  print "#{out.status.success} #{out.stdout:?}"

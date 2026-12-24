@@ -69,6 +69,9 @@ impl<'a> Lowerer<'a> {
                 }
                 UnOp::Deref => {
                     let x = self.expr(a, None);
+                    if let Some(target) = self.rust_target(&x, false, span) {
+                        return deref_all(target);
+                    }
                     if let Ty::Ptr(t, mutable) = x.ty.strip().clone() {
                         let x = self.own_as(x, &Ty::Ptr(t.clone(), mutable));
                         let ty = if mutable { Ty::RefMut(t) } else { Ty::Ref(t) };
@@ -90,6 +93,16 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ExprKind::Unsafe(x) => self.expr(x, want),
+            ExprKind::Move(x) if matches!(x.kind, ExprKind::Closure { .. } | ExprKind::Function(_)) => {
+                let outside = self.cx.copied.clone();
+                self.take_captures(x);
+                let mut x = self.expr(x, want);
+                self.cx.copied = outside;
+                if let Kind::Closure { moves, .. } = &mut x.kind {
+                    *moves = true;
+                }
+                x
+            }
             ExprKind::Move(x) => {
                 let x = self.expr(x, None);
                 let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { deref_all(x) } else { x };
@@ -519,7 +532,7 @@ impl<'a> Lowerer<'a> {
             l.own_as(b, &ret)
         });
         self.cx.ret.pop();
-        ex(Kind::Closure(names, bx(b)), want, &e.span)
+        ex(Kind::Closure { params: names, body: bx(b), moves: false }, want, &e.span)
     }
 
     /// A named function used as a value.

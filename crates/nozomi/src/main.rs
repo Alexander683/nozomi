@@ -186,7 +186,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if !crates.libraries.crates.is_empty() {
+    if crates.is_used() {
         return run_built(path, &source, &args[2..]);
     }
     let program_args: Vec<String> = args[2..].to_vec();

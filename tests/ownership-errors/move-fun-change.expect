@@ -1,0 +1,1 @@
+5: error[changed-copy]: this `move fun` has its own copy of `count`, so a change wouldn't be seen outside

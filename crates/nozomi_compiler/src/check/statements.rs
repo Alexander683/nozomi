@@ -54,6 +54,7 @@ impl<'a> Checker<'a> {
                 self.check_race(target, &target.span);
                 let tt = self.place(target);
                 let vt = self.infer(value);
+                let tt = self.assigned(tt, *op, &vt, span);
                 if let Some(op) = op.filter(|_| self.is_rust(&tt)) {
                     let given = [tt.clone(), vt.clone()];
                     let changes = operator_key(&format!("Rust.{}=.0", op.text())).unwrap_or("");
@@ -157,6 +158,29 @@ impl<'a> Checker<'a> {
             }
         }
         self.infer(target)
+    }
+
+    /// The type an assignment changes: `held += 1` on a `MutexGuard<i32>`
+    /// changes the `i32`, because a name stands for its place (D276).
+    fn assigned(&mut self, target: Ty, op: Option<BinOp>, value: &Ty, span: &Span) -> Ty {
+        if self.is_open(&target) {
+            self.solve(false);
+        }
+        if !self.is_rust(&target) {
+            return target;
+        }
+        let given = [target.clone(), value.clone()];
+        let itself = match op {
+            Some(op) => [format!("{}=", op.text()), op.text().to_string()].iter().any(|name| {
+                let key = operator_key(&format!("Rust.{name}.0")).unwrap_or("");
+                !self.rust_impls(key, &given, span).is_empty()
+            }),
+            None => self.could_be(&target, value),
+        };
+        if itself {
+            return target;
+        }
+        self.rust_target(&target, span).unwrap_or(target)
     }
 
     /// The receiver of a method that changes it: `m[k].push x` starts with

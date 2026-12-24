@@ -34,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 
 type E<'a> = &'a ast::Expr;
 
-const INTS: &[&str] = &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize"];
+pub(crate) const INTS: &[&str] = &["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize"];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Mode {
@@ -81,6 +81,8 @@ struct Ctx<'a> {
     /// Inside a `par for`: the variables from outside, which its threads
     /// share.
     shared: HashSet<String>,
+    /// The variables a `move fun` around this has a copy of.
+    copied: HashSet<String>,
 }
 
 #[derive(Default, Clone)]
@@ -123,6 +125,8 @@ struct Lowerer<'a> {
     counter: usize,
     cx: Ctx<'a>,
     crates: &'a Crates,
+    /// The Maps that a `HashMap` turns into, and the `insert` of each.
+    filled: HashMap<Ty, String>,
 }
 
 /// Lower a checked file. The checker must have found no errors.
@@ -141,6 +145,7 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> R
         counter: 0,
         cx: Ctx::default(),
         crates,
+        filled: HashMap::new(),
     };
     let mut main = None;
     let mut top_level = None;
@@ -266,8 +271,9 @@ impl<'a> Lowerer<'a> {
         self.errors.last_mut().unwrap()
     }
     fn unsupported(&mut self, span: &Span, what: &str) {
+        let runs = !self.crates.is_used();
         let e = self.error("unsupported", span, format!("`nozomi build` can't compile {what} yet"));
-        e.help = Some("`nozomi run` can still run this program".into());
+        e.help = runs.then(|| "`nozomi run` can still run this program".into());
     }
     fn fresh(&mut self, base: &str) -> String {
         self.counter += 1;

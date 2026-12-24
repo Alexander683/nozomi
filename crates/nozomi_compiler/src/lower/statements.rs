@@ -130,7 +130,15 @@ impl<'a> Lowerer<'a> {
             }
         }
         let t = self.changing(target);
-        let place = deref_all(t);
+        let mut place = deref_all(t);
+        if is_rust(&place.ty) && !self.changes_itself(&place, op, value, span) {
+            if let Some(held) = self.rust_target(&place, true, span) {
+                place = deref_all(held);
+                if !is_place(&place) {
+                    return self.unsupported(span, "a change of text or a list inside a Rust value");
+                }
+            }
+        }
         if let Kind::FromRust(..) = place.kind {
             self.unsupported(span, "a change of this field of a Rust type");
         }
@@ -152,6 +160,13 @@ impl<'a> Lowerer<'a> {
             Some(op) => Stmt::Update(place, op, x, span.clone()),
             None => Stmt::Assign(place, x),
         });
+    }
+
+    /// Is this about the Rust value itself, and not what it leads to?
+    fn changes_itself(&mut self, place: &Expr, op: Option<BinOp>, value: E<'a>, span: &Span) -> bool {
+        let Some(op) = op else { return self.type_of(value) == place.ty };
+        let x = self.expr(value, None);
+        [format!("{}=", op.text()), op.text().to_string()].iter().any(|n| self.has_operator(n, &[place, &x], span))
     }
 
     pub(super) fn for_loop(&mut self, par: bool, pat: &'a APat, iter: E<'a>, body: E<'a>, out: &mut Vec<Stmt>) {

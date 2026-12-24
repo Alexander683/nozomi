@@ -146,6 +146,17 @@ What goes under `[rust]` is what Cargo has under `[dependencies]`. A
 `package.lock` keeps the versions. Types, borrows and errors are checked as in
 the rest of the program. [Some things are missing](#what-doesnt-work-yet).
 
+Rust's own library is there too, without a `package.toml`:
+
+```nozomi
+use Rust.std.thread.spawn
+
+let main () =
+  let names = ["ada", "bob"]
+  let count = spawn move fun () -> names.len
+  print "#{count.join |> .unwrap}"
+```
+
 ### Nothing happens behind your back
 
 - Whole numbers that overflow stop the program, in every build. To wrap
@@ -182,8 +193,7 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: macros, constants, async functions, and Rust's own library,
-  such as its `HashMap`.
+- **Rust crates**: macros, constants and async functions.
 - **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
 - **`nozomi run`** can't run destructors (`impl Drop`); `nozomi build` can.

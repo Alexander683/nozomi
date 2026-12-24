@@ -352,6 +352,27 @@ pub trait Show {
     /// Needs parentheses inside a variant: `Some (Some 1)`.
     fn compound(&self) -> bool { false }
 }
+/// A value from Rust, to be shown. An `Rc<T>` has a text if its `T` has one:
+/// Rust picks `RustDisplay` and `RustDebug` where they hold, and `RustName`
+/// everywhere else, because that needs one more borrow.
+pub struct Rusty<'a, T: ?Sized>(pub &'a T);
+pub trait RustDisplay {
+    fn displayed(&self, name: &str, out: &mut String);
+}
+impl<T: std::fmt::Display + ?Sized> RustDisplay for Rusty<'_, T> {
+    fn displayed(&self, _: &str, out: &mut String) { out.push_str(&format!("{}", self.0)) }
+}
+pub trait RustDebug {
+    fn debugged(&self, name: &str, out: &mut String);
+}
+impl<T: std::fmt::Debug + ?Sized> RustDebug for Rusty<'_, T> {
+    fn debugged(&self, _: &str, out: &mut String) { out.push_str(&format!("{:?}", self.0)) }
+}
+pub trait RustName {
+    fn displayed(&self, name: &str, out: &mut String) { out.push_str(name) }
+    fn debugged(&self, name: &str, out: &mut String) { out.push_str(name) }
+}
+impl<T: ?Sized> RustName for &Rusty<'_, T> {}
 pub fn payload(x: &impl Show, out: &mut String) {
     out.push(' ');
     if x.compound() {
@@ -576,6 +597,9 @@ pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
     let items = std::mem::ManuallyDrop::new(items);
     // SAFETY: the memory is from the same allocator, with this many slots.
     unsafe { Vec::from_raw_parts(items.f_block.f_start, items.f_count, items.f_block.f_size) }
+}
+pub fn narrow<T: TryInto<U>, U>(x: T) -> U {
+    x.try_into().unwrap_or_else(|_| trap("this number from Rust doesn't fit in 64 bits", ""))
 }
 pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
     let count = items.len();

@@ -112,6 +112,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     UnOp::Deref => {
+                        if self.is_open(&t) {
+                            self.solve(false);
+                        }
+                        if let Some(target) = self.rust_target(&t, span) {
+                            return target;
+                        }
                         if let Ty::Con(n, args) = self.resolve(&t) {
                             if matches!(n.as_str(), "MutPtr" | "ConstPtr") {
                                 self.need_unsafe(span, "following a raw pointer");

@@ -12,6 +12,7 @@
 
 use crate::ast::{BinOp, Span};
 use crate::rust_crates::{Crates, RustFn, RustTy};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -81,6 +82,8 @@ pub struct Program {
     /// The types of Rust crates it uses, and those crates.
     pub rust_types: Vec<Ty>,
     pub crates: Crates,
+    /// The Maps that a `HashMap` turns into, and the `insert` of each.
+    pub filled_maps: HashMap<Ty, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -188,7 +191,12 @@ pub enum Kind {
     Limit(&'static str),
     /// The memory ordering of an atomic operation.
     Ordering(String),
-    Closure(Vec<(String, Ty)>, Box<Expr>),
+    /// A `move fun` takes the variables it uses.
+    Closure {
+        params: Vec<(String, Ty)>,
+        body: Box<Expr>,
+        moves: bool,
+    },
 
     Tuple(Vec<Expr>),
     Vector(Vec<Expr>),

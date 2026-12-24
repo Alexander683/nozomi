@@ -5,12 +5,47 @@
 //! converted one comes out. Owned text and lists change hands without a copy.
 
 use super::*;
-use crate::rust_crates::{Path, RustFn, Text};
+use crate::lower::INTS;
+use crate::rust_crates::{narrow, Path, RustFn, Text};
 
 /// Text, a list or anything else that has to be put back after a call that
 /// changes it.
 fn is_swapped(t: &RustTy) -> bool {
     matches!(t, RustTy::Ref(true, t) if matches!(**t, RustTy::Text(Text::String) | RustTy::Vec(_)))
+}
+/// The Nozomi type of a Rust value that is taken whole.
+fn owned(t: &RustTy) -> Ty {
+    let one = |t: &RustTy| Box::new(owned(t));
+    match t {
+        RustTy::Unit | RustTy::Param(_) => Ty::Unit,
+        RustTy::Prim(p) => match p.as_str() {
+            "bool" => Ty::Bool,
+            "char" => Ty::Char,
+            "f32" => Ty::Float("f32"),
+            "f64" => Ty::Float("f64"),
+            p => INTS.iter().find(|i| **i == p).map_or(Ty::Unit, |i| Ty::Int(i)),
+        },
+        RustTy::Wide(p) => Ty::Int(narrow(p)),
+        RustTy::Text(_) => Ty::Str,
+        RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => Ty::Vector(one(t)),
+        RustTy::Option(t) => Ty::Option(one(t)),
+        RustTy::Result(a, b) => Ty::Result(one(a), one(b)),
+        RustTy::Map(a, b) => Ty::Map(one(a), one(b)),
+        RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(owned).collect()),
+        RustTy::Box(t) | RustTy::Ref(_, t) => owned(t),
+        RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(one(t)),
+        RustTy::Fn(ps, r) => Ty::Fn(ps.iter().map(owned).collect(), one(r)),
+        RustTy::Error => Ty::Error,
+        RustTy::Named(n, args) => Ty::Named(n.clone(), args.iter().map(owned).collect()),
+        RustTy::Core(t) => t.clone(),
+    }
+}
+/// An error's message. That of a thread that stopped has none.
+fn error_from(x: &str) -> String {
+    format!(
+        "{{ use nz::{{RustDisplay, RustName}}; let mut text = nz::text(\"\"); \
+         (&nz::Rusty(&{x})).displayed(\"a Rust error\", &mut text); nz::error_new(text) }}"
+    )
 }
 const LIST: &str = "collect::<Vector<_>>()";
 const RUST_LIST: &str = "collect::<::std::vec::Vec<_>>()";
@@ -21,7 +56,7 @@ impl Printer<'_> {
         let all = |ts: &[RustTy]| ts.iter().map(one).collect::<Vec<_>>();
         match t {
             RustTy::Unit => "()".into(),
-            RustTy::Prim(p) => p.clone(),
+            RustTy::Prim(p) | RustTy::Wide(p) => p.clone(),
             RustTy::Text(t) => match t {
                 Text::Str => "str",
                 Text::String => "::std::string::String",
@@ -37,6 +72,8 @@ impl Printer<'_> {
             RustTy::Array(t, n) => format!("[{}; {n}]", one(t)),
             RustTy::Option(t) => format!("Option<{}>", one(t)),
             RustTy::Result(a, b) => format!("Result<{}, {}>", one(a), one(b)),
+            // Any hasher will do.
+            RustTy::Map(k, v) => format!("::std::collections::HashMap<{}, {}, _>", one(k), one(v)),
             RustTy::Tuple(ts) => format!("({},)", all(ts).join(", ")),
             RustTy::Box(t) => format!("Box<{}>", one(t)),
             RustTy::Ref(true, t) => format!("&mut {}", one(t)),
@@ -79,20 +116,12 @@ impl Printer<'_> {
         let Some(info) = self.crates.types.get(n) else { return };
         let name = self.ty(t);
         let short = crate::link::short_name(n);
-        // Rust's `Debug` can't show the program's own types.
-        let own = RustTy::inside(t).any(&|t| matches!(t, RustTy::Core(_)));
-        let as_text = |shown: bool, spec: &str| {
-            if shown && !own {
-                format!("out.push_str(&format!(\"{{{spec}}}\", self))")
-            } else {
-                format!("out.push_str(\"{short}\")")
-            }
+        let body = |how: &str| {
+            format!("use nz::{{RustDisplay, RustDebug, RustName}}; (&nz::Rusty(self)).{how}(\"{short}\", out)")
         };
-        let debug = as_text(info.debug, ":?");
-        put!(self, "impl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{ {debug} }}\n");
+        put!(self, "impl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{ {} }}\n", body("debugged"));
         if info.display {
-            let display = as_text(true, "");
-            put!(self, "    fn display(&self, out: &mut String) {{ {display} }}\n");
+            put!(self, "    fn display(&self, out: &mut String) {{ {} }}\n", body("displayed"));
         }
         put!(self, "}}\n\n");
     }
@@ -217,7 +246,8 @@ impl Printer<'_> {
         }
         if let RustTy::Fn(ps, ret) = t {
             let names: Vec<String> = ps.iter().map(|_| self.fresh("a")).collect();
-            put!(self, "|{}| {{ let r = (", names.join(", "));
+            let moves = matches!(x.kind, Kind::Closure { moves: true, .. });
+            put!(self, "{}|{}| {{ let r = (", if moves { "move " } else { "" }, names.join(", "));
             self.expr(x);
             let args: Vec<String> = names.iter().zip(ps).map(|(n, t)| self.take(n, t)).collect();
             let ret = self.give("r", ret);
@@ -252,6 +282,7 @@ impl Printer<'_> {
         }
         let each = |t: &RustTy| self.give("x", t);
         match t {
+            RustTy::Wide(p) => format!("({x} as {p})"),
             RustTy::Text(Text::Cow) => format!("::std::borrow::Cow::Owned(nz::rust_text({x}))"),
             RustTy::Text(Text::PathBuf) => format!("::std::path::PathBuf::from(nz::rust_text({x}))"),
             RustTy::Text(Text::OsString) => format!("::std::ffi::OsString::from(nz::rust_text({x}))"),
@@ -262,6 +293,11 @@ impl Printer<'_> {
             RustTy::Array(t, n) => {
                 format!("nz::rust_array::<_, {n}>({x}.into_iter().map(|x| {}).{RUST_LIST})", each(t))
             }
+            RustTy::Map(k, v) => format!(
+                "{x}.into_iter().map(|(k, v)| ({}, {})).collect::<::std::collections::HashMap<_, _, _>>()",
+                self.give("k", k),
+                self.give("v", v)
+            ),
             RustTy::Option(t) => format!("{x}.map(|x| {})", each(t)),
             RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.give(x, t)),
@@ -310,6 +346,7 @@ impl Printer<'_> {
         match t {
             RustTy::Ref(m, t) => match (RustTy::behind(*m, t), &**t) {
                 (RustTy::Ref(false, _), RustTy::Prim(_)) => format!("(*{x})"),
+                (RustTy::Ref(..), wide @ RustTy::Wide(_)) => self.take(&format!("(*{x})"), wide),
                 (RustTy::Ref(..), RustTy::Text(text)) => match text {
                     Text::Str | Text::String | Text::Cow => {
                         format!("nz::text_from(::std::string::String::from(&{x}[..]))")
@@ -322,11 +359,16 @@ impl Printer<'_> {
                     let t = RustTy::Ref(false, t.clone());
                     format!("{x}.iter().map(|x| {}).{LIST}", each(&t))
                 }
+                (RustTy::Ref(..), RustTy::Map(k, v)) => {
+                    let part = |x: &str, t: &RustTy| self.take(x, &RustTy::Ref(false, t.clone().boxed()));
+                    let map = self.map_name(k, v);
+                    format!("{x}.iter().map(|(k, v)| ({}, {})).collect::<{map}>()", part("k", k), part("v", v))
+                }
                 (RustTy::Ref(m, _), RustTy::Box(t)) => {
                     let inside = if m { format!("(&mut **{x})") } else { format!("(&**{x})") };
                     self.take(&inside, &RustTy::Ref(m, t.clone()))
                 }
-                (RustTy::Ref(..), RustTy::Error) => format!("nz::error_new(nz::text_from({x}.to_string()))"),
+                (RustTy::Ref(..), RustTy::Error) => error_from(x),
                 (RustTy::Ref(..), RustTy::Range(_)) => format!("nz::range_from({x}.clone())"),
                 (RustTy::Ref(..), _) => x.to_string(),
                 // `&Option<T>` is taken as an `Option<&T>`.
@@ -343,6 +385,7 @@ impl Printer<'_> {
                 (RustTy::Unit, _) => "()".into(),
                 (inside, _) => self.take(&format!("(*{x})"), &inside),
             },
+            RustTy::Wide(p) => format!("nz::narrow::<_, {}>({x})", narrow(p)),
             RustTy::Text(text) => match text {
                 Text::Str | Text::String => format!("nz::text_from({x})"),
                 Text::Cow => format!("nz::text_from({x}.into_owned())"),
@@ -352,6 +395,11 @@ impl Printer<'_> {
             RustTy::Vec(t) | RustTy::Array(t, _) | RustTy::Iter(t) | RustTy::Slice(t) => {
                 format!("{x}.into_iter().map(|x| {}).{LIST}", each(t))
             }
+            RustTy::Map(k, v) => {
+                let map = self.map_name(k, v);
+                let (k, v) = (self.take("k", k), self.take("v", v));
+                format!("{x}.into_iter().map(|(k, v)| ({k}, {v})).collect::<{map}>()")
+            }
             RustTy::Option(a) if self.stays(a) => x.to_string(),
             RustTy::Option(t) => format!("{x}.map(|x| {})", each(t)),
             RustTy::Result(a, b) if self.stays(a) && self.stays(b) => x.to_string(),
@@ -360,9 +408,13 @@ impl Printer<'_> {
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.take(x, t)),
             RustTy::Box(t) => self.take(&format!("(*{x})"), t),
             RustTy::Range(_) => format!("nz::range_from({x})"),
-            RustTy::Error => format!("nz::error_new(nz::text_from({x}.to_string()))"),
+            RustTy::Error => error_from(x),
             _ => x.to_string(),
         }
+    }
+    /// The name of the Map that a `HashMap` turns into.
+    fn map_name(&self, k: &RustTy, v: &RustTy) -> String {
+        self.ty(&Ty::Map(Box::new(owned(k)), Box::new(owned(v))))
     }
     /// Does `take` leave a value of this type as it is?
     fn stays(&self, t: &RustTy) -> bool {
