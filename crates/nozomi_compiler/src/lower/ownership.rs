@@ -1,0 +1,176 @@
+//! Copies, moves and borrows.
+
+use super::*;
+
+impl<'a> Lowerer<'a> {
+    pub(super) fn upgrade(&mut self, var: &str, mode: Mode) -> bool {
+        let Some(Var { param: Some((i, _)), .. }) = self.cx.vars.get(var) else { return false };
+        let i = *i;
+        let Some(key) = self.cx.key.clone() else { return false };
+        let modes = self.modes.get_mut(&key).unwrap();
+        if modes[i] < mode {
+            modes[i] = mode;
+            self.changed = true;
+        }
+        true
+    }
+
+    /// Check that a place can be moved out of.
+    pub(super) fn need_own(&mut self, place: &Expr) {
+        if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
+            let name = source_name(n).to_string();
+            let e =
+                self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
+            e.help = Some("copy it with `.clone`".into());
+            return;
+        }
+        let mut e = place;
+        loop {
+            match &e.kind {
+                Kind::Local(_) => return,
+                Kind::Field(b, ..) => e = b,
+                Kind::Deref(b) => {
+                    if let Kind::Local(n) = &b.kind {
+                        if self.upgrade(n, Mode::Own) {
+                            return;
+                        }
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        let in_vector = matches!(e.kind, Kind::Index(..));
+        let name = root(place).map(source_name).unwrap_or("this").to_string();
+        let err = self.error(
+            "move-out-of-borrow",
+            &place.span,
+            if in_vector {
+                format!("this would move an element out of `{name}`")
+            } else {
+                format!("`{name}` is borrowed here, so its value can't be moved")
+            },
+        );
+        err.label = Some("an owned value is needed here".into());
+        err.help = Some(if in_vector {
+            "copy it with `.clone`".into()
+        } else {
+            "copy it with `.clone`, or take the value with `move` in the `match` or `for` that borrows it".into()
+        });
+    }
+
+    /// Check that a place can be changed.
+    pub(super) fn need_mut(&mut self, place: &Expr) {
+        if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
+            let name = source_name(n).to_string();
+            let e = self.error(
+                "data-race",
+                &place.span,
+                format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"),
+            );
+            e.help = Some(check::RACE_HELP.into());
+            return;
+        }
+        match &place.kind {
+            Kind::Local(n) => {
+                let v = self.cx.vars[n].clone();
+                if v.mutable {
+                    return;
+                }
+                if matches!(v.param, Some((_, true))) && self.upgrade(n, Mode::Mut) {
+                    return;
+                }
+                let name = source_name(n).to_string();
+                let e = self.error("not-mutable", &place.span, format!("`{name}` can't be changed"));
+                e.help = Some(format!("bind it with `let mut {name}`"));
+            }
+            Kind::Field(b, ..) | Kind::Index(b, _) => self.need_mut(b),
+            Kind::Deref(b) => {
+                if matches!(b.ty, Ty::RefMut(_)) {
+                    return;
+                }
+                if let Kind::Local(n) = &b.kind {
+                    if self.upgrade(n, Mode::Mut) {
+                        return;
+                    }
+                }
+                let name = root(place).map(source_name).unwrap_or("this").to_string();
+                let e = self.error(
+                    "not-mutable",
+                    &place.span,
+                    format!("`{name}` is a read-only borrow, so it can't be changed"),
+                );
+                e.help = Some("borrow it mutably: `for mut`, `match &mut` or a `&mut` parameter".into());
+            }
+            _ => {}
+        }
+    }
+
+    /// The value itself: a copy, a move, or what the expression made. A
+    /// reference stays a reference.
+    pub(super) fn take(&mut self, e: Expr) -> Expr {
+        if !is_place(&e) {
+            return e;
+        }
+        let (ty, span) = (e.ty.clone(), e.span.clone());
+        if self.is_copy(&ty) {
+            return ex(Kind::Copy(bx(e)), ty, &span);
+        }
+        if matches!(ty, Ty::RefMut(_)) {
+            return self.take(deref(e));
+        }
+        self.need_own(&e);
+        ex(Kind::Move(bx(e)), ty, &span)
+    }
+
+    /// A value of exactly type `want`.
+    pub(super) fn own_as(&mut self, e: Expr, want: &Ty) -> Expr {
+        if &e.ty == want || diverges(&e) {
+            return self.take(e);
+        }
+        if let Ty::Ref(_) = want {
+            return self.borrow(e);
+        }
+        if let Ty::RefMut(_) = want {
+            return self.borrow_mut(e);
+        }
+        if matches!(e.ty, Ty::Ref(_) | Ty::RefMut(_)) {
+            return self.own_as(deref(e), want);
+        }
+        // A deliberate `Range` where a Vector is wanted.
+        if let (Ty::Range(_), Ty::Vector(_)) = (&e.ty, want) {
+            let span = e.span.clone();
+            let r = self.borrow(e);
+            return ex(Kind::Std("range.to_vector", vec![r]), want.clone(), &span);
+        }
+        let err =
+            self.error("move-out-of-borrow", &e.span, "this holds borrowed values, but owned ones are needed here");
+        err.help = Some("copy them first, as in `.map (fun x -> x.clone)`".into());
+        e
+    }
+
+    pub(super) fn borrow(&mut self, e: Expr) -> Expr {
+        let e = deref_all(e);
+        let (ty, span) = (e.ty.clone().by_ref(), e.span.clone());
+        ex(Kind::Ref(bx(e)), ty, &span)
+    }
+    pub(super) fn borrow_mut(&mut self, e: Expr) -> Expr {
+        let e = deref_all(e);
+        self.need_mut(&e);
+        let (ty, span) = (Ty::RefMut(bx(e.ty.clone())), e.span.clone());
+        ex(Kind::RefMut(bx(e)), ty, &span)
+    }
+    /// What `match` and `for` do with a place (D275): borrow it, or copy a
+    /// `Copy` value.
+    pub(super) fn borrow_place(&mut self, e: Expr) -> Expr {
+        if !is_place(&e) {
+            return e;
+        }
+        let e = deref_all(e);
+        if self.is_copy(&e.ty) {
+            self.take(e)
+        } else {
+            self.borrow(e)
+        }
+    }
+}
