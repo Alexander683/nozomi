@@ -1,0 +1,6 @@
+error[type-mismatch]: `u8.try_from` can't take a `f64`
+error[type-mismatch]: `u32.from` can't take a `f64`
+error[type-mismatch]: `u32.from` can't take a `f64`
+error[type-mismatch]: `u32.from` can't take a `String`
+error[type-mismatch]: `f64.from` can't take a `char`
+error[type-mismatch]: `char.from` can't take a `f64`

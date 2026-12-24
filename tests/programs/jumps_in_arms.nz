@@ -1,0 +1,58 @@
+enum Error
+  | Empty
+  | Odd u32
+
+let plus_one (x: u32?) : u32 =
+  let n = match x with
+    | Some n -> n
+    | None -> return 0
+  n + 1
+
+let half (x: u32?) : Result<u32, Error> =
+  let n = match x with
+    | Some n when n % 2 == 0 -> n
+    | Some n ->
+      print "#{n} is odd"
+      fail Error.Odd n
+    | None -> fail Error.Empty
+  Ok (n / 2)
+
+let sum (xs: &[u32?]) : u32 =
+  let mut total = 0
+  for x in xs
+    let n = match x with
+      | Some 0 -> next
+      | Some 9 -> break
+      | Some n -> *n
+      | None ->
+        print "nothing"
+        next
+    total += n
+  total
+
+let sign (n: i32) : String =
+  let word = if n < 0 then
+    return "minus"
+  else if n == 0 then
+    "zero"
+  else
+    return "plus"
+  "just #{word}"
+
+let quiet (x: u32?) =
+  match x with
+    | Some n -> print "got #{n}"
+    | None -> return
+  print "after"
+
+let main () =
+  print "#{plus_one (Some 4)} #{plus_one None}"
+  for x in [Some 4, Some 3, None]
+    match half x with
+      | Ok n -> print "half is #{n}"
+      | Err (.Odd n) -> print "odd #{n}"
+      | Err .Empty -> print "empty"
+  print "#{sum [Some 1, Some 0, None, Some 5, Some 9, Some 100]}"
+  print "#{sign (-3)} #{sign 0} #{sign 3}"
+  quiet (Some 1)
+  quiet None

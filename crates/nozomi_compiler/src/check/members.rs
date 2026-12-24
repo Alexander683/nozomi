@@ -219,8 +219,12 @@ impl<'a> Checker<'a> {
             }
             let s = sig.replace("Self", &tn);
             let t = self.sig(&s, span);
-            if let (Ty::Fn(ps, _), "Atomic") = (&t, tn.as_str()) {
-                self.need(&ps[0].ty, ATOMIC, span);
+            match (&t, tn.as_str(), name) {
+                (Ty::Fn(ps, _), "Atomic", _) => self.need(&ps[0].ty, ATOMIC, span),
+                (Ty::Fn(ps, _), _, "from" | "try_from" | "truncate_from") => {
+                    self.conversions.push((span.clone(), tn.clone(), name.to_string(), ps[0].ty.clone()));
+                }
+                _ => {}
             }
             return t;
         }
@@ -335,13 +339,6 @@ impl<'a> Checker<'a> {
     }
 }
 
-pub(super) fn builtin_alias(n: &str) -> String {
-    match n {
-        "Vec" | "List" => "Vector".into(),
-        other => other.to_string(),
-    }
-}
-
 pub(super) fn builtin_key(tn: &str) -> &str {
     match tn {
         t if INTS.contains(&t) => "int",
@@ -441,10 +438,10 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
 
 pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
     Some(match (tn, name) {
-        ("Vector" | "List", "new") => "Vector<T>",
-        ("Vector" | "List", "from") => "Vector<T> -> Vector<T>",
-        ("Vector" | "List", "filled") => "usize -> T -> Vector<T>",
-        ("Vector" | "List", "with_capacity") => "usize -> Vector<T>",
+        ("Vector", "new") => "Vector<T>",
+        ("Vector", "from") => "Vector<T> -> Vector<T>",
+        ("Vector", "filled") => "usize -> T -> Vector<T>",
+        ("Vector", "with_capacity") => "usize -> Vector<T>",
         ("Map", "new") => "Map<K, V>",
         ("Atomic", "new") => "T -> Atomic<T>",
         ("String", "new") => "String",
@@ -465,6 +462,7 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "eight_bytes") => "Vector<u8> -> usize -> u64",
         ("Intrinsics", "trailing_zeros") => "u64 -> u32",
         (t, "from") if INTS.contains(&t) || FLOATS.contains(&t) || t == "char" => "A -> Self",
+        (t, "truncate_from") if INTS.contains(&t) => "A -> Self",
         (t, "try_from") if INTS.contains(&t) || t == "char" => "A -> Result<Self, String>",
         (t, "MAX" | "MIN") if INTS.contains(&t) => "Self",
         (t, "PI") if FLOATS.contains(&t) => "Self",

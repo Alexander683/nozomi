@@ -187,6 +187,8 @@ pub trait Int: Num + Ord {
     fn pow(self, e: u32, at: &str) -> Self;
     fn narrow(n: i128) -> Option<Self>;
     fn narrow_unsigned(n: u128) -> Option<Self>;
+    /// The low bits of `n`.
+    fn cut(n: u128) -> Self;
     fn next(self) -> Option<Self>;
     /// How many numbers there are up to `end`, and the one after `n` of them.
     fn count_to(self, end: Self) -> u128;
@@ -241,6 +243,7 @@ macro_rules! ints { ($($t:ident)*) => { $(
         }
         fn narrow(n: i128) -> Option<Self> { n.try_into().ok() }
         fn narrow_unsigned(n: u128) -> Option<Self> { n.try_into().ok() }
+        fn cut(n: u128) -> Self { n as $t }
         fn next(self) -> Option<Self> { self.checked_add(1) }
         fn count_to(self, end: Self) -> u128 { if self < end { (end as u128).wrapping_sub(self as u128) } else { 0 } }
         fn skip(self, n: u128) -> Self { self.wrapping_add(n as $t) }
@@ -284,18 +287,35 @@ floats!(f32 f64);
 /// Anything `u32.from` or `f64.from` takes.
 pub trait Number: Copy {
     fn to_int<T: Int>(self) -> Option<T>;
+    fn truncate<T: Int>(self) -> Option<T> { self.to_int() }
     fn to_f64(self) -> f64;
     fn text(self) -> std::string::String;
 }
 macro_rules! numbers { ($($t:ident)*) => { $(
     impl Number for $t {
+        fn truncate<T: Int>(self) -> Option<T> { Some(T::cut(self as u128)) }
         fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
         fn to_f64(self) -> f64 { self as f64 }
         fn text(self) -> std::string::String { self.to_string() }
     }
 )* } }
-numbers!(i8 i16 i32 i64 i128 u8 u16 u32 u64 usize isize f32 f64);
+numbers!(i8 i16 i32 i64 i128 u8 u16 u32 u64 usize isize);
+macro_rules! float_numbers { ($($t:ident)*) => { $(
+    impl Number for $t {
+        fn to_int<T: Int>(self) -> Option<T> { self.truncate() }
+        fn truncate<T: Int>(self) -> Option<T> {
+            let n = self.trunc() as f64;
+            if n >= 0.0 && n < u128::MAX as f64 { T::narrow_unsigned(n as u128) }
+            else if n < 0.0 && n >= i128::MIN as f64 { T::narrow(n as i128) }
+            else { None }
+        }
+        fn to_f64(self) -> f64 { self as f64 }
+        fn text(self) -> std::string::String { self.to_string() }
+    }
+)* } }
+float_numbers!(f32 f64);
 impl Number for u128 {
+    fn truncate<T: Int>(self) -> Option<T> { Some(T::cut(self)) }
     fn to_int<T: Int>(self) -> Option<T> { T::narrow_unsigned(self) }
     fn to_f64(self) -> f64 { self as f64 }
     fn text(self) -> std::string::String { self.to_string() }
@@ -316,6 +336,10 @@ pub fn int_from<T: Int>(x: impl Number, at: &str) -> T {
         Some(x) => x,
         None => misfit(x, T::NAME, at),
     }
+}
+#[inline(always)]
+pub fn int_truncate_from<T: Int>(x: impl Number, at: &str) -> T {
+    match x.truncate() { Some(x) => x, None => trap(&format!("{} doesn't fit in {}", x.text(), T::NAME), at) }
 }
 pub fn int_try_from<T: Int>(x: impl Number) -> Result<T, String> {
     x.to_int().ok_or_else(|| format!("{} doesn't fit in {}", x.text(), T::NAME).into())

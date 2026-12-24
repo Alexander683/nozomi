@@ -182,12 +182,21 @@ struct Listing {
     types: HashMap<String, Listed>,
 }
 
+/// What the name of a type gets in front of it, if the main file declares it
+/// and the language has one of that name too: `struct List` is `Main.List`.
+const OWN: &str = "Main.";
+
 impl Module {
     fn full(&self, name: &str) -> String {
         // The library's `Set` is the type in its module `Set`.
         let is_the_type = self.std && short_name(&self.name) == name;
         if self.name.is_empty() {
-            name.to_string()
+            let is_type = matches!(self.declared.get(name), Some(Item::Struct | Item::Type));
+            if is_type && is_taken(name) {
+                format!("{OWN}{name}")
+            } else {
+                name.to_string()
+            }
         } else if is_the_type {
             self.name.clone()
         } else {
@@ -1335,6 +1344,17 @@ fn snake(name: &str) -> String {
         out.extend(c.to_lowercase());
     }
     out
+}
+
+/// Does the language already have a type called this?
+fn is_taken(name: &str) -> bool {
+    crate::builtins::is_builtin_type(name)
+        || matches!(name, "Box" | "Rc" | "Arc" | "Error" | "Range" | "Vec")
+        || STD.iter().any(|s| s.0 == name)
+}
+/// A type's name, as the program writes it.
+pub fn written_name(full: &str) -> &str {
+    full.strip_prefix(OWN).unwrap_or(full)
 }
 
 /// `Order.Status` is shown as `Status` when a value is printed.

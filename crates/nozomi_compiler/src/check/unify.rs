@@ -198,8 +198,10 @@ impl<'a> Checker<'a> {
             Ty::Con(n, args) if n == "Option" && args.len() == 1 => format!("{}?", self.show(&args[0])),
             Ty::Con(n, args) if n == "MutPtr" => format!("*mut {}", self.show(&args[0])),
             Ty::Con(n, args) if n == "ConstPtr" => format!("*const {}", self.show(&args[0])),
-            Ty::Con(n, args) if args.is_empty() => n,
-            Ty::Con(n, args) => format!("{n}<{}>", args.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", ")),
+            Ty::Con(n, args) if args.is_empty() => written_name(&n).to_string(),
+            Ty::Con(n, args) => {
+                format!("{}<{}>", written_name(&n), args.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", "))
+            }
             Ty::Tuple(items) if items.is_empty() => "()".into(),
             Ty::Tuple(items) => format!("({})", items.iter().map(|a| self.show(a)).collect::<Vec<_>>().join(", ")),
             Ty::Fn(ps, r) => {

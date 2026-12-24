@@ -265,6 +265,13 @@ pub enum TriviaKind {
     Whitespace,
     LineComment,
     DocComment,
+    BlockComment,
+}
+
+impl TriviaKind {
+    pub fn is_comment(self) -> bool {
+        self != TriviaKind::Whitespace
+    }
 }
 
 /// One trivia span (whitespace or comment).
@@ -293,10 +300,12 @@ pub struct Lexed {
 }
 
 impl Lexed {
-    /// The 0-based indentation column of the first token that starts a line.
+    /// The 0-based indentation column of the line `token` starts. A block
+    /// comment before the token counts as part of the line.
     pub fn line_indent(&self, token: &Token) -> u32 {
         let line_start = self.lines[(token.line - 1) as usize];
-        (token.range.start - line_start) as u32
+        let before = &self.source[line_start..token.range.start];
+        before.bytes().take_while(|c| matches!(c, b' ' | b'\t')).count() as u32
     }
 }
 
@@ -400,6 +409,7 @@ impl<'a> Lexer<'a> {
             None => {}
             Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => self.lex_whitespace(start),
             Some(b'/') if self.peek_at(1) == Some(b'/') => self.lex_comment(start),
+            Some(b'/') if self.peek_at(1) == Some(b'*') => self.lex_block_comment(start),
             Some(b'"') => self.lex_string(start, false),
             Some(b'b') if self.peek_at(1) == Some(b'"') => {
                 self.bump();
@@ -445,6 +455,45 @@ impl<'a> Lexer<'a> {
             kind: if doc { TriviaKind::DocComment } else { TriviaKind::LineComment },
             range: start..self.pos,
         });
+    }
+
+    /// `/* … */`, which can hold another one (D52).
+    fn lex_block_comment(&mut self, start: usize) {
+        let opening = &self.source[start..];
+        for (doc, line) in [("/**", "///"), ("/*!", "//!")] {
+            if opening.starts_with(doc) && !opening.starts_with("/**/") && !opening.starts_with("/***") {
+                self.errors.push(LexError {
+                    range: start..start + doc.len(),
+                    message: format!("`{doc} … */` isn't a doc comment: write `{line}` before each line"),
+                });
+            }
+        }
+        let mut depth = 0;
+        loop {
+            match (self.peek(), self.peek_at(1)) {
+                (None, _) => {
+                    self.errors.push(LexError {
+                        range: start..start + 2,
+                        message: "this comment never ends: add `*/`".to_string(),
+                    });
+                    break;
+                }
+                (Some(b'/'), Some(b'*')) => {
+                    self.bump();
+                    depth += 1;
+                }
+                (Some(b'*'), Some(b'/')) => {
+                    self.bump();
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            self.bump();
+            if depth == 0 {
+                break;
+            }
+        }
+        self.trivia.push(Trivia { kind: TriviaKind::BlockComment, range: start..self.pos });
     }
 
     /// Lex a `"` or `b"` string, tracking `#{…}` interpolation so the whole
@@ -846,6 +895,29 @@ mod tests {
         assert_eq!(lexed.trivia.len(), 3);
         assert_eq!(lexed.trivia[1].kind, TriviaKind::DocComment);
         assert_eq!(lexed.tokens.len(), 1);
+    }
+
+    #[test]
+    fn block_comments_are_trivia_and_nest() {
+        let lexed = lex("/* a /* b */\n c */ x /**/ y");
+        assert_lossless(&lexed);
+        assert!(lexed.errors.is_empty());
+        assert_eq!(lexed.trivia[0].kind, TriviaKind::BlockComment);
+        assert_eq!(lexed.tokens.len(), 2);
+        assert_eq!(lexed.tokens[0].line, 2);
+    }
+
+    #[test]
+    fn block_comment_errors() {
+        for (source, message) in [
+            ("x /* a", "this comment never ends: add `*/`"),
+            ("/** a */", "`/** … */` isn't a doc comment: write `///` before each line"),
+            ("/*! a */", "`/*! … */` isn't a doc comment: write `//!` before each line"),
+        ] {
+            let lexed = lex(source);
+            assert_lossless(&lexed);
+            assert_eq!(lexed.errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>(), [message]);
+        }
     }
 
     #[test]

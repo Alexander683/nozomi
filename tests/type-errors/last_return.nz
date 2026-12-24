@@ -1,0 +1,15 @@
+let double (n: u32) : u32 =
+  return n * 2
+
+let last (x: u32?) : u32 =
+  match x with
+    | Some n -> return n
+    | None -> 0
+
+let greet (name: &String) =
+  print "hi #{name}"
+  return
+
+let fine (x: u32?) : u32 =
+  if x == None then return 1
+  2

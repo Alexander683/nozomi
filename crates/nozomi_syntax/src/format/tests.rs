@@ -294,6 +294,15 @@ fn unless_becomes_if_not() {
     assert_eq!(format(member), member);
 }
 
+/// D52: a block comment stays where it is, and code beside it is formatted.
+#[test]
+fn block_comments_stay() {
+    let source =
+        "/* one\n   two */\nlet f (x: u32 /* why */) =\n  /* before */ g x /* between */ 1\n  h x /* after */\n";
+    assert_eq!(format(source), source);
+    assert_eq!(format("let x=1 /* a */+2\n"), "let x = 1 /* a */+ 2\n");
+}
+
 /// `match &x` becomes `match x` (D275/D78: a place after `match` is
 /// borrowed, so the shared borrow is redundant).
 #[test]
@@ -310,6 +319,10 @@ fn match_borrow_is_removed() {
     let mut_place =
         "let retry order =\n  match &mut order.status with\n    | .Failed attempts -> attempts += 1\n    | _ -> ()\n";
     assert_eq!(format(mut_place), mut_place);
+
+    // The space after the `&` goes with it.
+    assert_eq!(format("match & x with\n  | _ -> ()\n"), "match x with\n  | _ -> ()\n");
+    assert_eq!(format("match & /* a */ x with\n  | _ -> ()\n"), "match /* a */ x with\n  | _ -> ()\n");
 
     // A non-borrow prefix scrutinee is untouched.
     let prefix = "match -x with\n  | 0 -> ()\n  | _ -> ()\n";
@@ -501,6 +514,7 @@ fn operator_only_closures_become_operator_refs() {
     // The doc example's shape (D185: `fold(0, (+))`); `.iter()` comes
     // off first (D264).
     let bad = "prices.iter().fold(0, fun a b -> a * b)\n";
+    assert_eq!(format("xs.fold 0 (fun a b -> a + b)\n"), "xs.fold 0 (+)\n");
     let canonical = "prices.fold(0, (*))\n";
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical);
@@ -1281,9 +1295,7 @@ fn read_only_argument_borrows_are_removed() {
 
     // A comment in the gap between `&` and the operand keeps its bytes
     // (the rewrite would eat it); only the `&` token goes. The gap holds
-    // a line break too, which also keeps its bytes. (A block comment
-    // cannot show this — `/* … */` is unstable under `format` on its
-    // own, session 15's note — so this uses a line comment.)
+    // a line break too, which also keeps its bytes.
     let comment = "report & // why\n  order\n";
     assert_eq!(format(comment), "report  // why\n  order\n");
     assert_eq!(format("report  // why\n  order\n"), "report  // why\n  order\n");
@@ -1408,12 +1420,10 @@ fn box_new_around_recursive_payload_is_removed() {
     let other = "enum Tree\n  | Leaf\n  | Node Vector<Box<Expr>>\nlet t = Box::new 5\n";
     assert_eq!(format(other), other);
 
-    // A block comment does not guard the rewrite: `/* … */` is not
-    // trivia, so the gap check sees tokens and `Box::new`
-    // goes; the comment's own spacing is the spacing passes' work.
-    let block_comment = format!("{decl}\nlet c = Box::new (* keep *) (.Num 1)\n");
-    assert_eq!(format(&block_comment), format!("{decl}\nlet c = (* keep * ) (.Num 1)\n"));
-    let block_canonical = format!("{decl}\nlet c = (* keep * ) (.Num 1)\n");
+    // A comment in the gap stays.
+    let block_comment = format!("{decl}\nlet c = Box::new /* keep */ (.Num 1)\n");
+    let block_canonical = format!("{decl}\nlet c = /* keep */ (.Num 1)\n");
+    assert_eq!(format(&block_comment), block_canonical);
     assert_eq!(format(&block_canonical), block_canonical); // stable
                                                            // A line comment in the gap: the deeper line is still the argument
                                                            // (D204), and the comment stays.

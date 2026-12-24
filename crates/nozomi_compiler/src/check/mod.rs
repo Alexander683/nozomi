@@ -24,11 +24,11 @@ mod unify;
 
 use crate::ast::*;
 use crate::lanes::lanes;
+use crate::link::written_name;
 use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
 use crate::Whole;
 use exhaustive::*;
 use expressions::*;
-use members::*;
 use module::*;
 pub use names::names_in;
 use names::*;
@@ -280,6 +280,10 @@ pub struct Checker<'a> {
     int_ops: Vec<(Span, Ty)>,
     variant_enums: HashMap<Span, String>,
     int_lits: Vec<(Span, Whole, Ty)>,
+    /// What the call around the next closure passes it.
+    closure_params: Vec<Ty>,
+    /// `u32.from x`: where, `u32`, `from`, and the type of `x`.
+    conversions: Vec<(Span, String, String, Ty)>,
     vars: Vec<VarInfo>,
     scopes: Vec<HashMap<String, Binding>>,
     structs: HashMap<String, StructInfo<'a>>,
@@ -419,6 +423,8 @@ impl<'a> Checker<'a> {
             variant_args: 0,
             jumps: Jumps::Free,
             int_lits: Vec::new(),
+            closure_params: Vec::new(),
+            conversions: Vec::new(),
             vars: Vec::new(),
             scopes: vec![HashMap::new()],
             structs: HashMap::new(),
@@ -507,6 +513,38 @@ impl<'a> Checker<'a> {
         self.errors.last_mut().unwrap()
     }
 
+    /// Can a `to` be made from a `t` (D45, D66)?
+    fn check_conversion(&mut self, span: &Span, to: &str, name: &str, t: &Ty) {
+        let from = match self.resolve(t) {
+            Ty::Con(from, _) => from,
+            Ty::Var(v) if self.vars[v as usize].kind == Kind::Float => "f64".into(),
+            Ty::Var(_) | Ty::Param(_) | Ty::Error => return,
+            _ => String::new(),
+        };
+        let is_float = FLOATS.contains(&from.as_str());
+        let fits = INTS.contains(&from.as_str())
+            || match to {
+                "String" | "Vector" => true,
+                "f32" | "f64" => is_float,
+                "char" => false,
+                _ if name == "truncate_from" => is_float,
+                _ => from == "char" || from == "bool",
+            };
+        if fits {
+            return;
+        }
+        let shown = self.show(t);
+        let shown = if shown == "{float}" { "f64".into() } else { shown };
+        let help = match from.as_str() {
+            _ if is_float && INTS.contains(&to) => Some(format!(
+                "`{to}.truncate_from x` drops what is after the point; `{to}.truncate_from x.round` rounds"
+            )),
+            "String" => Some("`.parse` reads a number from text".into()),
+            _ => None,
+        };
+        self.error("type-mismatch", span, format!("`{to}.{name}` can't take a `{shown}`")).help = help;
+    }
+
     fn finish(&mut self) {
         // Literals that don't fit their type (D44).
         for (span, n, t) in std::mem::take(&mut self.int_lits) {
@@ -519,6 +557,9 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+        for (span, to, name, t) in std::mem::take(&mut self.conversions) {
+            self.check_conversion(&span, &to, &name, &t);
         }
         // Typed holes report what they need.
         for (span, t) in std::mem::take(&mut self.holes) {

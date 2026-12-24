@@ -1,0 +1,3 @@
+error[unknown-type]: there is no type `Mony`
+error[unknown-type]: there is no type `Ordr`
+error[unknown-type]: there is no type `Colour`

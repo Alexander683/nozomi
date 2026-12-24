@@ -1,0 +1,8 @@
+struct Order
+  price: Mony
+
+let total (orders: &[Ordr]) : u32 = 0
+
+enum Shape<T>
+  | Dot
+  | Line T Colour
