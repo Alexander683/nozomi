@@ -28,6 +28,19 @@ what the name and the code don't.
   D310); `for x in &mut xs` → `for mut x in xs` (D312); `return Err e` →
   `fail e` (D313); `#[derive(…)]` → `deriving` (D314); a needless last `Ok ()`
   (D318).
+- [ ] **32. `nozomi check` finds every error** that `nozomi build` would: types
+  and ownership too, so a program that passes also builds. Today it reports only
+  syntax errors, and ownership errors come from `rustc`. Read D341.
+- [ ] **33. Errors for tools.** `nozomi check --json` gives each error with its
+  code, place and exact fix. `nozomi fix` applies the fixes, and `nozomi explain
+  <code>` explains one; both are in `../docs/design/toolchain.md`, and errors
+  already mention the second.
+- [ ] **34. A short language guide for AI**, as a skill: the syntax, the library
+  and the mistakes a Rust or OCaml habit leads to. Its examples run as tests.
+- [ ] **35. Show the inferred types**: a command that prints a program with the
+  type of every function, parameter and `let`.
+- [ ] **36. A benchmark for AI.** 30 small tasks in Nozomi, Rust, Go and Python:
+  how many are solved, in how many attempts and tokens. It needs 32 to 34 first.
 
 ## Known Gaps
 
