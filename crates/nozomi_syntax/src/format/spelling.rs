@@ -642,7 +642,7 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 ///   Block (D204) — keeps its spelling, like `literal_suffix_removal`.
 /// - the touching form (`y.into()`: the empty `()` is an `Arg` inside the
 ///   `Member`) and the juxtaposed spaced form (`y.into ()`: the `()` is an
-///   `Arg` sibling of the `Path`, D206 — `call_spacing` leaves it alone,
+///   `Arg` sibling of the `Path`, D206 — `call_parens` leaves it alone,
 ///   because its `Arg` branch wants a `Path` parent).
 /// - an operand chain (`self.raw.into()` → `String::from self.raw`): the
 ///   insert goes before the operand's first non-trivia child (the node's own

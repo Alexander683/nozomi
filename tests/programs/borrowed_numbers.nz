@@ -4,12 +4,12 @@ enum Light
 
 impl Light
   let flip &mut self =
-    *self = match self with
+    self = match self with
       | .Red -> .Green
       | .Green -> .Red
 
 let add_one (n: &mut u32) =
-  *n += 1
+  n += 1
 
 let main () =
   let mut light: Light = .Red

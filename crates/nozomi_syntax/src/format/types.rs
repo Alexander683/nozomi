@@ -103,7 +103,7 @@ pub(super) fn optional_type_round(source: &str) -> String {
         // `std::Option<User>`: `Option` preceded by `::` is a path segment
         // and keeps its path.
         let prev = siblings[..idx].iter().rev().find(|&&c| !matches!(tree.node(c).kind, NodeKind::Trivia(_)));
-        if prev.is_some_and(|&c| tree.node(c).kind == NodeKind::Token && text(c) == "::") {
+        if prev.is_some_and(|&c| matches!(text(c).as_str(), "::" | ".")) {
             continue;
         }
         // The next non-trivia sibling opens the generics list: a `Generics`

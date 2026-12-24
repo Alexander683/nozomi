@@ -30,7 +30,7 @@ let main () =
   // Each thread changes its own items.
   let mut squares: Vector<u64> = Vector.filled 1000 7
   par for mut x in squares
-    *x = *x * *x
+    x = *x * *x
   print "#{squares.sum} #{squares[999]}"
 
   let mut bodies = [Body { name: "sun", mass: 10 }, Body { name: "moon", mass: 1 }]
@@ -72,7 +72,7 @@ let main () =
   let note (n: usize) = long.fetch_add (twice n) .Relaxed
   let picks: Range<usize> = 0..300
   par for i in picks
-    drop (note (names[i % 3].len))
+    drop (note names[i % 3].len)
   print "#{long.load .Relaxed}"
 
   let none: Range<u8> = 5..5

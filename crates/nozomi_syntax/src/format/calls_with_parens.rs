@@ -1,0 +1,279 @@
+//! `x.m(a, b)` is `x.m a b`, and `x.m()` is `x.m` (D309, D310).
+
+use super::view::View;
+use super::*;
+
+type Edits = Vec<(usize, usize, String)>;
+
+pub(super) fn call_parens(source: &str) -> String {
+    let calls = Calls { source, view: View::new(source) };
+    let nullary = calls.nullary_functions();
+    let mut edits = Edits::new();
+    for args in calls.view.all(NodeKind::Arg) {
+        if calls.is_touching(args) {
+            calls.rewrite(args, &nullary, &mut edits);
+        } else {
+            calls.remove_unit(args, &nullary, &mut edits);
+        }
+    }
+    apply_edits(source, edits)
+}
+
+struct Calls<'a> {
+    source: &'a str,
+    view: View,
+}
+
+impl Calls<'_> {
+    /// Names with a `let name () = …` in this file: naming one calls it.
+    fn nullary_functions(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for params in self.view.all(NodeKind::Params) {
+            let kids = self.view.kids(params);
+            let Some(parent) = self.view.parent(params) else { continue };
+            let around = self.view.kids(parent);
+            let at = around.iter().position(|&c| c == params).unwrap_or(0);
+            let is_only = around.iter().filter(|&&c| self.view.is(c, NodeKind::Params)).count() == 1;
+            if at > 0
+                && is_only
+                && self.view.tokens(&kids) == ["(", ")"]
+                && self.view.is(around[at - 1], NodeKind::DefName)
+            {
+                names.push(self.view.text(around[at - 1]).to_string());
+            }
+        }
+        names
+    }
+
+    /// The `(a, b)` of `f(a, b)`.
+    fn is_touching(&self, args: u32) -> bool {
+        let first = self.view.kids(args).first().copied();
+        first.is_some_and(|c| self.view.token(c) == "(")
+            && self.view.node(first.unwrap()).range.start > 0
+            && !self.source[..self.view.node(first.unwrap()).range.start].ends_with([' ', '\t', '\n'])
+    }
+
+    fn is_empty(&self, args: u32) -> bool {
+        self.view.kids(args).len() == 2
+    }
+
+    /// `f ()` where naming `f` calls it already.
+    fn remove_unit(&self, arg: u32, nullary: &[String], edits: &mut Edits) {
+        let Some((start, end)) = self.view.span(arg) else { return };
+        let Some(parent) = self.view.parent(arg) else { return };
+        let around = self.view.kids(parent);
+        let at = around.iter().position(|&c| c == arg).unwrap_or(0);
+        let is_only = around.iter().filter(|&&c| self.view.is(c, NodeKind::Arg)).count() == 1;
+        if at == 0 || !is_only || &self.source[start..end] != "()" || !self.view.is(around[at - 1], NodeKind::Path) {
+            return;
+        }
+        let callee = around[at - 1];
+        let gap = self.view.node(callee).range.end;
+        if self.is_function(&self.view.kids(callee), nullary) && self.is_blank(gap, start) {
+            edits.push((gap, end, String::new()));
+        }
+    }
+
+    /// Is this surely a function, and not a closure in a variable?
+    fn is_function(&self, callee: &[u32], nullary: &[String]) -> bool {
+        let tokens = self.view.tokens(callee);
+        tokens.contains(&"::")
+            || callee.iter().any(|&c| self.view.is(c, NodeKind::Generics))
+            || (tokens.len() == 1 && nullary.iter().any(|name| name == tokens[0]))
+    }
+
+    fn is_blank(&self, start: usize, end: usize) -> bool {
+        self.source[start..end].chars().all(|c| c == ' ' || c == '\t')
+    }
+
+    /// The whole chain a call is part of: the `Path` of `xs.map(f).sum()`.
+    fn chain(&self, args: u32) -> Option<u32> {
+        let parent = self.view.parent(args)?;
+        if self.view.is(parent, NodeKind::Member) {
+            self.view.parent(parent).filter(|&p| self.view.is(p, NodeKind::Path))
+        } else {
+            Some(parent).filter(|&p| self.view.is(p, NodeKind::Path))
+        }
+    }
+
+    /// What follows the call in its chain.
+    fn next_in_chain(&self, args: u32) -> Option<u32> {
+        let parent = self.view.parent(args)?;
+        let link = if self.view.is(parent, NodeKind::Member) { parent } else { args };
+        self.view.after(link).first().copied()
+    }
+
+    fn rewrite(&self, args: u32, nullary: &[String], edits: &mut Edits) {
+        let (Some(chain), Some((start, end))) = (self.chain(args), self.view.span(args)) else { return };
+        let Some((chain_start, _)) = self.view.span(chain) else { return };
+        let kids = self.view.kids(args);
+        let Some(items) = self.items(args) else { return };
+        if self.view.token(kids[kids.len() - 1]) != ")" {
+            return;
+        }
+        let next = self.next_in_chain(args);
+        let is_method = self.view.parent(args) != Some(chain);
+        if self.is_empty(args) {
+            let head: Vec<u32> = self.view.kids(chain).into_iter().take_while(|&c| c != args).collect();
+            if !is_method && !self.is_function(&head, nullary) {
+                self.wrap_call(chain, chain_start, end, next, edits);
+                edits.push((start, start, " ".into()));
+                return;
+            }
+            edits.push((start, end, String::new()));
+            if next.is_some_and(|n| self.view.is(n, NodeKind::Arg)) {
+                self.wrap(chain_start, end, edits);
+            }
+            return;
+        }
+        self.wrap_call(chain, chain_start, end, next, edits);
+        let ends_line = self.source[end..].trim_start_matches([' ', '\t']).chars().next().is_none_or(|c| c == '\n');
+        let mut from = start;
+        for &(item, item_start, item_end) in &items {
+            edits.push((from, item_start, " ".into()));
+            let is_last = item_end == items[items.len() - 1].2;
+            let is_block = self.is_closure(item) && self.source[item_start..item_end].contains('\n');
+            if !(self.is_atom(item) || (is_last && is_block && ends_line && next.is_none())) {
+                self.wrap(self.value_start(item).unwrap_or(item_start), item_end, edits);
+            }
+            from = item_end;
+        }
+        edits.push((from, end, String::new()));
+    }
+
+    /// The arguments, each with where it starts and ends; nothing if there is
+    /// a comment between two of them, which would have no place to go.
+    fn items(&self, args: u32) -> Option<Vec<(u32, usize, usize)>> {
+        let (mut from, end) = self.view.span(args)?;
+        let mut items = Vec::new();
+        for item in self.view.kids(args) {
+            if self.view.is(item, NodeKind::Arg) {
+                let (start, end) = self.view.span(item)?;
+                items.push((item, start, end));
+            }
+        }
+        for &(_, start, item_end) in &items {
+            self.is_gap(from, start).then_some(())?;
+            from = item_end;
+        }
+        self.is_gap(from, end).then_some(items)
+    }
+
+    fn is_gap(&self, start: usize, end: usize) -> bool {
+        self.source[start..end].chars().all(|c| " \t\n(),".contains(c))
+    }
+
+    fn wrap(&self, start: usize, end: usize, edits: &mut Edits) {
+        edits.push((start, start, "(".into()));
+        edits.push((end, end, ")".into()));
+    }
+
+    /// A call that takes arguments needs its own brackets inside a chain or
+    /// an argument. On its own line of a chain it doesn't.
+    fn wrap_call(&self, chain: u32, chain_start: usize, end: usize, next: Option<u32>, edits: &mut Edits) {
+        let Some(next) = next else {
+            if self.is_argument(chain) {
+                self.wrap(chain_start, end, edits);
+            }
+            return;
+        };
+        let next_start = self.view.span(next).map_or(end, |s| s.0);
+        if self.source[end..next_start].contains('\n') {
+            return;
+        }
+        match self.line_of_chain(chain, end) {
+            Some(indent) if self.view.is(next, NodeKind::Member) => edits.push((end, end, format!("\n{indent}"))),
+            _ => self.wrap(chain_start, end, edits),
+        }
+    }
+
+    /// The indentation of the last `.method` before `end` that starts a line.
+    fn line_of_chain(&self, chain: u32, end: usize) -> Option<&str> {
+        let links = self.view.kids(chain);
+        links.into_iter().filter(|&c| self.view.is(c, NodeKind::Member)).rev().find_map(|link| {
+            let (start, _) = self.view.span(link)?;
+            let line = self.source[..start].rfind('\n')? + 1;
+            (start < end && self.is_blank(line, start)).then(|| &self.source[line..start])
+        })
+    }
+
+    /// Is this chain an argument of a call without brackets, or borrowed?
+    fn is_argument(&self, chain: u32) -> bool {
+        let mut id = chain;
+        while let Some(parent) = self.view.parent(id) {
+            match self.view.node(parent).kind {
+                NodeKind::Arg => {
+                    let list = self.view.parent(parent).map(|p| self.view.kids(p)[0]);
+                    return list.is_none_or(|first| self.view.token(first) != "(");
+                }
+                NodeKind::Prefix if self.view.token(self.view.kids(parent)[0]) == "&" => return true,
+                NodeKind::Prefix | NodeKind::Unsafe => id = parent,
+                NodeKind::Path if self.view.kids(parent).len() == 1 => id = parent,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn is_closure(&self, item: u32) -> bool {
+        let value = self.view.kids(item);
+        value
+            .first()
+            .and_then(|&c| self.view.kids(c).first().copied())
+            .is_some_and(|c| self.view.is(c, NodeKind::Closure))
+    }
+
+    /// Where the value of `~name: value` starts.
+    fn value_start(&self, item: u32) -> Option<usize> {
+        let kids = self.view.kids(item);
+        let value = kids.iter().position(|&c| self.view.token(c) == ":")? + 1;
+        (self.view.token(kids[0]) == "~").then_some(())?;
+        self.view.span(*kids.get(value)?).map(|s| s.0)
+    }
+
+    /// Can this stand after a space, without brackets?
+    fn is_atom(&self, item: u32) -> bool {
+        let mut kids = self.view.kids(item);
+        if kids.first().is_some_and(|&c| self.view.token(c) == "~") {
+            kids.drain(..kids.len().min(3));
+            if kids.is_empty() {
+                return true;
+            }
+        }
+        let [value] = kids[..] else { return false };
+        if self.view.is(value, NodeKind::Prefix) {
+            return self.view.token(self.view.kids(value)[0]) == "&";
+        }
+        if !self.view.is(value, NodeKind::Path) || self.view.text(value).contains("\n") && !self.is_bracketed(value) {
+            return false;
+        }
+        let links = self.view.kids(value);
+        let Some(&head) = links.first() else { return false };
+        let is_simple = matches!(
+            self.view.node(head).kind,
+            NodeKind::Token
+                | NodeKind::Parens
+                | NodeKind::Tuple
+                | NodeKind::Array
+                | NodeKind::OperatorRef
+                | NodeKind::Variant
+        );
+        is_simple && !self.ends_in_call(&links)
+    }
+
+    fn is_bracketed(&self, value: u32) -> bool {
+        let links = self.view.kids(value);
+        links.len() == 1
+            && matches!(self.view.node(links[0]).kind, NodeKind::Parens | NodeKind::Tuple | NodeKind::Array)
+            || links.last().is_some_and(|&c| self.view.is(c, NodeKind::StructLit))
+    }
+
+    fn ends_in_call(&self, links: &[u32]) -> bool {
+        let last = links[links.len() - 1];
+        if self.view.is(last, NodeKind::Arg) {
+            return true;
+        }
+        self.view.is(last, NodeKind::Member)
+            && self.view.kids(last).iter().any(|&c| self.view.is(c, NodeKind::Arg) && !self.is_empty(c))
+    }
+}

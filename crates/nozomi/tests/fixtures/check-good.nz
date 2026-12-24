@@ -1,2 +1,2 @@
 let shipping_fee order carrier =
-  if order.is_express() then order.express_fee() else carrier.standard_fee(order.weight())
+  if order.is_express then order.express_fee else carrier.standard_fee order.weight

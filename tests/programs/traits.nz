@@ -44,8 +44,8 @@ let main () =
   let circles = [Circle { r: 1.0 }, Circle { r: 2.0 }]
   print "#{total circles:.1} #{biggest circles:.1}"
   let r = Rect { w: 2.0, h: 3.0 }
-  print (r.describe)
-  print (circles[0].describe)
+  print r.describe
+  print circles[0].describe
   print "#{Level.Low == Level.High} #{Level.High == Level.High}"
   let price = Money { cents: 1250 }
   print "price #{price}, same: #{price == Money { cents: 1250 }}"
