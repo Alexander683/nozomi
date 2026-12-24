@@ -15,6 +15,8 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+pub mod lanes;
+
 pub type Span = std::ops::Range<usize>;
 
 /// Every stand-in, for the owner's std planning (`nozomi stand-ins`).
@@ -28,6 +30,7 @@ pub const STAND_INS: &[&str] = &[
     "Vector.new Vector.from Vector.filled Map.new String.new String.from, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
     "Fs.read Fs.write Io.read_line",
     "Atomic.new; Atomic: load store swap fetch_add fetch_sub",
+    "f32x8.all f32x8.load f32x8.from; f32x8: store equal less greater min max abs sqrt sum largest smallest; boolx8: any all count places choose",
 ];
 
 pub fn is_prelude_fn(n: &str) -> bool {
@@ -156,6 +159,7 @@ pub fn debug(v: &Value) -> String {
         Value::Range(a, b) => format!("{a}..{b}"),
         Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
         Value::Ptr(..) => "*mut".into(),
+        Value::Lanes(l) => format!("[{}]", l.items.iter().map(debug).collect::<Vec<_>>().join(", ")),
         Value::Struct(o) => {
             let TypeKind::Struct { fields } = &o.ty.kind else { return o.ty.name.clone() };
             let vals = o.fields.borrow();
@@ -417,6 +421,7 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
         }
     }
     match (&a, &b) {
+        (Value::Lanes(a), Value::Lanes(b)) => lanes::operator(it, op, a, b, span),
         (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => {
             // The checker's type for this operation, if it found one.
             let of = it.int_ops.get(span).copied();
@@ -584,6 +589,13 @@ pub fn write_slot<'a>(p: &Value<'a>, v: Value<'a>, span: &Span) -> R<'a, ()> {
 
 /// `v.name` for a built-in value.
 pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
+    if let Value::Lanes(l) = v {
+        return match name {
+            "clone" | "share" => Ok(v.clone()),
+            _ if lanes::is_alone(name) => lanes::method(it, l, name, vec![], span),
+            _ => Ok(Value::Func(Rc::new(Func::Builtin { name: format!("lanes.{name}"), recv: Some(v.clone()) }))),
+        };
+    }
     let mut full = format!("{}.{name}", kind_prefix(v));
     if matches!(name, "clone" | "share") && !matches!(kind_prefix(v), "str" | "list" | "map") {
         full = format!("any.{name}");
@@ -673,6 +685,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         return Ok(Value::Float(std::f64::consts::PI));
     }
     let full = match (ty, name) {
+        (_, "all" | "load" | "from") if lanes(ty).is_some() => format!("{ty}.{name}"),
         ("Vector" | "List", "new") => return Ok(Value::list(vec![])),
         ("Map", "new") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
         ("String", "new") => return Ok(Value::str("")),
@@ -778,6 +791,12 @@ pub fn call<'a>(
         None => None,
     };
     let r = recv.clone().unwrap_or(Value::Unit);
+    if let (Value::Lanes(l), Some(name)) = (&r, name.strip_prefix("lanes.")) {
+        return lanes::method(it, l, name, args, span);
+    }
+    if let Some((ty, name)) = name.split_once('.').filter(|(ty, _)| lanes(ty).is_some()) {
+        return lanes::function(it, ty, name, args, span);
+    }
     let a = |i: usize| arg(&args, i, name, span);
     match name {
         // ---- prelude

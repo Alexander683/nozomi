@@ -1,0 +1,75 @@
+/// SIMD types: several numbers in one value.
+struct Particles deriving Clone
+  places: f32x4
+  speeds: f32x4
+
+impl Particles
+  let step &mut self (time: f32) =
+    self.places += self.speeds * f32x4.all time
+
+let dot (a: &Vector<f32>) (b: &Vector<f32>) : f32 =
+  let mut sum = f32x8.all 0.0
+  let mut i: usize = 0
+  while i + 8 <= a.len
+    sum += f32x8.load a i * f32x8.load b i
+    i += 8
+  let mut total = sum.sum
+  while i < a.len
+    total += a[i] * b[i]
+    i += 1
+  total
+
+let count (bytes: &Vector<u8>) (byte: u8) : usize =
+  let mut found: usize = 0
+  let mut i: usize = 0
+  while i + 16 <= bytes.len
+    found += ((u8x16.load bytes i).equal (u8x16.all byte)).count
+    i += 16
+  while i < bytes.len
+    if bytes[i] == byte then found += 1
+    i += 1
+  found
+
+/// Every number that is too large becomes the limit.
+let clamp (items: &mut Vector<i32>) (limit: i32) =
+  let mut i: usize = 0
+  while i + 4 <= items.len
+    let x = i32x4.load items i
+    let high = x.greater (i32x4.all limit)
+    (high.choose (i32x4.all limit) x).store (&mut items) i
+    i += 4
+
+let main () =
+  let halves: Vector<f32> = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5]
+  print (dot halves halves)
+  let v = f32x4.load halves 1
+  print "#{v:?} #{v[2]} #{v.sum} #{v.largest} #{v.smallest}"
+  print "#{v / f32x4.all 0.5:?} #{-v:?} #{(-v).abs:?} #{(v * v).sqrt:?}"
+  print "#{v.min (f32x4.all 3.0):?} #{v.max (f32x4.all 3.0):?}"
+
+  let mut few = Particles { places: v, speeds: f32x4.all 2.0 }
+  few.step 0.25
+  print "#{few.places:?}"
+
+  let text = "the river runs past the small house, and the river never stops".bytes
+  print "#{count text 114} times r, #{count text 32} spaces"
+  let spaces = (u8x32.load text 0).equal (u8x32.all 32)
+  print "#{spaces.places:?} #{spaces.any} #{spaces.all} #{(!spaces).count}"
+  for i in ((u8x8.load text 0).less (u8x8.all 105)).places
+    print i
+
+  let mut numbers: Vector<i32> = [5, -20, 300, 40, -5000, 60, 71, 8]
+  clamp (&mut numbers) 50
+  print "#{numbers:?}"
+  let n = i32x4.load numbers 0
+  print "#{n + n:?} #{n - i32x4.all 1:?} #{n * n:?} #{-n:?} #{n.abs:?}"
+  print "#{n && i32x4.all 7:?} #{n || i32x4.all 1:?} #{n ^ n:?} #{!n:?}"
+  print "#{n << i32x4.all 2:?} #{n >> i32x4.all 1:?}"
+  let bytes = u8x4.load [250, 5, 128, 0] 0
+  print "#{bytes +% u8x4.all 10:?} #{bytes -% u8x4.all 10:?} #{bytes *% u8x4.all 3:?}"
+  let wide = u32x4.from bytes
+  print "#{wide * wide:?} #{wide.sum} #{f32x4.from bytes:?} #{u8x4.from wide:?}"
+  let long = u64x2.all 18446744073709551615
+  print "#{long.largest} #{long - u64x2.all 1:?} #{i64x2.all (-3) * i64x2.all 4:?}"
+  let (low, high) = (n.less (i32x4.all 10), n.greater (i32x4.all 0))
+  print "#{low && high:?} #{low || high:?} #{low ^ high:?}"

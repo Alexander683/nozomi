@@ -1,0 +1,13 @@
+let main () =
+  let v = f32x8.all 1.0
+  let n = i32x4.all 1
+  let mut e = v
+  let a = v * 2.0
+  let b = n == n
+  let c = n / n
+  let d = v + f32x4.all 1.0
+  e[0] = 2.0
+  let f = i32x8.from v
+  let g = (n.less n).choose v v
+  let h = -(u8x8.all 1)
+  print "#{n}"

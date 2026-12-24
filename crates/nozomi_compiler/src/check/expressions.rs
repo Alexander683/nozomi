@@ -95,6 +95,9 @@ impl<'a> Checker<'a> {
             ExprKind::Binary(op, a, b) => self.binary(*op, a, b, span),
             ExprKind::Unary(op, a) => {
                 let t = self.infer(a);
+                if let Some(t) = self.lanes_prefix(*op, &t, span) {
+                    return t;
+                }
                 match op {
                     UnOp::Neg if self.is_rust(&t) => return self.rust_operator(NEG, &[t], span),
                     UnOp::Not if self.is_rust(&t) => return self.rust_operator(NOT, &[t], span),
@@ -109,7 +112,7 @@ impl<'a> Checker<'a> {
                         self.int_ops.push((span.clone(), t.clone()));
                     }
                     UnOp::Not => {
-                        if !matches!(self.resolve(&t), Ty::Con(ref n, _) if has_bits(n)) {
+                        if !matches!(self.resolve(&t), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
                             self.expect(&con("bool"), &t, &a.span);
                         }
                         self.int_ops.push((span.clone(), t.clone()));
@@ -459,6 +462,9 @@ impl<'a> Checker<'a> {
         if !matches!(op, Eq | Ne | Lt | Le | Gt | Ge) && (self.is_rust(&lt) || self.is_rust(&rt)) {
             return self.rust_operator(op.text(), &[lt, rt], span);
         }
+        if let Some(t) = self.lanes_operator(op, &lt, &rt, span) {
+            return t;
+        }
         match op {
             Add | Sub | Mul | Div | Rem => {
                 if matches!(self.resolve(&lt), Ty::Con(ref n, _) if n == "String") && op == Add {
@@ -495,7 +501,7 @@ impl<'a> Checker<'a> {
                 lt
             }
             And | Or => {
-                if matches!(self.resolve(&lt), Ty::Con(ref n, _) if has_bits(n)) {
+                if matches!(self.resolve(&lt), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
                     self.expect(&lt, &rt, &b.span);
                     return lt;
                 }
@@ -716,9 +722,4 @@ pub(super) fn last_expr_span(e: &Expr) -> Span {
         }
     }
     e.span.clone()
-}
-
-/// Do `&&`, `||` and `!` work on this type one bit at a time?
-fn has_bits(ty: &str) -> bool {
-    INTS.contains(&ty) || lanes(ty).is_some_and(|(of, _)| !of.starts_with('f'))
 }

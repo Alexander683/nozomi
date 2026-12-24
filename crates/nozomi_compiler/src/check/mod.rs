@@ -12,6 +12,7 @@
 mod deferred;
 mod exhaustive;
 mod expressions;
+mod lanes;
 mod members;
 mod module;
 mod names;
@@ -22,7 +23,7 @@ mod statements;
 mod unify;
 
 use crate::ast::*;
-use crate::lanes::{self, lanes};
+use crate::lanes::lanes;
 use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
 use crate::Whole;
 use exhaustive::*;

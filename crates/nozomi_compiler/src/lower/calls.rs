@@ -288,11 +288,7 @@ impl<'a> Lowerer<'a> {
             out.push(match g {
                 Some(a) if matches!(t, Ty::RefMut(_)) => {
                     let x = self.arg(a, None);
-                    if !matches!(x.kind, Kind::RefMut(_)) {
-                        let e =
-                            self.error("missing-mut-borrow", &x.span, format!("`{}` changes this argument", def.name));
-                        e.help = Some("say so at the call: write `&mut` before it (D256)".into());
-                    }
+                    self.said_mut(&x, &def.name);
                     x
                 }
                 Some(a) => match &t {
@@ -413,12 +409,17 @@ impl<'a> Lowerer<'a> {
                 let x = self.arg_as(&args[0].1, &Ty::Int("u64"));
                 std(Kind::Std("trailing_zeros", vec![x]))
             }
-            (_, "all" | "load") if let Ty::Lanes(of, _) = ty => {
+            (_, "all") if let Ty::Lanes(of, _) = ty => {
                 let of = self.named(of, vec![]);
-                if name == "all" {
-                    let x = self.arg_as(&args[0].1, &of);
-                    return std(Kind::Std("lanes.all", vec![x]));
-                }
+                let x = self.arg_as(&args[0].1, &of);
+                std(Kind::Std("lanes.all", vec![x]))
+            }
+            (_, "from") if matches!(ty, Ty::Lanes(..)) => {
+                let x = self.arg(&args[0].1, None);
+                let x = self.take(x);
+                std(Kind::Std("lanes.from", vec![x]))
+            }
+            (_, "load") if matches!(ty, Ty::Lanes(..)) => {
                 let items = self.arg(&args[0].1, None);
                 let (items, at) = (self.borrow(items), self.arg_as(&args[1].1, &usize_));
                 std(Kind::Std("lanes.load", vec![items, at]))
@@ -480,6 +481,14 @@ impl<'a> Lowerer<'a> {
                 let recv = self.arg(&args.remove(0).1, None);
                 self.std_method(recv, name, args, ty, span)
             }
+        }
+    }
+
+    /// An argument that the function changes needs a `&mut` at the call.
+    pub(super) fn said_mut(&mut self, x: &Expr, function: &str) {
+        if !matches!(x.kind, Kind::RefMut(_)) {
+            let e = self.error("missing-mut-borrow", &x.span, format!("`{function}` changes this argument"));
+            e.help = Some("say so at the call: write `&mut` before it (D256)".into());
         }
     }
 

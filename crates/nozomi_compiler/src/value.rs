@@ -172,6 +172,12 @@ pub struct VariantVal<'a> {
     pub field_names: Option<Vec<String>>,
 }
 
+pub struct LanesVal<'a> {
+    /// `f32x8`
+    pub ty: String,
+    pub items: Vec<Value<'a>>,
+}
+
 pub enum Func<'a> {
     User {
         def: &'a FnDef,
@@ -226,6 +232,8 @@ pub enum Value<'a> {
     Atomic(Rc<RefCell<Value<'a>>>),
     /// A raw pointer: some allocated slots, and which one. No slots is null.
     Ptr(Option<Slots<'a>>, usize),
+    /// A SIMD type.
+    Lanes(Rc<LanesVal<'a>>),
     Struct(Rc<Obj<'a>>),
     Variant(Rc<VariantVal<'a>>),
     Func(Rc<Func<'a>>),
@@ -394,6 +402,7 @@ impl<'a> Value<'a> {
             Value::Range(..) => "Range".into(),
             Value::Atomic(_) => "Atomic".into(),
             Value::Ptr(..) => "raw pointer".into(),
+            Value::Lanes(l) => l.ty.clone(),
             Value::Struct(o) => o.ty.name.clone(),
             Value::Variant(v) => match &v.ty {
                 Some(t) => t.name.clone(),

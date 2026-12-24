@@ -116,6 +116,10 @@ impl<'a> Lowerer<'a> {
                 }
                 let b = deref_all(b);
                 let i = self.scalar(idx);
+                if let Ty::Lanes(of, _) = b.ty {
+                    let (x, of) = (self.take(b), self.named(of, vec![]));
+                    return ex(Kind::Std("lanes.at", vec![x, i]), of, span);
+                }
                 let Ty::Vector(t) = b.ty.clone() else {
                     self.unsupported(span, "this index");
                     return unit(span);

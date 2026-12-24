@@ -1,0 +1,30 @@
+/// SIMD types in structs, generics, closures and collections.
+const ONE: f32x4 = f32x4.all 1.0
+
+struct Pair<T> deriving Copy, Clone
+  a: T
+  b: T
+
+let twice (x: f32x4) = x + x
+let first<T: Copy> (p: Pair<T>) : T = p.a
+let maybe (x: f32x4) : f32x4? = if (x.greater ONE).any then Some x else None
+
+let main () =
+  let count: u32 = 5
+  let mut all: Vector<f32x4> = []
+  for i in 0..count
+    all.push (f32x4.all (f32.from i))
+  let mut sum = f32x4.all 0.0
+  for x in all
+    sum += x
+  for mut x in all
+    x *= f32x4.all 2.0
+  print "#{sum:?} #{all[3]:?} #{all.len}"
+  print "#{all.map twice:?}"
+  print "#{first (Pair { a: ONE, b: sum }):?}"
+  match maybe sum with
+    | Some x -> print "some #{x:?}"
+    | None -> print "none"
+  print "#{all.fold ONE (fun a b -> a.max b):?}"
+  let t = (ONE, u8x4.all 3)
+  print "#{t.1:?} #{t:?}"
