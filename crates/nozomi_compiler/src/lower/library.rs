@@ -276,6 +276,7 @@ impl<'a> Lowerer<'a> {
                     }
                     "pop" => self.core_vector("pop", vec![v], option(t), span),
                     "reverse" => self.core_vector("reverse", vec![v], Ty::Unit, span),
+                    "sort" if matches!(t, Ty::Int(_) | Ty::Char) => std("vector.sort_numbers", vec![v], Ty::Unit),
                     "sort" => std("vector.sort", vec![v], Ty::Unit),
                     "extend" => {
                         let x = self.arg_as(&a(0), &vector(t));

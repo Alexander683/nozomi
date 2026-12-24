@@ -759,6 +759,12 @@ pub fn vector_append<T: Copy>(v: &mut Vector<T>, from: &Vector<T>, start: usize,
     super::vector_append(v, items.as_ptr().cast_mut(), items.len())
 }
 pub fn vector_sort<T: Ord>(v: &mut Vector<T>) { v.sort() }
+/// Equal numbers can't be told apart, so their order doesn't matter. The sort
+/// that keeps it is only faster for numbers that are mostly in order.
+pub fn vector_sort_numbers<T: Ord + Copy>(v: &mut Vector<T>) {
+    let falls = v.windows(2).filter(|w| w[0] > w[1]).count();
+    if falls < v.len() / 8 { v.sort() } else { v.sort_unstable() }
+}
 pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vector<T>, mut key: impl FnMut(&T) -> K) {
     v.sort_by_cached_key(|x| ByOrder(key(x)))
 }

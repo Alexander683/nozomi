@@ -467,9 +467,6 @@ impl nz::Show for {name} {{
                 put!(self, ";\n");
                 self.place_mut(place);
                 put!(self, " = {v};\n");
-                if let Kind::Local(n) = &place.kind {
-                    self.items_of(n, &place.ty);
-                }
             }
             Stmt::Update(place, op, value, span) => {
                 let v = self.fresh("by_");
@@ -665,11 +662,11 @@ impl nz::Show for {name} {{
 
     /// `let`s for a pattern that is known to match `v`, which is a value or
     /// a reference as `held` says.
-    /// After a variable gets a value: the items of the Vector it borrows.
+    /// Next to a new variable: the items of the Vector it borrows.
     fn items_of(&mut self, n: &str, t: &Ty) {
         if matches!(t, Ty::Ref(t) if matches!(**t, Ty::Vector(_))) {
-            let first = if self.borrowed.insert(n.to_string()) { "let mut " } else { "" };
-            put!(self, "{first}{n}_items = &{n}[..];\n");
+            self.borrowed.insert(n.to_string());
+            put!(self, "let {n}_items = &{n}[..];\n");
         }
     }
     /// The items of a borrowed Vector, if this is one.

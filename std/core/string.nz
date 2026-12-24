@@ -174,40 +174,49 @@ impl String
   let starts_with &self (text: &Self) = text.len <= self.len && self.has_at 0 text
   let ends_with &self (text: &Self) = text.len <= self.len && self.has_at (self.len - text.len) text
 
-  /// Where the text is, from `start` on. Rules out 16 places at a time where
-  /// it can, going by the text's first and last byte.
+  /// Where the text is, from `start` on. Looks for its first and last byte at
+  /// the right distance, in many places at a time.
   let find_from &self (start: usize) (text: &Self) : usize? =
     return None if start + text.len > self.len
     return Some start if text.is_empty
     let (first, last) = (text.bytes[0], text.bytes[text.len - 1])
     let (to_last, places) = (text.len - 1, self.len - text.len + 1)
+    return self.find_in_few start places text if start + 8 > places
     let mut at = start
     let mut effort: usize = 0
-    while at < places
-      let mut after = at + 16
-      if after > places then
-        after = places
-      else if !(self.may_start at to_last first last) then
-        at = after
-        next
-      for place in at..after
-        if self.bytes[place] == first && self.bytes[place + to_last] == last then
-          let same = self.same_at place text
-          return Some place if same == text.len
-          effort += same
-      at = after
+    while true
+      while at + 64 <= places && !(self.may_start at to_last first last)
+        at += 64
+      // The last 8 places may overlap the ones before them.
+      at = at.min (places - 8)
+      let firsts = Eight.equal (Intrinsics.eight_bytes self.bytes at) (u64.from first)
+      let lasts = Eight.equal (Intrinsics.eight_bytes self.bytes (at + to_last)) (u64.from last)
+      let mut maybe = firsts && lasts
+      while maybe != 0
+        let place = at + Eight.first maybe
+        let same = self.same_at place text
+        return Some place if same == text.len
+        effort += same
+        maybe = Eight.without_first maybe
+      break if at + 8 == places
+      at += 8
       return self.find_steadily at text if effort > at - start + 1000
     None
 
-  /// Is `first` at one of the 16 places from `at` on, with `last` this many
+  let find_in_few &self (start: usize) (places: usize) (text: &Self) : usize? =
+    for at in start..places
+      return Some at if self.has_at at text
+    None
+
+  /// Is `first` at one of the 64 places from `at` on, with `last` this many
   /// bytes after it? The loop always runs to its end, so that it becomes a few
   /// vector instructions.
   let may_start &self (at: usize) (to_last: usize) (first: u8) (last: u8) =
     let firsts = Ptr.from_ref self.bytes[at]
     let lasts = Ptr.from_ref self.bytes[at + to_last]
     let mut nearest: u8 = 255
-    for i in 0..16
-      // SAFETY: the caller checks that the text fits at all 16 places.
+    for i in 0..64
+      // SAFETY: the caller checks that the text fits at all 64 places.
       let (a, b) = unsafe ((firsts.add i).read, (lasts.add i).read)
       nearest = nearest.min ((a ^ first) || (b ^ last))
     nearest == 0
