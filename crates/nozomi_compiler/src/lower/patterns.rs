@@ -16,6 +16,7 @@ impl<'a> Lowerer<'a> {
         match &p.kind {
             PatKind::Wild | PatKind::Unit => Pat::Wild,
             PatKind::Bind { name, mutable } => {
+                self.note_borrow(p, ty);
                 let bound = self.bind(name, *mutable, ty);
                 if let Pat::Bind(core, ..) = &bound {
                     self.bound.insert(core.clone(), p.span.start);

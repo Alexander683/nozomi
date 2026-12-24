@@ -87,6 +87,8 @@ pub struct Program {
     pub crates: Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
     pub filled_maps: HashMap<Ty, String>,
+    /// Where each name for a borrowed value is written; `true` for a `&mut`.
+    pub borrows: HashMap<usize, bool>,
 }
 
 #[derive(Debug, Clone)]

@@ -312,6 +312,9 @@ impl Parser<'_> {
     pub(super) fn args(&mut self) -> PResult<Vec<Arg>> {
         let mut args = Vec::new();
         while self.starts_arg() {
+            // A closure without parentheses goes on to the end of the call.
+            let last = matches!(self.kind(), K::Kw(Keyword::Fun | Keyword::Function))
+                || self.kind() == K::Kw(Keyword::Move) && self.peek_at(1).kind == K::Kw(Keyword::Fun);
             let arg = self.node(NodeKind::Arg, |p| {
                 if !p.eat_p(Punct::Tilde) {
                     return Ok(Arg { label: None, value: p.arg_atom()? });
@@ -326,8 +329,6 @@ impl Parser<'_> {
                 };
                 Ok(Arg { label: Some(label), value })
             })?;
-            let last =
-                arg.label.is_none() && matches!(arg.value.kind, ExprKind::Closure { .. } | ExprKind::Function(_));
             args.push(arg);
             if last {
                 break;
@@ -612,18 +613,8 @@ impl Parser<'_> {
         while !self.at_p(Punct::Arrow) {
             let group = matches!(self.kind(), K::P(Punct::LParen | Punct::LBracket | Punct::LBrace));
             let param = self.flat_node(if group { NodeKind::Params } else { NodeKind::Param }, |p| {
-                if p.at_p(Punct::LParen) && p.peek_at(1).kind == K::P(Punct::RParen) {
-                    p.bump();
-                    p.bump();
-                    return Ok(None);
-                }
-                if p.at_p(Punct::LParen) && p.typed_param_ahead() {
-                    p.bump();
-                    let pat = p.pattern()?;
-                    p.expect_p(Punct::Colon)?;
-                    let ty = p.ty()?;
-                    p.expect_p(Punct::RParen)?;
-                    return Ok(Some((pat, Some(ty))));
+                if p.at_p(Punct::LParen) {
+                    return p.pattern_group();
                 }
                 Ok(Some((p.pattern_atom()?, None)))
             })?;
@@ -638,15 +629,6 @@ impl Parser<'_> {
         self.expect_p(Punct::Arrow)?;
         let body = Box::new(self.expr_or_block()?);
         Ok(ExprKind::Closure { params, types, unit, body })
-    }
-
-    /// `(name: Type)`: a parenthesised parameter with a type.
-    pub(super) fn typed_param_ahead(&self) -> bool {
-        let mut n = 1;
-        if self.peek_at(n).kind == K::Kw(Keyword::Mut) {
-            n += 1;
-        }
-        self.peek_at(n).kind == K::Ident && self.peek_at(n + 1).kind == K::P(Punct::Colon)
     }
 
     pub(super) fn struct_fields(&mut self) -> PResult<Vec<(String, Expr)>> {

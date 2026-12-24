@@ -134,6 +134,8 @@ struct Lowerer<'a> {
     at: Span,
     /// Where each variable gets its name.
     bound: HashMap<String, usize>,
+    /// See `Program::borrows`.
+    borrows: HashMap<usize, bool>,
     /// The function that is being made a value.
     value_of: Option<E<'a>>,
     cx: Ctx<'a>,
@@ -174,6 +176,7 @@ fn lower_from<'a>(
         counter: 0,
         at: 0..0,
         bound: HashMap::new(),
+        borrows: HashMap::new(),
         value_of: None,
         cx: Ctx::default(),
         crates,
@@ -216,6 +219,7 @@ fn lower_from<'a>(
         l.is_used = true;
         l.errors.clear();
         l.names.clear();
+        l.borrows.clear();
         l.types.clear();
         l.counter = 0;
         let program = l.program(main, &roots);

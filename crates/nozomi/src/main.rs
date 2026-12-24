@@ -18,9 +18,8 @@
 //! program with type errors. A program that uses Rust crates is built and
 //! run instead: the interpreter can't call Rust.
 //!
-//! `nozomi types <file.nz>` — type-check a file and print the errors
-//! (`nozomi_compiler::check`). This becomes part of `check` once `check`
-//! uses the compiler's parser; until then `check` reports syntax only.
+//! `nozomi types <file.nz>` — print the file with the type of everything that
+//! has none in it (`nozomi_compiler::annotate`).
 //!
 //! `nozomi build <file.nz> [-o <program>] [--debug]` — compile a program to a
 //! native binary, next to the file unless `-o` names a place. It goes through
@@ -52,7 +51,7 @@ nozomi check <file.nz>          look for errors: --canonical also shows what
                                 one line of JSON for each error
 nozomi fix <file.nz>            make the fixes that need no decision
 nozomi explain <code>           explain an error, such as `use-after-move`
-nozomi types <file.nz>          look for type errors
+nozomi types <file.nz>          show the file with every type written out
 nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version";
@@ -65,7 +64,7 @@ fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens" | "types")) {
+    if matches!(args.first().map(String::as_str), Some("run" | "ast" | "tokens")) {
         return compiler_command(&args);
     }
     if args.first().is_some_and(|a| a == "build") {
@@ -87,7 +86,7 @@ fn main() -> ExitCode {
     // `nozomi check <file.nz>` or `nozomi fmt <file.nz>`; a bare `<file.nz>`
     // also works for check for now.
     let (subcommand, path): (&str, &str) = match args.as_slice() {
-        [cmd, path] if cmd == "check" || cmd == "fmt" => (cmd, path),
+        [cmd, path] if ["check", "fmt", "types"].contains(&cmd.as_str()) => (cmd, path),
         [path] => ("check", path),
         _ => {
             eprintln!("{USAGE}");
@@ -103,6 +102,13 @@ fn main() -> ExitCode {
     };
     match subcommand {
         "check" => check(path, &source, canonical, json),
+        "types" => match nozomi_compiler::build::types(path, &source) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => build_failed(e),
+        },
         _ => fmt(path, &source),
     }
 }
@@ -197,7 +203,8 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::print::file(&file));
         return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    let nozomi_compiler::link::Linked { file, sources, errors, crates } = nozomi_compiler::link::link(path, &source);
+    let nozomi_compiler::link::Linked { file, sources, errors, crates, .. } =
+        nozomi_compiler::link::link(path, &source);
     if !errors.is_empty() {
         for e in &errors {
             print_error(&sources, e);
@@ -208,12 +215,9 @@ fn compiler_command(args: &[String]) -> ExitCode {
     for e in &type_errors {
         print_error(&sources, e);
     }
-    if args[0] == "types" || !type_errors.is_empty() {
-        if !type_errors.is_empty() {
-            report::count(type_errors.len());
-            return ExitCode::FAILURE;
-        }
-        return ExitCode::SUCCESS;
+    if !type_errors.is_empty() {
+        report::count(type_errors.len());
+        return ExitCode::FAILURE;
     }
     if crates.is_used() || nozomi_compiler::must_build::must_build(&file) {
         return run_built(path, &source, &args[2..]);

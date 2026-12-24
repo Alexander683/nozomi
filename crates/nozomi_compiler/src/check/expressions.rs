@@ -209,7 +209,13 @@ impl<'a> Checker<'a> {
                     let wanted = wanted.next();
                     let t = match ty {
                         Some(ty) => self.conv_type(ty, &HashMap::new(), &p.span),
-                        None => wanted.unwrap_or_else(|| self.fresh(Kind::Any, &p.span)),
+                        None => {
+                            let t = wanted.unwrap_or_else(|| self.fresh(Kind::Any, &p.span));
+                            if !is_shorthand(p) {
+                                self.note_open(Place::Parameter, &p.span, &t);
+                            }
+                            t
+                        }
                     };
                     self.pat(p, &t, &mut binds);
                     ps.push(t);

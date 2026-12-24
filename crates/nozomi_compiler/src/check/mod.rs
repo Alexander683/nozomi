@@ -17,6 +17,7 @@ mod lanes;
 mod members;
 mod module;
 mod names;
+pub mod open_types;
 mod par_for;
 mod patterns;
 mod rust_types;
@@ -36,6 +37,7 @@ pub use names::names_in;
 pub(crate) use names::refs_stmt;
 use names::*;
 use nozomi_syntax::parser::parse_type;
+use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
 use par_for::*;
 use std::collections::{HashMap, HashSet};
@@ -356,6 +358,8 @@ pub struct Checker<'a> {
     self_ty: Vec<Ty>,
     expr_types: Vec<(*const Expr, Ty)>,
     local_fns: Vec<(*const FnDef, Ty)>,
+    /// What is written without a type; only collected for `open_types`.
+    open: Option<Vec<open_types::Open>>,
     pub errors: Vec<CheckError>,
 }
 
@@ -469,6 +473,7 @@ impl<'a> Checker<'a> {
             self_ty: Vec::new(),
             expr_types: Vec::new(),
             local_fns: Vec::new(),
+            open: None,
             errors: Vec::new(),
         };
         let t = |s: &str| parse_type(s).unwrap();

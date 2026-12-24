@@ -1,0 +1,108 @@
+//! `nozomi types` prints a program with every type written out.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn nozomi(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn types(path: &Path) -> String {
+    let (ok, text) = nozomi(&["types", &path.to_string_lossy()]);
+    assert!(ok, "{}: {text}", path.display());
+    text
+}
+
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("types").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn it_writes_every_type() {
+    let file = folder("one").join("scale.nz");
+    let program = r##"const LIMIT = 1.5
+
+let scale xs ~(by = 1.0) =
+  let mut out = Vector.new
+  for x in xs
+    out.push (x * by)
+  out
+
+let add xs = xs.push LIMIT
+
+let same x = x
+
+let main () =
+  let mut a = [1.0, 2.0]
+  add &mut a
+  let (n, words) = (a.len, ["b"])
+  let longer = fun x -> x + n
+  print "#{longer 1} #{same words:?} #{scale a ~by:2.0 |> .len}"
+"##;
+    std::fs::write(&file, program).unwrap();
+    let expected = r##"const LIMIT: f64 = 1.5
+
+let scale (xs: &Vector<f64>) ~(by: f64 = 1.0) : Vector<f64> =
+  let mut out: Vector<f64> = Vector.new
+  for x in xs
+    out.push (x * by)
+  out
+
+let add (xs: &mut Vector<f64>) : () = xs.push LIMIT
+
+let same<A> (x: A) : A = x
+
+let main () : () =
+  let mut a: Vector<f64> = [1.0, 2.0]
+  add &mut a
+  let (n, words): (usize, Vector<String>) = (a.len, ["b"])
+  let longer: usize -> usize = fun (x: usize) -> x + n
+  print "#{longer 1} #{same words:?} #{scale a ~by:2.0 |> .len}"
+"##;
+    assert_eq!(types(&file), expected);
+}
+
+/// What it prints is a program too, with nothing left to add.
+#[test]
+fn its_output_is_the_same_program() {
+    let folder = folder("programs");
+    let files = std::fs::read_dir(root().join("tests/programs")).unwrap().map(|f| f.unwrap().path());
+    let files: Vec<PathBuf> = files.filter(|f| f.extension().is_some_and(|e| e == "nz")).collect();
+    let is_same = |file: &PathBuf| {
+        let text = types(file);
+        let copy = folder.join(file.file_name().unwrap());
+        std::fs::write(&copy, &text).unwrap();
+        let (ok, errors) = nozomi(&["check", &copy.to_string_lossy()]);
+        assert!(ok, "{errors}");
+        assert_eq!(types(&copy), text);
+    };
+    std::thread::scope(|s| {
+        for part in files.chunks(files.len().div_ceil(8)) {
+            s.spawn(|| part.iter().for_each(is_same));
+        }
+    });
+}
+
+/// The files of a module, with the types of their interfaces.
+#[test]
+fn it_reads_modules() {
+    let from = root().join("tests/modules/bank");
+    let folder = folder("bank");
+    std::fs::copy(from.join("account.nzi"), folder.join("account.nzi")).unwrap();
+    for name in ["main.nz", "account.nz"] {
+        std::fs::write(folder.join(name), types(&from.join(name))).unwrap();
+    }
+    let account = std::fs::read_to_string(folder.join("account.nz")).unwrap();
+    assert!(account.contains("let larger<T: Ord> (a: T) (b: T) : T = "), "{account}");
+    assert!(account.contains("let history &self : &Vector<Entry> = "), "{account}");
+    let (ok, out) = nozomi(&["run", &folder.join("main.nz").to_string_lossy()]);
+    assert!(ok, "{out}");
+    assert_eq!(out, std::fs::read_to_string(from.join("main.out")).unwrap());
+}

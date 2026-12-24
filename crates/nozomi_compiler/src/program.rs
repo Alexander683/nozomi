@@ -42,3 +42,8 @@ fn has_mod(file: &Path, module: &Path) -> bool {
         |s: &Stmt| matches!(s, Stmt::Mod { name, .. } if module.file_stem().is_some_and(|m| *m == *snake(name)));
     text.contains("mod ") && nozomi_syntax::parser::parse_file(&text).0.items.iter().any(is_it)
 }
+
+pub fn same_file(a: &str, b: &str) -> bool {
+    let place = |path: &str| Path::new(path).canonicalize().ok();
+    a == b || place(a).is_some_and(|a| place(b) == Some(a))
+}

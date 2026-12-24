@@ -1,0 +1,111 @@
+//! `nozomi types`: a program with every type written out.
+
+use crate::check::open_types::{Open, Place};
+use crate::link::Sources;
+use crate::program::same_file;
+use nozomi_syntax::lexer::{lex, Punct, TokenKind};
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// The text of the file at `path`, with the types that it leaves open.
+pub fn annotate(
+    path: &str,
+    source: &str,
+    sources: &Sources,
+    open: &[(Open, String)],
+    borrows: &HashMap<usize, bool>,
+) -> String {
+    let mut edits: Vec<Edit> = Vec::new();
+    for (o, ty) in open {
+        let (file, _, at) = sources.locate(&o.span);
+        if !same_file(file, path) {
+            continue;
+        }
+        let ty = match borrows.get(&o.span.start) {
+            Some(true) => format!("&mut {ty}"),
+            Some(false) => format!("&{ty}"),
+            None => ty.clone(),
+        };
+        let file_start = o.span.start - at.start;
+        let before = |value: usize| header_end(source, at.start, value - file_start);
+        edits.extend(match o.place {
+            Place::Name => (!has_type(source, at.end)).then(|| (at.end..at.end, format!(": {ty}"))),
+            Place::Parameter => parameter(source, at, &ty),
+            Place::Label => label(source, at, &ty),
+            Place::Generics => generics(source, at, &ty, &o.generics),
+            Place::Constant(value) => before(value).map(|end| (end..end, format!(": {ty}"))),
+            Place::Result(body) => before(body).map(|end| (end..end, format!(" : {ty}"))),
+        });
+    }
+    edits.sort_by_key(|(at, _)| (at.start, at.end));
+    let (mut all, mut done) = (String::new(), 0);
+    for (at, new) in edits {
+        all.push_str(&source[done..at.start]);
+        all.push_str(&new);
+        done = at.end;
+    }
+    all.push_str(&source[done..]);
+    nozomi_syntax::format::format(&all)
+}
+
+type Edit = (Range<usize>, String);
+
+fn has_type(source: &str, name_end: usize) -> bool {
+    source[name_end..].trim_start().starts_with(':')
+}
+
+/// `name` or `&name` becomes `(name: T)`.
+fn parameter(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
+    if has_type(source, at.end) {
+        return None;
+    }
+    let before = source[..at.start].trim_end_matches("&mut ").trim_end_matches('&');
+    if before.ends_with('(') && source[at.end..].starts_with(')') {
+        return Some((at.end..at.end, format!(": {ty}")));
+    }
+    Some((before.len()..at.end, format!("({}: {ty})", &source[at])))
+}
+
+/// `~name` and `~(name = 1)` become `~(name: T)` and `~(name: T = 1)`.
+fn label(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
+    let written = &source[at.clone()];
+    let name = written.trim_start_matches(['(', '~']);
+    let start = at.end - name.len();
+    let end = start + name.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(name.len());
+    if has_type(source, end) {
+        None
+    } else if written.contains('(') {
+        Some((end..end, format!(": {ty}")))
+    } else {
+        Some((start..end, format!("({}: {ty})", &source[start..end])))
+    }
+}
+
+/// `name` becomes `name<A>`. The interface may have the bounds: `<T: Ord>`.
+fn generics(source: &str, at: Range<usize>, new: &str, known: &str) -> Option<Edit> {
+    let tokens = lex(&source[at.clone()]).tokens;
+    let end = at.start + tokens.iter().find(|t| t.kind == TokenKind::Ident)?.range.end;
+    let is_written = source[end..].starts_with('<');
+    let all: Vec<&str> = [known, new].into_iter().filter(|t| !t.is_empty()).collect();
+    match (is_written, new.is_empty(), all.is_empty()) {
+        (true, false, _) => Some((end + 1..end + 1, format!("{new}, "))),
+        (false, _, false) => Some((end..end, format!("<{}>", all.join(", ")))),
+        _ => None,
+    }
+}
+
+/// Where the type goes in `let name … = value`, if it has none.
+fn header_end(source: &str, start: usize, value: usize) -> Option<usize> {
+    let tokens = lex(&source[start..value]).tokens;
+    let equals = tokens.iter().rposition(|t| t.kind == TokenKind::Punct(Punct::Assign))?;
+    let mut depth = 0;
+    for t in &tokens[..equals] {
+        match t.kind {
+            TokenKind::Punct(Punct::LParen | Punct::Lt) => depth += 1,
+            TokenKind::Punct(Punct::RParen | Punct::Gt) => depth -= 1,
+            TokenKind::Punct(Punct::Colon) if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    Some(start + tokens.get(equals.checked_sub(1)?)?.range.end)
+}
