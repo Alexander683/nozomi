@@ -42,8 +42,8 @@ usage:
 nozomi run <file.nz> [args…]    run a program
 nozomi build <file.nz>          make a program: -o <path> names it, --debug
                                 checks memory, --rust prints the Rust code
-nozomi check <file.nz>          look for syntax errors, and with --canonical
-                                for what `nozomi fmt` would change
+nozomi check <file.nz>          look for errors, and with --canonical also for
+                                what `nozomi fmt` would change
 nozomi types <file.nz>          look for type errors
 nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
@@ -92,34 +92,21 @@ fn main() -> ExitCode {
     }
 }
 
-/// Parse `source` and print one diagnostic line per parse error. With
-/// `canonical`, also print one `error[non-canonical]` line per region the
-/// formatter rewrites, naming the pass that rewrote it. The parser has no
-/// symbolic codes and the formatter's edits are whitespace ranges, so one
-/// `non-canonical` code naming the pass is the simplest report
-/// ("## Canonical Form" in `toolchain.md`).
+/// Print every error in a file. With `canonical`, also one line for each
+/// region that the formatter would rewrite, with the pass that would do it.
 fn check(path: &str, source: &str, canonical: bool) -> ExitCode {
-    let parsed = nozomi_syntax::parse(source);
-    let mut errors = parsed.errors.clone();
-    // Report errors in source order, whatever order the recovery found them.
-    errors.sort_by_key(|err| err.range.start);
-    for err in &errors {
-        let (line, column) = line_and_column(source, err.range.start);
-        println!("{path}:{line}:{column}: error: {}", err.message);
-    }
-    let mut regions = 0;
+    let mut changes = Vec::new();
     if canonical {
-        let (_, changes) = nozomi_syntax::format::format_report(source);
-        for change in &changes {
-            let (line, column) = line_and_column(source, change.start);
-            println!("{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region", change.pass);
-            regions += 1;
-        }
+        changes = nozomi_syntax::format::format_report(source).1;
     }
-    if errors.is_empty() && regions == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    for change in &changes {
+        let (line, column) = line_and_column(source, change.start);
+        println!("{path}:{line}:{column}: error[non-canonical]: `{}` rewrote this region", change.pass);
+    }
+    match nozomi_compiler::build::check(path, source) {
+        Err(e) => build_failed(e),
+        Ok(()) if changes.is_empty() => ExitCode::SUCCESS,
+        Ok(()) => ExitCode::FAILURE,
     }
 }
 

@@ -1,10 +1,11 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
-use crate::ast::Span;
-use crate::check::{check_file_typed, CheckError};
+use crate::ast::{File, Span};
+use crate::check::{check_file_typed, CheckError, Typed};
+use crate::core::Program;
 use crate::link::{link_for_build, Sources};
 use crate::rust::{print, translate_error};
-use crate::rust_crates::Libraries;
+use crate::rust_crates::{Crates, Libraries};
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
@@ -24,7 +25,20 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
     translate(path, source).map(|r| print(&r.0, &r.1, &HashSet::new()))
 }
 
-fn translate(path: &str, source: &str) -> Result<(crate::core::Program, Sources, Libraries), BuildError> {
+/// Every error in a program or a module, without building it.
+pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
+    translate_with(path, source, crate::lower::lower_all).map(|_| ())
+}
+
+fn translate(path: &str, source: &str) -> Result<(Program, Sources, Libraries), BuildError> {
+    translate_with(path, source, crate::lower::lower)
+}
+
+fn translate_with(
+    path: &str,
+    source: &str,
+    lower: for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>,
+) -> Result<(Program, Sources, Libraries), BuildError> {
     let crate::link::Linked { file, sources, errors, crates } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
@@ -33,7 +47,7 @@ fn translate(path: &str, source: &str) -> Result<(crate::core::Program, Sources,
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
-    match crate::lower::lower(&file, typed, &crates) {
+    match lower(&file, typed, &crates) {
         Ok(program) => Ok((program, sources, crates.libraries)),
         Err(errors) => Err(BuildError::Program(errors, sources)),
     }

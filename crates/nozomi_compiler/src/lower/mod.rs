@@ -122,6 +122,8 @@ struct Lowerer<'a> {
     consts: HashMap<String, E<'a>>,
     modes: HashMap<Key, Vec<Mode>>,
     changed: bool,
+    /// Does `main` need the function being lowered?
+    is_used: bool,
     errors: Vec<CheckError>,
     names: HashMap<Key, String>,
     jobs: Vec<Job<'a>>,
@@ -135,6 +137,21 @@ struct Lowerer<'a> {
 
 /// Lower a checked file. The checker must have found no errors.
 pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
+    lower_from(file, typed, crates, false)
+}
+
+/// With every function of the program, also those that `main` doesn't use,
+/// except generic ones that nothing calls. It needs no `main`.
+pub fn lower_all<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
+    lower_from(file, typed, crates, true)
+}
+
+fn lower_from<'a>(
+    file: &'a ast::File,
+    typed: Typed<'a>,
+    crates: &'a Crates,
+    all: bool,
+) -> Result<Program, Vec<CheckError>> {
     let mut l = Lowerer {
         t: typed,
         structs: HashMap::new(),
@@ -142,6 +159,7 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> R
         consts: HashMap::new(),
         modes: HashMap::new(),
         changed: false,
+        is_used: true,
         errors: Vec::new(),
         names: HashMap::new(),
         jobs: Vec::new(),
@@ -178,17 +196,19 @@ pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> R
         l.unsupported(&span, "a statement outside a function");
         return Err(l.errors);
     }
-    let Some(main) = main else {
+    if main.is_none() && !all {
         l.error("no-main", &(0..0), "there is no `main` to build");
         return Err(l.errors);
-    };
+    }
+    let roots = if all { l.roots(file) } else { Vec::new() };
     loop {
         l.changed = false;
+        l.is_used = true;
         l.errors.clear();
         l.names.clear();
         l.types.clear();
         l.counter = 0;
-        let program = l.program(main);
+        let program = l.program(main, &roots);
         if !l.changed {
             l.errors.sort_by_key(|e| e.span.start);
             l.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
@@ -274,7 +294,11 @@ impl<'a> Lowerer<'a> {
         });
         self.errors.last_mut().unwrap()
     }
+    /// Something the program can have as long as `main` doesn't need it.
     fn unsupported(&mut self, span: &Span, what: &str) {
+        if !self.is_used {
+            return;
+        }
         let runs = !self.crates.is_used();
         let e = self.error("unsupported", span, format!("`nozomi build` can't compile {what} yet"));
         e.help = runs.then(|| "`nozomi run` can still run this program".into());

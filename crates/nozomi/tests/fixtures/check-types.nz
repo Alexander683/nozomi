@@ -1,0 +1,3 @@
+let count (names: &Vector<String>) : u32 = names.len
+
+let greet (name: &String) = print "hi #{nam}"
