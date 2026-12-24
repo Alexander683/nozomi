@@ -233,6 +233,9 @@ impl<'a> Lowerer<'a> {
         let range = matches!(recv.ty.strip(), Ty::Range(_));
         match name {
             "iter" | "collect" => return recv,
+            "len" | "count" if Self::one_by_one(&recv).is_some() => {
+                return std("items.count", vec![Self::one_by_one(&recv).unwrap()], ty);
+            }
             "len" | "count" | "is_empty" if !range => {
                 let r = self.borrow(recv);
                 return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);
@@ -273,6 +276,7 @@ impl<'a> Lowerer<'a> {
                     }
                     "pop" => self.core_vector("pop", vec![v], option(t), span),
                     "reverse" => self.core_vector("reverse", vec![v], Ty::Unit, span),
+                    "sort" if matches!(t, Ty::Int(_) | Ty::Char) => std("vector.sort_numbers", vec![v], Ty::Unit),
                     "sort" => std("vector.sort", vec![v], Ty::Unit),
                     "extend" => {
                         let x = self.arg_as(&a(0), &vector(t));
@@ -361,6 +365,20 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// What a String gives as a Vector, one at a time: `text.chars`.
+    pub(super) fn one_by_one(e: &Expr) -> Option<Expr> {
+        let Kind::Call(name, xs) = &e.kind else { return None };
+        let each = match name.as_str() {
+            "string_chars" => "string.each_char",
+            "string_bytes" => "string.each_byte",
+            "string_words" => "string.each_word",
+            "string_lines" => "string.each_line",
+            "string_split" => "string.each_part",
+            _ => return None,
+        };
+        Some(ex(Kind::Std(each, xs.clone()), e.ty.clone(), &e.span))
+    }
+
     /// An iterator over a Vector's or a Range's elements, and their type.
     pub(super) fn items(&mut self, recv: Expr, t: &Ty) -> (Expr, Ty) {
         let span = recv.span.clone();
@@ -370,6 +388,9 @@ impl<'a> Lowerer<'a> {
             return (ex(Kind::Std("items.range", vec![r]), vector(t.clone()), &span), t.clone());
         }
         let owned = !is_place(&recv) && matches!(recv.ty, Ty::Vector(_));
+        if let Some(each) = Self::one_by_one(&recv).filter(|_| self.is_copy(t)) {
+            return (each, t.clone());
+        }
         if owned {
             return (ex(Kind::Std("items.owned", vec![recv]), vector(t.clone()), &span), t.clone());
         }

@@ -1,0 +1,29 @@
+/// Reading through borrowed Vectors, also from a local function.
+let total (rows: &Vector<Vector<u32>>) =
+  let mut sum: u32 = 0
+  for row in rows
+    for i in 0..row.len
+      sum += row[i]
+  sum
+
+let longest (rows: &Vector<Vector<u32>>) =
+  let mut best: usize = 0
+  for i in 1..rows.len
+    let row = &rows[i]
+    if row.len > rows[best].len then best = i
+  let row = &rows[best]
+  let shown (i: usize) = row[i] * 10
+  row[row.len - 1] + shown 0
+
+let add (sums: &mut Vector<u32>) (more: &Vector<u32>) =
+  for i in 0..more.len
+    sums[i] += more[i]
+
+let main () =
+  let rows: Vector<Vector<u32>> = [[1, 2], [3, 4, 5], [6]]
+  print "#{total rows} #{longest rows}"
+  let mut sums: Vector<u32> = [10, 20, 30]
+  for row in &rows
+    add (&mut sums) row
+  print "#{sums:?}"
+  if let Some row = rows.first then print row[1]

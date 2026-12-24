@@ -137,6 +137,11 @@ impl<'a> Lowerer<'a> {
         if !is_place(&e) {
             return e;
         }
+        if self.is_part(&e) {
+            let span = e.span.clone();
+            let text = self.borrow(e);
+            return self.core_string("clone", vec![text], Ty::Str, &span);
+        }
         let (ty, span) = (e.ty.clone(), e.span.clone());
         if self.is_copy(&ty) {
             return ex(Kind::Copy(bx(e)), ty, &span);
@@ -148,8 +153,20 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Move(bx(e)), ty, &span)
     }
 
+    /// Is this a word of the text that a loop goes through?
+    fn is_part(&self, e: &Expr) -> bool {
+        match &e.kind {
+            Kind::Local(n) => self.cx.parts.contains(n),
+            Kind::Deref(b) => self.is_part(b),
+            _ => false,
+        }
+    }
+
     /// A value of exactly type `want`.
     pub(super) fn own_as(&mut self, e: Expr, want: &Ty) -> Expr {
+        if matches!(want, Ty::Ref(_)) && self.is_part(&e) {
+            return self.borrow(e);
+        }
         if &e.ty == want || diverges(&e) {
             return self.take(e);
         }

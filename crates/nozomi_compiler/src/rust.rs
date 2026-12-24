@@ -46,7 +46,17 @@ struct Printer<'a> {
     filled_maps: &'a HashMap<Ty, String>,
     counter: usize,
     copied: &'a HashSet<Span>,
+    /// The variables that borrow a Vector. Each has its items next to it, as
+    /// `rows_12_items`: Rust can't see that a write to another list leaves the
+    /// Vector's own length and address alone, and would read them every time.
+    borrowed: HashSet<String>,
     lent: Vec<(Span, Span)>,
+}
+
+/// The type of a struct's field.
+fn field(t: &TypeDef, name: &str) -> Ty {
+    let TypeKind::Struct(fields) = &t.kind else { unreachable!() };
+    fields.iter().find(|f| f.name == name).expect("a field of `std/core`").ty.clone()
 }
 
 /// Text and lists that Rust lends stay where they are, except in the places
@@ -62,6 +72,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         filled_maps: &p.filled_maps,
         counter: 0,
         copied,
+        borrowed: HashSet::new(),
         lent: Vec::new(),
     };
     for (i, t) in p.types.iter().enumerate() {
@@ -261,17 +272,38 @@ impl<'a> Printer<'a> {
     /// `std/core/map.nz`.
     fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
         let of = Ty::Named(crate::link::CORE_MAP.into(), vec![k.clone(), v.clone()]);
-        let (k, v) = (self.ty(k), self.ty(v));
+        let (map, k, v) = (self.types[&of], self.ty(k), self.ty(v));
+        // Its entries, and their memory.
+        let entries = field(map, "entries");
+        let block = field(self.types[&entries], "block");
+        let (entries, block) = (self.ty(&entries), self.ty(&block));
         put!(
             self,
             "}}
 impl {name} {{
-    fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{ self.f_entries.iter().map(|e| (&e.f_key, &e.f_value)) }}
-    fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{ self.f_entries.iter_mut().map(|e| (&e.f_key, &mut e.f_value)) }}
-    fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{ self.f_entries.into_iter().map(|e| (e.f_key, e.f_value)) }}
+    fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{
+        let e = &self.f_entries;
+        // SAFETY: these are the entries that are there, and `self` is borrowed as long.
+        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &*e.f_block.f_start.add(i) }}).map(|e| (&e.f_key, &e.f_value))
+    }}
+    fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{
+        let e = &self.f_entries;
+        // SAFETY: as in `iter`, and each one is lent once.
+        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &mut *e.f_block.f_start.add(i) }}).map(|e| (&e.f_key, &mut e.f_value))
+    }}
+    fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{
+        let e = std::mem::ManuallyDrop::new(self.f_entries);
+        let gone = unsafe {{ std::ptr::read(&e.f_gone) }};
+        // SAFETY: nothing else uses or drops what `e` has.
+        unsafe {{ nz::together(e.f_block.f_start, e.f_block.f_size, e.f_end, e.f_gaps, gone) }}.map(|e| (e.f_key, e.f_value))
+    }}
 }}
 impl Default for {name} {{
-    fn default() -> Self {{ {name} {{ f_seed: nz::entropy() as u64, f_entries: nz::vector([]), f_slots: nz::vector([]) }} }}
+    fn default() -> Self {{
+        let f_block = {block} {{ f_start: std::ptr::dangling_mut(), f_size: 0 }};
+        let f_entries = {entries} {{ f_block, f_end: 0, f_gaps: 0, f_gone: nz::vector([]) }};
+        {name} {{ f_seed: nz::entropy() as u64, f_entries, f_tags: nz::vector([]), f_places: nz::vector([]) }}
+    }}
 }}
 impl nz::Show for {name} {{
     fn debug(&self, out: &mut String) {{ nz::show_map(self.iter(), out) }}
@@ -357,6 +389,9 @@ impl nz::Show for {name} {{
             ret = ret.replacen('&', "&'a ", 1);
         }
         put!(self, ") -> {ret} {{\n");
+        for (n, t) in &f.params {
+            self.items_of(n, t);
+        }
         self.expr(&f.body);
         put!(self, "\n}}\n\n");
         self.map.push((start..self.out.len(), f.span.clone()));
@@ -408,6 +443,7 @@ impl nz::Show for {name} {{
                 put!(self, " = ");
                 self.expr(value);
                 put!(self, ";\n");
+                self.items_of(n, t);
             }
             Stmt::Let { pat, value, else_ } => {
                 let v = self.fresh("let_");
@@ -480,6 +516,12 @@ impl nz::Show for {name} {{
                         put!(self, " {{\nlet {v} = {converted};\n");
                         Ty::Unit
                     }
+                    Iter::Parts(x) => {
+                        put!(self, "for {v}_part in ");
+                        self.expr(x);
+                        put!(self, " {{\nlet {v}: &String = &{v}_part;\n");
+                        Ty::Str.by_ref()
+                    }
                     Iter::User(x, next) => {
                         let it = self.fresh("iter_");
                         put!(self, "let mut {it} = ");
@@ -542,7 +584,7 @@ impl nz::Show for {name} {{
                 self.map.push((start..self.out.len(), x.span.clone()));
                 ty
             }
-            Iter::User(..) | Iter::Rust(..) => unreachable!("reported while lowering"),
+            Iter::User(..) | Iter::Rust(..) | Iter::Parts(..) => unreachable!("reported while lowering"),
         };
         put!(self, ", |{v}| {{\n");
         let (held, _) = held(&ty, &v);
@@ -620,6 +662,20 @@ impl nz::Show for {name} {{
 
     /// `let`s for a pattern that is known to match `v`, which is a value or
     /// a reference as `held` says.
+    /// Next to a new variable: the items of the Vector it borrows.
+    fn items_of(&mut self, n: &str, t: &Ty) {
+        if matches!(t, Ty::Ref(t) if matches!(**t, Ty::Vector(_))) {
+            self.borrowed.insert(n.to_string());
+            put!(self, "let {n}_items = &{n}[..];\n");
+        }
+    }
+    /// The items of a borrowed Vector, if this is one.
+    fn borrowed(&self, e: &Expr) -> Option<String> {
+        let Kind::Deref(b) = &e.kind else { return None };
+        let Kind::Local(n) = &b.kind else { return None };
+        self.borrowed.contains(n).then(|| format!("{n}_items"))
+    }
+
     fn binds(&mut self, p: &Pat, held: Held, v: &str) {
         match p {
             Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
@@ -630,7 +686,10 @@ impl nz::Show for {name} {{
                 put!(self, "let {n} = {x};\n");
                 self.binds(p, Held::Own, &n);
             }
-            Pat::Bind(n, _, copy) => put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" }),
+            Pat::Bind(n, t, copy) => {
+                put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" });
+                self.items_of(n, t);
+            }
             Pat::Deref(mutable, p) => match (held, mutable) {
                 (Held::Own, true) => self.binds(p, Held::Mut, v),
                 (Held::Own, false) => self.binds(p, Held::Ref, v),
@@ -840,8 +899,14 @@ impl nz::Show for {name} {{
                 put!(self, ".{f})");
             }
             Kind::Index(b, i) => {
-                put!(self, "(*nz::at(&");
-                self.expr(b);
+                put!(self, "(*nz::at(");
+                match self.borrowed(b) {
+                    Some(items) => put!(self, "{items}"),
+                    None => {
+                        put!(self, "&");
+                        self.expr(b);
+                    }
+                }
                 put!(self, ", ");
                 self.expr(i);
                 let at = self.at(&e.span);
@@ -1203,6 +1268,20 @@ impl nz::Show for {name} {{
             "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vector<_>>()"),
             "map.values" => self.method(&xs[0], ".iter().map(|e| e.1).collect::<Vector<_>>()"),
             "map.values_copied" => self.method(&xs[0], ".iter().map(|e| *e.1).collect::<Vector<_>>()"),
+            // They are borrowed from the text, unless that is in the way.
+            _ if n.starts_with("string.each_") => {
+                let start = self.out.len();
+                if self.copied.contains(&e.span) {
+                    let all = match n {
+                        "string.each_part" => "string_split".to_string(),
+                        _ => format!("{}s", n.replace(".each", "")),
+                    };
+                    self.call(&all, xs, None);
+                    return put!(self, ".into_iter()");
+                }
+                self.call(&format!("nz::{}", n.replace('.', "_")), xs, None);
+                self.lent.push((start..self.out.len(), e.span.clone()));
+            }
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),

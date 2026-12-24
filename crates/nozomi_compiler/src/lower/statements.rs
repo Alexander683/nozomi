@@ -225,6 +225,17 @@ impl<'a> Lowerer<'a> {
                 return out.push(stmt);
             }
         }
+        if let Some(each) = Self::one_by_one(&x).filter(|_| !par && !in_place) {
+            let Ty::Vector(elem) = &x.ty else { unreachable!() };
+            if self.is_copy(elem) {
+                let stmt = self.for_body(par, pat, elem, Iter::Items(each), body);
+                return out.push(stmt);
+            }
+            if let PatKind::Bind { .. } | PatKind::Wild = pat.kind {
+                let stmt = self.for_body(par, pat, &elem.clone().by_ref(), Iter::Parts(each), body);
+                return out.push(stmt);
+            }
+        }
         if in_place && matches!(x.kind, Kind::FromRust(..)) {
             return self.unsupported(&iter.span, "a loop that changes a list inside a Rust value");
         }
@@ -286,6 +297,9 @@ impl<'a> Lowerer<'a> {
         };
         let stmt = self.scoped(|l| {
             let pat = l.pat(pat, elem);
+            if let (Iter::Parts(_), Pat::Bind(name, ..)) = (&iter, &pat) {
+                l.cx.parts.insert(name.clone());
+            }
             Stmt::For { par, pat, iter, body: l.tail(body, &Ty::Unit) }
         });
         if let Some(outside) = outside {

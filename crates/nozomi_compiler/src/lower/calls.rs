@@ -404,6 +404,15 @@ impl<'a> Lowerer<'a> {
                 let (key, seed) = (self.borrow(key), self.arg_as(&args[1].1, &Ty::Int("u64")));
                 std(Kind::Std("hash", vec![key, seed]))
             }
+            ("Intrinsics", "eight_bytes") => {
+                let bytes = self.arg(&args[0].1, None);
+                let (bytes, at) = (self.borrow(bytes), self.arg_as(&args[1].1, &usize_));
+                std(Kind::Std("eight_bytes", vec![bytes, at]))
+            }
+            ("Intrinsics", "trailing_zeros") => {
+                let x = self.arg_as(&args[0].1, &Ty::Int("u64"));
+                std(Kind::Std("trailing_zeros", vec![x]))
+            }
             ("Vector" | "List", "from") => {
                 let x = self.arg(&args[0].1, Some(&ty));
                 self.own_as(x, &ty)

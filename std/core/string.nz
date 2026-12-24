@@ -1,6 +1,8 @@
+use Nozomi.Core.Eight
+
 /// Text as UTF-8. The bytes of a literal are part of the program, so its
 /// Vector has no room of its own until the String grows.
-struct String deriving Eq, Ord, Hash
+struct String deriving Eq, Ord
   bytes: Vector<u8>
 
 impl String
@@ -115,30 +117,50 @@ impl String
       end = last
     self.part start end
 
+  /// Where the next word starts and ends, from `at` on.
+  let next_word &self (at: usize) : (usize, usize)? =
+    let mut start = at
+    while start < self.len && self.space_at start
+      start += self.width_at start
+    return None if start == self.len
+    let mut end = self.skip_letters start
+    while end < self.len && !(self.space_at end)
+      end = self.skip_letters (end + self.width_at end)
+    Some (start, end)
+
+  /// Skips ASCII letters, eight at a time, up to what may be a space.
+  let skip_letters &self (from: usize) : usize =
+    let mut at = from
+    while at + 8 <= self.len
+      let spaces = Eight.maybe_space (Intrinsics.eight_bytes self.bytes at)
+      return at + Eight.first spaces if spaces != 0
+      at += 8
+    at
+
   let words &self =
     let mut words: Vector<Self> = []
-    let mut start: usize = 0
     let mut at: usize = 0
-    while at < self.len
-      let after = at + self.width_at at
-      if self.space_at at then
-        if start < at then words.push (self.part start at)
-        start = after
-      at = after
-    if start < self.len then words.push (self.part start self.len)
+    while true
+      let Some (start, end) = self.next_word at else break
+      words.push (self.part start end)
+      at = end
     words
 
-  /// A line ends with "\n" or "\r\n".
+  /// Where the line that starts at `at` ends, and where the next one starts. A
+  /// line ends with "\n" or "\r\n".
+  let next_line &self (at: usize) (newline: &Self) : (usize, usize)? =
+    return None if at == self.len
+    let Some end = self.find_from at newline else return Some (self.len, self.len)
+    if at < end && self.bytes[end - 1] == 13 then Some (end - 1, end + 1) else Some (end, end + 1)
+
   let lines &self =
     let mut lines: Vector<Self> = []
-    let mut start: usize = 0
     let newline = Self.of_char '\n'
-    while start < self.len
-      let Some at = self.find_from start newline else break
-      let end = if start < at && self.bytes[at - 1] == 13 then at - 1 else at
+    let mut start: usize = 0
+    while true
+      let Some (end, after) = self.next_line start newline else break
       lines.push (self.part start end)
-      start = at + 1
-    if start < self.len then lines.push (self.part start self.len)
+      start = after
     lines
 
   /// How many bytes from `at` on are the same as in the text.
@@ -152,40 +174,49 @@ impl String
   let starts_with &self (text: &Self) = text.len <= self.len && self.has_at 0 text
   let ends_with &self (text: &Self) = text.len <= self.len && self.has_at (self.len - text.len) text
 
-  /// Where the text is, from `start` on. Rules out 16 places at a time where
-  /// it can, going by the text's first and last byte.
+  /// Where the text is, from `start` on. Looks for its first and last byte at
+  /// the right distance, in many places at a time.
   let find_from &self (start: usize) (text: &Self) : usize? =
     return None if start + text.len > self.len
     return Some start if text.is_empty
     let (first, last) = (text.bytes[0], text.bytes[text.len - 1])
     let (to_last, places) = (text.len - 1, self.len - text.len + 1)
+    return self.find_in_few start places text if start + 8 > places
     let mut at = start
     let mut effort: usize = 0
-    while at < places
-      let mut after = at + 16
-      if after > places then
-        after = places
-      else if !(self.may_start at to_last first last) then
-        at = after
-        next
-      for place in at..after
-        if self.bytes[place] == first && self.bytes[place + to_last] == last then
-          let same = self.same_at place text
-          return Some place if same == text.len
-          effort += same
-      at = after
+    while true
+      while at + 64 <= places && !(self.may_start at to_last first last)
+        at += 64
+      // The last 8 places may overlap the ones before them.
+      at = at.min (places - 8)
+      let firsts = Eight.equal (Intrinsics.eight_bytes self.bytes at) (u64.from first)
+      let lasts = Eight.equal (Intrinsics.eight_bytes self.bytes (at + to_last)) (u64.from last)
+      let mut maybe = firsts && lasts
+      while maybe != 0
+        let place = at + Eight.first maybe
+        let same = self.same_at place text
+        return Some place if same == text.len
+        effort += same
+        maybe = Eight.without_first maybe
+      break if at + 8 == places
+      at += 8
       return self.find_steadily at text if effort > at - start + 1000
     None
 
-  /// Is `first` at one of the 16 places from `at` on, with `last` this many
+  let find_in_few &self (start: usize) (places: usize) (text: &Self) : usize? =
+    for at in start..places
+      return Some at if self.has_at at text
+    None
+
+  /// Is `first` at one of the 64 places from `at` on, with `last` this many
   /// bytes after it? The loop always runs to its end, so that it becomes a few
   /// vector instructions.
   let may_start &self (at: usize) (to_last: usize) (first: u8) (last: u8) =
     let firsts = Ptr.from_ref self.bytes[at]
     let lasts = Ptr.from_ref self.bytes[at + to_last]
     let mut nearest: u8 = 255
-    for i in 0..16
-      // SAFETY: the caller checks that the text fits at all 16 places.
+    for i in 0..64
+      // SAFETY: the caller checks that the text fits at all 64 places.
       let (a, b) = unsafe ((firsts.add i).read, (lasts.add i).read)
       nearest = nearest.min ((a ^ first) || (b ^ last))
     nearest == 0

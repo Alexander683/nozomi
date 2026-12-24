@@ -1,79 +1,118 @@
+use Nozomi.Core.Eight
+use Nozomi.Core.Entries
+
 struct Entry<K, V> deriving Clone
-  hash: u64
   key: K
   value: V
 
-/// The entries in the order they were added, and a table that finds them.
+/// The entries in the order they were added, and a hash table that has the
+/// place of each. Its slots are in groups of eight, of which at most six are
+/// used when the table is made.
 struct Map<K, V> deriving Clone
   seed: u64
-  entries: Vector<Entry<K, V>>
-  /// 0 is a free slot, anything else is the position of an entry + 1.
-  slots: Vector<u32>
+  entries: Entries<Entry<K, V>>
+  /// Eight tags for each group: 0 for a free slot, and seven bits of the hash
+  /// and the upper bit for a key. A search only looks at the keys with the same
+  /// tag.
+  tags: Vector<u64>
+  /// For each slot, where its entry is.
+  places: Vector<u32>
+
+/// Has the tag of a slot whose key was removed, in a group without a free slot.
+/// A search must not stop there.
+const REMOVED: u64 = 0x80
+
+let tag_of (hash: u64) : u64 = (hash >> 57 |> .max 1) || 0x80
 
 impl<K: Eq + Hash, V> Map<K, V>
-  let new () = Self { seed: u64.from Intrinsics.entropy, entries: [], slots: [] }
+  let new () = Self { seed: u64.from Intrinsics.entropy, entries: Entries.new, tags: [], places: [] }
 
   let len &self = self.entries.len
-  let is_empty &self = self.entries.is_empty
+  let is_empty &self = self.len == 0
 
-  /// The slot that holds the key, or the free one where it would go.
-  let slot_of &self (key: &K) (hash: u64) : usize =
-    let mask = self.slots.len - 1
-    let mut slot = usize.from (hash >> 32) && mask
-    while self.slots[slot] != 0
-      let entry = &self.entries[usize.from self.slots[slot] - 1]
-      break if entry.hash == hash && entry.key == key
-      slot = (slot + 1) && mask
-    slot
+  let hash &self (key: &K) = Intrinsics.hash key self.seed
 
-  let position &self (key: &K) : usize? =
-    return None if self.slots.is_empty
-    let slot = self.slot_of key (Intrinsics.hash key self.seed)
-    return None if self.slots[slot] == 0
-    Some (usize.from self.slots[slot] - 1)
+  // SAFETY: a slot with a tag has the place of an entry that is there.
+  let entry_of &self (slot: usize) : &Entry<K, V> = unsafe self.entries.at (usize.from self.places[slot])
+  let value_of &mut self (slot: usize) : &mut V = &mut (unsafe self.entries.at_mut (usize.from self.places[slot])).value
 
-  let contains_key &self (key: &K) = (self.position key).is_some
+  /// The slot of a key.
+  let find &self (key: &K) (hash: u64) : usize? =
+    return None if self.tags.is_empty
+    let tag = tag_of hash
+    let last = self.tags.len - 1
+    let mut group = usize.from hash && last
+    let mut step = 0
+    while true
+      let tags = self.tags[group]
+      let mut same = Eight.equal tags tag
+      while same != 0
+        let slot = group * 8 + Eight.first same
+        return Some slot if (self.entry_of slot).key == key
+        same = Eight.without_first same
+      break if Eight.ascii tags != 0
+      step += 1
+      group = (group + step) && last
+    None
+
+  let contains_key &self (key: &K) = (self.find key (self.hash key)).is_some
 
   let get &self (key: &K) : &V? =
-    match self.position key with
-      | Some i -> Some &self.entries[i].value
+    match self.find key (self.hash key) with
+      | Some slot -> Some &(self.entry_of slot).value
       | None -> None
 
   let insert &mut self (key: K) (value: V) : V? =
-    if let Some i = self.position key then
-      return Some (Intrinsics.replace (&mut self.entries[i].value) value)
-    self.add key value
+    let hash = self.hash key
+    if let Some slot = self.find key hash then
+      return Some (Intrinsics.replace (self.value_of slot) value)
+    self.add hash key value
     None
 
   /// The value under the key, which is `start` if the key is new.
   let entry &mut self (key: &K) (start: V) : &mut V =
-    if let Some i = self.position key then
-      return &mut self.entries[i].value
-    self.add key.clone start
-    let last = self.entries.len - 1
-    &mut self.entries[last].value
+    let hash = self.hash key
+    let slot = match self.find key hash with
+      | Some slot -> slot
+      | None -> self.add hash key.clone start
+    self.value_of slot
 
-  let add &mut self (key: K) (value: V) =
-    if (self.entries.len + 1) * 4 > self.slots.len * 3 then self.grow
-    let hash = Intrinsics.hash key self.seed
-    let slot = self.slot_of key hash
-    self.entries.push Entry { hash, key, value }
-    self.slots[slot] = u32.from self.entries.len
+  /// Adds a new key, and gives its slot.
+  let add &mut self (hash: u64) (key: K) (value: V) : usize =
+    if self.entries.is_full then self.make_room
+    let slot = self.put hash self.entries.end
+    // SAFETY: there is room now.
+    unsafe self.entries.push Entry { key, value }
+    slot
+
+  /// Writes a place into the first free slot for this hash.
+  let put &mut self (hash: u64) (place: usize) : usize =
+    let last = self.tags.len - 1
+    let mut group = usize.from hash && last
+    let mut step = 0
+    while Eight.ascii self.tags[group] == 0
+      step += 1
+      group = (group + step) && last
+    let i = Eight.first (Eight.ascii self.tags[group])
+    self.tags[group] = Eight.replace self.tags[group] i (tag_of hash)
+    self.places[group * 8 + i] = u32.from place
+    group * 8 + i
 
   let remove &mut self (key: &K) : V? =
-    let Some i = self.position key else return None
-    let entry = self.entries.remove i
-    self.place_all self.slots.len
-    Some entry.value
+    let Some slot = self.find key (self.hash key) else return None
+    let tags = self.tags[slot / 8]
+    let tag = if Eight.ascii tags == 0 then REMOVED else 0
+    self.tags[slot / 8] = Eight.replace tags (slot % 8) tag
+    // SAFETY: as in `entry_of`, and the slot is free now.
+    Some (unsafe self.entries.take (usize.from self.places[slot])).value
 
-  let grow &mut self =
-    let size = if self.slots.is_empty then 8 else self.slots.len * 2
-    self.place_all size
-
-  let place_all &mut self (size: usize) =
-    self.slots = Vector.filled size 0
-    for i in 0..self.entries.len
-      let mut slot = usize.from (self.entries[i].hash >> 32) && (size - 1)
-      while self.slots[slot] != 0
-        slot = (slot + 1) && (size - 1)
-      self.slots[slot] = u32.from (i + 1)
+  /// Doubles the table, unless many of the entries were removed.
+  let make_room &mut self =
+    let groups = if self.entries.gaps * 4 > self.entries.end then self.tags.len else (self.tags.len * 2).max 1
+    self.entries.resize (groups * 6)
+    self.tags = Vector.filled groups 0
+    self.places = Vector.filled (groups * 8) 0
+    for place in 0..self.entries.end
+      // SAFETY: there are no gaps now.
+      let hash = self.hash (unsafe self.entries.at place).key
+      self.put hash place

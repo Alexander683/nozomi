@@ -1,0 +1,74 @@
+use Nozomi.Block
+
+/// The entries of a Map, in the order they were added. Taking one out leaves a
+/// gap, so the others stay where they are.
+struct Entries<T>
+  block: Block<T>
+  /// Where the next item goes.
+  end: usize
+  gaps: usize
+  /// A bit for each place, set where there is a gap.
+  gone: Vector<u64>
+
+let bit (i: usize) : u64 = 1 << u64.from (i % 64)
+
+impl Entries<T>
+  let new () = Self { block: Block.new 0, end: 0, gaps: 0, gone: [] }
+
+  let len &self = self.end - self.gaps
+  let is_full &self = self.end == self.block.len
+
+  let is_gap &self i =
+    self.gaps > 0 && i / 64 < self.gone.len && (self.gone[i / 64] && bit i) != 0
+
+  /// The caller checks that there is room.
+  unsafe let push &mut self item =
+    // SAFETY: no place from `end` on is filled.
+    unsafe self.block.write self.end item
+    self.end += 1
+
+  /// The caller checks that there is an item, here and in the next two.
+  unsafe let at &self (i: usize) : &T = unsafe self.block.at i
+  unsafe let at_mut &mut self (i: usize) : &mut T = unsafe self.block.at_mut i
+
+  unsafe let take &mut self i =
+    while self.gone.len <= i / 64
+      self.gone.push 0
+    self.gone[i / 64] += bit i
+    self.gaps += 1
+    // SAFETY: from now on this place is a gap.
+    unsafe self.block.take i
+
+  /// Moves the items together, into a block of another size that has room for
+  /// them.
+  let resize &mut self (size: usize) =
+    if self.gaps > 0 then self.close_gaps
+    if size != self.block.len then self.block.resize size
+
+  let close_gaps &mut self =
+    let mut end = 0
+    for i in 0..self.end
+      if !(self.is_gap i) then
+        // SAFETY: the item is there, and it stays or moves into a gap.
+        unsafe self.block.shift i end 1
+        end += 1
+    self.end = end
+    self.gaps = 0
+    self.gone = []
+
+impl<T: Clone> Clone for Entries<T>
+  /// Every item keeps its place.
+  let clone &self =
+    let mut block = Block.new self.block.len
+    for i in 0..self.end
+      if !(self.is_gap i) then
+        // SAFETY: the item is there, and its place in the new block is free.
+        unsafe block.write i (self.block.at i).clone
+    Self { block, end: self.end, gaps: self.gaps, gone: self.gone.clone }
+
+impl Drop for Entries<T>
+  let drop &mut self =
+    for i in 0..self.end
+      if !(self.is_gap i) then
+        // SAFETY: the item is there, and it isn't used again.
+        drop (unsafe self.block.take i)

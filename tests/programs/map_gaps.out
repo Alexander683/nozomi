@@ -1,0 +1,13 @@
+every third: 7 k1 k4 k7 k10 k13 k16 k19
+a copy: 13 k1 k4 k7 k10 k13 k16 k19 n0 n1 n2 n3 n4 n5
+the first: 7 k1 k4 k7 k10 k13 k16 k19
+{"k1": 2, "k4": 8, "k7": 14, "k10": 20, "k13": 26, "k16": 32, "k19": 38}
+back again: 8 k1 k4 k7 k10 k13 k16 k19 k0
+k1 100
+k13 26
+k16 32
+k19 38
+k0 50
+100 24005100 Some 4900 Some 4999
+true {}
+{7: 7}

@@ -676,7 +676,9 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("String", "new") => return Ok(Value::str("")),
         ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
         ("Ptr", "from_mut" | "from_ref") => format!("Ptr.{name}"),
-        ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check") => format!("Intrinsics.{name}"),
+        ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check" | "eight_bytes" | "trailing_zeros") => {
+            format!("Intrinsics.{name}")
+        }
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
         ("Vector" | "List", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
@@ -892,7 +894,12 @@ pub fn call<'a>(
             slots.borrow_mut().clear();
             Ok(Value::Unit)
         }
-        "Ptr.from_mut" | "Ptr.from_ref" | "Intrinsics.replace" | "Intrinsics.hash" => {
+        "Ptr.from_mut"
+        | "Ptr.from_ref"
+        | "Intrinsics.replace"
+        | "Intrinsics.hash"
+        | "Intrinsics.eight_bytes"
+        | "Intrinsics.trailing_zeros" => {
             err(span, format!("`nozomi run` doesn't have `{name}` yet; `nozomi build` does"))
         }
         "ptr.is_null" => Ok(Value::Bool(matches!(r, Value::Ptr(None, _)))),
