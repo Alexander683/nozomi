@@ -740,7 +740,7 @@ fn out_of_bounds(i: usize, len: usize, at: &str) -> ! {
     trap(&format!("index {i} is out of bounds for length {len}"), at)
 }
 #[inline(always)]
-pub fn at<'a, T>(v: &'a Vector<T>, i: usize, at: &str) -> &'a T { &v[index(i, v.len(), at)] }
+pub fn at<'a, T>(v: &'a [T], i: usize, at: &str) -> &'a T { &v[index(i, v.len(), at)] }
 #[inline(always)]
 pub fn at_mut<'a, T>(v: &'a mut Vector<T>, i: usize, at: &str) -> &'a mut T { let i = index(i, v.len(), at); &mut v[i] }
 pub fn vector_insert<T>(v: &mut Vector<T>, i: usize, x: T, at: &str) {

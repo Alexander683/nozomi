@@ -46,6 +46,10 @@ struct Printer<'a> {
     filled_maps: &'a HashMap<Ty, String>,
     counter: usize,
     copied: &'a HashSet<Span>,
+    /// The variables that borrow a Vector. Each has its items next to it, as
+    /// `rows_12_items`: Rust can't see that a write to another list leaves the
+    /// Vector's own length and address alone, and would read them every time.
+    borrowed: HashSet<String>,
     lent: Vec<(Span, Span)>,
 }
 
@@ -68,6 +72,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         filled_maps: &p.filled_maps,
         counter: 0,
         copied,
+        borrowed: HashSet::new(),
         lent: Vec::new(),
     };
     for (i, t) in p.types.iter().enumerate() {
@@ -384,6 +389,9 @@ impl nz::Show for {name} {{
             ret = ret.replacen('&', "&'a ", 1);
         }
         put!(self, ") -> {ret} {{\n");
+        for (n, t) in &f.params {
+            self.items_of(n, t);
+        }
         self.expr(&f.body);
         put!(self, "\n}}\n\n");
         self.map.push((start..self.out.len(), f.span.clone()));
@@ -435,6 +443,7 @@ impl nz::Show for {name} {{
                 put!(self, " = ");
                 self.expr(value);
                 put!(self, ";\n");
+                self.items_of(n, t);
             }
             Stmt::Let { pat, value, else_ } => {
                 let v = self.fresh("let_");
@@ -458,6 +467,9 @@ impl nz::Show for {name} {{
                 put!(self, ";\n");
                 self.place_mut(place);
                 put!(self, " = {v};\n");
+                if let Kind::Local(n) = &place.kind {
+                    self.items_of(n, &place.ty);
+                }
             }
             Stmt::Update(place, op, value, span) => {
                 let v = self.fresh("by_");
@@ -653,6 +665,20 @@ impl nz::Show for {name} {{
 
     /// `let`s for a pattern that is known to match `v`, which is a value or
     /// a reference as `held` says.
+    /// After a variable gets a value: the items of the Vector it borrows.
+    fn items_of(&mut self, n: &str, t: &Ty) {
+        if matches!(t, Ty::Ref(t) if matches!(**t, Ty::Vector(_))) {
+            let first = if self.borrowed.insert(n.to_string()) { "let mut " } else { "" };
+            put!(self, "{first}{n}_items = &{n}[..];\n");
+        }
+    }
+    /// The items of a borrowed Vector, if this is one.
+    fn borrowed(&self, e: &Expr) -> Option<String> {
+        let Kind::Deref(b) = &e.kind else { return None };
+        let Kind::Local(n) = &b.kind else { return None };
+        self.borrowed.contains(n).then(|| format!("{n}_items"))
+    }
+
     fn binds(&mut self, p: &Pat, held: Held, v: &str) {
         match p {
             Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
@@ -663,7 +689,10 @@ impl nz::Show for {name} {{
                 put!(self, "let {n} = {x};\n");
                 self.binds(p, Held::Own, &n);
             }
-            Pat::Bind(n, _, copy) => put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" }),
+            Pat::Bind(n, t, copy) => {
+                put!(self, "let mut {n} = {}{v};\n", if *copy { "*" } else { "" });
+                self.items_of(n, t);
+            }
             Pat::Deref(mutable, p) => match (held, mutable) {
                 (Held::Own, true) => self.binds(p, Held::Mut, v),
                 (Held::Own, false) => self.binds(p, Held::Ref, v),
@@ -873,8 +902,14 @@ impl nz::Show for {name} {{
                 put!(self, ".{f})");
             }
             Kind::Index(b, i) => {
-                put!(self, "(*nz::at(&");
-                self.expr(b);
+                put!(self, "(*nz::at(");
+                match self.borrowed(b) {
+                    Some(items) => put!(self, "{items}"),
+                    None => {
+                        put!(self, "&");
+                        self.expr(b);
+                    }
+                }
                 put!(self, ", ");
                 self.expr(i);
                 let at = self.at(&e.span);
