@@ -1,0 +1,20 @@
+/// A `&mut` in a variable changes what it borrows, not a copy.
+struct Shelf
+  books: Vector<String>
+  count: usize
+
+let main () =
+  let mut n: u32 = 1
+  let one = &mut n
+  one += 1
+  print "#{n}"
+  let mut shelf = Shelf { books: ["a", "bc"], count: 1 }
+  let count = &mut shelf.count
+  for book in shelf.books
+    count += book.len
+  print "#{shelf.count}"
+  let first = &mut shelf.books[0]
+  first.push '!'
+  let all = &mut shelf
+  all.count = 0
+  print "#{shelf:?}"

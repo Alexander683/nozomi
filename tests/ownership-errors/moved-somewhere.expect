@@ -1,0 +1,5 @@
+10: error[use-after-move]: `first` was moved, so it can't be used here
+15: error[use-after-move]: `names` was moved, so it can't be used here
+21: error[use-after-move]: `order` was moved, so it can't be used here
+27: error[use-after-move]: `names` was moved, so it can't be used here
+33: error[use-after-move]: `found` was moved, so it can't be used here

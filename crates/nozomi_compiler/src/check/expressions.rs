@@ -178,6 +178,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Struct { name, fields } => self.struct_lit(name, fields, span),
             ExprKind::RecordUpdate { base, fields } => {
+                self.given_once(fields);
                 let bt = self.infer(base);
                 for (f, fe) in fields {
                     let vt = self.infer(fe);
@@ -203,22 +204,20 @@ impl<'a> Checker<'a> {
                     ps.push(unit());
                 }
                 let mut wanted = std::mem::take(&mut self.closure_params).into_iter();
+                let mut binds = Vec::new();
                 for (p, ty) in params.iter().zip(types) {
                     let wanted = wanted.next();
                     let t = match ty {
                         Some(ty) => self.conv_type(ty, &HashMap::new(), &p.span),
                         None => wanted.unwrap_or_else(|| self.fresh(Kind::Any, &p.span)),
                     };
-                    let mut binds = Vec::new();
                     self.pat(p, &t, &mut binds);
-                    for (n, bt) in binds {
-                        self.bind(&n, bt);
-                    }
                     ps.push(t);
                 }
+                self.bind_all(binds, span);
                 let r = self.fresh(Kind::Any, &body.span);
                 self.ret.push(RetCtx { ret: r.clone() });
-                let jumps = std::mem::replace(&mut self.jumps, Jumps::Free);
+                let jumps = std::mem::replace(&mut self.jumps, Jumps::OutsideLoops);
                 let bt = self.infer(body);
                 self.no_last_return(body);
                 self.jumps = jumps;
@@ -269,9 +268,7 @@ impl<'a> Checker<'a> {
                 self.scopes.push(HashMap::new());
                 let mut binds = Vec::new();
                 self.pat(pat, &vt, &mut binds);
-                for (n, t) in binds {
-                    self.bind(&n, t);
-                }
+                self.bind_all(binds, &pat.span);
                 let tt = self.infer(then);
                 self.scopes.pop();
                 match else_ {
@@ -385,9 +382,7 @@ impl<'a> Checker<'a> {
             self.scopes.push(HashMap::new());
             let mut binds = Vec::new();
             self.pat(&arm.pat, st, &mut binds);
-            for (n, t) in binds {
-                self.bind(&n, t);
-            }
+            self.bind_all(binds, &arm.pat.span);
             if let Some(g) = &arm.guard {
                 let gt = self.infer(g);
                 self.expect(&con("bool"), &gt, &g.span);
@@ -671,6 +666,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn struct_lit(&mut self, name: &'a [String], fields: &'a [(String, Expr)], span: &Span) -> Ty {
+        self.given_once(fields);
         if let Some(vname) = name[0].strip_prefix('.') {
             let t = self.fresh(Kind::Any, span);
             let Some((payload, names)) = self.variant_payload(vname, &t, span) else { return Ty::Error };

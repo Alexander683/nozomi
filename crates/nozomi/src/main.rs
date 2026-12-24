@@ -194,6 +194,11 @@ fn compiler_command(args: &[String]) -> ExitCode {
     if crates.is_used() || nozomi_compiler::must_build::must_build(&file) {
         return run_built(path, &source, &args[2..]);
     }
+    match nozomi_compiler::build::check_to_run(path, &source) {
+        Ok(true) => {}
+        Ok(false) => return run_built(path, &source, &args[2..]),
+        Err(e) => return build_failed(e),
+    }
     let program_args: Vec<String> = args[2..].to_vec();
     // Deep recursion in the program is deep recursion in the interpreter:
     // run it on a thread with a large stack.

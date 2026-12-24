@@ -129,6 +129,10 @@ struct Lowerer<'a> {
     jobs: Vec<Job<'a>>,
     types: Vec<Ty>,
     counter: usize,
+    /// The expression whose type was asked for last.
+    at: Span,
+    /// The function that is being made a value.
+    value_of: Option<E<'a>>,
     cx: Ctx<'a>,
     crates: &'a Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
@@ -165,6 +169,8 @@ fn lower_from<'a>(
         jobs: Vec::new(),
         types: Vec::new(),
         counter: 0,
+        at: 0..0,
+        value_of: None,
         cx: Ctx::default(),
         crates,
         filled: HashMap::new(),
@@ -299,8 +305,13 @@ impl<'a> Lowerer<'a> {
         if !self.is_used {
             return;
         }
+        let span = if span.is_empty() { &self.at.clone() } else { span };
+        let message = format!("`nozomi build` can't compile {what} yet");
+        if self.errors.iter().any(|e| e.message == message) {
+            return;
+        }
         let runs = !self.crates.is_used();
-        let e = self.error("unsupported", span, format!("`nozomi build` can't compile {what} yet"));
+        let e = self.error("unsupported", span, message);
         e.help = runs.then(|| "`nozomi run` can still run this program".into());
     }
     fn fresh(&mut self, base: &str) -> String {

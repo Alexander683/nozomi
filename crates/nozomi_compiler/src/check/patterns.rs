@@ -101,6 +101,12 @@ impl<'a> Checker<'a> {
                     match &first {
                         None => first = Some(b),
                         Some(f) => {
+                            let is_in = |n: &String, other: &[(String, Ty)]| other.iter().any(|o| o.0 == *n);
+                            let missing = f.iter().find(|x| !is_in(&x.0, &b)).or(b.iter().find(|x| !is_in(&x.0, f)));
+                            if let Some((n, _)) = missing {
+                                let message = format!("`{n}` isn't bound by every pattern between the `|`");
+                                self.error("unknown-name", &a.span, message);
+                            }
                             for (n, ty) in &b {
                                 if let Some((_, ft)) = f.iter().find(|(m, _)| m == n) {
                                     let ft = ft.clone();
@@ -116,6 +122,18 @@ impl<'a> Checker<'a> {
                 self.pat(inner, t, binds);
                 binds.push((name.clone(), t.clone()));
             }
+        }
+    }
+
+    /// The names of one pattern, or of the parameters of one closure.
+    pub(super) fn bind_all(&mut self, binds: Vec<(String, Ty)>, span: &Span) {
+        for (i, (name, _)) in binds.iter().enumerate() {
+            if binds[..i].iter().any(|b| b.0 == *name) {
+                self.error("duplicate-name", span, format!("`{name}` is bound twice here"));
+            }
+        }
+        for (name, ty) in binds {
+            self.bind(&name, ty);
         }
     }
 

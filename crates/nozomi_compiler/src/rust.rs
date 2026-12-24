@@ -189,9 +189,35 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Can threads share this value? A program's own pointers and the values
+    /// of Rust crates may not allow it.
+    fn is_shareable(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(t) {
+            return true;
+        }
+        seen.push(t.clone());
+        match t {
+            Ty::Vector(t) | Ty::Option(t) | Ty::Range(t) => self.is_shareable(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.is_shareable(a, seen) && self.is_shareable(b, seen),
+            Ty::Tuple(ts) => ts.iter().all(|t| self.is_shareable(t, seen)),
+            Ty::Named(n, args) if crate::link::BLOCK.contains(&n.as_str()) => {
+                args.iter().all(|t| self.is_shareable(t, seen))
+            }
+            Ty::Named(..) => self.types.get(t).is_some_and(|def| match &def.kind {
+                TypeKind::Struct(fields) => fields.iter().all(|f| self.is_shareable(&f.ty, seen)),
+                TypeKind::Enum(vs) => vs.iter().flat_map(|v| &v.fields).all(|f| self.is_shareable(&f.ty, seen)),
+            }),
+            Ty::Ptr(..) | Ty::Param(_) | Ty::Fn(..) => false,
+            _ => true,
+        }
+    }
+
     fn type_def(&mut self, t: &TypeDef) {
         let name = self.names[&t.ty].clone();
         let Ty::Named(source, _) = &t.ty else { return };
+        if crate::link::BLOCK.contains(&source.as_str()) && self.is_shareable(&t.ty, &mut Vec::new()) {
+            put!(self, "unsafe impl Send for {name} {{}}\nunsafe impl Sync for {name} {{}}\n");
+        }
         let source = crate::link::short_name(source);
         let params = generics(&t.ty);
         let args = angled(&params);

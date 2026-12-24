@@ -1,0 +1,52 @@
+struct Shop
+  names: Vector<String>
+  count: usize
+
+impl Shop
+  let first &self : &String = &self.names[0]
+  let add &mut self (name: String) = self.names.push name
+
+let an_item () =
+  let mut names = ["a", "b"]
+  let first = &names[0]
+  names.push "c"
+  print first
+
+let through_a_method () =
+  let mut shop = Shop { names: ["a"], count: 1 }
+  let first = shop.first
+  shop.add "b"
+  print first
+
+let a_value_in_a_map () =
+  let mut ages: Map<String, String> = Map.new
+  let age = ages.get "ann"
+  ages.clear
+  print "#{age:?}"
+
+let moved_away () =
+  let names = ["a"]
+  let first = names.first
+  drop names
+  print "#{first:?}"
+
+let changed_twice () =
+  let mut count: u32 = 1
+  let one = &mut count
+  let two = &mut count
+  one += 1
+  two += 1
+
+let read_while_it_changes () =
+  let mut count: u32 = 1
+  let one = &mut count
+  print "#{count}"
+  one += 1
+
+let main () =
+  an_item
+  through_a_method
+  a_value_in_a_map
+  moved_away
+  changed_twice
+  read_while_it_changes

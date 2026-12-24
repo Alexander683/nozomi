@@ -1,0 +1,2 @@
+error[outside-loop]: `next` only has a meaning in a loop
+error[outside-loop]: `break` only has a meaning in a loop

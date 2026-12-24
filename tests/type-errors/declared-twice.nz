@@ -1,0 +1,27 @@
+struct Point
+  x: u32
+  x: u32
+
+enum Color
+  | Red
+  | Green
+  | Red
+
+trait Area
+  val area : &self -> u32
+  val area : &self -> u32
+
+impl Point
+  let double &self = self.x * 2
+  let double &self = self.x + self.x
+
+let same (a: u32) (a: u32) = a
+
+let half (n: u32) = n / 2
+let half (n: u32) = n >> 1
+
+let main () =
+  let p = Point { x: 1, x: 2 }
+  let (a, a) = (1.0, 2.0)
+  let add = fun (n: u32) (n: u32) -> n
+  print "#{p.x} #{a} #{add 1 2}"

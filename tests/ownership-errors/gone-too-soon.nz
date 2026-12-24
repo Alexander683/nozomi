@@ -1,0 +1,15 @@
+struct Names
+  all: Vector<String>
+
+impl Names
+  let shortest &self : &String =
+    let copy = self.all.clone
+    &copy[0]
+
+let first_of (names: &Vector<String>) : &String =
+  let copy = names.clone
+  &copy[0]
+
+let main () =
+  print (first_of ["a"])
+  print (Names { all: ["a"] }).shortest

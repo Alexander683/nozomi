@@ -455,6 +455,11 @@ impl Parser<'_> {
             bounds,
         };
         loop {
+            let at = usize::from(self.at_p(Punct::Amp)) + usize::from(self.peek_at(1).kind == K::Kw(Keyword::Mut));
+            let is_self = self.peek_at(at).kind == K::Ident && self.text_of(self.peek_at(at)) == "self";
+            if is_self && (def.receiver.is_some() || !def.params.is_empty()) {
+                self.error_here("`self` comes before the other parameters")?;
+            }
             match self.kind() {
                 K::P(Punct::Assign | Punct::Colon) => break,
                 K::P(Punct::Amp) => self.node(NodeKind::Receiver, |p| p.borrowed_param(&mut def))?,

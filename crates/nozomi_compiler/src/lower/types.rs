@@ -45,7 +45,11 @@ impl<'a> Lowerer<'a> {
             check::Ty::Param(p) => s.params.get(p).cloned().unwrap_or(Ty::Unit),
             check::Ty::Error => Ty::Unit,
             check::Ty::Tuple(ts) if ts.is_empty() => Ty::Unit,
-            check::Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.ty_with(t, s)).collect()),
+            check::Ty::Tuple(ts) => {
+                let ts: Vec<Ty> = ts.iter().map(|t| self.ty_with(t, s)).collect();
+                self.no_functions(&ts);
+                Ty::Tuple(ts)
+            }
             check::Ty::Fn(ps, r) => {
                 let mut ps: Vec<Ty> = ps.iter().map(|p| self.ty_with(&p.ty, s)).collect();
                 if ps == [Ty::Unit] {
@@ -54,9 +58,15 @@ impl<'a> Lowerer<'a> {
                 Ty::Fn(ps, bx(self.ty_with(r, s)))
             }
             check::Ty::Con(n, args) => {
-                let args = args.iter().map(|a| self.ty_with(a, s)).collect();
+                let args: Vec<Ty> = args.iter().map(|a| self.ty_with(a, s)).collect();
+                self.no_functions(&args);
                 self.named(n, args)
             }
+        }
+    }
+    fn no_functions(&mut self, inside: &[Ty]) {
+        if inside.iter().any(|t| matches!(t, Ty::Fn(..))) {
+            self.unsupported(&(0..0), "a function stored in another value");
         }
     }
     pub(super) fn named(&mut self, n: &str, args: Vec<Ty>) -> Ty {
@@ -122,7 +132,7 @@ impl<'a> Lowerer<'a> {
             Type::Array { elem, .. } | Type::Slice(elem) => vector(self.written(elem, generics)),
             Type::Option(t) => option(self.written(t, generics)),
             Type::Fn { .. } | Type::Infer => {
-                self.unsupported(&(0..0), "a function stored in a struct or an enum");
+                self.unsupported(&(0..0), "a function stored in another value");
                 Ty::Unit
             }
         }
@@ -266,6 +276,7 @@ impl<'a> Lowerer<'a> {
         }
     }
     pub(super) fn type_of(&mut self, e: E<'a>) -> Ty {
+        self.at = e.span.clone();
         match self.t.exprs.get(&(e as *const _)).cloned() {
             Some(t) => self.ty(&t),
             None => Ty::Unit,

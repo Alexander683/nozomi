@@ -85,6 +85,7 @@ impl<'a> Lowerer<'a> {
                 }
             },
             ExprKind::Ref { mutable, expr } => {
+                self.by_name_alone(expr, "&", span);
                 let x = if *mutable { self.changing(expr) } else { self.expr(expr, None) };
                 if *mutable {
                     self.borrow_mut(x)
@@ -104,6 +105,7 @@ impl<'a> Lowerer<'a> {
                 x
             }
             ExprKind::Move(x) => {
+                self.by_name_alone(x, "move", span);
                 let x = self.expr(x, None);
                 let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { deref_all(x) } else { x };
                 self.take(x)
@@ -322,6 +324,9 @@ impl<'a> Lowerer<'a> {
         for p in parts {
             match p {
                 StrPart::Text(s) => out.push(Part::Text(s.clone())),
+                StrPart::Hole { expr, .. } if matches!(self.type_of(expr), Ty::Fn(..)) => {
+                    out.push(Part::Text("<function>".into()));
+                }
                 StrPart::Hole { expr, spec } => {
                     let x = self.expr(expr, None);
                     let x = if spec.as_deref().is_some_and(|s| s.ends_with('?')) {
@@ -515,6 +520,13 @@ impl<'a> Lowerer<'a> {
 
     // ------------------------------------------------------------- closures
 
+    fn by_name_alone(&mut self, f: E<'a>, word: &str, span: &Span) {
+        if matches!(self.type_of(f), Ty::Fn(..)) {
+            let e = self.error("type-mismatch", span, "a function is passed on by its name alone");
+            e.help = Some(format!("leave out the `{word}`"));
+        }
+    }
+
     /// A closure of the type wanted, or the type the checker found.
     pub(super) fn closure(
         &mut self,
@@ -528,6 +540,10 @@ impl<'a> Lowerer<'a> {
             self.unsupported(&e.span, "this function value");
             return unit(&e.span);
         };
+        if ps.iter().any(|p| matches!(p, Ty::Fn(..))) {
+            self.unsupported(&e.span, "a function value that takes a function");
+            return unit(&e.span);
+        }
         let names: Vec<(String, Ty)> = ps.into_iter().map(|t| (self.fresh("arg"), t)).collect();
         self.cx.ret.push((*ret).clone());
         let b = self.scoped(|l| {
@@ -544,9 +560,17 @@ impl<'a> Lowerer<'a> {
 
     /// A named function used as a value.
     pub(super) fn function_value(&mut self, f: E<'a>, want: Option<&Ty>) -> Expr {
-        self.closure(f, want, |l, ps, ret| {
+        // `let show = print`, which nothing calls: what it takes isn't known.
+        if self.value_of.is_some_and(|v| std::ptr::eq(v, f)) {
+            self.unsupported(&f.span, "a function whose type isn't known");
+            return unit(&f.span);
+        }
+        let around = self.value_of.replace(f);
+        let value = self.closure(f, want, |l, ps, ret| {
             let args = ps.into_iter().map(|p| (None, Arg::Core(p))).collect();
             l.apply(f, args, Some(ret.clone()), f, None)
-        })
+        });
+        self.value_of = around;
+        value
     }
 }

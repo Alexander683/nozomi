@@ -1,0 +1,40 @@
+struct Order
+  name: String
+  items: Vector<String>
+
+let eat (v: Vector<String>) = print "#{v.len}"
+
+let in_a_loop (names: &Vector<String>) =
+  let first = names.clone
+  for _ in ["a", "b"]
+    eat first
+
+let in_a_branch is_big =
+  let names = ["a"]
+  if is_big then eat names
+  print "#{names.len}"
+
+let a_field () =
+  let order = Order { name: "x", items: ["a"] }
+  eat order.items
+  print order.name
+  print "#{order:?}"
+
+let in_a_closure () =
+  let names = ["a"]
+  let show = move fun () -> print "#{names.len}"
+  show
+  print "#{names.len}"
+
+let in_a_match (found: String?) =
+  match move found with
+    | Some name -> print name
+    | None -> print "nothing"
+  print "#{found:?}"
+
+let main () =
+  in_a_loop ["a"]
+  in_a_branch true
+  a_field
+  in_a_closure
+  in_a_match (Some "a")

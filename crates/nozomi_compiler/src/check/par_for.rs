@@ -27,7 +27,11 @@ impl<'a> Checker<'a> {
     }
     pub(super) fn check_jump(&mut self, what: &str, span: &Span) {
         let forbidden = match self.jumps {
-            Jumps::Free => false,
+            Jumps::OutsideLoops if matches!(what, "break" | "next") => {
+                self.error("outside-loop", span, format!("`{what}` only has a meaning in a loop"));
+                false
+            }
+            Jumps::OutsideLoops | Jumps::InLoop => false,
             Jumps::InPar => true,
             Jumps::InInnerLoop => !matches!(what, "break" | "next"),
         };

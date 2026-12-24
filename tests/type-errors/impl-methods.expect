@@ -1,0 +1,6 @@
+error[type-mismatch]: `area` takes `self` here
+error[type-mismatch]: `drop` takes `self` here
+error[missing-method]: `impl Display for Money` is missing `fmt`
+error[unknown-name]: `show` isn't a method of `Display`
+error[type-mismatch]: expected `Money`, found `u32`
+error[type-mismatch]: only a method has a `self`, and `area` isn't in an `impl` or a `trait`

@@ -1,0 +1,5 @@
+let longest () : &String =
+  let names = ["a", "bcd"]
+  &names[1]
+
+let main () = print longest
