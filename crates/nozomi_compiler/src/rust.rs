@@ -18,6 +18,7 @@ mod convert;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
+const THREADS: &str = include_str!("runtime/threads.rs");
 
 pub struct Output {
     pub source: String,
@@ -102,7 +103,11 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     w.main(p);
     w.out.push_str("mod nz {\n");
     let lanes = lanes_used(&w.out);
+    let has_threads = w.out.contains("nz::par_");
     w.out.push_str(RUNTIME);
+    if has_threads {
+        w.out.push_str(THREADS);
+    }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");
     Output { source: w.out, map: w.map, uses_crates: p.crates.is_used(), lent: w.lent }
@@ -629,7 +634,14 @@ impl nz::Show for {name} {{
                 self.map.push((start..self.out.len(), x.span.clone()));
                 ty
             }
-            Iter::User(..) | Iter::Rust(..) | Iter::Parts(..) => unreachable!("reported while lowering"),
+            Iter::User(x, next) => {
+                self.out.truncate(start - "for(".len());
+                put!(self, "each(");
+                self.expr(x);
+                put!(self, ", {next}");
+                Ty::Unit
+            }
+            Iter::Rust(..) | Iter::Parts(..) => unreachable!("reported while lowering"),
         };
         put!(self, ", |{v}| {{\n");
         let (held, _) = held(&ty, &v);

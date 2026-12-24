@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering as Order};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 // ---- output and traps
 
@@ -906,100 +906,7 @@ pub fn io_read_line() -> Option<String> {
     }
 }
 
-// ---- threads
-
-/// Work that can be cut in pieces.
-pub trait Work: Send + Sized {
-    type Item;
-    fn len(&self) -> usize;
-    /// Cut off a piece of `n` items, at most `len`.
-    fn cut(&mut self, n: usize) -> Self;
-    fn run(self, f: impl FnMut(Self::Item));
-}
-pub struct Numbers<T> { start: T, count: u128 }
-impl<T: Int> Numbers<T> {
-    pub fn new(start: T, end: T, inclusive: bool) -> Self {
-        let last = inclusive && start <= end;
-        Numbers { start, count: start.count_to(end).saturating_add(last as u128) }
-    }
-}
-impl<T: Int> Range<T> {
-    pub fn numbers(self) -> Numbers<T> { Numbers::new(self.start, self.end, false) }
-}
-impl<T: Int + Send> Work for Numbers<T> {
-    type Item = T;
-    fn len(&self) -> usize { self.count.min(usize::MAX as u128) as usize }
-    fn cut(&mut self, n: usize) -> Self {
-        let start = self.start;
-        self.start = start.skip(n as u128);
-        self.count -= n as u128;
-        Numbers { start, count: n as u128 }
-    }
-    #[inline(always)]
-    fn run(self, f: impl FnMut(T)) { self.start.each(self.count, f) }
-}
-impl<'a, T: Sync> Work for &'a [T] {
-    type Item = &'a T;
-    fn len(&self) -> usize { <[T]>::len(self) }
-    fn cut(&mut self, n: usize) -> Self {
-        let (piece, rest) = self.split_at(n);
-        *self = rest;
-        piece
-    }
-    fn run(self, f: impl FnMut(&'a T)) { self.iter().for_each(f) }
-}
-impl<'a, T: Send> Work for &'a mut [T] {
-    type Item = &'a mut T;
-    fn len(&self) -> usize { <[T]>::len(self) }
-    fn cut(&mut self, n: usize) -> Self {
-        let (piece, rest) = std::mem::take(self).split_at_mut(n);
-        *self = rest;
-        piece
-    }
-    fn run(self, f: impl FnMut(&'a mut T)) { self.iter_mut().for_each(f) }
-}
-impl<T: Send> Work for Vector<T> {
-    type Item = T;
-    fn len(&self) -> usize { super::vector_len(self) }
-    fn cut(&mut self, n: usize) -> Self { let start = self.f_count - n; super::vector_split_off(self, start) }
-    fn run(self, f: impl FnMut(T)) { self.into_iter().for_each(f) }
-}
-
-thread_local! {
-    /// Set on the threads of a `par for`: one inside another runs in place.
-    static WORKING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Run `f` on every item, on as many threads as the computer has cores.
-/// Each thread takes a piece, large at first and small towards the end, so
-/// that all of them finish together.
-pub fn par_for<W: Work>(mut work: W, f: impl Fn(W::Item) + Sync) {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let threads = cores.min(work.len());
-    if threads < 2 || WORKING.get() {
-        return work.run(f);
-    }
-    let work = Mutex::new(work);
-    let next = || {
-        let mut work: MutexGuard<W> = work.lock().unwrap();
-        let n = work.len();
-        (n > 0).then(|| work.cut((n / (threads * 4)).max(1)))
-    };
-    let run = || {
-        WORKING.set(true);
-        while let Some(piece) = next() {
-            piece.run(&f);
-        }
-        WORKING.set(false);
-    };
-    std::thread::scope(|s| {
-        for _ in 1..threads {
-            // If the system has no more threads, the others do the work.
-            let _ = std::thread::Builder::new().stack_size(1 << 28).spawn_scoped(s, &run);
-        }
-        run();
-    });
-}
+// ---- atomics
 
 /// What an `Atomic` can hold.
 pub trait AtomicValue: Copy {

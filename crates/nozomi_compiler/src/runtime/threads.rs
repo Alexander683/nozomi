@@ -1,0 +1,194 @@
+
+// ---- `par for`
+
+use std::sync::{Condvar, MutexGuard};
+
+/// Work that can be cut in pieces.
+pub trait Work: Send + Sized {
+    type Item;
+    fn len(&self) -> usize;
+    /// Cut off a piece of `n` items, at most `len`.
+    fn cut(&mut self, n: usize) -> Self;
+    fn run(self, f: impl FnMut(Self::Item));
+}
+pub struct Numbers<T> { start: T, count: u128 }
+impl<T: Int> Numbers<T> {
+    pub fn new(start: T, end: T, inclusive: bool) -> Self {
+        let last = inclusive && start <= end;
+        Numbers { start, count: start.count_to(end).saturating_add(last as u128) }
+    }
+}
+impl<T: Int> Range<T> {
+    pub fn numbers(self) -> Numbers<T> { Numbers::new(self.start, self.end, false) }
+}
+impl<T: Int + Send> Work for Numbers<T> {
+    type Item = T;
+    fn len(&self) -> usize { self.count.min(usize::MAX as u128) as usize }
+    fn cut(&mut self, n: usize) -> Self {
+        let start = self.start;
+        self.start = start.skip(n as u128);
+        self.count -= n as u128;
+        Numbers { start, count: n as u128 }
+    }
+    #[inline(always)]
+    fn run(self, f: impl FnMut(T)) { self.start.each(self.count, f) }
+}
+impl<'a, T: Sync> Work for &'a [T] {
+    type Item = &'a T;
+    fn len(&self) -> usize { <[T]>::len(self) }
+    fn cut(&mut self, n: usize) -> Self {
+        let (piece, rest) = self.split_at(n);
+        *self = rest;
+        piece
+    }
+    fn run(self, f: impl FnMut(&'a T)) { self.iter().for_each(f) }
+}
+impl<'a, T: Send> Work for &'a mut [T] {
+    type Item = &'a mut T;
+    fn len(&self) -> usize { <[T]>::len(self) }
+    fn cut(&mut self, n: usize) -> Self {
+        let (piece, rest) = std::mem::take(self).split_at_mut(n);
+        *self = rest;
+        piece
+    }
+    fn run(self, f: impl FnMut(&'a mut T)) { self.iter_mut().for_each(f) }
+}
+impl<T: Send> Work for Vector<T> {
+    type Item = T;
+    fn len(&self) -> usize { super::vector_len(self) }
+    fn cut(&mut self, n: usize) -> Self { let start = self.f_count - n; super::vector_split_off(self, start) }
+    fn run(self, f: impl FnMut(T)) { self.into_iter().for_each(f) }
+}
+
+thread_local! {
+    /// Set on the threads of a `par for`: one inside another runs in place.
+    static WORKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `f` on every item, on as many threads as the computer has cores.
+/// Each thread takes a piece, large at first and small towards the end, so
+/// that all of them finish together.
+pub fn par_for<W: Work>(mut work: W, f: impl Fn(W::Item) + Sync) {
+    let threads = cores().min(work.len());
+    if threads < 2 || WORKING.get() {
+        return work.run(f);
+    }
+    let work = Mutex::new(work);
+    let next = || {
+        let mut work: MutexGuard<W> = work.lock().unwrap();
+        let n = work.len();
+        (n > 0).then(|| work.cut((n / (threads * 4)).max(1)))
+    };
+    on_threads(threads, &|| {
+        while let Some(piece) = next() {
+            piece.run(&f);
+        }
+    });
+}
+/// The same for an iterator of the program's own. Nobody knows how much it
+/// has, so a thread takes one item, then two, and so on.
+pub fn par_each<I: Send, T>(mut items: I, next: impl Fn(&mut I) -> Option<T> + Sync, f: impl Fn(T) + Sync) {
+    if WORKING.get() || cores() < 2 {
+        while let Some(item) = next(&mut items) { f(item) }
+        return;
+    }
+    // `None` after the end: the iterator may not like to be asked again.
+    let items = Mutex::new(Some(items));
+    let take = |n: usize| {
+        let mut held = items.lock().unwrap();
+        let mut taken = Vec::new();
+        while taken.len() < n {
+            let Some(items) = held.as_mut() else { break };
+            match next(items) {
+                Some(item) => taken.push(item),
+                None => *held = None,
+            }
+        }
+        taken
+    };
+    on_threads(cores(), &|| {
+        let mut n = 1;
+        loop {
+            let taken = take(n);
+            if taken.is_empty() { break }
+            taken.into_iter().for_each(&f);
+            n = (n * 2).min(64);
+        }
+    });
+}
+
+fn cores() -> usize {
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
+/// The threads that every `par for` of the program shares. They sleep until
+/// there is a job.
+struct Pool {
+    job: Option<Job>,
+    /// How many more threads the job wants, and how many are at it.
+    wanted: usize,
+    working: usize,
+    threads: usize,
+}
+#[derive(Clone, Copy)]
+struct Job(*const (dyn Fn() + Sync));
+// SAFETY: what it points to is `Sync`.
+unsafe impl Send for Job {}
+
+static POOL: Mutex<Pool> = Mutex::new(Pool { job: None, wanted: 0, working: 0, threads: 0 });
+static NEW_JOB: Condvar = Condvar::new();
+static ALL_DONE: Condvar = Condvar::new();
+
+/// Run `job` on this thread and on `threads - 1` others. It returns when all of
+/// them have.
+fn on_threads(threads: usize, job: &(dyn Fn() + Sync)) {
+    let mut pool = POOL.lock().unwrap();
+    // Another thread's `par for` has the pool.
+    let is_free = pool.job.is_none();
+    if is_free {
+        // SAFETY: this function returns only when no thread has the job.
+        pool.job = Some(Job(unsafe { std::mem::transmute::<&(dyn Fn() + Sync), *const (dyn Fn() + Sync)>(job) }));
+        pool.wanted = threads - 1;
+        while pool.threads < threads - 1 {
+            // If the system has no more threads, the others do the work.
+            let started = std::thread::Builder::new().stack_size(1 << 28).spawn(work_for_ever);
+            if started.is_err() { break }
+            pool.threads += 1;
+        }
+        NEW_JOB.notify_one();
+    }
+    drop(pool);
+    WORKING.set(true);
+    job();
+    WORKING.set(false);
+    if is_free {
+        let mut pool = POOL.lock().unwrap();
+        pool.wanted = 0;
+        while pool.working > 0 { pool = ALL_DONE.wait(pool).unwrap() }
+        pool.job = None;
+    }
+}
+fn work_for_ever() {
+    WORKING.set(true);
+    let mut pool = POOL.lock().unwrap();
+    loop {
+        let job = match pool.job {
+            Some(job) if pool.wanted > 0 => job,
+            _ => {
+                pool = NEW_JOB.wait(pool).unwrap();
+                continue;
+            }
+        };
+        pool.wanted -= 1;
+        pool.working += 1;
+        // Each thread wakes the next, so a short job doesn't wake them all.
+        if pool.wanted > 0 { NEW_JOB.notify_one() }
+        drop(pool);
+        // SAFETY: `on_threads` waits while a thread is `working`.
+        unsafe { (*job.0)() };
+        pool = POOL.lock().unwrap();
+        pool.working -= 1;
+        if pool.working == 0 { ALL_DONE.notify_one() }
+    }
+}
