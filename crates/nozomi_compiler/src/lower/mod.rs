@@ -25,6 +25,7 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
+use patterns::alternatives;
 use std::collections::{HashMap, HashSet};
 
 type E<'a> = &'a ast::Expr;
@@ -269,69 +270,6 @@ impl<'a> Lowerer<'a> {
 
 fn diverges(e: &Expr) -> bool {
     matches!(e.kind, Kind::Return(_) | Kind::Break | Kind::Next | Kind::Todo)
-}
-
-fn binds_names(p: &APat) -> bool {
-    match &p.kind {
-        PatKind::Bind { .. } | PatKind::As(..) => true,
-        PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().any(binds_names),
-        PatKind::Variant { args, record, .. } => {
-            args.iter().any(binds_names) || record.iter().any(|(fs, _)| fs.iter().any(|f| binds_names(&f.1)))
-        }
-        PatKind::Struct { fields, .. } => fields.iter().any(|f| binds_names(&f.1)),
-        PatKind::Slice { before, rest, after } => {
-            matches!(rest, Some(Some(_))) || before.iter().chain(after).any(binds_names)
-        }
-        PatKind::Wild | PatKind::Lit(_) | PatKind::Unit => false,
-    }
-}
-
-/// Split a pattern with `|` in it into one pattern per alternative, in the
-/// order they are tried.
-fn alternatives(p: &APat) -> Vec<APat> {
-    let with = |kind| APat { kind, span: p.span.clone() };
-    fn product(ps: &[APat]) -> Vec<Vec<APat>> {
-        ps.iter().fold(vec![vec![]], |acc, p| {
-            let alts = alternatives(p);
-            acc.iter()
-                .flat_map(|row| alts.iter().map(move |a| row.iter().cloned().chain([a.clone()]).collect()))
-                .collect()
-        })
-    }
-    fn fields(fs: &[(String, APat)]) -> Vec<Vec<(String, APat)>> {
-        let pats: Vec<APat> = fs.iter().map(|f| f.1.clone()).collect();
-        product(&pats).into_iter().map(|row| fs.iter().map(|f| f.0.clone()).zip(row).collect()).collect()
-    }
-    match &p.kind {
-        PatKind::Or(ps) => ps.iter().flat_map(alternatives).collect(),
-        PatKind::Tuple(ps) => product(ps).into_iter().map(|r| with(PatKind::Tuple(r))).collect(),
-        PatKind::Variant { name, args, record: None } => product(args)
-            .into_iter()
-            .map(|r| with(PatKind::Variant { name: name.clone(), args: r, record: None }))
-            .collect(),
-        PatKind::Variant { name, record: Some((fs, open)), .. } => fields(fs)
-            .into_iter()
-            .map(|r| with(PatKind::Variant { name: name.clone(), args: vec![], record: Some((r, *open)) }))
-            .collect(),
-        PatKind::Struct { name, fields: fs, rest } => fields(fs)
-            .into_iter()
-            .map(|r| with(PatKind::Struct { name: name.clone(), fields: r, rest: *rest }))
-            .collect(),
-        PatKind::Slice { before, rest, after } => {
-            let all: Vec<APat> = before.iter().chain(after).cloned().collect();
-            product(&all)
-                .into_iter()
-                .map(|mut r| {
-                    let after = r.split_off(before.len());
-                    with(PatKind::Slice { before: r, rest: rest.clone(), after })
-                })
-                .collect()
-        }
-        PatKind::As(inner, n) => {
-            alternatives(inner).into_iter().map(|i| with(PatKind::As(Box::new(i), n.clone()))).collect()
-        }
-        _ => vec![p.clone()],
-    }
 }
 
 /// `[[fill]align][width][.precision][?|x]` (D315).
