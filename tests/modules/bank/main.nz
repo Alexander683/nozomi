@@ -1,0 +1,17 @@
+/// `account.nzi` holds the types of `account.nz`, and hides its insides.
+mod Account
+
+use Crate.Account.Account
+
+let main () =
+  let mut a = Account.open "Ana"
+  a.deposit 500
+  match a.withdraw 200 with
+    | Ok () -> print "#{a}"
+    | Err _ -> print "no"
+  match a.withdraw 900 ~note:"rent" with
+    | Ok () -> print "#{a}"
+    | Err (.TooLittle left) -> print "only #{left}"
+    | Err .Closed -> print "closed"
+  for entry in a.history
+    print "#{entry.text} #{entry.cents}"

@@ -1,0 +1,10 @@
+/// A heap: the largest item is always at hand.
+struct Heap<T>
+
+impl Heap<T>
+  val new : () -> Self
+  val len : &self -> usize
+  val is_empty : &self -> bool
+  val push : &mut self -> T -> ()
+  /// Takes out the largest item.
+  val pop : &mut self -> T?

@@ -1,6 +1,4 @@
-//! Arithmetic that isn't a method on numbers.
-
-let gcd (a: u64) (b: u64) =
+let gcd a b =
   let mut a = a
   let mut b = b
   while b != 0
@@ -9,9 +7,8 @@ let gcd (a: u64) (b: u64) =
     b = rest
   a
 
-let lcm (a: u64) (b: u64) =
+let lcm a b =
   return 0 if a == 0 || b == 0
   a / (gcd a b) * b
 
-/// The point a fraction `t` of the way from `a` to `b`.
-let lerp (a: f64) (b: f64) (t: f64) = a + (b - a) * t
+let lerp a b t = a + (b - a) * t

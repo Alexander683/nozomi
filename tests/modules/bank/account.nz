@@ -1,0 +1,27 @@
+const LIMIT = 100000
+
+struct Account
+  owner: String
+  cents: i64
+  entries: Vector<Entry>
+
+let larger a b = if a > b then a else b
+
+impl Account
+  let open owner = Self { owner, cents: 0, entries: [] }
+
+  let deposit &mut self cents = self.record "deposit" cents
+
+  let withdraw &mut self cents ~note =
+    fail .TooLittle self.cents if cents > self.cents
+    self.record note (0 - cents)
+
+  let balance &self = self.cents
+  let history &self = &self.entries
+
+  let record &mut self (text: String) cents =
+    self.cents += cents
+    self.entries.push Entry { text, cents }
+
+impl Display for Account
+  let fmt &self = "#{self.owner}: #{self.cents}"

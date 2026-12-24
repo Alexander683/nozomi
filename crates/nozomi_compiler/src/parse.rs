@@ -253,7 +253,7 @@ pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
     let toks = layout(&source[start..], start, &mut errors);
     let mut p = Parser { src: source, toks, pos: 0, errors, base: 0, else_taken: false };
     let items = p.statements_until_end();
-    (File { items }, p.errors)
+    (File { items, interfaces: Vec::new() }, p.errors)
 }
 
 struct Parser<'s> {
@@ -835,22 +835,17 @@ impl<'s> Parser<'s> {
         }
         let mut params = Vec::new();
         loop {
-            let (label, ty, optional) = if self.eat_p(Punct::Tilde) {
+            let (label, ty, default_value) = if self.eat_p(Punct::Tilde) {
                 let l = self.ident()?;
                 self.expect_p(Punct::Colon)?;
                 let t = self.ty_atom()?;
-                let optional = if self.eat_p(Punct::Assign) {
-                    self.expr()?;
-                    true
-                } else {
-                    false
-                };
-                (Some(l), t, optional)
+                let value = if self.eat_p(Punct::Assign) { Some(self.expr()?) } else { None };
+                (Some(l), t, value)
             } else {
-                (None, self.ty_atom()?, false)
+                (None, self.ty_atom()?, None)
             };
             if self.eat_p(Punct::Arrow) {
-                params.push(ValParam { label, ty, optional });
+                params.push(ValParam { label, ty, default: default_value });
                 continue;
             }
             if label.is_some() {
@@ -1092,9 +1087,11 @@ impl<'s> Parser<'s> {
                     self.bump();
                     receiver = Some(Receiver::Value);
                 }
-                K::P(Punct::Tilde) => {
+                // `~(top = 10)`, or `(~top = 10)` as D317 writes it.
+                K::P(Punct::Tilde | Punct::LParen) if self.kind() == K::P(Punct::Tilde) || self.peek_at(1).kind == K::P(Punct::Tilde) => {
+                    let grouped = self.eat_p(Punct::LParen);
                     self.bump();
-                    if self.eat_p(Punct::LParen) {
+                    if grouped || self.eat_p(Punct::LParen) {
                         let label = self.ident()?;
                         let ty = if self.eat_p(Punct::Colon) { Some(self.ty()?) } else { None };
                         let default = if self.eat_p(Punct::Assign) { Some(self.expr()?) } else { None };

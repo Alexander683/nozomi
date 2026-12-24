@@ -1,0 +1,5 @@
+error[private]: the field `coins` of `Vault.Vault` is private: `vault.nzi` lists the type without its fields
+error[private]: the field `coins` of `Vault.Vault` is private: `vault.nzi` lists the type without its fields
+error[private]: the method `rob` of `Vault.Vault` is private: `vault.nzi` doesn't list it
+error[private]: `Vault.Vault` can't be built here: `vault.nzi` lists it without its fields
+error[private]: the field `coins` of `Vault.Vault` is private: `vault.nzi` lists the type without its fields

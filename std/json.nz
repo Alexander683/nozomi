@@ -1,21 +1,7 @@
-//! Reading and writing JSON.
-
-enum Value
-  | Null
-  | Bool bool
-  | Number f64
-  | Text String
-  | List Vector<Value>
-  | Object Map<String, Value>
-
-struct Problem
-  message: String
-  line: usize
-
 impl Display for Problem
   let fmt &self = "line #{self.line}: #{self.message}"
 
-let parse (text: String) =
+let parse text =
   let mut reader = Reader { chars: text.chars, at: 0 }
   let value = try reader.value
   reader.skip_space
@@ -23,13 +9,11 @@ let parse (text: String) =
   Ok value
 
 impl Value
-  /// The value under `name`, if this is an object that has one.
-  let get &self (name: &String) =
+  let get &self name =
     match self with
       | .Object fields -> fields.get name |> .map (fun value -> value.clone)
       | _ -> None
 
-  /// JSON on one line.
   let to_text &self =
     match self with
       | .Null -> "null"

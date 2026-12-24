@@ -1,0 +1,22 @@
+enum Value
+  | Null
+  | Bool bool
+  | Number f64
+  | Text String
+  | List Vector<Value>
+  | Object Map<String, Value>
+
+/// Why a text isn't JSON, and the line where that shows.
+struct Problem
+  message: String
+  line: usize
+
+impl Display for Problem
+
+val parse : String -> Result<Value, Problem>
+
+impl Value
+  /// The value under a name, if this is an object that has one.
+  val get : &self -> &String -> Value?
+  /// JSON on one line.
+  val to_text : &self -> String

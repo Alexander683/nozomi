@@ -1,0 +1,19 @@
+struct Shelf
+  books: Vector<String>
+  best: usize
+
+impl Shelf
+  let all &self : &Vector<String> = &self.books
+  let top &self : &String? = self.books.get self.best
+  let size &self : &usize = &self.best
+
+let longest (xs: &Vector<String>) : &String =
+  let mut best = 0
+  for i in 0..xs.len
+    if xs[i].len > xs[best].len then
+      best = i
+  &xs[best]
+
+let main () =
+  let s = Shelf { books: ["ab", "abc", "a"], best: 1 }
+  print "#{s.all.len} #{s.top:?} #{longest s.all} #{s.size}"

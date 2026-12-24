@@ -17,8 +17,15 @@ Also new: bounds on an `impl`; `m[k].push x` starts a new entry (D267);
 `Vector` of arguments; `nozomi run` keeps what a function did to a number or an
 enum through `&mut` (it was lost before). A program in several files is tested
 by a folder in `tests/modules/`.
+Interface files work (D157): `link.rs` reads `order.nzi` next to `order.nz`,
+copies the types of its `val` lines onto the functions, and reports what
+doesn't match (`interface-mismatch`) or isn't listed (`private`). Private
+fields and methods are the checker's (`File::interfaces`). The library's docs
+live in `std/*.nzi`. Tests: `tests/modules/bank`, `tests/module-errors`.
 Gaps: a program's own `struct Box` runs but doesn't build, with a message that
-doesn't say the name is taken; `.nzi` files are refused, so a module can't hide anything; `use Rust.…`
+doesn't say the name is taken; `package val` counts as public, because
+there is only one package; lifetimes, `async` and field views in a `val` line
+are refused; `nozomi interface` (a draft `.nzi`) isn't there; `use Rust.…`
 is refused; what `Vector`, `String` and `Map` do at the bottom is still Rust
 (`builtins.rs`, `runtime.rs`), because Nozomi has no raw memory yet.
 The formatter was brought up to the current syntax: its layout pass follows the
@@ -1600,6 +1607,9 @@ in the code. The project owner decides these.
 
 Open (awaiting the owner):
 
+- **`in` everywhere?** D206 asks for `in` after each `let` of a body that is
+  only `let`s and a result, and the formatter adds it, but an example in
+  `errors-and-control-flow` doesn't have it.
 - **`main` with a list.** `let main (paths: Vector<String>) = …` takes every
   argument that is left. D317 doesn't mention it. `// DESIGN-Q` in `eval.rs`.
 - **A module named like its type.** `Set` means the type `Nozomi.Set.Set`. The

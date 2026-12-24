@@ -245,6 +245,7 @@ pub struct Checker<'a> {
     /// How many scopes were open where the `par for` around this code
     /// began: names from those scopes are shared between its threads.
     par_depth: usize,
+    interfaces: &'a [Interface],
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
@@ -327,6 +328,7 @@ impl<'a> Checker<'a> {
             int_ops: Vec::new(),
             variant_enums: HashMap::new(),
             par_depth: 0,
+            interfaces: &[],
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
@@ -817,6 +819,7 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------- module
 
     fn check(&mut self, file: &'a File) {
+        self.interfaces = &file.interfaces;
         self.collect(&file.items);
         // Constants first: functions may read them.
         for item in &file.items {
@@ -985,7 +988,7 @@ impl<'a> Checker<'a> {
         }
         for vp in &v.params {
             let ty = self.conv_type(&vp.ty, &map, &v.span);
-            params.push(FnParam { label: vp.label.clone(), ty, optional: vp.optional });
+            params.push(FnParam { label: vp.label.clone(), ty, optional: vp.default.is_some() });
         }
         // `val now : () -> Instant` takes `()`: no parameter.
         if params.len() == 1 && v.receiver.is_none() && matches!(params[0].ty, Ty::Tuple(ref t) if t.is_empty()) {
@@ -1923,6 +1926,39 @@ impl<'a> Checker<'a> {
         Some((payload, names))
     }
 
+    /// The interface that hides something of the type `tn` from the code at
+    /// `span`.
+    fn interface(&self, tn: &str, span: &Span) -> Option<(&'a Interface, &'a Listed)> {
+        let i = self.interfaces.iter().find(|i| i.types.contains_key(tn))?;
+        if i.inside.iter().any(|r| r.contains(&span.start)) {
+            return None;
+        }
+        Some((i, &i.types[tn]))
+    }
+
+    /// Only its own module sees inside an abstract struct (D55, D157).
+    fn private_field(&mut self, tn: &str, field: &str, span: &Span) -> bool {
+        let Some((i, listed)) = self.interface(tn, span) else { return false };
+        if listed.fields || !self.structs.contains_key(tn) {
+            return false;
+        }
+        let e = self.error("private", span, format!("the field `{field}` of `{tn}` is private: `{}` lists the type without its fields", i.file));
+        e.help = Some("use one of its methods, or list the fields there".into());
+        true
+    }
+
+    fn private_method(&mut self, tn: &str, id: NodeId, name: &str, span: &Span) {
+        let NodeId::Method(n) = id else { return };
+        if self.method_defs[n].2.is_some() {
+            return; // a trait's method
+        }
+        let Some((i, listed)) = self.interface(tn, span) else { return };
+        if !listed.methods.contains(name) {
+            let e = self.error("private", span, format!("the method `{name}` of `{tn}` is private: `{}` doesn't list it", i.file));
+            e.help = Some(format!("add a `val {name} : …` line there to make it public"));
+        }
+    }
+
     fn struct_type(&mut self, name: &str, span: &Span) -> Ty {
         let n = self.structs[name].params.len();
         let args = (0..n).map(|_| self.fresh(Kind::Any, span)).collect();
@@ -1931,6 +1967,7 @@ impl<'a> Checker<'a> {
 
     fn field_type(&mut self, st: &Ty, field: &str, span: &Span) -> Ty {
         let Ty::Con(n, args) = self.resolve(st) else { return Ty::Error };
+        self.private_field(&n, field, span);
         let Some(info) = self.structs.get(&n) else { return Ty::Error };
         let params = info.params.clone();
         let Some((_, ft)) = info.fields.iter().find(|(f, _)| f == field) else {
@@ -2478,6 +2515,13 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         };
         let Ty::Con(sn, _) = self.resolve(&st) else { return Ty::Error };
+        if let Some((i, listed)) = self.interface(&sn, span) {
+            if !listed.fields {
+                let e = self.error("private", span, format!("`{sn}` can't be built here: `{}` lists it without its fields", i.file));
+                e.help = Some("call a function of its module that makes one".into());
+                return st;
+            }
+        }
         let declared: Vec<String> = self.structs.get(&sn).map(|s| s.fields.iter().map(|f| f.0.clone()).collect()).unwrap_or_default();
         for (f, fe) in fields {
             let ft = self.field_type(&st, f, &fe.span);
@@ -2601,6 +2645,7 @@ impl<'a> Checker<'a> {
             return self.field_type(&rt, name, span);
         }
         if let Some(id) = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+            self.private_method(tn, id, name, span);
             let def = self.node_def(id);
             let ft = self.node_scheme_ty(id, span);
             let Ty::Fn(params, ret) = ft else { return Ty::Error };
@@ -2671,6 +2716,7 @@ impl<'a> Checker<'a> {
             tn.to_string()
         };
         if let Some(id) = self.methods.get(&tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+            self.private_method(&tn, id, name, span);
             let def = self.node_def(id);
             let ft = self.node_scheme_ty(id, span);
             if def.params.is_empty() && def.receiver.is_none() {

@@ -1,0 +1,11 @@
+/// A queue that is open at both ends.
+struct Deque<T>
+
+impl Deque<T>
+  val new : () -> Self
+  val len : &self -> usize
+  val is_empty : &self -> bool
+  val push_front : &mut self -> T -> ()
+  val push_back : &mut self -> T -> ()
+  val pop_front : &mut self -> T?
+  val pop_back : &mut self -> T?

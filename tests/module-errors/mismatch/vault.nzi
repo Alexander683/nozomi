@@ -1,0 +1,11 @@
+struct Vault
+
+struct Gone
+
+val price : u32 -> u32
+val missing : () -> u32
+val named : String -> ~loud:bool -> ()
+
+impl Vault
+  val new : () -> Self
+  val look : &self -> u32

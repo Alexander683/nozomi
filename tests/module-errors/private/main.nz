@@ -1,0 +1,11 @@
+mod Vault
+use Crate.Vault.Vault
+
+let main () =
+  let mut v = Vault.new
+  print "#{v.coins}"
+  v.coins = 9
+  v.rob
+  let fake = Vault { coins: 100 }
+  let { coins } = v
+  print "#{v.look}"

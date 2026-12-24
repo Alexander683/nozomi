@@ -1,0 +1,8 @@
+struct Vault
+  coins: u32
+
+impl Vault
+  let new () = Self { coins: 3 }
+  let look &self = self.coins
+  let rob &mut self =
+    self.coins = 0

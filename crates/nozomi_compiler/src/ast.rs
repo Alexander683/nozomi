@@ -4,11 +4,32 @@
 //! this tree keeps only meaning. Every node that can fail at run time or
 //! in the checker carries a `Span`, a byte range in its file.
 
+use std::collections::{HashMap, HashSet};
+
 pub type Span = std::ops::Range<usize>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct File {
     pub items: Vec<Stmt>,
+    pub interfaces: Vec<Interface>,
+}
+
+/// What a module's `.nzi` file leaves private about its types (D157). Names
+/// of functions and types are settled before this, by `link.rs`.
+#[derive(Debug, Clone, Default)]
+pub struct Interface {
+    /// `order.nzi`
+    pub file: String,
+    /// Where everything is visible: the module's own files.
+    pub inside: Vec<Span>,
+    pub types: HashMap<String, Listed>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Listed {
+    /// A struct listed without its fields is abstract.
+    pub fields: bool,
+    pub methods: HashSet<String>,
 }
 
 // ------------------------------------------------------------- items
@@ -107,7 +128,7 @@ pub struct ValParam {
     pub label: Option<String>,
     pub ty: Type,
     /// `~dry_run:bool = false`
-    pub optional: bool,
+    pub default: Option<Expr>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use nozomi_compiler::link::link;
 use nozomi_syntax::format::format;
 
 fn root() -> PathBuf {
@@ -13,7 +12,7 @@ fn root() -> PathBuf {
 fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(root().join(dir)).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "nz") {
+        if path.extension().is_some_and(|e| e == "nz" || e == "nzi") {
             out.push(path);
         }
     }
@@ -21,7 +20,7 @@ fn files_in(dir: &str, out: &mut Vec<PathBuf>) {
 
 fn sources() -> Vec<(String, String)> {
     let mut paths = Vec::new();
-    for dir in ["std", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order"] {
+    for dir in ["std", "tests/programs", "tests/type-errors", "tests/ownership-errors", "tests/modules/shop", "tests/modules/shop/order", "tests/modules/bank"] {
         files_in(dir, &mut paths);
     }
     paths.sort();
@@ -116,7 +115,6 @@ fn the_library_is_formatted() {
         .iter()
         .filter(|p| {
             let source = std::fs::read_to_string(p).unwrap();
-            assert!(link(&p.to_string_lossy(), &source).file.items.len() > 0);
             format(&source) != source
         })
         .map(|p| format!("{} (run `nozomi fmt`)", p.display()))

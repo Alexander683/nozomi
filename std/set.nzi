@@ -1,0 +1,21 @@
+/// A set of values. It keeps the order they were added in.
+struct Set<T>
+
+impl Set<T>
+  val new : () -> Self
+  val from : &Vector<T> -> Self
+  val len : &self -> usize
+  val is_empty : &self -> bool
+  val contains : &self -> &T -> bool
+  /// Adds a value. The answer is `false` if it was already there.
+  val insert : &mut self -> T -> bool
+  /// Takes a value out. The answer is `false` if it wasn't there.
+  val remove : &mut self -> &T -> bool
+  val to_vector : &self -> Vector<T>
+
+  /// What is in either set.
+  val union : &self -> &Set<T> -> Self
+  /// What is in both sets.
+  val intersection : &self -> &Set<T> -> Self
+  /// What is in this set but not in the other.
+  val difference : &self -> &Set<T> -> Self

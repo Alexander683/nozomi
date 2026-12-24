@@ -1,0 +1,12 @@
+struct Vault
+  coins: u32
+
+let price (n: u64) = n
+let named name = print name
+let secret () = 1
+
+impl Vault
+  let new () = Self { coins: 3 }
+  let look &mut self = self.coins
+  let rob &mut self =
+    self.coins = 0

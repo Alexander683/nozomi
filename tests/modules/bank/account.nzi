@@ -1,0 +1,26 @@
+/// One line of an account's history.
+struct Entry deriving Clone
+  text: String
+  cents: i64
+
+/// Why money can't be moved.
+enum Refusal
+  | TooLittle i64
+  | Closed
+
+/// An account. Only its own module can change the balance.
+struct Account
+
+val LIMIT : i64
+
+/// The larger of two balances.
+val larger<T: Ord> : T -> T -> T
+
+impl Account
+  val open : String -> Self
+  val deposit : &mut self -> i64 -> ()
+  val withdraw : &mut self -> i64 -> ~note:String = "cash" -> Result<(), Refusal>
+  val balance : &self -> i64
+  package val history : &self -> &Vector<Entry>
+
+impl Display for Account

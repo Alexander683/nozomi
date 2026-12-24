@@ -1,0 +1,8 @@
+mod Vault
+use Crate.Vault.secret
+
+let main () =
+  let mut v = Vault.Vault.new
+  print "#{Vault.secret}"
+  print "#{v.coins}"
+  v.rob
