@@ -54,6 +54,17 @@ pub struct Sources {
     files: Vec<Source>,
 }
 
+/// For each file, the short names it has for types.
+#[derive(Default)]
+pub struct Names(Vec<(Span, HashMap<String, String>)>);
+
+impl Names {
+    /// What the file at `at` calls the type `full`.
+    pub fn of(&self, at: &Span, full: &str) -> Option<String> {
+        self.0.iter().find(|(file, _)| file.contains(&at.start))?.1.get(full).cloned()
+    }
+}
+
 impl Sources {
     fn add(&mut self, path: String, text: &str) -> usize {
         let start = self.text.len();
@@ -88,6 +99,7 @@ pub struct Linked {
     pub file: File,
     pub sources: Sources,
     pub errors: Vec<CheckError>,
+    pub names: Names,
     /// The Rust crates it uses.
     pub crates: Crates,
 }
@@ -157,7 +169,7 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     l.errors.sort_by_key(|e| e.span.start);
     let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
     let file = File { items, interfaces, library, refused, unnamed, shapes };
-    Linked { file, sources: l.sources, errors: l.errors, crates: imported.crates }
+    Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -226,6 +238,7 @@ struct Linker {
     errors: Vec<CheckError>,
     loaded_std: HashMap<&'static str, usize>,
     loaded_methods: HashSet<&'static str>,
+    names: Names,
     /// Every `x.name` in the program, and every operator.
     members: HashSet<String>,
     /// The file the program starts at.
@@ -379,7 +392,7 @@ impl Linker {
                         }
                     });
                     match def {
-                        Some(def) => self.apply_val(&file, v, def),
+                        Some(def) => self.apply_val(&file, v, def, "Self"),
                         None => missing(self, &v.span, format!("`{}`", v.name)),
                     }
                 }
@@ -412,7 +425,7 @@ impl Linker {
                             }
                         });
                         match def {
-                            Some(def) => self.apply_val(&file, v, def),
+                            Some(def) => self.apply_val(&file, v, def, &of),
                             None => missing(self, &v.span, format!("the method `{}` of `{of}`", v.name)),
                         }
                     }
@@ -453,7 +466,8 @@ impl Linker {
     }
 
     /// Give `def` the types of its `val` line, and compare what both write.
-    fn apply_val(&mut self, file: &str, v: ValDef, def: &mut FnDef) {
+    /// `of` is what `Self` stands for.
+    fn apply_val(&mut self, file: &str, v: ValDef, def: &mut FnDef, of: &str) {
         let unit = matches!(&v.params[..], [ValParam { label: None, ty: Type::Tuple(t), .. }] if t.is_empty());
         let params = if unit { Vec::new() } else { v.params };
         let same = v.receiver == def.receiver
@@ -461,7 +475,8 @@ impl Linker {
             && unit == (def.unit_param && def.params.is_empty())
             && params.iter().map(|p| &p.label).eq(def.params.iter().map(|p| &p.label));
         // Types have no spans of their own, so equal ones print the same.
-        let differs = |a: &Type, b: &Option<Type>| b.as_ref().is_some_and(|b| format!("{a:?}") != format!("{b:?}"));
+        let text = |t: &Type| format!("{t:?}").replace("\"Self\"", &format!("{of:?}"));
+        let differs = |a: &Type, b: &Option<Type>| b.as_ref().is_some_and(|b| text(a) != text(b));
         if !same || differs(&v.ret, &def.ret) || params.iter().zip(&def.params).any(|(p, d)| differs(&p.ty, &d.ty)) {
             let line = self.sources.text[v.span.clone()].trim().to_string();
             let name = def.span.clone();
@@ -869,6 +884,15 @@ impl Linker {
                 self.use_line(path, span);
             }
         }
+        let module = &self.modules[at];
+        let own = module.declared.iter().map(|(name, item)| (name, module.full(name), *item));
+        let used = self.uses.iter().filter_map(|(name, target)| match target {
+            Target::Item(full, item) => Some((name, full.clone(), *item)),
+            Target::Module(_) => None,
+        });
+        let types = own.chain(used).filter(|(.., item)| matches!(item, Item::Struct | Item::Type));
+        let names = types.map(|(name, full, _)| (full, name.clone())).collect();
+        self.names.0.push((module.range.clone(), names));
         for item in &mut items {
             self.item(item);
         }

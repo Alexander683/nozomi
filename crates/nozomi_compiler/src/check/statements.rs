@@ -11,6 +11,7 @@ impl<'a> Checker<'a> {
                     let at = self.conv_type(t, &HashMap::new(), &pat.span);
                     self.expect(&at, &vt, &value.span);
                 }
+                self.note_open(Place::Name, &pat.span, &vt);
                 let mut binds = Vec::new();
                 self.pat(pat, &vt, &mut binds);
                 if let Some(e) = else_ {
@@ -37,8 +38,8 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Stmt::Const { name, value, .. } => {
-                let vt = self.infer(value);
+            Stmt::Const { name, ty, value, span } => {
+                let vt = self.constant(ty.as_ref(), value, span);
                 self.bind(name, vt);
             }
             Stmt::Struct(_)

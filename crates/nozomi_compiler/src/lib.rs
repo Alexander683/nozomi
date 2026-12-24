@@ -3,6 +3,7 @@
 //! `link` joins a program's files, `check` gives everything a type, and then
 //! `eval` runs the program or `lower`, `rust` and `build` compile it.
 
+pub mod annotate;
 pub mod build;
 pub mod builtins;
 pub mod check;

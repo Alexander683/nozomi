@@ -3,7 +3,8 @@
 use crate::ast::{File, Span};
 use crate::check::{check_file_typed, CheckError, Typed};
 use crate::core::Program;
-use crate::link::{link_for_build, Sources};
+use crate::link::{link_for_build, Names, Sources};
+use crate::program::same_file;
 use crate::rust::{print, translate_error};
 use crate::rust_crates::{Crates, Libraries};
 use std::collections::HashSet;
@@ -28,14 +29,27 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
 /// Every error in a program, without building it. For the file of a module,
 /// the errors its program has in that file, or in its interface.
 pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
+    checked(path, source).map(|_| ())
+}
+
+/// The text of a file, with the type of everything it leaves without one.
+pub fn types(path: &str, source: &str) -> Result<String, BuildError> {
+    let t = checked(path, source)?;
+    let open = crate::check::open_types::open_types(&t.file, |at, name| t.names.of(at, name));
+    Ok(crate::annotate::annotate(path, source, &t.sources, &open, &t.program.borrows))
+}
+
+fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     let Some(main) = crate::program::main_file(Path::new(path)) else {
-        return translate_with(path, source, crate::lower::lower_all).map(|_| ());
+        return translate_with(path, source, crate::lower::lower_all);
     };
     let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
-    let Err(e) = translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) else { return Ok(()) };
-    let BuildError::Program(mut errors, sources) = e else { return Err(e) };
-    let place = |path: &str| Path::new(path).canonicalize().ok().map(|p| p.with_extension("nz"));
-    errors.retain(|e| place(sources.locate(&e.span).0) == place(path));
+    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) {
+        Err(BuildError::Program(errors, sources)) => (errors, sources),
+        other => return other,
+    };
+    let is_here = |file: &str| same_file(&Path::new(file).with_extension("nz").to_string_lossy(), path);
+    errors.retain(|e| is_here(sources.locate(&e.span).0));
     if errors.is_empty() {
         // An error in another file can hide one in this file.
         return Err(BuildError::Tool(format!(
@@ -51,7 +65,7 @@ pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
 pub fn check_to_run(path: &str, source: &str) -> Result<bool, BuildError> {
     match translate_with(path, source, crate::lower::lower_all) {
         // It would change a copy.
-        Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.library)),
+        Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.file.library)),
         Err(BuildError::Program(mut errors, sources)) => {
             errors.retain(|e| e.code != "unsupported");
             if errors.is_empty() {
@@ -68,8 +82,8 @@ struct Translated {
     program: Program,
     sources: Sources,
     crates: Libraries,
-    /// Where the text of the standard library is.
-    library: Vec<Span>,
+    file: File,
+    names: Names,
 }
 
 fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
@@ -81,7 +95,7 @@ fn translate_with(
     source: &str,
     lower: for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>,
 ) -> Result<Translated, BuildError> {
-    let crate::link::Linked { file, sources, errors, crates } = link_for_build(path, source);
+    let crate::link::Linked { file, sources, errors, names, crates } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
@@ -100,8 +114,7 @@ fn translate_with(
         }
         return Err(BuildError::Program(errors, sources));
     }
-    let library = file.library.clone();
-    Ok(Translated { program, sources, crates: crates.libraries, library })
+    Ok(Translated { program, sources, crates: crates.libraries, file, names })
 }
 
 /// What `rustc` says when something is still borrowed.

@@ -124,11 +124,7 @@ impl<'a> Checker<'a> {
         // Constants first: functions may read them.
         for item in &file.items {
             if let Stmt::Const { name, ty, value, span } = item {
-                let vt = self.infer(value);
-                if let Some(t) = ty {
-                    let at = self.conv_type(t, &HashMap::new(), span);
-                    self.expect(&at, &vt, &value.span);
-                }
+                let vt = self.constant(ty.as_ref(), value, span);
                 self.scopes[0].insert(name.clone(), Binding { scheme: Scheme::mono(vt), auto_call: false });
             }
         }
@@ -626,6 +622,16 @@ impl<'a> Checker<'a> {
         self.self_ty.pop();
     }
 
+    pub(super) fn constant(&mut self, ty: Option<&Type>, value: &'a Expr, span: &Span) -> Ty {
+        let vt = self.infer(value);
+        if let Some(t) = ty {
+            let at = self.conv_type(t, &HashMap::new(), span);
+            self.expect(&at, &vt, &value.span);
+        }
+        self.note_open(Place::Constant(value.span.start), span, &vt);
+        vt
+    }
+
     pub(super) fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
         self.scopes.push(HashMap::new());
         let jumps = std::mem::replace(&mut self.jumps, Jumps::OutsideLoops);
@@ -636,12 +642,15 @@ impl<'a> Checker<'a> {
             self.bind("self", t);
             i = 1;
         }
+        self.note_generics(def, params, ret);
         let mut names: Vec<String> = Vec::new();
         for (p, fp) in def.params.iter().zip(params[i..].iter()) {
             if let Some(d) = &p.default {
                 let dt = self.infer(d);
                 self.expect(&fp.ty, &dt, &d.span);
             }
+            let place = if p.label.is_some() { Place::Label } else { Place::Parameter };
+            self.note_open(place, &p.pat.span, &fp.ty);
             let mut binds = Vec::new();
             self.pat(&p.pat, &fp.ty, &mut binds);
             for (n, _) in &binds {
@@ -652,6 +661,7 @@ impl<'a> Checker<'a> {
             names.extend(binds.iter().map(|b| b.0.clone()));
             self.bind_all(binds, &p.pat.span);
         }
+        self.note_result(def, ret);
         let fallible = crate::eval::fn_is_fallible(def);
         self.ret.push(RetCtx { ret: ret.clone() });
         let body = self.infer(&def.body);

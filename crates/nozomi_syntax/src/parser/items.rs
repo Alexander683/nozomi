@@ -467,10 +467,10 @@ impl Parser<'_> {
                     self.node(NodeKind::Param, |p| p.bump());
                     def.receiver = Some(Receiver::Value);
                 }
-                K::P(Punct::Tilde) => self.flat_node(NodeKind::LabeledParam, |p| p.labelled_param(start, &mut def))?,
+                K::P(Punct::Tilde) => self.flat_node(NodeKind::LabeledParam, |p| p.labelled_param(&mut def))?,
                 // `(~top = 10)`, as D317 writes it.
                 K::P(Punct::LParen) if self.peek_at(1).kind == K::P(Punct::Tilde) => {
-                    self.flat_node(NodeKind::Params, |p| p.labelled_param(start, &mut def))?
+                    self.flat_node(NodeKind::Params, |p| p.labelled_param(&mut def))?
                 }
                 K::P(Punct::LParen) => self.flat_node(NodeKind::Params, |p| p.group_param(&mut def))?,
                 K::Ident | K::P(Punct::LBrace | Punct::LBracket) | K::Kw(Keyword::Mut) => {
@@ -502,7 +502,8 @@ impl Parser<'_> {
     }
 
     /// `~name`, `~(top = 10)` or `(~top = 10)`.
-    pub(super) fn labelled_param(&mut self, start: usize, def: &mut FnDef) -> PResult<()> {
+    pub(super) fn labelled_param(&mut self, def: &mut FnDef) -> PResult<()> {
+        let start = self.peek().span.start;
         let grouped = self.eat_p(Punct::LParen);
         self.bump(); // ~
         let grouped = self.eat_p(Punct::LParen) || grouped;
@@ -522,11 +523,19 @@ impl Parser<'_> {
 
     /// `()`, `(mut order)`, `(a, b)`, `(price: Money)`.
     pub(super) fn group_param(&mut self, def: &mut FnDef) -> PResult<()> {
+        match self.pattern_group()? {
+            Some((pat, ty)) => def.params.push(Param { pat, label: None, default: None, ty }),
+            None => def.unit_param = true,
+        }
+        Ok(())
+    }
+
+    /// A pattern in parentheses and its type, or `()`.
+    pub(super) fn pattern_group(&mut self) -> PResult<Option<(Pat, Option<Type>)>> {
         let start = self.peek().span.start;
         self.bump(); // (
         if self.eat_p(Punct::RParen) {
-            def.unit_param = true;
-            return Ok(());
+            return Ok(None);
         }
         let mut pat = self.pattern()?;
         let mut ty = None;
@@ -540,7 +549,6 @@ impl Parser<'_> {
             pat = Pat { kind: PatKind::Tuple(items), span: start..self.peek().span.end };
         }
         self.expect_p(Punct::RParen)?;
-        def.params.push(Param { pat, label: None, default: None, ty });
-        Ok(())
+        Ok(Some((pat, ty)))
     }
 }

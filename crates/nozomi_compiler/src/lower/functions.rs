@@ -70,6 +70,7 @@ impl<'a> Lowerer<'a> {
             p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone });
         }
         p.filled_maps = std::mem::take(&mut self.filled);
+        p.borrows = std::mem::take(&mut self.borrows);
         p
     }
 
@@ -297,6 +298,7 @@ impl<'a> Lowerer<'a> {
         }
         for p in &def.params {
             let ty = tys.next().unwrap();
+            self.note_borrow(&p.pat, &ty);
             match &p.pat.kind {
                 PatKind::Bind { name, mutable } => {
                     let inferred = p.ty.is_none() && def.name != "main";
@@ -367,6 +369,13 @@ impl<'a> Lowerer<'a> {
         self.cx.vars.insert(core.clone(), Var { ty, mutable, param });
         self.cx.scopes.last_mut().unwrap().insert(name.to_string(), Entry::Var(core.clone()));
         core
+    }
+    pub(super) fn note_borrow(&mut self, pat: &ast::Pat, ty: &Ty) {
+        if let Ty::Ref(_) | Ty::RefMut(_) = ty {
+            if !matches!(ty.strip(), Ty::Fn(..)) {
+                self.borrows.insert(pat.span.start, matches!(ty, Ty::RefMut(_)));
+            }
+        }
     }
     pub(super) fn lookup(&self, name: &str) -> Option<Entry<'a>> {
         self.cx.scopes.iter().rev().find_map(|s| s.get(name)).cloned()

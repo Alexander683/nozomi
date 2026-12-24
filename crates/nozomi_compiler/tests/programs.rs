@@ -7,6 +7,8 @@
 use nozomi_compiler::check::check_file_facts;
 use nozomi_compiler::eval::{run_checked, Output};
 use nozomi_compiler::link::{link, Linked};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 fn run_program(path: &std::path::Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
@@ -83,11 +85,21 @@ fn programs_run_and_print_what_they_should() {
     paths.extend(std::fs::read_dir(modules).unwrap().map(|e| e.unwrap().path().join("main.nz")).filter(|p| p.exists()));
     paths.sort();
     assert!(!paths.is_empty());
-    let mut failures = Vec::new();
-    for p in &paths {
-        if let Err(msg) = run_program(p) {
-            failures.push(format!("== {}\n{msg}", p.display()));
+    // A few at a time.
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                while let Some(p) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(msg) = run_program(p) {
+                        failures.lock().unwrap().push(format!("== {}\n{msg}", p.display()));
+                    }
+                }
+            });
         }
-    }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
     assert!(failures.is_empty(), "{} of {} programs failed:\n{}", failures.len(), paths.len(), failures.join("\n"));
 }

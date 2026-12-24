@@ -140,20 +140,25 @@ fn mutations_never_panic_or_lose_text() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|info| eprintln!("parse panicked: {info}")));
 
-    let mut first_failure: Option<(String, usize, String, String)> = None;
-    for path in &paths {
+    // The versions of a file depend only on that file, so files can share the work.
+    let first_failure = |path: &std::path::PathBuf| -> Option<(String, usize, String, String)> {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {name}: {e}"));
         let mut rng = Rng(SEED ^ name.len() as u64);
+        let mut failure = None;
         for i in 0..VERSIONS {
             let mutated = mutate(&mut rng, &source);
-            if let Err(why) = check(&mutated) {
-                if first_failure.is_none() {
-                    first_failure = Some((name.clone(), i, why, mutated));
-                }
+            if let (Err(why), None) = (check(&mutated), &failure) {
+                failure = Some((name.clone(), i, why, mutated));
             }
         }
-    }
+        failure
+    };
+    let failures = std::thread::scope(|s| {
+        let threads: Vec<_> = paths.iter().map(|path| s.spawn(|| first_failure(path))).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
+    });
+    let first_failure = failures.into_iter().flatten().next();
     std::panic::set_hook(prev_hook);
 
     if let Some((name, i, why, input)) = first_failure {

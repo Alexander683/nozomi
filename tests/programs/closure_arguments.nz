@@ -1,0 +1,12 @@
+/// A closure in parentheses can stand before other arguments.
+let twice f x = f (f x)
+let both f g x = g (f x)
+
+let main () =
+  let a = twice (fun x -> x + 1.0) 1.0
+  print "#{twice (_ * 2.0) a}"
+  print "#{both (fun (a, b) -> a + b) (fun x -> x * 2.0) (1.0, 2.5)}"
+  let pairs: Vector<(u32, String)> = [(1, "one"), (2, "two")]
+  print "#{pairs.map (fun ((n, name): (u32, String)) -> "#{n} #{name}") |> .join ", "}"
+  const LIMIT: u32 = 5
+  print "#{LIMIT}"
