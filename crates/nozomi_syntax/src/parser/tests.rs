@@ -186,3 +186,65 @@ fn the_line_after_a_mistake_is_read() {
     let (file, errors) = crate::parser::parse_file("let a = 1 = 2\nlet b = 3\n");
     assert_eq!((file.items.len(), errors.len()), (2, 1), "{errors:?}");
 }
+
+/// `n` lines, each two spaces further in than the one above it.
+fn staircase(n: usize, line: &str, last: &str) -> String {
+    let step = |(i, line): (usize, &str)| format!("{}{line}\n", "  ".repeat(i));
+    std::iter::repeat_n(line, n).chain([last]).enumerate().map(step).collect()
+}
+
+/// Every way in which a part of a program can hold another of its kind.
+fn nested(n: usize) -> Vec<(&'static str, String)> {
+    let around = |before: &str, open: &str, middle: &str, close: &str, after: &str| {
+        format!("{before}{}{middle}{}{after}\n", open.repeat(n), close.repeat(n))
+    };
+    vec![
+        ("parentheses", around("let x = ", "(", "1", ")", "")),
+        ("calls", around("let x = ", "(f ", "1", ")", "")),
+        ("arrays", around("let x = ", "[", "1", "]", "")),
+        ("indexes", around("let x = ", "a[", "1", "]", "")),
+        ("moves", around("let x = ", "move ", "y", "", "")),
+        ("moved arguments", around("f ", "move ", "y", "", "")),
+        ("closures", around("let x = ", "fun y -> ", "1", "", "")),
+        ("holes", around("let x = ", "\"#{", "1", "}\"", "")),
+        ("matches", around("let x = ", "match y with | _ -> ", "1", "", "")),
+        ("else if", around("let x = if a then 1", " else if a then 1", "", "", " else 1")),
+        ("generics", around("let x: ", "Vector<", "u32", ">", " = y")),
+        ("reference types", around("let x: ", "& ", "u32", "", " = y")),
+        ("async types", around("let x: ", "async ", "u32", "", " = y")),
+        ("tuple patterns", around("let ", "(", "x", ")", " = y")),
+        ("reference patterns", around("match y with | ", "& ", "x", "", " -> 1")),
+        ("record patterns", around("match y with | ", ".A { a: ", "x", " }", " -> 1")),
+        ("if blocks", staircase(n, "if a then", "f x")),
+        ("for blocks", staircase(n, "for x in xs", "f x")),
+        ("impl blocks", staircase(n, "impl A", "let x = 1")),
+        ("selects", {
+            let arm = |i: usize| format!("{0}select\n{0}  | x <- y ->\n", "    ".repeat(i));
+            (0..n).map(arm).chain(["    ".repeat(n) + "f x\n"]).collect()
+        }),
+    ]
+}
+
+#[test]
+fn nesting_that_people_write_is_fine() {
+    let wrong: Vec<_> = nested(60).into_iter().filter(|(_, source)| !parse(source).errors.is_empty()).collect();
+    assert_eq!(wrong, []);
+}
+
+#[test]
+fn nesting_too_deep_is_one_error() {
+    for (what, source) in nested(1000) {
+        let parsed = parse(&source);
+        let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(messages, ["this is nested too deeply"], "{what}");
+        assert!(parsed.tree.to_text() == source, "not lossless: {what}");
+    }
+}
+
+#[test]
+fn the_parser_goes_on_after_nesting_too_deep() {
+    for (what, source) in nested(1000) {
+        let parsed = parse(&(source + "let y = )\n"));
+        assert_eq!(parsed.errors.len(), 2, "{what}");
+    }
+}
