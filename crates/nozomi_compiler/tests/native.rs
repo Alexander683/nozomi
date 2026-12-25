@@ -169,7 +169,7 @@ fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
     let checked = check(&path.to_string_lossy(), &source).err().map(show).unwrap_or_default();
     let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
-        Ok(()) => "no error".to_string(),
+        Ok(_) => "no error".to_string(),
         Err(e) => show(e),
     };
     let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();

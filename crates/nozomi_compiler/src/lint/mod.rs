@@ -1,0 +1,52 @@
+//! Warnings: code that is allowed, but probably not what was meant.
+//!
+//! `walk.rs` finds what the program's text shows. The type checker, `lower/`,
+//! `ownership/` and `link.rs` add what only they know, and `settle` puts it
+//! all together.
+
+mod walk;
+
+pub(crate) use walk::walk;
+
+use crate::ast::Span;
+use crate::check::CheckError;
+use crate::link::Sources;
+
+/// These fire on good code too, so only `nozomi lint --pedantic` shows them.
+pub const PEDANTIC: &[&str] = &["wildcard-match"];
+
+#[derive(Default)]
+pub struct Found {
+    pub warnings: Vec<CheckError>,
+    /// Each attribute, and the statement it is about.
+    pub attributes: Vec<(Span, Span)>,
+}
+
+/// The warnings to show, in order, without those that the program expects
+/// with `#[expect(unused-variable)]`.
+pub(crate) fn settle(found: Found, library: &[Span], sources: &Sources) -> Vec<CheckError> {
+    let Found { mut warnings, attributes } = found;
+    let mut expected = Vec::new();
+    for (span, over) in attributes {
+        let text = sources.text(&span).trim();
+        let Some(names) = text.strip_prefix("#[expect(").and_then(|t| t.strip_suffix(")]")) else { continue };
+        expected.extend(names.split(',').map(|n| (n.trim(), span.clone(), over.clone(), false)));
+    }
+    warnings.retain(|w| {
+        let own = expected.iter_mut().find(|(name, _, over, _)| *name == w.code && over.contains(&w.span.start));
+        let is_expected = own.map(|e| e.3 = true).is_some();
+        !is_expected && !library.iter().any(|l| l.contains(&w.span.start))
+    });
+    for (name, span, _, _) in expected.iter().filter(|e| !e.3 && !PEDANTIC.contains(&e.0)) {
+        let mut w = CheckError::new("unmet-expect", span, format!("there is no `{name}` here to expect"));
+        w.help = Some("remove this line".into());
+        warnings.push(w);
+    }
+    // The first one says more, if two are about the same place.
+    let unused: Vec<Span> = warnings.iter().filter(|w| w.code == "unused-variable").map(|w| w.span.clone()).collect();
+    warnings.retain(|w| w.code != "unused-mut" || !unused.contains(&w.span));
+    warnings.sort_by_key(|w| (w.span.start, w.span.end));
+    // A generic function is lowered once for each type.
+    warnings.dedup_by(|a, b| a.span == b.span && a.code == b.code);
+    warnings
+}

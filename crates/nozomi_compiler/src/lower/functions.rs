@@ -316,6 +316,9 @@ impl<'a> Lowerer<'a> {
                     let inferred = p.ty.is_none() && def.name != "main";
                     // A parameter the body takes over may also be changed.
                     let owned = inferred && !self.is_copy(&ty) && !matches!(ty, Ty::Ref(_) | Ty::RefMut(_));
+                    if *mutable {
+                        self.note_mutable(&p.pat, name);
+                    }
                     let name = self.declare(name, ty.clone(), *mutable || owned, inferred.then_some((i, false)));
                     if p.label.is_none() {
                         self.bound.insert(name.clone(), p.pat.span.start);

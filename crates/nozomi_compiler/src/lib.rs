@@ -14,6 +14,7 @@ pub mod fix;
 mod json;
 pub mod lanes;
 pub mod link;
+pub mod lint;
 pub mod lower;
 pub mod miri;
 pub mod must_build;

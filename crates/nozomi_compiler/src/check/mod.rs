@@ -29,6 +29,7 @@ use crate::dyn_traits::{dyn_type, is_dyn};
 use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::link::written_name;
+use crate::lint::Found;
 use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
 use crate::Whole;
 use exhaustive::*;
@@ -405,15 +406,19 @@ pub fn check_file(file: &File) -> Vec<CheckError> {
 
 /// Check a whole file; also return the facts the interpreter uses.
 pub fn check_file_facts(file: &File) -> (Vec<CheckError>, Facts) {
-    let (errors, facts, _) = check_file_typed(file);
+    let (errors, facts, ..) = check_file_typed(file);
     (errors, facts)
 }
 
 /// Check a whole file and keep every type, for the backends.
-pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
+pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Found) {
     let mut c = Checker::new();
     c.check(file);
     let typed = c.typed();
+    let mut found = Found::default();
+    if c.errors.is_empty() {
+        found = crate::lint::walk(file, &typed, |t| c.show(t));
+    }
     let mut facts = Facts { variants: std::mem::take(&mut c.variant_enums), ..Facts::default() };
     for (span, t) in std::mem::take(&mut c.int_ops) {
         if let Ty::Con(n, _) = c.resolve(&t) {
@@ -440,7 +445,7 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
     let mut errors = c.errors;
     errors.iter_mut().for_each(|e| e.notes.retain(|n| n.0 != NOWHERE));
     errors.sort_by_key(|e| e.span.start);
-    (errors, facts, typed)
+    (errors, facts, typed, found)
 }
 
 /// `$body` with `$t` as the Rust type of this name.

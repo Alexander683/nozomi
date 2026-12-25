@@ -31,6 +31,9 @@
 //! `nozomi bench [name…] [--against <git revision>]` — time the programs in
 //! `benches/` (`bench.rs`).
 //!
+//! `nozomi lint <file.nz>` — like `check`, but a warning fails too, as CI wants
+//! it. `--pedantic` adds the ones that fire on good code (`lint/`).
+//!
 //! `nozomi check --json <file.nz>` — one line of JSON for each error, with its
 //! fix as edits. `nozomi fix <file.nz>` makes the fixes that need no decision
 //! (`fix.rs`), and `nozomi explain <code>` explains an error (`explain.rs`).
@@ -41,6 +44,7 @@ mod fix;
 mod report;
 
 use nozomi_compiler::build::BuildError;
+use nozomi_compiler::lint::PEDANTIC;
 use report::{build_failed, print_diagnostic, print_error};
 use std::process::ExitCode;
 
@@ -53,6 +57,8 @@ nozomi build <file.nz>          make a program: -o <path> names it, --debug
 nozomi check <file.nz>          look for errors: --canonical also shows what
                                 `nozomi fmt` would change, and --json gives
                                 one line of JSON for each error
+nozomi lint <file.nz>           the same, but a warning fails too: --pedantic
+                                adds stricter ones
 nozomi fix <file.nz>            make the fixes that need no decision
 nozomi explain <code>           explain an error, such as `use-after-move`
 nozomi types <file.nz>          show the file with every type written out
@@ -89,12 +95,13 @@ fn main() -> ExitCode {
     }
     // These are flags on `check`; strip them before matching.
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
-    let (canonical, json) = (has("--canonical"), has("--json"));
-    let args: Vec<String> = args.into_iter().filter(|arg| arg != "--canonical" && arg != "--json").collect();
+    let (canonical, json, pedantic) = (has("--canonical"), has("--json"), has("--pedantic"));
+    let is_flag = |arg: &String| ["--canonical", "--json", "--pedantic"].contains(&arg.as_str());
+    let args: Vec<String> = args.into_iter().filter(|arg| !is_flag(arg)).collect();
     // `nozomi check <file.nz>` or `nozomi fmt <file.nz>`; a bare `<file.nz>`
     // also works for check for now.
     let (subcommand, path): (&str, &str) = match args.as_slice() {
-        [cmd, path] if ["check", "fmt", "types"].contains(&cmd.as_str()) => (cmd, path),
+        [cmd, path] if ["check", "lint", "fmt", "types"].contains(&cmd.as_str()) => (cmd, path),
         [path] => ("check", path),
         _ => {
             eprintln!("{USAGE}");
@@ -109,7 +116,8 @@ fn main() -> ExitCode {
         }
     };
     match subcommand {
-        "check" => check(path, &source, canonical, json),
+        "check" => check(path, &source, canonical, json, None),
+        "lint" => check(path, &source, canonical, json, Some(pedantic)),
         "types" => match nozomi_compiler::build::types(path, &source) {
             Ok(text) => {
                 print!("{text}");
@@ -123,7 +131,8 @@ fn main() -> ExitCode {
 
 /// Print every error in a file. With `canonical`, also one line for each
 /// region that the formatter would rewrite, with the pass that would do it.
-fn check(path: &str, source: &str, canonical: bool, json: bool) -> ExitCode {
+/// With `lint`, a warning is a failure; `Some(true)` adds the pedantic ones.
+fn check(path: &str, source: &str, canonical: bool, json: bool, lint: Option<bool>) -> ExitCode {
     let mut changes = Vec::new();
     if canonical {
         changes = nozomi_syntax::format::format_report(source).1;
@@ -133,19 +142,29 @@ fn check(path: &str, source: &str, canonical: bool, json: bool) -> ExitCode {
         let message = format!("`{}` rewrote this region", change.pass);
         if json {
             let (file, message) = (report::quoted(path), report::quoted(&message));
-            println!("{{\"code\":\"non-canonical\",\"message\":{message},\"file\":{file},\"line\":{line},\"column\":{column}}}");
+            println!("{{\"code\":\"non-canonical\",\"message\":{message},\"level\":\"error\",\"file\":{file},\"line\":{line},\"column\":{column}}}");
         } else {
             println!("{path}:{line}:{column}: error[non-canonical]: {message}");
         }
     }
     match nozomi_compiler::build::check(path, source) {
         Err(BuildError::Program(errors, sources)) if json => {
-            errors.iter().for_each(|e| println!("{}", report::json(&sources, e)));
+            errors.iter().for_each(|e| println!("{}", report::json(&sources, e, "error")));
             ExitCode::FAILURE
         }
         Err(e) => build_failed(e),
-        Ok(()) if changes.is_empty() => ExitCode::SUCCESS,
-        Ok(()) => ExitCode::FAILURE,
+        Ok((mut warnings, sources)) => {
+            if lint != Some(true) {
+                warnings.retain(|w| !PEDANTIC.contains(&w.code));
+            }
+            if json {
+                warnings.iter().for_each(|w| println!("{}", report::json(&sources, w, "warning")));
+            } else {
+                report::warnings(&sources, &warnings);
+            }
+            let fails = !changes.is_empty() || lint.is_some() && !warnings.is_empty();
+            ExitCode::from(fails as u8)
+        }
     }
 }
 
@@ -265,7 +284,7 @@ fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
     let work = std::env::temp_dir().join(format!("nozomi-run-{}", std::process::id()));
     let program = work.join("program");
     let code = match nozomi_compiler::build::build(path, source, &work, &program, false) {
-        Ok(()) => match std::process::Command::new(&program).args(args).status() {
+        Ok(_) => match std::process::Command::new(&program).args(args).status() {
             Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
             Err(e) => {
                 eprintln!("cannot run the program: {e}");
@@ -334,7 +353,10 @@ fn build_command(args: &[String]) -> ExitCode {
         let work = std::env::temp_dir().join(format!("nozomi-build-{}", std::process::id()));
         let result = build(path, &source, &work, &out, !debug);
         let _ = std::fs::remove_dir_all(&work);
-        result
+        result.map(|mut built| {
+            built.warnings.retain(|w| !PEDANTIC.contains(&w.code));
+            report::warnings(&built.sources, &built.warnings);
+        })
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

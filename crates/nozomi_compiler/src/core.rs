@@ -11,6 +11,7 @@
 //! that they call, appear once and stay generic (`Function::generics`).
 
 use crate::ast::{BinOp, Span};
+use crate::check::CheckError;
 use crate::rust_crates::{Crates, RustFn, RustTy};
 use crate::Whole;
 use std::collections::HashMap;
@@ -90,6 +91,8 @@ pub struct Program {
     pub filled_maps: HashMap<Ty, String>,
     /// Where each name for a borrowed value is written; `true` for a `&mut`.
     pub borrows: HashMap<usize, bool>,
+    /// Code that could be simpler (`lint/`).
+    pub warnings: Vec<CheckError>,
 }
 
 /// `dyn Shape`: what every value behind it can do.

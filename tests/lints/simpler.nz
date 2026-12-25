@@ -1,0 +1,45 @@
+struct Point deriving Copy, Clone, Eq
+  x: i32
+
+let collect (names: Vector<String>) : Vector<String> =
+  let mut all = Vector.new
+  for name in move names
+    all.push name.clone
+  all
+
+/// Both parts of the pair need the names.
+let twice (names: Vector<String>) = (names.clone, names)
+
+let again (names: Vector<String>) =
+  let mut all = Vector.new
+  for _ in 0..names.len
+    all.push names.clone
+  all.len
+
+let still_borrowed (word: String) =
+  let first = &word
+  let copy = word.clone
+  print "#{first} #{copy}"
+
+let in_a_closure (word: String) =
+  let copies = [1.0, 2.0].map (fun _ -> word.clone)
+  print "#{copies:?}"
+
+let generic<T: Clone> (value: T) = (value.clone, value)
+
+let main () =
+  let p = Point { x: 1 }
+  let q = p.clone
+  let is_same = p == q
+  if is_same == true then print "same"
+  if false == is_same then print "different"
+  if is_same != false && p.x == 1 then print "one"
+  if p.x > 0 == false then print "below"
+  let mut grows = [q]
+  grows.push p
+  let numbers = [p.x]
+  let copied = numbers.map (fun n -> n.clone)
+  print "#{grows.len} #{copied:?} #{generic 1.0:?}"
+  print "#{collect ["a"]:?} #{twice ["b"]:?} #{again ["c"]}"
+  still_borrowed "d"
+  in_a_closure "e"

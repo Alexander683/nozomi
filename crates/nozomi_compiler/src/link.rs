@@ -19,6 +19,7 @@
 use crate::ast::*;
 use crate::check::CheckError;
 use crate::dyn_traits;
+use crate::fix::{Applies, Fix};
 use crate::rust_crates::{Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -87,6 +88,11 @@ impl Sources {
     pub fn text(&self, span: &Span) -> &str {
         &self.text[span.clone()]
     }
+    /// With the end of its line, if there is nothing else on it.
+    fn line_of(&self, span: &Span) -> Span {
+        let is_alone = self.text[..span.start].ends_with('\n') && self.text[span.end..].starts_with('\n');
+        span.start..span.end + (is_alone || span.start == 0) as usize
+    }
     /// `order.nz:3:5`
     pub fn place(&self, span: &Span) -> String {
         let (path, text, at) = self.locate(span);
@@ -103,6 +109,7 @@ pub struct Linked {
     pub names: Names,
     /// The Rust crates it uses.
     pub crates: Crates,
+    pub warnings: Vec<CheckError>,
 }
 
 /// The type `nozomi build` uses for `Map`. `nozomi run` has its own.
@@ -174,7 +181,7 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     l.errors.sort_by_key(|e| e.span.start);
     let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
     let file = File { items, interfaces, library, refused, unnamed, shapes };
-    Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates }
+    Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -254,6 +261,9 @@ struct Linker {
     // The module being resolved:
     at: usize,
     uses: HashMap<String, Target>,
+    /// Those that nothing has used yet, and their lines.
+    unused: HashMap<String, Span>,
+    warnings: Vec<CheckError>,
     locals: Vec<HashSet<String>>,
 }
 
@@ -575,7 +585,8 @@ impl Linker {
             let inside =
                 (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone()).collect();
             let types = l.types.iter().map(|(n, t)| (module.full(n), t.clone())).collect();
-            out.push(Interface { file: l.file.clone(), inside, types });
+            let functions = l.names.iter().map(|n| module.full(n)).collect();
+            out.push(Interface { file: l.file.clone(), inside, types, functions });
         }
         out
     }
@@ -725,6 +736,7 @@ impl Linker {
     fn global(&mut self, name: &str) -> Option<Target> {
         // After `mod Order` and `use Crate.Order.Order`, `Order` is the type.
         if let Some(t) = self.uses.get(name) {
+            self.unused.remove(name);
             return Some(t.clone());
         }
         if let Some(t) = self.inside(self.at, name) {
@@ -916,6 +928,10 @@ impl Linker {
         if self.modules[self.at].declared.contains_key(last) {
             self.error("duplicate-name", span, format!("this file already has its own `{last}`"), None);
         }
+        // Methods of a Rust trait work after a `use` of it.
+        if path[0] != "Rust" {
+            self.unused.insert(last.clone(), span.clone());
+        }
         self.uses.insert(last.clone(), target);
     }
 
@@ -942,6 +958,12 @@ impl Linker {
         self.names.0.push((module.range.clone(), names));
         for item in &mut items {
             self.item(item);
+        }
+        for (name, span) in std::mem::take(&mut self.unused) {
+            let mut w = CheckError::new("unused-use", &span, format!("nothing uses `{name}`"));
+            w.help = Some("remove this line".into());
+            w.fix = Fix::replace(Applies::Machine, self.sources.line_of(&span), "");
+            self.warnings.push(w);
         }
         items.retain(|i| !matches!(i, Stmt::Use { .. } | Stmt::Mod { .. }));
         self.modules[at].items = items;
@@ -1455,7 +1477,7 @@ impl Linker {
     }
 }
 
-fn stmt_span(s: &Stmt) -> Span {
+pub(crate) fn stmt_span(s: &Stmt) -> Span {
     match s {
         Stmt::Let { span, .. }
         | Stmt::Assign { span, .. }

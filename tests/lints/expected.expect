@@ -1,0 +1,1 @@
+expected.nz:4:1: warning[unmet-expect]: there is no `unused-variable` here to expect

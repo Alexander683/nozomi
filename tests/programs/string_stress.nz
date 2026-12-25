@@ -20,7 +20,7 @@ let main () =
         text.push c
         chars.push c
       | 3 ->
-        let mut piece: Vector<char> = [c, 'a', letters[rng.below letters.len]]
+        let piece: Vector<char> = [c, 'a', letters[rng.below letters.len]]
         text.push_str (text_of piece)
         chars.extend piece
       | 4 ->

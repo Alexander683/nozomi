@@ -1,0 +1,16 @@
+unused.nz:1:1: warning[unused-use]: nothing uses `Json`
+unused.nz:4:1: warning[unused-function]: nothing uses `LIMIT`
+unused.nz:11:18: warning[unused-variable]: nothing uses `extra`
+unused.nz:19:1: warning[unused-function]: nothing uses `first`
+unused.nz:20:1: warning[unused-function]: nothing uses `second`
+unused.nz:22:1: warning[unused-function]: nothing uses `count`
+unused.nz:26:1: warning[unused-function]: nothing uses `labelled`
+unused.nz:29:7: warning[unused-variable]: nothing uses `left`
+unused.nz:30:7: warning[unused-variable]: `total` gets a value, but nothing reads it
+unused.nz:35:23: warning[unused-variable]: nothing uses `right`
+unused.nz:37:7: warning[unused-variable]: nothing uses `i`
+unused.nz:40:12: warning[unused-variable]: nothing uses `x`
+unused.nz:42:3: warning[unused-function]: nothing uses `helper`
+unused.nz:43:3: warning[unused-function]: nothing uses `recursive`
+unused.nz:44:19: warning[unused-variable]: nothing uses `y`
+unused.nz:45:7: warning[unused-mut]: `block` never changes

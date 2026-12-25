@@ -107,6 +107,7 @@ impl<'a> Lowerer<'a> {
             Kind::Local(n) => {
                 let v = self.cx.vars[n].clone();
                 if v.mutable {
+                    self.changed_names.extend(self.bound.get(n));
                     return;
                 }
                 if matches!(v.param, Some((_, true))) && self.upgrade(n, Mode::Mut) {

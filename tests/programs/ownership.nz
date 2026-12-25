@@ -19,7 +19,7 @@ let a_new_value_after_a_move () =
   let mut names = ["a", "b"]
   for word in ["x", "y"]
     eat names
-    names = [word.clone]
+    names = [word]
   print "#{names:?}"
 
 let one_field_moves () =

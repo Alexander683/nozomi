@@ -67,7 +67,7 @@ let main () =
   let shapes = [Shape.Circle 1.5, Shape.Dot]
   print (labels shapes describe)
   let mut n: i32 = 0
-  let counted = labels shapes fun s ->
+  let counted = labels shapes fun _ ->
     n += 1
     "#{n}"
   print "#{counted} #{n} #{labels &shapes "same"}"

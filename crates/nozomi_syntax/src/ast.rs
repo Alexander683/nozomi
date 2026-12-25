@@ -33,6 +33,8 @@ pub struct Interface {
     /// Where everything is visible: the module's own files.
     pub inside: Vec<Span>,
     pub types: HashMap<String, Listed>,
+    /// The functions and constants it lists.
+    pub functions: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]

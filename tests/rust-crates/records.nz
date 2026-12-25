@@ -63,7 +63,7 @@ let main () =
   let shared = Mutex.new names.clone
   for name in ["y", "z"]
     let mut held = shared.lock |> .unwrap
-    held.push name.clone
+    held.push name
     held[0] = "first"
   print "#{shared.lock |> .unwrap |> .len}"
   print "#{fill true:?} #{fill false:?} #{names.get 5:?}"

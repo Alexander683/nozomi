@@ -11,6 +11,8 @@ pub struct Local {
     pub ty: Ty,
     /// Can it hold a borrow?
     pub holds: bool,
+    /// Is it moved, and not copied?
+    pub moves: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +94,8 @@ pub enum Act {
 }
 
 pub struct Node {
+    /// A borrow that `x.clone` makes, and where that expression ends.
+    pub clone_until: Option<usize>,
     pub act: Act,
     pub span: Span,
     pub next: Vec<usize>,
@@ -173,7 +177,7 @@ impl Builder<'_> {
     // ------------------------------------------------------------- steps
 
     fn add(&mut self, act: Act, span: &Span) -> usize {
-        self.nodes.push(Node { act, span: span.clone(), next: Vec::new() });
+        self.nodes.push(Node { clone_until: None, act, span: span.clone(), next: Vec::new() });
         self.nodes.len() - 1
     }
     fn then(&mut self, act: Act, span: &Span) {
@@ -242,7 +246,8 @@ impl Builder<'_> {
 
     fn local(&mut self, name: Option<String>, ty: &Ty) -> usize {
         let holds = self.holds(ty);
-        self.locals.push(Local { name, ty: ty.clone(), holds });
+        let moves = self.is_moved(ty);
+        self.locals.push(Local { name, ty: ty.clone(), holds, moves });
         self.locals.len() - 1
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
@@ -255,7 +260,7 @@ impl Builder<'_> {
     }
     /// A value that holds borrows for a while, and has no place of its own.
     fn held(&mut self, from: Vec<From>, span: &Span) -> usize {
-        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true });
+        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
         let to = self.locals.len() - 1;
         self.then(Act::Hold { to, from }, span);
         to
@@ -591,7 +596,12 @@ impl Builder<'_> {
         }
         let is_statement = matches!(name, "print" | "eprint" | "log");
         self.scope(is_statement, |b| {
+            let first = b.nodes.len();
             let values = b.arguments(xs);
+            if name == "clone" {
+                let borrow = b.nodes[first..].iter_mut().rfind(|n| matches!(n.act, Act::Borrow { .. }));
+                borrow.into_iter().for_each(|n| n.clone_until = Some(e.span.end));
+            }
             b.use_all(&values, &e.span);
             let given = b.not_functions(xs, &values);
             if matches!(name, "vector.insert" | "vector.append" | "replace") {
@@ -661,7 +671,7 @@ impl Builder<'_> {
     /// What holds the result of a branch, whichever is taken.
     fn result(&mut self, ty: &Ty) -> Option<usize> {
         self.holds(ty).then(|| {
-            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true });
+            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
             self.locals.len() - 1
         })
     }

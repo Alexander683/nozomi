@@ -27,6 +27,11 @@ pub fn keeps_mut_borrow(p: &Program, library: &[Span]) -> bool {
     graphs(p, library).any(|g| g.keeps_mut_borrow)
 }
 
+/// The copies that a move could replace.
+pub fn warnings(p: &Program, library: &[Span]) -> Vec<CheckError> {
+    graphs(p, library).flat_map(|g| flow::needless_clones(&g)).collect()
+}
+
 /// The errors in the functions that aren't part of the library.
 pub fn check(p: &Program, library: &[Span]) -> Vec<CheckError> {
     let mut errors: Vec<CheckError> = graphs(p, library).flat_map(|g| flow::errors(&g)).collect();

@@ -1,13 +1,14 @@
-//! `nozomi explain <code>`: what an error means, and how to solve it.
+//! `nozomi explain <code>`: what an error or a warning means, and how to solve it.
 
 use std::process::ExitCode;
 
-/// The pages, by the code of the error.
+/// The pages, by code.
 const PAGES: &[(&str, &str)] = &[
     ("annotation-needed", include_str!("../explain/annotation-needed.md")),
     ("atomic-ordering", include_str!("../explain/atomic-ordering.md")),
     ("atomic-type", include_str!("../explain/atomic-type.md")),
     ("backend", include_str!("../explain/backend.md")),
+    ("bool-comparison", include_str!("../explain/bool-comparison.md")),
     ("borrow-conflict", include_str!("../explain/borrow-conflict.md")),
     ("borrow-outlives-value", include_str!("../explain/borrow-outlives-value.md")),
     ("changed-copy", include_str!("../explain/changed-copy.md")),
@@ -21,10 +22,11 @@ const PAGES: &[(&str, &str)] = &[
     ("memory-leak", include_str!("../explain/memory-leak.md")),
     ("missing-impl", include_str!("../explain/missing-impl.md")),
     ("missing-method", include_str!("../explain/missing-method.md")),
-    ("missing-type", include_str!("../explain/missing-type.md")),
     ("missing-module", include_str!("../explain/missing-module.md")),
     ("missing-mut-borrow", include_str!("../explain/missing-mut-borrow.md")),
+    ("missing-type", include_str!("../explain/missing-type.md")),
     ("move-out-of-borrow", include_str!("../explain/move-out-of-borrow.md")),
+    ("needless-clone", include_str!("../explain/needless-clone.md")),
     ("needs-unsafe", include_str!("../explain/needs-unsafe.md")),
     ("no-dyn", include_str!("../explain/no-dyn.md")),
     ("no-main", include_str!("../explain/no-main.md")),
@@ -34,6 +36,7 @@ const PAGES: &[(&str, &str)] = &[
     ("outside-loop", include_str!("../explain/outside-loop.md")),
     ("private", include_str!("../explain/private.md")),
     ("rust-crate", include_str!("../explain/rust-crate.md")),
+    ("shadow-type-change", include_str!("../explain/shadow-type-change.md")),
     ("statement-beside-main", include_str!("../explain/statement-beside-main.md")),
     ("statement-in-module", include_str!("../explain/statement-in-module.md")),
     ("syntax", include_str!("../explain/syntax.md")),
@@ -42,9 +45,16 @@ const PAGES: &[(&str, &str)] = &[
     ("undefined-behaviour", include_str!("../explain/undefined-behaviour.md")),
     ("unknown-name", include_str!("../explain/unknown-name.md")),
     ("unknown-type", include_str!("../explain/unknown-type.md")),
+    ("unmet-expect", include_str!("../explain/unmet-expect.md")),
+    ("unreachable-code", include_str!("../explain/unreachable-code.md")),
     ("unsupported", include_str!("../explain/unsupported.md")),
+    ("unused-function", include_str!("../explain/unused-function.md")),
+    ("unused-mut", include_str!("../explain/unused-mut.md")),
     ("unused-result", include_str!("../explain/unused-result.md")),
+    ("unused-use", include_str!("../explain/unused-use.md")),
+    ("unused-variable", include_str!("../explain/unused-variable.md")),
     ("use-after-move", include_str!("../explain/use-after-move.md")),
+    ("wildcard-match", include_str!("../explain/wildcard-match.md")),
 ];
 
 pub fn command(args: &[String]) -> ExitCode {
@@ -54,14 +64,14 @@ pub fn command(args: &[String]) -> ExitCode {
         return if args.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     };
     // `nozomi explain "error[use-after-move]"` is easy to copy.
-    let code = code.trim_start_matches("error[").trim_end_matches(']');
+    let code = code.trim_start_matches("error[").trim_start_matches("warning[").trim_end_matches(']');
     match PAGES.iter().find(|p| p.0 == code) {
         Some((code, text)) => {
             println!("# {code}\n\n{}", text.trim_end());
             ExitCode::SUCCESS
         }
         None => {
-            eprintln!("there is no error `{code}`: `nozomi explain` lists them");
+            eprintln!("there is no error or warning `{code}`: `nozomi explain` lists them");
             ExitCode::FAILURE
         }
     }

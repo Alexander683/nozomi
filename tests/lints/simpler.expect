@@ -1,0 +1,7 @@
+simpler.nz:7:14: warning[needless-clone]: `name` isn't used after this, so it needs no copy
+simpler.nz:32:11: warning[needless-clone]: this value is copied without `.clone` too
+simpler.nz:34:6: warning[bool-comparison]: comparing with `true` isn't needed
+simpler.nz:35:6: warning[bool-comparison]: comparing with `false` isn't needed
+simpler.nz:36:6: warning[bool-comparison]: comparing with `false` isn't needed
+simpler.nz:37:6: warning[bool-comparison]: comparing with `false` isn't needed
+simpler.nz:41:38: warning[needless-clone]: this value is copied without `.clone` too

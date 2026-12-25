@@ -1,5 +1,6 @@
 //! `nozomi fix`: makes the edits that need no decision, one at a time, and
-//! takes back one that doesn't solve its error. Then it formats the file.
+//! takes back one that doesn't solve its problem: errors first, then warnings.
+//! Then it formats the file.
 
 use crate::line_and_column;
 use crate::report::build_failed;
@@ -7,6 +8,7 @@ use nozomi_compiler::build::{check, BuildError};
 use nozomi_compiler::check::CheckError;
 use nozomi_compiler::fix::Applies;
 use nozomi_compiler::link::Sources;
+use nozomi_compiler::lint::PEDANTIC;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -42,17 +44,21 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     }
     match check(path, text) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok((warnings, sources)) => {
+            let shown: Vec<_> = warnings.into_iter().filter(|w| !PEDANTIC.contains(&w.code)).collect();
+            crate::report::warnings(&sources, &shown);
+            ExitCode::SUCCESS
+        }
         Err(e) => build_failed(e),
     }
 }
 
-/// The text with the fixes made, and a line about each error they solve.
+/// The text with the fixes made, and a line about each problem they solve.
 fn fix(path: &str, source: &str) -> (String, Vec<String>) {
     let (mut text, mut solved) = (source.to_string(), Vec::new());
     let mut refused: Vec<(&'static str, String)> = Vec::new();
     let mut result = check(path, &text);
-    while let Err(BuildError::Program(all, sources)) = &result {
+    while let Some((all, sources)) = problems(&result) {
         let name = |e: &CheckError| (e.code, e.message.clone());
         let next = all.iter().find_map(|e| {
             let edits = e.fix.as_ref().filter(|f| f.applies == Applies::Machine && !refused.contains(&name(e)))?;
@@ -61,18 +67,30 @@ fn fix(path: &str, source: &str) -> (String, Vec<String>) {
         let Some((e, new)) = next else { break };
         let count = |all: &[CheckError]| all.iter().filter(|o| name(o) == name(e)).count();
         let after = check(path, &new);
-        let left = after.as_ref().err().map(errors).unwrap_or_default();
-        let is_solved = count(left) < count(all) && !left.iter().any(|e| e.code == "syntax");
+        let left = problems(&after).map(|p| p.0).unwrap_or_default();
+        let is_worse = after.is_err() && (result.is_ok() || left.iter().any(|e| e.code == "syntax"));
+        let is_solved = count(left) < count(all) && !is_worse;
         if !is_solved || matches!(after, Err(BuildError::Tool(_))) {
             refused.push(name(e));
             continue;
         }
         let (_, _, at) = sources.locate(&e.span);
         let (line, column) = line_and_column(&text, at.start);
-        solved.push(format!("{path}:{line}:{column}: error[{}]: {}", e.code, e.message));
+        let level = if result.is_ok() { "warning" } else { "error" };
+        solved.push(format!("{path}:{line}:{column}: {level}[{}]: {}", e.code, e.message));
         (text, result) = (new, after);
     }
     (text, solved)
+}
+
+type Checked = Result<(Vec<CheckError>, Sources), BuildError>;
+
+/// The errors, or the warnings if there are none.
+fn problems(result: &Checked) -> Option<(&[CheckError], &Sources)> {
+    match result {
+        Ok((all, sources)) | Err(BuildError::Program(all, sources)) => Some((all, sources)),
+        Err(BuildError::Tool(_)) => None,
+    }
 }
 
 fn errors(e: &BuildError) -> &[CheckError] {

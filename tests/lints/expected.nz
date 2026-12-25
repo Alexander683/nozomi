@@ -1,0 +1,17 @@
+#[expect(unused-function, unused-variable)]
+let later (n: u32) = print "later"
+
+#[expect(unused-variable)]
+let now (n: u32) = n
+
+let main () =
+  #[expect(unused-mut)]
+  let mut n: u32 = 5
+  #[expect(shadow-type-change)]
+  let n = "#{n}"
+  #[expect(wildcard-match)]
+  let m = n
+  print "#{m}"
+  if now 3 == 3 then
+    #[expect(unused-variable)]
+    let inside = 1.0

@@ -38,10 +38,21 @@ pub fn count(n: usize) {
     eprintln!("{n} error{}", if n == 1 { "" } else { "s" });
 }
 
+pub fn warnings(sources: &Sources, all: &[CheckError]) {
+    all.iter().for_each(|w| print_problem(sources, w, "warning"));
+    if !all.is_empty() {
+        eprintln!("{} warning{}", all.len(), if all.len() == 1 { "" } else { "s" });
+    }
+}
+
 /// A type error as `toolchain.md` shows them: `error[code]`, the line with
 /// its label, notes that point at other lines, a help line, and the
 /// `nozomi explain` pointer.
 pub fn print_error(sources: &Sources, e: &CheckError) {
+    print_problem(sources, e, "error");
+}
+
+fn print_problem(sources: &Sources, e: &CheckError, level: &str) {
     let (path, source, span) = sources.locate(&e.span);
     let mut e = CheckError { span, ..e.clone() };
     // A note about another file can't be drawn under this one's lines.
@@ -61,7 +72,7 @@ pub fn print_error(sources: &Sources, e: &CheckError) {
         lines.push(line_and_column(source, s.start).0);
     }
     let gutter = lines.iter().max().unwrap().to_string().len();
-    eprintln!("error[{}]: {}", e.code, e.message);
+    eprintln!("{level}[{}]: {}", e.code, e.message);
     eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
     eprintln!("{:gutter$} |", "");
     let mut marks: Vec<(Range<usize>, char, String)> =
@@ -123,10 +134,11 @@ fn changed_line(sources: &Sources, fix: &Fix) -> Option<(usize, String, String)>
     Some((line_and_column(source, start).0, source[start..end].to_string(), new))
 }
 
-/// The error as one line of JSON. Lines and columns count from 1, and `start`
+/// The error or warning as one line of JSON. Lines and columns count from 1, and `start`
 /// and `end` are bytes in the file.
-pub fn json(sources: &Sources, e: &CheckError) -> String {
+pub fn json(sources: &Sources, e: &CheckError, level: &str) -> String {
     let mut fields = vec![format!("\"code\":{}", quoted(e.code)), format!("\"message\":{}", quoted(&e.message))];
+    fields.push(format!("\"level\":{}", quoted(level)));
     fields.push(place(sources, &e.span));
     fields.extend(e.label.as_ref().map(|l| format!("\"label\":{}", quoted(l))));
     let notes = e.notes.iter().map(|(span, n)| format!("{{\"message\":{},{}}}", quoted(n), place(sources, span)));

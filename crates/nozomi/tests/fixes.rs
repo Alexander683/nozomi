@@ -75,7 +75,7 @@ fn fix_leaves_a_file_with_uncommitted_changes() {
 
 /// The codes that need several files, a Rust crate, Miri or a mistake in the
 /// compiler, so their pages have no program that `check` can try.
-const WITHOUT_EXAMPLE: [&str; 11] = [
+const WITHOUT_EXAMPLE: [&str; 12] = [
     "backend",
     "interface-mismatch",
     "memory-leak",
@@ -87,6 +87,7 @@ const WITHOUT_EXAMPLE: [&str; 11] = [
     "statement-in-module",
     "undefined-behaviour",
     "unsupported",
+    "unused-use",
 ];
 
 /// The first program on a page has its error, and the second has none.
@@ -106,8 +107,9 @@ fn the_examples_on_the_pages_are_true() {
         assert!(!examples.is_empty(), "{code} has no example");
         for (i, example) in examples.iter().enumerate() {
             let program = file(code, example);
-            let (_, _, err) = nozomi(&["check", "--canonical", program.to_str().unwrap()]);
-            let errors: Vec<&str> = err.lines().filter(|l| l.starts_with("error[")).collect();
+            let (_, _, err) = nozomi(&["lint", "--pedantic", "--canonical", program.to_str().unwrap()]);
+            let errors: Vec<&str> =
+                err.lines().filter(|l| l.starts_with("error[") || l.starts_with("warning[")).collect();
             let is_right =
                 if i == 0 { errors.iter().all(|e| e.contains(code)) && !errors.is_empty() } else { err.is_empty() };
             assert!(is_right, "example {i} of {code}:\n{err}");

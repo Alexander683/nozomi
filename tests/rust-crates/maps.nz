@@ -14,7 +14,7 @@ let main () =
   let mut names = invert ids
   match names.remove 2 with
     | .Some both ->
-      let mut both = both.clone
+      let mut both = both
       both.sort
       print "#{both:?}"
     | .None -> print "none"
