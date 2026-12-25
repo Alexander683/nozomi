@@ -67,7 +67,12 @@ impl<'a> Checker<'a> {
             return self.field_type(&rt, name, span);
         }
         let found = if tn.starts_with("Rust.") {
-            self.rust_method(name, Some(&rt), tn, span)
+            let on_type = !self.has_self(tn, name) && self.behind(&rt, name, span).is_some();
+            if on_type {
+                None
+            } else {
+                self.rust_method(name, Some(&rt), tn, span)
+            }
         } else {
             let id = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id);
             id.map(|id| (id, self.node_scheme_ty(id, span)))
@@ -181,15 +186,12 @@ impl<'a> Checker<'a> {
         }
         // What `Deref` leads to.
         let refused = self.refused.is_some_and(|r| r.contains_key(&format!("{tn}.{name}")));
-        if let Some(target) = Some(&rt).filter(|_| foreign && !refused).and_then(|t| self.rust_target(t, span)) {
-            let is_there = match &target {
-                Ty::Con(n, _) if n.starts_with("Rust.") => {
-                    self.has_method(n, name)
-                        || self.structs.get(n).is_some_and(|s| s.fields.iter().any(|f| f.0 == name))
-                }
-                _ => true,
+        if foreign && !refused {
+            let target = match self.has_method(tn, name) {
+                true => self.behind(&rt, name, span),
+                false => self.rust_target(&rt, span),
             };
-            if is_there || !self.has_method(tn, name) {
+            if let Some(target) = target {
                 return self.member(&target, name, span);
             }
         }
@@ -303,7 +305,10 @@ impl<'a> Checker<'a> {
             tn.to_string()
         };
         let found = if tn.starts_with("Rust.") {
-            let of = self.aliased.and_then(|a| a.get(base)).map(|t| self.conv_type(t, &HashMap::new(), base));
+            let of = self.aliased.and_then(|a| a.get(base)).map(|(open, t)| {
+                let open = open.iter().map(|p| (p.clone(), self.fresh(Kind::Any, base))).collect();
+                self.conv_type(t, &open, base)
+            });
             let found = self.rust_method(name, of.as_ref(), &tn, span);
             if let (Some(_), Some(of)) = (&found, of) {
                 self.asked.insert(base.clone(), of);
@@ -463,6 +468,23 @@ impl<'a> Checker<'a> {
             "forget_items" => "Vector<T> -> ()",
             _ => return None,
         })
+    }
+
+    /// What `Deref` makes of a Rust value, if that has this field or method.
+    fn behind(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
+        let target = self.rust_target(t, span)?;
+        let is_there = match &target {
+            Ty::Con(n, _) if n.starts_with("Rust.") => {
+                self.has_method(n, name) || self.structs.get(n).is_some_and(|s| s.fields.iter().any(|f| f.0 == name))
+            }
+            _ => true,
+        };
+        is_there.then_some(target)
+    }
+    /// Can this method be called on a value?
+    fn has_self(&self, tn: &str, name: &str) -> bool {
+        let mut all = self.methods.get(tn).into_iter().flatten().filter(|(m, _)| is_version_of(m, name));
+        all.any(|m| self.node_def(m.1).receiver.is_some())
     }
 
     pub(super) fn has_method(&self, tn: &str, name: &str) -> bool {

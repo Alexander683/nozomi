@@ -20,12 +20,24 @@ pub struct File {
     /// The types of Rust crates that the program never names.
     pub unnamed: HashSet<String>,
     /// What another name for a Rust type stands for, where it is used: the
-    /// `Vector3` of `Vector3.new`. What it leaves open is `_`.
-    pub aliased: HashMap<Span, Type>,
+    /// `Vector3` of `Vector3.new`, and the parameters that this leaves open.
+    pub aliased: HashMap<Span, (Vec<String>, Type)>,
     /// The function that some type parameters of Rust functions can be, by the
     /// name of a bound on them.
     pub shapes: HashMap<String, Type>,
+    /// The associated types of Rust's traits, by a name such as
+    /// `Rust.<shapes.Shape>.Side`, and what each impl says they are.
+    pub families: HashMap<String, Vec<Family>>,
     pub tests: Vec<Test>,
+}
+
+/// `impl<T> Store<T> for Rows { type Buffer = Vector<T> }`: with `Rows` and `T`
+/// as its `args`, `Buffer` is a `Vector<T>`.
+#[derive(Debug, Clone)]
+pub struct Family {
+    pub params: Vec<String>,
+    pub args: Vec<Type>,
+    pub is: Type,
 }
 
 /// A function with `#[test]` above it.

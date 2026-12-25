@@ -17,7 +17,7 @@ fn is_swapped(t: &RustTy) -> bool {
 fn owned(t: &RustTy) -> Ty {
     let one = |t: &RustTy| Box::new(owned(t));
     match t {
-        RustTy::Unit | RustTy::Param(_) => Ty::Unit,
+        RustTy::Unit | RustTy::Param(_) | RustTy::Assoc(..) => Ty::Unit,
         RustTy::Prim(p) => match p.as_str() {
             "bool" => Ty::Bool,
             "char" => Ty::Char,
@@ -109,7 +109,12 @@ impl Printer<'_> {
             }
             RustTy::Core(t) => self.ty(t),
             RustTy::Twin(t) => self.twin_path(t),
-            RustTy::Iter(_) | RustTy::Impl(_) | RustTy::Fn(..) | RustTy::Error | RustTy::Param(_) => "_".into(),
+            RustTy::Iter(_)
+            | RustTy::Impl(_)
+            | RustTy::Fn(..)
+            | RustTy::Error
+            | RustTy::Param(_)
+            | RustTy::Assoc(..) => "_".into(),
         }
     }
     /// `dyn ::shapes::Shape` for a box with one.

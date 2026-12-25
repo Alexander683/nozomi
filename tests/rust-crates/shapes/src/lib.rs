@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 pub use shapes_base::*;
 
+pub mod grids;
 mod hidden;
 pub use hidden::{Hidden, twice as double};
 
@@ -1004,6 +1005,10 @@ impl Spot<f64, 2> {
     }
 }
 impl Spot<f64, 3> {
+    /// It has the name of a field that `Deref` leads to.
+    pub fn x() -> Self {
+        Spot { at: [1.0, 0.0, 0.0] }
+    }
     pub fn size(&self) -> f64 {
         self.at[0] * self.at[1] * self.at[2]
     }
@@ -1028,7 +1033,7 @@ impl std::ops::Deref for Spot<f64, 3> {
     }
 }
 impl std::ops::DerefMut for Spot<f64, 3> {
-    fn deref_mut(&mut self) -> &mut Xyz<f64> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
         // SAFETY: as in `deref`.
         unsafe { &mut *(self as *mut Self).cast() }
     }

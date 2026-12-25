@@ -11,7 +11,7 @@ mod docs;
 mod import;
 
 pub use cargo::{cache, rustc_version};
-pub use import::{Found, Importer, Problem};
+pub use import::{written_type, Found, Importer, Problem};
 
 use crate::ast::{Expr, ExprKind, FnDef};
 use crate::core::Ty;
@@ -29,6 +29,17 @@ pub struct Crates {
     /// The types of the program with a Rust derive.
     pub derives: HashMap<String, Derives>,
     pub libraries: Libraries,
+    /// The associated types of traits, by the name of a `RustTy::Assoc`, and what
+    /// each impl says they are.
+    pub families: HashMap<String, Vec<RustFamily>>,
+}
+
+/// See `Family` in the syntax tree.
+#[derive(Debug, Clone)]
+pub struct RustFamily {
+    pub params: Vec<String>,
+    pub args: Vec<RustTy>,
+    pub is: RustTy,
 }
 
 /// `deriving Rust.serde.Serialize`
@@ -44,6 +55,18 @@ impl Crates {
     /// Does the program use any Rust? Then only `rustc` can run it.
     pub fn is_used(&self) -> bool {
         !self.fns.is_empty() || !self.types.is_empty()
+    }
+    /// The type with what its associated types are, where that is known.
+    pub fn settled(&self, t: &RustTy) -> RustTy {
+        let t = t.map(&mut |t| self.settled(t));
+        let RustTy::Assoc(name, args) = &t else { return t };
+        for family in self.families.get(name).into_iter().flatten() {
+            let pattern = RustTy::Tuple(family.args.clone());
+            if let Some(known) = pattern.filled_as(&RustTy::Tuple(args.clone())) {
+                return self.settled(&family.is.with(&known));
+            }
+        }
+        t
     }
     /// How a type of the program is spelled inside a Rust type: the `String`
     /// of an `IndexMap<String, u32>` is Rust's.
@@ -188,6 +211,8 @@ pub enum RustTy {
     /// The `3` of a `Matrix<f64, 3>`.
     Number(String),
     Param(String),
+    /// `<T as Shape>::Side`: the name of the associated type, and what it is for.
+    Assoc(String, Vec<RustTy>),
     /// A type of the program that has no Rust spelling here.
     Core(Ty),
     /// A type of the program with a Rust derive. Rust gets a twin of it, with a
@@ -246,6 +271,11 @@ pub fn operator_key(name: &str) -> Option<&'static str> {
 pub fn trait_method(name: &str) -> Option<&str> {
     name.strip_prefix("Rust.(")?.rsplit_once(").").map(|n| n.0)
 }
+/// Is this the name of an associated type: `Rust.<shapes.Shape>.Side`?
+pub fn is_family(name: &str) -> bool {
+    name.starts_with("Rust.<")
+}
+
 /// A method can be there once for each kind of its type: the `new` of a
 /// `Matrix<f64, 2>`, and that of a `Matrix<f64, 3>`, which is `new#1`.
 pub fn numbered(name: &str, version: usize) -> String {
@@ -335,6 +365,7 @@ impl RustTy {
             Map(a, b) => Map(one(a), one(b)),
             Tuple(ts) => Tuple(ts.iter().map(f).collect()),
             Named(n, ts) => Named(n.clone(), ts.iter().map(f).collect()),
+            Assoc(n, ts) => Assoc(n.clone(), ts.iter().map(f).collect()),
             Fn(ps, r) => {
                 let r = one(r);
                 Fn(ps.iter().map(f).collect(), r)
@@ -359,7 +390,7 @@ impl RustTy {
                 vec![t]
             }
             Result(a, b) | Map(a, b) => vec![a, b],
-            Tuple(ts) | Named(_, ts) => ts.iter().collect(),
+            Tuple(ts) | Named(_, ts) | Assoc(_, ts) => ts.iter().collect(),
             Fn(ps, r) => ps.iter().chain([&**r]).collect(),
         }
     }
@@ -371,21 +402,42 @@ impl RustTy {
     }
     /// Is each `other` one of these too: a `Matrix<f64, 2>` is a `Matrix<T, N>`.
     pub fn covers(&self, other: &RustTy) -> bool {
-        fn walk<'t>(a: &'t RustTy, b: &'t RustTy, known: &mut HashMap<&'t str, &'t RustTy>) -> bool {
-            if let RustTy::Param(p) = a {
-                return *known.entry(p).or_insert(b) == b;
-            }
-            let (xs, ys) = (a.parts(), b.parts());
-            // Without what is inside, they have to be the same.
-            let shell = |t: &RustTy| t.map(&mut |_| RustTy::Unit);
-            let same = match (a, b) {
-                (RustTy::Array(_, n), RustTy::Array(_, m)) => n == m || is_name(n),
-                (RustTy::Text(_), RustTy::Text(_)) => true,
-                _ => shell(a) == shell(b),
-            };
-            same && xs.len() == ys.len() && xs.into_iter().zip(ys).all(|(x, y)| walk(x, y, known))
+        self.fits(other, &mut HashMap::new())
+    }
+    /// The same, with what its parameters are then.
+    pub fn filled_as(&self, other: &RustTy) -> Option<HashMap<String, RustTy>> {
+        let mut known = HashMap::new();
+        let fits = self.fits(other, &mut known);
+        fits.then(|| known.into_iter().map(|(name, t)| (name.to_string(), t.clone())).collect())
+    }
+    /// How many type parameters it has.
+    pub fn params(&self) -> usize {
+        match self {
+            RustTy::Param(_) => 1,
+            RustTy::Array(t, n) => t.params() + usize::from(is_name(n)),
+            // It follows from the others.
+            RustTy::Assoc(..) => 0,
+            t => t.parts().into_iter().map(|t| t.params()).sum(),
         }
-        walk(self, other, &mut HashMap::new())
+    }
+    /// Can `other` be made from this type by filling in its parameters, and with
+    /// what?
+    fn fits<'t>(&'t self, other: &'t RustTy, known: &mut HashMap<&'t str, &'t RustTy>) -> bool {
+        match self {
+            RustTy::Param(p) => return *known.entry(p).or_insert(other) == other,
+            // It follows from the others.
+            RustTy::Assoc(..) => return true,
+            _ => {}
+        }
+        let (xs, ys) = (self.parts(), other.parts());
+        // Without what is inside, they have to be the same.
+        let shell = |t: &RustTy| t.map(&mut |_| RustTy::Unit);
+        let same = match (self, other) {
+            (RustTy::Array(_, n), RustTy::Array(_, m)) => n == m || is_name(n),
+            (RustTy::Text(_), RustTy::Text(_)) => true,
+            _ => shell(self) == shell(other),
+        };
+        same && xs.len() == ys.len() && xs.into_iter().zip(ys).all(|(x, y)| x.fits(y, known))
     }
     /// Is it a `dyn Shape` that isn't in a box?
     pub fn is_unboxed(&self) -> bool {

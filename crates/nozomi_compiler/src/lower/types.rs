@@ -1,6 +1,7 @@
 //! What the checker's types are in the core, and which type arguments a call uses.
 
 use super::*;
+use crate::rust_crates::is_family;
 
 impl<'a> Lowerer<'a> {
     pub(super) fn is_copy(&self, t: &Ty) -> bool {
@@ -287,6 +288,8 @@ impl<'a> Lowerer<'a> {
                 s.params.entry(*p).or_insert_with(|| a.clone());
             }
             (_, Ty::Ref(a) | Ty::RefMut(a)) => self.learn(scheme, a, s),
+            // It follows from the others.
+            (check::Ty::Con(name, _), _) if is_family(name) => {}
             (check::Ty::Con(_, args), a) => {
                 let actual: Vec<&Ty> = match a {
                     Ty::Vector(t) | Ty::Range(t) | Ty::Option(t) | Ty::Ptr(t, _) => vec![t],

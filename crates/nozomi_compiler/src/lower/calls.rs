@@ -760,7 +760,8 @@ impl<'a> Lowerer<'a> {
                     return if args.is_empty() { x } else { self.call_value(x, args, span) };
                 }
             }
-            if let Some(def) = self.method_of(n, name) {
+            // One without `self` is only on the type: `a.x` isn't `Matrix.x`.
+            if let Some(def) = self.method_of(n, name).filter(|d| d.receiver.is_some()) {
                 if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                     return self.function_value(f, want);
                 }

@@ -287,7 +287,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn instantiate(&mut self, s: &Scheme, span: &Span) -> Ty {
         if s.vars.is_empty() && s.params.is_empty() {
-            return s.ty.clone();
+            return self.with_families(s.ty.clone(), span);
         }
         let mut map = HashMap::new();
         for v in &s.vars {
@@ -313,7 +313,8 @@ impl<'a> Checker<'a> {
             }
         }
         let t = self.subst_vars(&s.ty, &map);
-        self.subst_params(&t, &pmap)
+        let t = self.subst_params(&t, &pmap);
+        self.with_families(t, span)
     }
 
     pub(super) fn subst_params(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
@@ -495,6 +496,10 @@ impl<'a> Checker<'a> {
                 Deferred::Dyn { value, result, .. } => {
                     self.free_vars(value, &mut locked);
                     self.free_vars(result, &mut locked);
+                }
+                Deferred::Family { args, is, .. } => {
+                    args.iter().for_each(|t| self.free_vars(t, &mut locked));
+                    self.free_vars(is, &mut locked);
                 }
                 Deferred::Item { of, result, .. } => {
                     self.free_vars(of, &mut locked);

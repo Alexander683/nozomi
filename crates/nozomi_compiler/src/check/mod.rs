@@ -31,7 +31,9 @@ use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::link::written_name;
 use crate::lint::Found;
-use crate::rust_crates::{is_version_of, operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
+use crate::rust_crates::{
+    is_family, is_foreign, is_version_of, operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT,
+};
 use crate::Whole;
 use exhaustive::*;
 use expressions::*;
@@ -278,6 +280,13 @@ enum Deferred {
         result: Ty,
         span: Span,
     },
+    /// `is` is an associated type of a Rust trait, once `args` are known.
+    Family {
+        name: String,
+        args: Vec<Ty>,
+        is: Ty,
+        span: Span,
+    },
     /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
     /// on the type parameter `param` of a generic that was called.
     Impl {
@@ -456,7 +465,11 @@ pub struct Checker<'a> {
     /// The types of Rust crates that the program never names.
     unnamed: Option<&'a HashSet<String>>,
     versions: HashMap<Span, String>,
-    aliased: Option<&'a HashMap<Span, Type>>,
+    aliased: Option<&'a HashMap<Span, (Vec<String>, Type)>>,
+    /// The associated types of Rust's traits: for these types, it is that one.
+    families: HashMap<String, Vec<(Vec<Ty>, Ty)>>,
+    /// A type is read that is for any `T`, so its associated types stay open.
+    is_scheme: bool,
     /// See `File::shapes`.
     shapes: Option<&'a HashMap<String, Type>>,
     /// Methods of Rust traits for Nozomi's own types, by name.
@@ -600,6 +613,8 @@ impl<'a> Checker<'a> {
             trait_calls: HashSet::new(),
             versions: HashMap::new(),
             aliased: None,
+            families: HashMap::new(),
+            is_scheme: false,
             asked: HashMap::new(),
             self_types: HashMap::new(),
             fn_generics: HashMap::new(),

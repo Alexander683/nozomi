@@ -32,7 +32,16 @@ impl<'a> Checker<'a> {
                 _ => None,
             })
             .collect();
-        for (t, span) in floats {
+        let mut open = Vec::new();
+        for d in &self.deferred {
+            if let Deferred::Family { args, span, .. } = d {
+                let mut inside = Vec::new();
+                args.iter().for_each(|t| self.free_vars(t, &mut inside));
+                let floats = inside.into_iter().filter(|v| self.vars[*v as usize].kind == Kind::Float);
+                open.extend(floats.map(|v| (Ty::Var(v), span.clone())));
+            }
+        }
+        for (t, span) in floats.into_iter().chain(open) {
             self.expect(&con("f64"), &t, &span);
         }
         self.solve(false);
@@ -91,6 +100,23 @@ impl<'a> Checker<'a> {
                 Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
                 Deferred::Spawn { child, span, .. } => self.expect(&unit(), &child, &span),
                 // Still unknown: another error already covers the type.
+                Deferred::Family { name, args, span, .. } => {
+                    // One for all types that this value leaves open.
+                    let is_told = self.errors.iter().any(|e| e.span.start == span.start);
+                    if is_told || args.iter().any(|t| self.holds_error(t)) {
+                        continue;
+                    }
+                    let name = name.rsplit('.').next().unwrap_or_default();
+                    if args.iter().any(|t| self.has_open(t)) {
+                        let message =
+                            format!("the type of this isn't known: Rust's `{name}` depends on what is open in it");
+                        self.error("annotation-needed", &span, message).help =
+                            Some("annotate the binding or parameter this value comes from".into());
+                    } else {
+                        let of = args.iter().map(|t| format!("`{}`", self.show(t))).collect::<Vec<_>>().join(", ");
+                        self.error("missing-impl", &span, format!("Rust has no `{name}` for {of}"));
+                    }
+                }
                 Deferred::Impl { .. } | Deferred::Item { .. } | Deferred::Items { .. } | Deferred::Scope { .. } => {}
             }
         }
@@ -197,6 +223,13 @@ impl<'a> Checker<'a> {
                     Ty::Con(n, of) if n == "Result" => self.expect(&of[1], &error, &span),
                     _ => self.calm_scopes.push((error, span)),
                 }
+                None
+            }
+            Deferred::Family { name, args, is, span } => {
+                let Some(found) = self.family(&name, &args, &span) else {
+                    return Some(Deferred::Family { name, args, is, span });
+                };
+                self.expect(&found, &is, &span);
                 None
             }
             Deferred::Item { of, name, result, span } => match self.resolve(&of) {
