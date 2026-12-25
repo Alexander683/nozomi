@@ -1,0 +1,112 @@
+/// A place in a `mut` value that has a borrow can get another one, and what a
+/// `&mut` in it borrows can change.
+struct Held
+  item: &String
+  both: (&String, bool)
+
+struct Editor
+  text: &mut String
+
+enum Tree
+  | Leaf &String
+  | Node Vector<Tree>
+
+let set (xs: &mut Vector<&String>) (h: &mut Held) (s: &String) =
+  xs[0] = s
+  xs.push s
+  h.item = s
+  h.both.0 = s
+
+let set_all (tree: &mut Tree) (s: &String) =
+  match &mut tree with
+    | .Leaf leaf -> leaf = s
+    | .Node trees ->
+      for mut t in trees
+        set_all (&mut t) s
+
+let show (tree: &Tree) =
+  match tree with
+    | .Leaf s -> print "leaf #{s}"
+    | .Node trees ->
+      for t in trees
+        show t
+
+/// The first long one, after `short` is in the place of those before it.
+let find (xs: &mut Vector<&String>) (short: &String) : &String =
+  for mut x in xs
+    return x if x.len > 1
+    x = short
+  short
+
+let add (s: &mut String) = s.push '+'
+
+let main () =
+  let (a, b, long) = ("a", "b", "long")
+  let mut xs = [&a]
+  let mut h = Held { item: &a, both: (&a, true) }
+  xs[0] = &b
+  h.item = &b
+  h.both.0 = &b
+  print "#{xs:?} #{h.item} #{h.both:?}"
+  set &mut xs &mut h a
+  print "#{xs:?} #{h.item} #{h.both:?}"
+
+  // The names of a `for mut` and a `match &mut`.
+  let mut old: Vector<&String> = []
+  for mut x in xs
+    old.push x
+    let was = x
+    x = &b
+    print "#{was} #{x} #{x.len} #{[x, &a]:?}"
+  print "#{xs:?} #{old:?}"
+  let mut pairs: Vector<(&String, u32)> = [(&a, 1), (&a, 2)]
+  for mut (x, n) in pairs
+    x = &b
+    n += 1
+  print "#{pairs:?}"
+  let mut o = Some &a
+  match &mut o with
+    | Some x -> x = &b
+    | None -> print "none"
+  print "#{o:?}"
+  match &mut h with
+    | Held { item, both } ->
+      item = &b
+      both.0 = &long
+  print "#{h.item} #{h.both:?}"
+  let mut by_id: Map<u32, &String> = Map.new
+  by_id[1] = &a
+  by_id[1] = &b
+  for mut (_, x) in by_id
+    print x
+    x = &long
+  print "#{by_id:?}"
+  let mut tree: Tree = .Node [.Leaf &a, .Node [.Leaf &a]]
+  set_all (&mut tree) b
+  show tree
+  let mut some = [&a, &long, &a]
+  print "#{find (&mut some) b} #{some:?}"
+
+  // A name for a borrow is only a name.
+  let mut x = &mut xs[0]
+  x = &a
+  print "#{x} #{xs:?}"
+
+  // Behind a `&mut`.
+  let (mut c, mut d) = ("c", "d")
+  let mut texts = [&mut c, &mut d]
+  texts[0].push '!'
+  add &mut texts[0]
+  for mut x in texts
+    x.push '?'
+  let e = Editor { text: &mut c }
+  e.text.push '.'
+  add &mut e.text
+  if let Some x = Some &mut d then x.push '.'
+  print "#{c} #{d}"
+  let mut list = [&a]
+  let lists = [&mut list]
+  lists[0][0] = &b
+  lists[0].push long
+  print "#{list:?}"
+  print "#{a} #{b} #{long}"

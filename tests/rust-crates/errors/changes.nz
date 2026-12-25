@@ -1,6 +1,7 @@
 use Rust.shapes.Card
 use Rust.shapes.Move
 use Rust.shapes.Secret
+use Rust.shapes.sort
 
 let first (xs: &mut Vector<String>) : &mut String = &mut xs[0]
 
@@ -15,3 +16,8 @@ let main () =
   kept.title = "x"
   let secret = Secret { shown: 3 }
   print "#{way:?}"
+  let numbers: Vector<i32> = [2, 1]
+  let mut lists = [&numbers]
+  sort &mut lists[0]
+  let mut cards = [&kept]
+  cards[0].lines.push "x"

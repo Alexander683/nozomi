@@ -253,6 +253,20 @@ fn a_value_that_cant_be_moved_out_has_a_copy_only_if_there_is_one() {
     assert!(lines[3].contains("it can't be copied: borrow it with `&`") && !lines[3].contains("\"fix\":{"), "{out}");
 }
 
+/// A `mut` or a `&mut` doesn't help where the value is behind a plain `&`.
+#[test]
+fn fix_adds_no_mut_for_a_value_behind_a_shared_borrow() {
+    let add = "let add (s: &mut String) = s.push '!'\n\n";
+    for body in ["xs[0].push '!'", "add xs[0]", "for x in xs\n    x.push '!'"] {
+        let text = format!("{add}let main () =\n  let s = \"a\"\n  let xs = [&s]\n  {body}\n  print s\n");
+        let path = file("shared", &text);
+        let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+        assert!(!is_good && out.is_empty(), "{out}");
+        assert!(err.contains("store a `&mut` borrow of it instead") && err.contains("1 error"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+}
+
 /// Borrowing instead of copying, and taking the items with `move`.
 #[test]
 fn what_the_borrow_errors_suggest_is_right() {

@@ -160,16 +160,51 @@ impl<'a> Lowerer<'a> {
                         return;
                     }
                 }
-                let name = root(place).map(source_name).unwrap_or("this").to_string();
-                let e = self.error(
-                    "not-mutable",
-                    &place.span,
-                    format!("`{name}` is a read-only borrow, so it can't be changed"),
-                );
-                e.help = Some("borrow it mutably: `for mut`, `match &mut` or a `&mut` parameter".into());
+                self.read_only(b);
             }
             _ => {}
         }
+    }
+
+    /// `borrow` is a `&`, and something changes the value behind it.
+    fn read_only(&mut self, borrow: &Expr) {
+        let name = root(borrow).map(source_name);
+        let mut from = borrow;
+        while let Kind::Deref(b) | Kind::RefMut(b) = &from.kind {
+            from = b;
+        }
+        let is_part = matches!(from.kind, Kind::Field(..) | Kind::Index(..));
+        let is_stored = match &from.kind {
+            Kind::Local(n) => self.bound.get(n).is_some_and(|at| self.stored_borrows.contains(at)),
+            // Or what a call gives a `&mut` to, such as the entry of a Map.
+            _ => is_part || is_place(borrow),
+        };
+        let message = match name {
+            Some(n) if is_part => {
+                format!("`{n}` holds a read-only borrow here, so the value behind it can't be changed")
+            }
+            Some(n) => format!("`{n}` is a read-only borrow, so it can't be changed"),
+            None => "this is a read-only borrow, so the value behind it can't be changed".into(),
+        };
+        let e = self.error("not-mutable", &borrow.span, message);
+        e.help = Some(if is_stored {
+            "to change the value, store a `&mut` borrow of it instead, as in `[&mut a]`".into()
+        } else {
+            "borrow it mutably: `for mut`, `match &mut` or a `&mut` parameter".into()
+        });
+    }
+
+    /// An error if a `&` leads to `e`, unless that is a parameter whose `&` is
+    /// only inferred.
+    pub(super) fn refuse_shared(&mut self, e: &Expr) -> bool {
+        let value = deref_all(e.clone());
+        let Some(shared) = behind_shared(&value) else { return false };
+        let Kind::Deref(borrow) = &shared.kind else { unreachable!("a `&` leads to it") };
+        let is_inferred = matches!(&borrow.kind, Kind::Local(n) if self.cx.vars[n].param.is_some());
+        if !is_inferred {
+            self.read_only(borrow);
+        }
+        !is_inferred
     }
 
     /// The value itself: a copy, a move, or what the expression made. A
@@ -211,9 +246,11 @@ impl<'a> Lowerer<'a> {
         if matches!(want, Ty::Ref(_)) && self.is_part(&e) {
             return self.borrow(e);
         }
-        if matches!(want, Ty::RefMut(_)) && is_place(&e) {
-            let e = self.borrow_mut(e);
-            return self.same_borrows(e, want);
+        if let Ty::RefMut(to) = want {
+            if is_place(&e) {
+                let e = self.borrow_mut_to(e, to);
+                return self.same_borrows(e, want);
+            }
         }
         if &e.ty == want || diverges(&e) {
             return self.take(e);
@@ -226,7 +263,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         if let Ty::Ref(_) | Ty::RefMut(_) = want {
-            let e = if let Ty::Ref(_) = want { self.borrow(e) } else { self.borrow_mut(e) };
+            let e = if let Ty::RefMut(to) = want { self.borrow_mut_to(e, to) } else { self.borrow(e) };
             return self.same_borrows(e, want);
         }
         if matches!(e.ty, Ty::Ref(_) | Ty::RefMut(_)) {
@@ -274,13 +311,37 @@ impl<'a> Lowerer<'a> {
         let (ty, span) = (e.ty.clone().by_ref(), e.span.clone());
         ex(Kind::Ref(bx(e)), ty, &span)
     }
+    /// The `&mut` of a value. One that a `&` leads to can't be changed.
     pub(super) fn borrow_mut(&mut self, e: Expr) -> Expr {
-        // A place can hold a borrow, and get another one.
+        self.borrow_place_mut(deref_all(e))
+    }
+    /// The `&mut` of a place. What is there can itself be a borrow, and the
+    /// place can get another one.
+    pub(super) fn borrow_mut_of_place(&mut self, e: Expr) -> Expr {
         let e = match (&e.kind, &e.ty) {
             (Kind::Field(..) | Kind::Index(..), Ty::Ref(_)) => e,
-            (_, Ty::RefMut(t)) if matches!(**t, Ty::Ref(_)) => deref(e),
+            (_, t) if borrow_there(t).is_some() => deref(e),
             _ => deref_all(e),
         };
+        self.borrow_place_mut(e)
+    }
+    /// The one of these two that gives a `&mut` to a `to`.
+    pub(super) fn borrow_mut_to(&mut self, e: Expr, to: &Ty) -> Expr {
+        if matches!(to, Ty::Ref(_)) {
+            self.borrow_mut_of_place(e)
+        } else {
+            self.borrow_mut(e)
+        }
+    }
+    /// `&mut xs[0]` where the value is changed, and not which borrow is in `xs`.
+    pub(super) fn mut_of_value(&mut self, e: Expr) -> Expr {
+        if borrow_there(&e.ty).is_some() {
+            self.borrow_mut(e)
+        } else {
+            e
+        }
+    }
+    fn borrow_place_mut(&mut self, e: Expr) -> Expr {
         if matches!(e.kind, Kind::FromRust(..)) {
             self.unsupported(&e.span, "a name for the `&mut` of text or a list inside a Rust value");
         }

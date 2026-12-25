@@ -88,7 +88,7 @@ impl<'a> Lowerer<'a> {
                 self.by_name_alone(expr, "&", span);
                 let x = if *mutable { self.changing(expr) } else { self.expr(expr, None) };
                 if *mutable {
-                    self.borrow_mut(x)
+                    self.borrow_mut_of_place(x)
                 } else {
                     self.borrow(x)
                 }

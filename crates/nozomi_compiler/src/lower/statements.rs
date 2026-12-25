@@ -72,13 +72,20 @@ impl<'a> Lowerer<'a> {
                 let x = if matches!(x.ty, Ty::Future(_)) { self.kept(x, None) } else { x };
                 let simple = matches!(pat.kind, PatKind::Bind { .. });
                 let value = if simple {
-                    self.take(x)
+                    // `let mut x = &mut xs[0]`, where the item is a borrow: `x`
+                    // is that borrow, and can become another one.
+                    self.take(if borrow_there(&x.ty).is_some() { deref(x) } else { x })
                 } else {
                     match &value.kind {
                         ExprKind::Move(_) => self.take(x),
                         _ => self.borrow_place(x),
                     }
                 };
+                if let (Kind::Copy(from), Ty::Ref(_)) = (&value.kind, &value.ty) {
+                    if !matches!(from.kind, Kind::Local(_)) {
+                        self.stored_borrows.insert(pat.span.start);
+                    }
+                }
                 // The `else` can't see the names the pattern binds.
                 let else_ = else_.as_ref().map(|e| self.tail(e, &Ty::Unit));
                 let pat = self.pat(pat, &value.ty.clone());
@@ -395,6 +402,9 @@ impl<'a> Lowerer<'a> {
         } else {
             None
         };
+        if matches!((&iter, elem), (Iter::Items(x), Ty::Ref(_)) if matches!(x.ty, Ty::Vector(_))) {
+            self.stored_borrows.insert(pat.span.start);
+        }
         let over = match &iter {
             Iter::Items(x) | Iter::Parts(x) | Iter::Rust(x, _) | Iter::User(x, _) => Some(x.span.clone()),
             _ => None,

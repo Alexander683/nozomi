@@ -275,7 +275,7 @@ impl<'a> Lowerer<'a> {
                     e.help = Some("say so at the call: write `&mut` before it (D256)".into());
                     e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
                 }
-                x
+                self.mut_of_value(x)
             }
             RustTy::Fn(_, ret) => {
                 if ret.holds_borrow() {

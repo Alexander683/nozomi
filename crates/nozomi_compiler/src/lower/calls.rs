@@ -420,7 +420,7 @@ impl<'a> Lowerer<'a> {
             out.push(match g {
                 Some(a) if matches!(t, Ty::RefMut(_)) => {
                     let x = self.arg(a, None);
-                    self.said_mut(&x, &def.name);
+                    let x = if self.said_mut(&x, &def.name) { self.own_as(x, &t) } else { x };
                     self.same_borrows(x, &t)
                 }
                 Some(a) => match &t {
@@ -538,8 +538,8 @@ impl<'a> Lowerer<'a> {
         match (tn, name) {
             ("Ptr", "from_mut" | "from_ref") => {
                 let x = self.arg(&args[0].1, None);
-                if name == "from_mut" {
-                    let x = self.borrow_mut(x);
+                if let ("from_mut", Ty::Ptr(to, _)) = (name, &ty) {
+                    let x = self.borrow_mut_to(x, to);
                     std(Kind::Std("ptr.from_mut", vec![x]))
                 } else {
                     let x = self.borrow(x);
@@ -592,7 +592,7 @@ impl<'a> Lowerer<'a> {
             }
             ("Intrinsics", "replace") => {
                 let place = self.arg(&args[0].1, None);
-                let (place, x) = (self.borrow_mut(place), self.arg_as(&args[1].1, &ty));
+                let (place, x) = (self.borrow_mut_to(place, &ty), self.arg_as(&args[1].1, &ty));
                 std(Kind::Std("replace", vec![place, x]))
             }
             ("Intrinsics", "hash") => {
@@ -689,21 +689,27 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// An argument that the function changes needs a `&mut` at the call.
-    pub(super) fn said_mut(&mut self, x: &Expr, function: &str) {
+    /// An argument that the function changes needs a `&mut` at the call. Is
+    /// there one?
+    pub(super) fn said_mut(&mut self, x: &Expr, function: &str) -> bool {
         let borrow = if let Kind::Dyn(x) = &x.kind { x } else { x };
         if matches!(borrow.kind, Kind::RefMut(_)) {
-            return;
+            return true;
         }
         let is_value = self.value_of.is_some_and(|f| f.span == x.span);
+        // A `&mut` wouldn't help here.
+        if !is_value && self.refuse_shared(x) {
+            return false;
+        }
         let e = self.error("missing-mut-borrow", &x.span, format!("`{function}` changes this argument"));
         if is_value {
             e.help =
                 Some(format!("a function that changes its argument can't be a value: call it, `{function} &mut x`"));
-            return;
+            return false;
         }
         e.help = Some("say so at the call: write `&mut` before it (D256)".into());
         e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
+        false
     }
 
     /// A call of a method in `std/core/map.nz`.

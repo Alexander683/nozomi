@@ -1,0 +1,119 @@
+/// A `mut` container can get other borrows, but what is behind a plain `&` in
+/// it never changes.
+trait Grow
+  val grow : &mut self -> ()
+
+impl Grow for String
+  let grow &mut self = self.push '!'
+
+struct Cat
+  name: String
+  lives: u32
+
+impl Cat
+  let die &mut self =
+    self.lives -= 1
+
+struct Held<T>
+  item: T
+
+enum Tree
+  | Leaf &String
+  | Node Vector<Tree>
+
+let add (s: &mut String) = s.push '!'
+let shout s = s.push '!'
+let set<T> (place: &mut T) (value: T) =
+  place = value
+let grow_it (x: &mut dyn Grow) = x.grow
+let first (xs: &mut Vector<&String>) : &mut String = &mut xs[0]
+
+let items (s: &String) (cat: &Cat) (words: &Vector<String>) =
+  let mut xs = [s]
+  xs[0].push '!'
+  xs[0].grow
+  let mut cats = [cat]
+  cats[0].die
+  cats[0].lives += 1
+  cats[0].name = "z"
+  cats[0].name.push '!'
+  let mut lists = [words]
+  lists[0].sort
+  lists[0][0] = "z"
+  for mut word in lists[0]
+    word.push '!'
+
+let without_mut (s: &String) =
+  let xs = [s]
+  xs[0].push '!'
+  add xs[0]
+
+let nested (s: &String) (words: &Vector<String>) =
+  let mut held = Held { item: s }
+  held.item.push '!'
+  let mut pair = (s, true)
+  pair.0.push '!'
+  let mut deep = [Held { item: (words, true) }]
+  deep[0].item.0.push "z"
+  deep[0].item.0[0].push '!'
+  let mut by_id: Map<u32, &String> = Map.new
+  by_id[1] = s
+  by_id[1].push '!'
+
+let arguments (s: &String) =
+  let mut xs = [s]
+  add &mut xs[0]
+  shout &mut xs[0]
+  set &mut xs[0] "z"
+  grow_it (dyn &mut xs[0])
+  let x: &mut String = &mut xs[0]
+  let held = Held { item: &mut xs[0] }
+  held.item.push '!'
+
+let grow_all (tree: &mut Tree) =
+  match &mut tree with
+    | .Leaf s -> s.push '!'
+    | .Node trees ->
+      for mut t in trees
+        grow_all &mut t
+
+let names (s: &String) (cat: &Cat) =
+  let mut xs = [s]
+  for mut x in xs
+    x.push '!'
+  for x in xs
+    x.push '!'
+  for mut (c, _) in [(cat, true)]
+    c.lives = 1
+  let mut o = Some s
+  if let Some x = &mut o then x.push '!'
+  let mut x = xs[0]
+  x.push '!'
+
+let functions (s: &String) =
+  let mut xs = [s]
+  let f = fun () -> xs[0].push '!'
+  f ()
+  let g () = xs[0].push '!'
+  g
+
+let through_a_mut () =
+  let mut s = "a"
+  let one = [&mut s]
+  let mut both = [&one]
+  both[0][0].push '!'
+
+let main () =
+  let (s, words) = ("a", ["b"])
+  let cat = Cat { name: "c", lives: 9 }
+  items s cat words
+  without_mut s
+  nested s words
+  arguments s
+  let mut tree: Tree = .Leaf &s
+  grow_all &mut tree
+  names s cat
+  functions s
+  through_a_mut
+  let mut xs = [&s]
+  (first &mut xs).push '!'

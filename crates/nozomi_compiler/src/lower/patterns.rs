@@ -5,11 +5,17 @@ use super::*;
 impl<'a> Lowerer<'a> {
     /// Lower a pattern against a value of type `ty` and declare its names.
     pub(super) fn pat(&mut self, p: &APat, ty: &Ty) -> Pat {
+        if matches!(ty, Ty::Ref(t) | Ty::RefMut(t) if matches!(**t, Ty::Ref(_))) {
+            self.stored_borrows.insert(p.span.start);
+        }
         // What a part of the value looks like through the same reference.
         let (base, through): (&Ty, fn(Ty) -> Ty) = match ty {
             Ty::Ref(t) if matches!(**t, Ty::Ref(_)) => return Pat::Deref(false, bx(self.pat(p, t))),
             Ty::Ref(t) => (t, |t| t.by_ref()),
-            Ty::RefMut(t) if matches!(**t, Ty::Ref(_)) => return Pat::Deref(false, bx(self.pat(p, t))),
+            // A name is one for the place, which can get another borrow.
+            Ty::RefMut(t) if matches!(**t, Ty::Ref(_)) && !matches!(p.kind, PatKind::Bind { .. }) => {
+                return Pat::Deref(false, bx(self.pat(p, t)))
+            }
             Ty::RefMut(t) => (t, |t| Ty::RefMut(Box::new(t))),
             t => (t, |t| t),
         };
@@ -133,7 +139,13 @@ impl<'a> Lowerer<'a> {
     }
     pub(super) fn part(&mut self, p: &APat, field: Ty, through: fn(Ty) -> Ty) -> Pat {
         match &field {
-            Ty::Ref(_) => Pat::Deref(false, bx(self.pat(p, &field))),
+            Ty::Ref(_) if matches!((through(Ty::Unit), &p.kind), (Ty::RefMut(_), PatKind::Bind { .. })) => {
+                self.pat(p, &through(field))
+            }
+            Ty::Ref(_) => {
+                self.stored_borrows.insert(p.span.start);
+                Pat::Deref(false, bx(self.pat(p, &field)))
+            }
             Ty::RefMut(to) if matches!(through(Ty::Unit), Ty::Ref(_)) => {
                 Pat::Deref(false, bx(self.pat(p, &to.clone().by_ref())))
             }
@@ -193,7 +205,14 @@ impl<'a> Lowerer<'a> {
                 });
                 let arm = self.scoped(|l| {
                     l.from = Some(subject.span.clone());
-                    let pat = l.arm_pat(&p, &sty, is_copy);
+                    let pat = match borrow_there(&sty) {
+                        // A name for a whole borrow is a copy of it, as in a `let`.
+                        Some(borrow) if matches!(p.kind, PatKind::Bind { .. }) => {
+                            l.stored_borrows.insert(p.span.start);
+                            Pat::Deref(false, bx(l.arm_pat(&p, borrow, is_copy)))
+                        }
+                        _ => l.arm_pat(&p, &sty, is_copy),
+                    };
                     l.from = None;
                     crate::core::Arm { pat, guard, body: l.tail(&arm.body, want) }
                 });

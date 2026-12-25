@@ -276,6 +276,9 @@ impl<'a> Lowerer<'a> {
             ExprKind::Name(n) => match self.lookup(n) {
                 Some(Entry::Var(core)) => {
                     let Var { ty, param, .. } = &self.cx.vars[&core];
+                    if let Some(borrow) = borrow_there(ty) {
+                        return Some(borrow.clone());
+                    }
                     // The function decides whether it takes such a parameter.
                     let is_plain = param.is_some() || matches!(ty, Ty::RefMut(_)) || self.cx.parts.contains(&core);
                     if is_plain {

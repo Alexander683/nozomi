@@ -199,7 +199,7 @@ impl<'a> Lowerer<'a> {
                     "store" => {
                         let items = self.arg(&a(0), None);
                         self.said_mut(&items, name);
-                        xs.extend([items, self.arg_as(&a(1), &usize_)]);
+                        xs.extend([self.mut_of_value(items), self.arg_as(&a(1), &usize_)]);
                     }
                     "choose" => xs.extend(args.iter().map(|x| self.arg_as(&x.1, &ty))),
                     _ => xs.extend(args.iter().map(|x| self.arg_as(&x.1, &base))),

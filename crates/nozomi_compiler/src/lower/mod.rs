@@ -172,6 +172,8 @@ struct Lowerer<'a> {
     /// Names in patterns that are copies of a part of another value, by place,
     /// and whether the pattern being read makes such names.
     copied_parts: HashSet<usize>,
+    /// Names for a `&` that another value holds, by place.
+    stored_borrows: HashSet<usize>,
     sees_copies: bool,
     /// What each name of a `for` or a `match` is borrowed from, by the place
     /// of the name, and the same for the pattern being read.
@@ -242,6 +244,7 @@ fn lower_from<'a>(
         at: 0..0,
         bound: HashMap::new(),
         copied_parts: HashSet::new(),
+        stored_borrows: HashSet::new(),
         lent_from: HashMap::new(),
         from: None,
         sees_copies: false,
@@ -372,6 +375,13 @@ fn deref_all(mut e: Expr) -> Expr {
         e = deref(e);
     }
     e
+}
+/// The `&T` in a `&mut &T`, which is a place that has a borrow.
+fn borrow_there(t: &Ty) -> Option<&Ty> {
+    match t {
+        Ty::RefMut(t) if matches!(**t, Ty::Ref(_)) => Some(t),
+        _ => None,
+    }
 }
 /// The variable a place starts from, for messages.
 fn root(e: &Expr) -> Option<&str> {

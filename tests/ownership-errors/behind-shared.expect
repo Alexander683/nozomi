@@ -1,0 +1,32 @@
+29: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+33: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+34: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+36: error[not-mutable]: `cats` holds a read-only borrow here, so the value behind it can't be changed
+37: error[not-mutable]: `cats` holds a read-only borrow here, so the value behind it can't be changed
+38: error[not-mutable]: `cats` holds a read-only borrow here, so the value behind it can't be changed
+39: error[not-mutable]: `cats` holds a read-only borrow here, so the value behind it can't be changed
+41: error[not-mutable]: `lists` holds a read-only borrow here, so the value behind it can't be changed
+42: error[not-mutable]: `lists` holds a read-only borrow here, so the value behind it can't be changed
+43: error[not-mutable]: `lists` holds a read-only borrow here, so the value behind it can't be changed
+48: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+49: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+53: error[not-mutable]: `held` holds a read-only borrow here, so the value behind it can't be changed
+55: error[not-mutable]: `pair` holds a read-only borrow here, so the value behind it can't be changed
+57: error[not-mutable]: `deep` holds a read-only borrow here, so the value behind it can't be changed
+58: error[not-mutable]: `deep` holds a read-only borrow here, so the value behind it can't be changed
+61: error[not-mutable]: this is a read-only borrow, so the value behind it can't be changed
+65: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+66: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+67: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+68: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+69: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+71: error[not-mutable]: `held` holds a read-only borrow here, so the value behind it can't be changed
+75: error[not-mutable]: `s` is a read-only borrow, so it can't be changed
+83: error[not-mutable]: `x` is a read-only borrow, so it can't be changed
+85: error[not-mutable]: `x` is a read-only borrow, so it can't be changed
+87: error[not-mutable]: `c` is a read-only borrow, so it can't be changed
+89: error[not-mutable]: `x` is a read-only borrow, so it can't be changed
+91: error[not-mutable]: `x` is a read-only borrow, so it can't be changed
+95: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+97: error[not-mutable]: `xs` holds a read-only borrow here, so the value behind it can't be changed
+104: error[not-mutable]: `both` holds a read-only borrow here, so the value behind it can't be changed

@@ -6,6 +6,7 @@ use crate::core::DynMethod;
 impl<'a> Lowerer<'a> {
     /// A borrow as a `&dyn Shape` or a `&mut dyn Shape`.
     pub(super) fn as_dyn(&mut self, x: Expr, to: Ty) -> Expr {
+        let x = self.mut_of_value(x);
         let of = x.ty.strip().clone();
         if of == to {
             return x;

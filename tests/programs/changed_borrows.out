@@ -1,0 +1,17 @@
+["b"] b ("b", true)
+["a", "a"] a ("a", true)
+a b 1 ["b", "a"]
+a b 1 ["b", "a"]
+["b", "b"] ["a", "a"]
+[("b", 2), ("b", 3)]
+Some "b"
+b ("long", true)
+b
+{1: "long"}
+leaf b
+leaf b
+long ["b", "long", "a"]
+a ["b", "b"]
+c!+?.+ d?.
+["b", "long"]
+a b long
