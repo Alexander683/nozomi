@@ -19,4 +19,7 @@ let main () =
   print "#{sum.load .Relaxed}"
 ```
 
+A socket, a future or a value with a raw pointer stays on the thread that made
+it, so a `par for` can't use one at all.
+
 To change the items themselves, write `par for mut item in items`.

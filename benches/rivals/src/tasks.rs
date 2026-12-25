@@ -1,0 +1,76 @@
+//! Tokio, on one thread.
+
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::{JoinSet, LocalSet};
+
+pub fn races() -> Vec<crate::Race> { vec![("echo", "tokio", echo), ("tasks", "tokio", tasks)] }
+
+fn run(main: impl Future<Output = ()>) {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    LocalSet::new().block_on(&runtime, main);
+}
+
+fn echo() {
+    async fn echo(mut socket: TcpStream) {
+        let mut buffer = vec![0; 8192];
+        loop {
+            let count = socket.read(&mut buffer).await.unwrap();
+            if count == 0 {
+                return;
+            }
+            socket.write_all(&buffer[..count]).await.unwrap();
+        }
+    }
+    async fn ask(address: std::net::SocketAddr, rounds: usize) -> usize {
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        socket.set_nodelay(true).unwrap();
+        let (message, mut buffer, mut total) = ([7; 64], vec![0; 8192], 0);
+        for _ in 0..rounds {
+            socket.write_all(&message).await.unwrap();
+            let mut left = message.len();
+            while left > 0 {
+                let count = socket.read(&mut buffer).await.unwrap();
+                left -= count;
+                total += count;
+            }
+        }
+        total
+    }
+    run(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut clients = JoinSet::new();
+        let mut servers = JoinSet::new();
+        for _ in 0..50 {
+            clients.spawn_local(ask(address, 400));
+        }
+        for _ in 0..50 {
+            let (socket, _) = listener.accept().await.unwrap();
+            socket.set_nodelay(true).unwrap();
+            servers.spawn_local(echo(socket));
+        }
+        println!("{}", clients.join_all().await.iter().sum::<usize>());
+        servers.join_all().await;
+    });
+}
+
+fn tasks() {
+    async fn work(n: u64) -> u64 {
+        tokio::time::sleep(Duration::from_millis(n % 5)).await;
+        let (a, b) = tokio::join!(double(n), double(n + 1));
+        a + b
+    }
+    async fn double(n: u64) -> u64 { n * 2 }
+    run(async {
+        let mut sum = 0;
+        for round in 0..10 {
+            let works: Vec<_> = (0..20000).map(|n| tokio::task::spawn_local(work(n + round))).collect();
+            for work in works {
+                sum += work.await.unwrap();
+            }
+        }
+        println!("{sum}");
+    });
+}

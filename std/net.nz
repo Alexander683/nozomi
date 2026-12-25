@@ -1,0 +1,67 @@
+struct TcpListener
+  socket: *mut u8
+
+struct TcpStream
+  socket: *mut u8
+
+impl Drop for TcpListener
+  let drop &mut self = Intrinsics.net_close self.socket
+
+impl Drop for TcpStream
+  let drop &mut self = Intrinsics.net_close self.socket
+
+impl Display for Error
+  let fmt &self =
+    match self with
+      | .Stopped why -> "#{why}"
+      | .Refused -> "nothing listens at this address"
+      | .Closed -> "the other side is gone"
+      | .AddressInUse -> "another program listens at this address"
+      | .UnknownName -> "no computer has this name"
+      | .Other why -> why.clone
+
+/// Why the last call of an intrinsic didn't work.
+let problem () : Error =
+  match Intrinsics.net_problem with
+    | 1 -> .Stopped .Cancelled
+    | 2 -> .Stopped .TimedOut
+    | 3 -> .Refused
+    | 4 -> .Closed
+    | 5 -> .AddressInUse
+    | 6 -> .UnknownName
+    | _ -> .Other Intrinsics.net_message
+
+let checked (is_good: bool) = if is_good then Ok () else Err problem
+
+let async connect address =
+  let socket = await Intrinsics.net_connect address
+  if socket.is_null then Err problem else Ok TcpStream { socket }
+
+let listen address =
+  let socket = Intrinsics.net_listen address
+  if socket.is_null then Err problem else Ok TcpListener { socket }
+
+impl TcpListener
+  let async accept &self =
+    let socket = await Intrinsics.net_accept self.socket
+    if socket.is_null then Err problem else Ok TcpStream { socket }
+
+  let address &self = Intrinsics.net_address self.socket
+
+impl TcpStream
+  let async read &self (buffer: &mut Vector<u8>) =
+    if await Intrinsics.net_read self.socket &mut buffer then Ok &buffer else Err problem
+
+  let async read_all &self =
+    let mut all = []
+    let mut buffer = []
+    while true
+      let bytes = try await self.read &mut buffer
+      return Ok all if bytes.is_empty
+      all.extend bytes.clone
+
+  let async write &self bytes = checked (await Intrinsics.net_write self.socket bytes)
+  let async write_text &self text = checked (await Intrinsics.net_write_text self.socket text)
+  let finish &self = checked (Intrinsics.net_finish self.socket)
+  let peer &self = Intrinsics.net_peer self.socket
+  let address &self = Intrinsics.net_address self.socket

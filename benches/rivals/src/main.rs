@@ -2,6 +2,7 @@
 //! C++. `rivals` lists what there is, and `rivals map_get hashbrown` runs one.
 
 mod maps;
+mod tasks;
 mod texts;
 mod vectors;
 
@@ -17,7 +18,7 @@ impl Random {
 }
 
 fn main() {
-    let all: Vec<Race> = [maps::races(), texts::races(), vectors::races()].concat();
+    let all: Vec<Race> = [maps::races(), tasks::races(), texts::races(), vectors::races()].concat();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [bench, library] => match all.iter().find(|r| r.0 == bench && r.1 == library) {

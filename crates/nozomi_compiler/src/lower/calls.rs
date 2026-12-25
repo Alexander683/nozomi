@@ -143,6 +143,9 @@ impl<'a> Lowerer<'a> {
                 match self.lookup(n) {
                     Some(Entry::Var(core)) => {
                         let x = self.local(&core, &f.span);
+                        if self.cx.shared.contains(&core) {
+                            self.no_threads(&format!("`{}`", source_name(&core)), &x.ty, &f.span);
+                        }
                         return if args.is_empty() { x } else { self.call_value(x, args, span) };
                     }
                     Some(Entry::Fn(lf)) => {
@@ -471,6 +474,8 @@ impl<'a> Lowerer<'a> {
             ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
             ("Intrinsics", "now") => return std(Kind::Std("time.now", vec![])),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
+            ("Intrinsics", "net_problem") => return std(Kind::Std("net.problem", vec![])),
+            ("Intrinsics", "net_message") => return std(Kind::Std("net.message", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
             ("Io", "read_all") => return std(Kind::Std("io.read_all", vec![])),
             (_, "MAX") if int => return std(Kind::Limit("MAX")),
@@ -497,6 +502,19 @@ impl<'a> Lowerer<'a> {
             ("Intrinsics", "sleep") => {
                 let nanos = self.arg_as(&args[0].1, &Ty::Int("u64"));
                 std(Kind::Std("time.sleep", vec![nanos]))
+            }
+            ("Intrinsics", _) if let Some(call) = net_call(name) => {
+                let given: Vec<Expr> = args.iter().map(|a| self.arg(&a.1, None)).collect();
+                let as_needed = |x: Expr| match x.ty.strip().clone() {
+                    pointer @ Ty::Ptr(..) => self.own_as(x, &pointer),
+                    _ if call == "net.read" => self.borrow_mut(x),
+                    _ => self.borrow(x),
+                };
+                std(Kind::Std(call, given.into_iter().map(as_needed).collect()))
+            }
+            ("String", "from_utf8") => {
+                let bytes = self.arg(&args[0].1, None);
+                std(Kind::Std("string.from_utf8", vec![self.borrow(bytes)]))
             }
             ("Intrinsics", "alloc") => {
                 let n = self.arg_as(&args[0].1, &usize_);
@@ -790,4 +808,21 @@ impl<'a> Lowerer<'a> {
         let mut defaults = traits.filter_map(|tr| self.t.defaults.get(tr)).flatten();
         own.or_else(|| defaults.find(|d| d.name == name).copied())
     }
+}
+
+/// What the runtime has for `std/net.nz`.
+fn net_call(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "net_listen" => "net.listen",
+        "net_connect" => "net.connect",
+        "net_accept" => "net.accept",
+        "net_read" => "net.read",
+        "net_write" => "net.write",
+        "net_write_text" => "net.write_text",
+        "net_finish" => "net.finish",
+        "net_address" => "net.address",
+        "net_peer" => "net.peer",
+        "net_close" => "net.close",
+        _ => return None,
+    })
 }

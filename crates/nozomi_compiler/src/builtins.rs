@@ -735,7 +735,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span),
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
-        ("String", "from") => "String.from".to_string(),
+        ("String", "from" | "from_utf8") => format!("String.{name}"),
         ("Atomic", "new") => "Atomic.new".to_string(),
         ("Fs", "read" | "write") => format!("Fs.{name}"),
         (t, "from" | "try_from") if INTS.contains(&t) || matches!(t, "f32" | "f64" | "char") => {
@@ -950,6 +950,11 @@ pub fn call<'a>(
             let n = as_int(&a(0)?, span)?;
             let x = a(1)?;
             Ok(Value::list((0..n.max(0)).map(|_| x.deep_clone()).collect()))
+        }
+        "String.from_utf8" => {
+            let bytes =
+                items_of(&a(0)?, span)?.iter().map(|b| as_int(b, span).map(|b| b as u8)).collect::<Result<_, _>>()?;
+            Ok(Value::option(String::from_utf8(bytes).ok().map(Value::str)))
         }
         "Atomic.new" => Ok(Value::Atomic(Rc::new(RefCell::new(a(0)?)))),
         "atomic.load" | "atomic.store" | "atomic.swap" | "atomic.fetch_add" | "atomic.fetch_sub" => {

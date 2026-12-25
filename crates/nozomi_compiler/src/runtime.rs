@@ -795,6 +795,9 @@ pub fn rust_error(e: Error) -> Box<dyn std::error::Error + Send + Sync> { rust_t
 pub fn clone<T: Clone>(x: &T) -> T { x.clone() }
 pub fn drop<T>(_: T) {}
 
+pub fn string_from_utf8(bytes: &Vector<u8>) -> Option<String> {
+    std::str::from_utf8(bytes).ok().map(|text| text.to_string().into())
+}
 pub fn string_lower(s: &String) -> String { s.to_lowercase().into() }
 pub fn string_upper(s: &String) -> String { s.to_uppercase().into() }
 #[inline]
