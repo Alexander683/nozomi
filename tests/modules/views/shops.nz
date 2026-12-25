@@ -6,7 +6,7 @@ struct Shop
 impl Shop
   let new () = Self { orders: [1, 2], log: [], lines: 0 }
 
-  let all &self = self.orders
+  let orders &self = self.orders
 
   let note &mut self line =
     self.count_line

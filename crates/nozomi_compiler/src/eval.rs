@@ -56,6 +56,8 @@ pub struct Interp<'a> {
     /// a `u8` traps at 256.
     pub int_ops: HashMap<Span, IntType>,
     pub singles: HashSet<Span>,
+    /// Where `x.name` is a method, also if `x` has a field with that name.
+    method_calls: HashSet<Span>,
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
     /// What the function that just returned left in its receiver and its
@@ -90,6 +92,7 @@ pub fn run_checked(
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
     it.singles = facts.singles;
+    it.method_calls = facts.method_calls;
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
     let result = it.run_file(file, args);
@@ -112,6 +115,7 @@ impl<'a> Interp<'a> {
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
             singles: HashSet::new(),
+            method_calls: HashSet::new(),
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
             lent: Lent::default(),
@@ -1430,7 +1434,7 @@ impl<'a> Interp<'a> {
     /// A type with its own `Display` as that text, and any other value as it is.
     pub fn displayed(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
         if self.has_method(&v, "fmt") {
-            self.member(&v, "fmt", span)
+            self.method(&v, "fmt", span)
         } else {
             Ok(v)
         }
@@ -1458,7 +1462,7 @@ impl<'a> Interp<'a> {
     }
 
     fn call_member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
-        match self.member(v, name, span)? {
+        match self.method(v, name, span)? {
             f @ Value::Func(_) => self.apply(&f, vec![], span),
             value => Ok(value),
         }
@@ -1478,6 +1482,7 @@ impl<'a> Interp<'a> {
     pub fn member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         match v {
             Value::Type(t) => return self.associated(t.clone(), name, span),
+            _ if self.method_calls.contains(span) => {}
             Value::Struct(o) => {
                 if let TypeKind::Struct { fields } = &o.ty.kind {
                     if let Some(i) = fields.iter().position(|f| f == name) {
@@ -1502,7 +1507,10 @@ impl<'a> Interp<'a> {
             }
             _ => {}
         }
-        // User methods.
+        self.method(v, name, span)
+    }
+
+    fn method(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         let ty = match v {
             Value::Struct(o) => Some(o.ty.clone()),
             Value::Variant(var) if var.ty.is_some() => var.ty.clone(),
@@ -1542,7 +1550,7 @@ impl<'a> Interp<'a> {
             if !takes_steps(name) {
                 items = self.collected(items)?;
             }
-            return self.member(&items, name, span);
+            return self.method(&items, name, span);
         }
         builtins::method(self, v, name, span)
     }

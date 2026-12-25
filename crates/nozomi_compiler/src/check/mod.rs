@@ -307,6 +307,8 @@ pub struct Facts {
     pub int_ops: HashMap<Span, &'static str>,
     /// Where a number or an operation is an `f32`.
     pub singles: HashSet<Span>,
+    /// Where `x.name` is a method, also if `x` has a field with that name.
+    pub method_calls: HashSet<Span>,
     /// The enum of each `.Variant`, by its span: two enums can have
     /// variants of the same name.
     pub variants: HashMap<Span, String>,
@@ -344,6 +346,8 @@ pub struct Typed<'a> {
     pub promised: HashMap<*const FnDef, &'a ValDef>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
+    /// `Facts::method_calls`
+    pub method_calls: HashSet<Span>,
     /// The type that each `T.default` and `Self.zero` asks.
     pub asked: HashMap<Span, Ty>,
     /// The type of each function in an `impl` that has no `self`.
@@ -424,6 +428,7 @@ pub struct Checker<'a> {
     trait_methods: HashMap<String, Vec<NodeId>>,
     /// Where they are used.
     trait_calls: HashSet<Span>,
+    method_calls: HashSet<Span>,
     asked: HashMap<Span, Ty>,
     self_types: HashMap<*const FnDef, Ty>,
     /// The type parameters each function's annotations can name.
@@ -475,6 +480,7 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
         }
     }
     facts.is_parallel = c.is_parallel;
+    facts.method_calls = std::mem::take(&mut c.method_calls);
     for (span, t) in std::mem::take(&mut c.map_entries) {
         match c.resolve(&t) {
             Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => {
@@ -547,6 +553,7 @@ impl<'a> Checker<'a> {
             shapes: None,
             trait_methods: HashMap::new(),
             trait_calls: HashSet::new(),
+            method_calls: HashSet::new(),
             asked: HashMap::new(),
             self_types: HashMap::new(),
             fn_generics: HashMap::new(),
@@ -616,6 +623,7 @@ impl<'a> Checker<'a> {
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
         t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
+        t.method_calls = self.method_calls.clone();
         t.asked = std::mem::take(&mut self.asked);
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         t.param_items = self.params.iter().enumerate().filter_map(|(i, p)| Some((i as u32, p.of.clone()?))).collect();

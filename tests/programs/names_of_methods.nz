@@ -1,0 +1,46 @@
+// Fields with the names of methods that the compiler calls by itself.
+struct Odd
+  fmt: u32
+  cmp: u32
+  eq: u32
+
+impl Display for Odd
+  let fmt &self = "odd #{self.fmt}"
+
+struct Bag
+  iter: Vector<u32>
+  take: u32
+
+impl Bag
+  let iter &self : &Vector<u32> = self.iter
+
+struct Walk
+  next: u32
+  map: u32
+
+impl Iterator for Walk
+  type Item = u32
+  let next &mut self =
+    self.next += 1
+    if self.next < 5 then Some self.next else None
+
+let sum_all<T: Iterator<Item = u32>> (walk: T) : u32 = walk.take 2 |> .sum
+
+struct Copyish deriving Clone, Debug
+  clone: u32
+  len: u32
+
+let main () =
+  let a = Odd { fmt: 1, cmp: 5, eq: 1 }
+  let b = Odd { fmt: 2, cmp: 4, eq: 1 }
+  print "#{a} #{b} #{a.cmp} #{a.fmt}"
+  let bag = Bag { iter: [1, 2, 3], take: 9 }
+  for x in bag
+    print "#{x} #{bag.take}"
+  print "#{bag.iter.len}"
+  let walk = Walk { next: 0, map: 7 }
+  print "#{walk.map}"
+  print "#{walk.filter (fun n -> n > 1) |> .sum}"
+  print "#{sum_all (Walk { next: 1, map: 7 })}"
+  let c = Copyish { clone: 3, len: 2 }
+  print "#{c:?} #{c.clone} #{c.len}"
