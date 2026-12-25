@@ -1367,7 +1367,7 @@ impl nz::Show for {name} {{
                         (None, Some(p)) => format!("out.push_str(&format!(\"{{:.{p}}}\", *v))"),
                         _ => show("out", false),
                     };
-                    put!(self, "; nz::pad(text, {:?}, {align:?}, {}, |out| {body}); }} ", s.fill, s.width);
+                    put!(self, "; nz::pad(text, {align:?}, {}, |out| {body}); }} ", s.width);
                 }
             }
         }
@@ -1434,6 +1434,7 @@ impl nz::Show for {name} {{
                         | "vector.insert"
                         | "vector.remove"
                         | "vector.slice"
+                        | "vector.slice_from"
                         | "vector.append"
                         | "lanes.load"
                         | "lanes.store"

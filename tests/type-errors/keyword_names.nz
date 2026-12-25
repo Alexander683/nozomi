@@ -1,0 +1,7 @@
+struct Order
+  type: String
+
+let double (match: u32) = match * 2
+
+let main () =
+  let while = 3

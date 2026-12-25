@@ -116,6 +116,15 @@ impl Vector<T>
         best = Some (item.clone, new)
     best.map (fun (item, _) -> item)
 
+  /// `order a b` is below zero when `a` comes first, as in `f64.total_cmp`.
+  let max_with &self (order: &T -> &T -> i32) =
+    let mut best = 0
+    for i in 1..self.len
+      if order self[i] self[best] > 0 then best = i
+    self.get best |> .map .clone
+
+  let min_with &self (order: &T -> &T -> i32) = self.max_with fun a b -> order b a
+
   /// Largest key first.
   let top_by<K: Ord> &self (count: usize) (key: &T -> K) =
     let mut best = []

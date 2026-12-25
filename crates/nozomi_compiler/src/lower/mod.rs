@@ -146,6 +146,8 @@ struct Lowerer<'a> {
     mutable: HashMap<usize, (Span, String)>,
     changed_names: HashSet<usize>,
     warnings: Vec<CheckError>,
+    /// The calls that a function returns the result of.
+    last_steps: HashSet<Span>,
     /// The function that is being made a value.
     value_of: Option<E<'a>>,
     cx: Ctx<'a>,
@@ -189,6 +191,7 @@ fn lower_from<'a>(
         bound: HashMap::new(),
         borrows: HashMap::new(),
         warnings: Vec::new(),
+        last_steps: HashSet::new(),
         mutable: HashMap::new(),
         changed_names: HashSet::new(),
         value_of: None,
@@ -342,14 +345,67 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// The calls that make the result of a body: `xs.take 2` in `Some (xs.take 2)`.
+fn last_steps(body: &ast::Expr, out: &mut HashSet<Span>) {
+    match &body.kind {
+        ExprKind::Block(statements) => {
+            if let Some(ast::Stmt::Expr(e)) = statements.last() {
+                last_steps(e, out);
+            }
+        }
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            last_steps(then, out);
+            else_.iter().for_each(|e| last_steps(e, out));
+        }
+        ExprKind::Match { arms, .. } => arms.iter().for_each(|a| last_steps(&a.body, out)),
+        ExprKind::Call(f, args) if matches!(&f.kind, ExprKind::Name(n) if matches!(n.as_str(), "Some" | "Ok" | "Err")) =>
+        {
+            args.iter().for_each(|a| last_steps(&a.value, out));
+        }
+        _ => {
+            // The first step gives the elements away, so no later one may use
+            // the Vector.
+            let (mut at, mut later) = (body, Vec::new());
+            let Some((mut from, mut args)) = step(at) else { return };
+            while let Some(next) = step(from) {
+                args.iter().for_each(|a| check::names_in(&a.value, &mut later));
+                at = from;
+                (from, args) = next;
+            }
+            if matches!(&at.kind, ExprKind::Call(f, _) if matches!(&f.kind, ExprKind::Field(_, name) if name == "filter"))
+            {
+                args.iter().for_each(|a| check::names_in(&a.value, &mut later));
+            }
+            if matches!(&from.kind, ExprKind::Name(n) if !later.contains(n)) {
+                out.insert(at.span.clone());
+            }
+        }
+    }
+}
+
+/// `xs` and the arguments, for `xs.take 2` and `xs |> .take 2`.
+fn step(e: &ast::Expr) -> Option<(&ast::Expr, &[ast::Arg])> {
+    match &e.kind {
+        ExprKind::Call(f, args) => match &f.kind {
+            ExprKind::Field(from, _) => Some((from, args)),
+            _ => None,
+        },
+        ExprKind::Binary(BinOp::Pipe, from, to) => match &to.kind {
+            ExprKind::Call(_, args) => Some((from, args)),
+            _ => Some((from, &[])),
+        },
+        _ => None,
+    }
+}
+
 fn diverges(e: &Expr) -> bool {
     matches!(e.kind, Kind::Return(_) | Kind::Break | Kind::Next | Kind::Todo)
 }
 
-/// `[[fill]align][width][.precision][?|x]` (D315).
+/// `[align][width][.precision][?|x]` (D315). A width such as `05` fills up with
+/// zeros, which is the alignment `0`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {
-    pub fill: char,
     pub align: Option<char>,
     pub width: usize,
     pub precision: Option<usize>,
@@ -362,23 +418,14 @@ pub fn parse_spec(spec: &str) -> Option<Spec> {
     if kind.is_some() {
         chars.pop();
     }
-    let is_align = |c: Option<&char>| matches!(c, Some('<' | '>' | '^'));
-    let (mut fill, mut align, mut i) = (' ', None, 0);
-    if is_align(chars.get(1)) {
-        (fill, align, i) = (chars[0], Some(chars[1]), 2);
-    } else if is_align(chars.first()) {
-        (align, i) = (Some(chars[0]), 1);
-    }
-    if align.is_none() && chars.get(i) == Some(&'0') && chars.len() > i + 1 {
-        (fill, align, i) = ('0', Some('>'), i + 1);
-    }
-    let rest: String = chars[i..].iter().collect();
+    let align = chars.first().copied().filter(|c| matches!(c, '<' | '>' | '^') || *c == '0' && chars.len() > 1);
+    let rest: String = chars[align.is_some() as usize..].iter().collect();
     let (width, precision) = match rest.split_once('.') {
         Some((w, p)) => (w.to_string(), Some(p.parse().ok()?)),
         None => (rest, None),
     };
     let width = if width.is_empty() { 0 } else { width.parse().ok()? };
-    Some(Spec { fill, align, width, precision, kind })
+    Some(Spec { align, width, precision, kind })
 }
 
 /// `&T`, `&mut T` and `&T?`

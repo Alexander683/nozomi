@@ -504,14 +504,21 @@ macro_rules! tuples { ($(($($t:ident $i:tt)*))*) => { $(impl<$($t: Show),*> Show
 })* } }
 tuples!((A 0) (A 0 B 1) (A 0 B 1 C 2) (A 0 B 1 C 2 D 3) (A 0 B 1 C 2 D 3 E 4) (A 0 B 1 C 2 D 3 E 4 F 5));
 
-pub fn pad(out: &mut String, fill: char, align: char, width: usize, body: impl FnOnce(&mut String)) {
+pub fn pad(out: &mut String, align: char, width: usize, body: impl FnOnce(&mut String)) {
     let mut s = String::new();
     body(&mut s);
     let gap = width.saturating_sub(s.chars().count());
+    if align == '0' {
+        let sign = s.starts_with("-") as usize;
+        out.push_str(&s[..sign]);
+        (0..gap).for_each(|_| out.push('0'));
+        out.push_str(&s[sign..]);
+        return;
+    }
     let left = match align { '<' => 0, '>' => gap, _ => gap / 2 };
-    (0..left).for_each(|_| out.push(fill));
+    (0..left).for_each(|_| out.push(' '));
     out.push_str(&s);
-    (left..gap).for_each(|_| out.push(fill));
+    (left..gap).for_each(|_| out.push(' '));
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -778,6 +785,9 @@ pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector
     }
     super::vector_slice(v, r.start, r.end)
 }
+pub fn vector_slice_from<T: Copy>(v: &Vector<T>, start: usize, at: &str) -> Vector<T> {
+    vector_slice(v, Range { start, end: v.len() }, at)
+}
 pub fn vector_append<T: Copy>(v: &mut Vector<T>, from: &Vector<T>, start: usize, end: usize, at: &str) {
     let items = from.get(start..end).unwrap_or_else(|| trap("these items aren't in the Vector", at));
     super::vector_append(v, items.as_ptr().cast_mut(), items.len())
@@ -789,15 +799,10 @@ pub fn vector_sort_numbers<T: Ord + Copy>(v: &mut Vector<T>) {
     let falls = v.windows(2).filter(|w| w[0] > w[1]).count();
     if falls < v.len() / 8 { v.sort() } else { v.sort_unstable() }
 }
-pub fn vector_sort_by<T, K: PartialOrd>(v: &mut Vector<T>, mut key: impl FnMut(&T) -> K) {
-    v.sort_by_cached_key(|x| ByOrder(key(x)))
+pub fn vector_sort_by<T, K: Ord>(v: &mut Vector<T>, key: impl FnMut(&T) -> K) { v.sort_by_cached_key(key) }
+pub fn vector_sort_with<T>(v: &mut Vector<T>, mut order: impl FnMut(&T, &T) -> i32) {
+    v.sort_by(|a, b| order(a, b).cmp(&0))
 }
-/// Orders keys as `<` does; a NaN traps, as it does there.
-struct ByOrder<K>(K);
-impl<K: PartialOrd> PartialEq for ByOrder<K> { fn eq(&self, o: &Self) -> bool { self.cmp(o).is_eq() } }
-impl<K: PartialOrd> Eq for ByOrder<K> {}
-impl<K: PartialOrd> PartialOrd for ByOrder<K> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
-impl<K: PartialOrd> Ord for ByOrder<K> { fn cmp(&self, o: &Self) -> Ordering { order(&self.0, &o.0, "a sort key") } }
 pub fn range_to_vector<T: Int>(r: &Range<T>) -> Vector<T> { r.iter().collect() }
 
 pub fn items_count(it: impl Iterator) -> usize { it.count() }

@@ -4,6 +4,9 @@
 use super::*;
 use crate::lanes;
 
+const FLOAT_ORDER: &str = "floats have no `Ord`, because of NaN: use the `_with` functions, \
+     such as `xs.sort_with f64.total_cmp` or `xs.max_with f64.total_cmp`";
+
 impl<'a> Checker<'a> {
     pub(super) fn conv_type(&mut self, t: &Type, params: &HashMap<String, Ty>, span: &Span) -> Ty {
         match t {
@@ -529,22 +532,24 @@ impl<'a> Checker<'a> {
                 span,
                 format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"),
             );
-            if let Some((_, n)) = user {
-                e.help = Some(format!("add `impl {tr} for {n}`"));
-            }
+            e.help = match user {
+                Some((_, n)) => Some(format!("add `impl {tr} for {n}`")),
+                None if is_float && tr == "Ord" => Some(FLOAT_ORDER.into()),
+                None => None,
+            };
             return;
         }
         let (message, help) = match tr {
             "Eq" if is_float => ("floats have no `==`".to_string(), Some("use `.ieee_eq` or compare with a tolerance (D92)".to_string())),
             "Eq" => (format!("`{t}` has no `==`"), None),
             "Compare" => (format!("`{t}` can't be compared with `<`"), None),
-            "Ord" if is_float => (format!("`{t}` has no total order"), Some("floats have no `Ord`: sort with `.sort_by` and `.total_cmp`".to_string())),
+            "Ord" if is_float => (format!("`{t}` has no total order"), Some(FLOAT_ORDER.to_string())),
             "Ord" => (format!("`{t}` has no order"), None),
             "Display" => (
                 format!("`{t}` has no `Display`, so `#{{…}}` can't show it"),
                 Some(match &user {
-                    Some((_, n)) => format!("implement it, `impl Display for {n}` with `let fmt &self = …`, or ask for debug output: `#{{…:?}}`"),
-                    None => "ask for debug output: `#{…:?}`".to_string(),
+                    Some((_, n)) if n != "Option" && n != "Result" => format!("implement it, `impl Display for {n}` with `let fmt &self = …`, or ask for debug output: `#{{…:?}}`"),
+                    _ => "ask for debug output: `#{…:?}`".to_string(),
                 }),
             ),
             _ => (format!("`{t}` doesn't implement `{tr}`"), None),

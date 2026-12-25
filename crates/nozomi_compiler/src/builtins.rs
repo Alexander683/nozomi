@@ -24,7 +24,7 @@ pub type Span = std::ops::Range<usize>;
 pub const STAND_INS: &[&str] = &[
     "print x", "eprint x", "log x", "drop x",
     "String: len is_empty lower upper trim lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find",
-    "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove map filter fold any all find join zip sort_by extend take skip",
+    "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove map filter fold any all find join zip sort_by sort_with extend take skip",
     "Map: len is_empty keys values clone get insert remove contains_key",
     "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_whitespace is_uppercase is_lowercase to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
@@ -195,85 +195,35 @@ pub fn debug(v: &Value) -> String {
     }
 }
 
-/// `#{value:spec}` (D315): `[[fill]align][width][.precision][?]`.
+/// `#{value:spec}` (D315)
 pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, String> {
-    let Some(spec) = spec else { return Ok(display(v)) };
-    let mut chars: Vec<char> = spec.chars().collect();
-    let mut is_debug = false;
-    let mut hex = false;
-    if chars.last() == Some(&'?') {
-        is_debug = true;
-        chars.pop();
-    } else if chars.last() == Some(&'x') {
-        hex = true;
-        chars.pop();
-    }
-    let mut i = 0;
-    let mut align = None;
-    let mut fill = ' ';
-    if chars.len() >= 2 && matches!(chars[1], '<' | '>' | '^') {
-        fill = chars[0];
-        align = Some(chars[1]);
-        i = 2;
-    } else if !chars.is_empty() && matches!(chars[0], '<' | '>' | '^') {
-        align = Some(chars[0]);
-        i = 1;
-    }
-    if align.is_none() && chars.get(i) == Some(&'0') && chars.len() > i + 1 {
-        fill = '0';
-        align = Some('>');
-        i += 1;
-    }
-    let mut width = String::new();
-    while i < chars.len() && chars[i].is_ascii_digit() {
-        width.push(chars[i]);
-        i += 1;
-    }
-    let mut prec = None;
-    if i < chars.len() && chars[i] == '.' {
-        i += 1;
-        let mut p = String::new();
-        while i < chars.len() && chars[i].is_ascii_digit() {
-            p.push(chars[i]);
-            i += 1;
-        }
-        prec = p.parse::<usize>().ok();
-    }
-    if i != chars.len() {
-        return err(span, format!("`{spec}` is not a format spec"));
-    }
-    let body = if is_debug {
-        debug(v)
-    } else if hex {
-        match v {
-            Value::Int(n) => format!("{n:x}"),
-            Value::Large(n) => match u128::try_from(**n) {
-                Ok(n) => format!("{n:x}"),
-                Err(()) => format!("{:x}", i128::try_from(**n).expect("a negative number is signed")),
-            },
-            other => return err(span, format!("`x` needs an integer, found {}", other.type_name())),
-        }
-    } else {
-        match (v, prec) {
-            (Value::Float(f), Some(p)) => format!("{f:.p$}"),
-            (Value::Single(f), Some(p)) => format!("{f:.p$}"),
-            (_, Some(_)) => return err(span, format!("a precision needs a float, found {}", v.type_name())),
-            _ => display(v),
-        }
+    let Some(text) = spec else { return Ok(display(v)) };
+    let Some(spec) = crate::lower::parse_spec(text) else {
+        return err(span, format!("`{text}` is not a format spec"));
     };
-    let width: usize = width.parse().unwrap_or(0);
-    let len = body.chars().count();
-    if len >= width {
-        return Ok(body);
-    }
-    let pad = width - len;
-    let numeric = matches!(v, Value::Int(_) | Value::Large(_) | Value::Float(_) | Value::Single(_));
-    let align = align.unwrap_or(if numeric { '>' } else { '<' });
-    let fill_s = |n: usize| std::iter::repeat_n(fill, n).collect::<String>();
-    Ok(match align {
-        '<' => format!("{body}{}", fill_s(pad)),
-        '>' => format!("{}{body}", fill_s(pad)),
-        _ => format!("{}{body}{}", fill_s(pad / 2), fill_s(pad - pad / 2)),
+    let body = match (spec.kind, v, spec.precision) {
+        (Some('?'), ..) => debug(v),
+        (Some(_), Value::Int(n), _) => format!("{n:x}"),
+        (Some(_), Value::Large(n), _) => match u128::try_from(**n) {
+            Ok(n) => format!("{n:x}"),
+            Err(()) => format!("{:x}", i128::try_from(**n).expect("a negative number is signed")),
+        },
+        (Some(_), ..) => return err(span, format!("`x` needs an integer, found {}", v.type_name())),
+        (None, Value::Float(f), Some(p)) => format!("{f:.p$}"),
+        (None, Value::Single(f), Some(p)) => format!("{f:.p$}"),
+        (None, _, Some(_)) => return err(span, format!("a precision needs a float, found {}", v.type_name())),
+        _ => display(v),
+    };
+    let gap = spec.width.saturating_sub(body.chars().count());
+    let is_number = matches!(v, Value::Int(_) | Value::Large(_) | Value::Float(_) | Value::Single(_));
+    Ok(match spec.align.unwrap_or(if is_number { '>' } else { '<' }) {
+        '0' => {
+            let (sign, digits) = body.split_at(body.starts_with('-') as usize);
+            format!("{sign}{}{digits}", "0".repeat(gap))
+        }
+        '<' => format!("{body}{}", " ".repeat(gap)),
+        '>' => format!("{}{body}", " ".repeat(gap)),
+        _ => format!("{}{body}{}", " ".repeat(gap / 2), " ".repeat(gap - gap / 2)),
     })
 }
 
@@ -383,6 +333,23 @@ fn variant_place(v: &VariantVal) -> Option<usize> {
         Some(TypeKind::Enum { variants }) => variants.iter().position(|other| other.name == v.name),
         _ => ["None", "Some", "Ok", "Err"].iter().position(|name| *name == v.name),
     }
+}
+
+/// A merge sort, because the comparison can stop the program.
+fn sorted<'a, T>(mut left: Vec<T>, compare: &mut impl FnMut(&T, &T) -> R<'a, Ordering>) -> R<'a, Vec<T>> {
+    if left.len() < 2 {
+        return Ok(left);
+    }
+    let right = left.split_off(left.len() / 2);
+    let mut all = Vec::with_capacity(left.len() + right.len());
+    let mut left = sorted(left, compare)?.into_iter().peekable();
+    let mut right = sorted(right, compare)?.into_iter().peekable();
+    while let (Some(x), Some(y)) = (left.peek(), right.peek()) {
+        let is_right_first = compare(x, y)? == Ordering::Greater;
+        all.extend(if is_right_first { right.next() } else { left.next() });
+    }
+    all.extend(left.chain(right));
+    Ok(all)
 }
 
 pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering> {
@@ -658,6 +625,7 @@ const WITH_ARGS: &[&str] = &[
     "list.join",
     "list.zip",
     "list.sort_by",
+    "list.sort_with",
     "list.extend",
     "list.take",
     "list.skip",
@@ -1033,18 +1001,8 @@ pub fn call<'a>(
         }
         "list.sort" => {
             let Value::List(l) = &r else { unreachable!() };
-            let mut items = l.borrow().clone();
-            let mut failure = None;
-            items.sort_by(|x, y| {
-                compare(x, y, span).unwrap_or_else(|e| {
-                    failure.get_or_insert(e);
-                    Ordering::Equal
-                })
-            });
-            if let Some(e) = failure {
-                return Err(e);
-            }
-            *l.borrow_mut() = items;
+            let items = l.borrow().clone();
+            *l.borrow_mut() = sorted(items, &mut |x, y| compare(x, y, span))?;
             Ok(Value::Unit)
         }
         "list.sort_by" => {
@@ -1056,17 +1014,19 @@ pub fn call<'a>(
                 let k = it.apply(&f, vec![(None, item.clone())], span)?;
                 keyed.push((k, item));
             }
-            let mut failure = None;
-            keyed.sort_by(|x, y| {
-                compare(&x.0, &y.0, span).unwrap_or_else(|e| {
-                    failure.get_or_insert(e);
-                    Ordering::Equal
-                })
-            });
-            if let Some(e) = failure {
-                return Err(e);
-            }
+            let keyed = sorted(keyed, &mut |x, y| compare(&x.0, &y.0, span))?;
             *l.borrow_mut() = keyed.into_iter().map(|p| p.1).collect();
+            Ok(Value::Unit)
+        }
+        "list.sort_with" => {
+            let Value::List(l) = &r else { unreachable!() };
+            let f = a(0)?;
+            let items = l.borrow().clone();
+            let items = sorted(items, &mut |x, y| {
+                let order = it.apply(&f, vec![(None, x.clone()), (None, y.clone())], span)?;
+                compare(&order, &Value::Int(0), span)
+            })?;
+            *l.borrow_mut() = items;
             Ok(Value::Unit)
         }
         "list.enumerate" | "range.enumerate" => Ok(Value::list(

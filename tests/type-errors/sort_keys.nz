@@ -1,0 +1,10 @@
+struct Point
+  x: f64
+
+let main () =
+  let mut points = [Point { x: 1.5 }]
+  points.sort_by .x
+  points.sort_by (fun p -> Point { x: p.x })
+  points.sort_with fun a b -> a.x.total_cmp b.x
+  _ = points.max_by .x
+  _ = points.max_with fun a b -> a.x < b.x

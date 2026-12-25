@@ -293,7 +293,7 @@ impl<'a> Lowerer<'a> {
                 let (start, end) = (self.arg_as(&a(1), &usize_), self.arg_as(&a(2), &usize_));
                 return std("vector.append", vec![v, from, start, end], Ty::Unit);
             }
-            "push" | "insert" | "remove" | "pop" | "reverse" | "sort" | "extend" | "sort_by" => {
+            "push" | "insert" | "remove" | "pop" | "reverse" | "sort" | "extend" | "sort_by" | "sort_with" => {
                 let v = self.borrow_mut(recv);
                 return match name {
                     "push" => {
@@ -317,6 +317,11 @@ impl<'a> Lowerer<'a> {
                         let x = self.temp_mut(x);
                         self.core_vector("extend", vec![v, x], Ty::Unit, span)
                     }
+                    "sort_with" => {
+                        let t = t.by_ref();
+                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![t.clone(), t], bx(Ty::Int("i32")))));
+                        std("vector.sort_with", vec![v, f], Ty::Unit)
+                    }
                     _ => {
                         let Ty::Fn(_, k) = self.arg_type(&a(0)) else { return self.no_std(name, span) };
                         let f = self.arg(&a(0), Some(&Ty::Fn(vec![t.by_ref()], k)));
@@ -332,15 +337,27 @@ impl<'a> Lowerer<'a> {
             _ => {}
         }
         // The rest walk over the elements: copies of `Copy` values, the
-        // elements of a temporary, or borrows. `take` and `skip` keep what
-        // they are called on when it's a variable of this function.
-        // DESIGN-Q: do `take` and `skip` consume a Vector variable? The docs
-        // have them on iterators only.
-        let keeps = matches!(name, "take" | "skip")
-            && !self.is_copy(&t)
-            && matches!(&recv.kind, Kind::Local(_))
-            && matches!(recv.ty, Ty::Vector(_));
-        let recv = if keeps { self.take(recv) } else { recv };
+        // elements of a temporary, or borrows. A function that returns part of
+        // its own Vector gives those elements away.
+        let is_given_away = match (&recv.kind, &recv.ty) {
+            // `_it` is what stands before a `|>`: nothing else can use it.
+            (Kind::Local(n), Ty::Vector(_)) => self.last_steps.contains(span) || n.starts_with("_it_"),
+            _ => false,
+        };
+        if is_given_away && matches!(name, "take" | "skip" | "filter") && !self.is_copy(&t) {
+            let given = self.take(recv);
+            if name == "filter" {
+                return self.vector_method(given, t, name, args, ty, span);
+            }
+            // The count can ask the Vector for its length, so it comes first.
+            let count = self.arg_as(&a(0), &usize_);
+            let n = self.fresh("count");
+            let known = Arg::Core(ex(Kind::Local(n.clone()), usize_.clone(), span));
+            let part = self.vector_method(given, t, name, vec![(None, known)], ty.clone(), span);
+            let first = Stmt::Let { pat: Pat::Bind(n, usize_, false), value: count, else_: None };
+            let of = part.ty.clone();
+            return ex(Kind::Block(vec![first], Some(bx(part))), of, span);
+        }
         let (items, elem) = self.items(recv, &t);
         let copy = self.is_copy(&elem);
         // Functions that keep the element see it by reference.

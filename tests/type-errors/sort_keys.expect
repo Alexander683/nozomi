@@ -1,0 +1,4 @@
+error[missing-impl]: `f64` has no total order
+error[missing-impl]: `Point` has no order
+error[missing-impl]: `f64` doesn't implement `Ord`, which this call needs (`K: Ord`)
+error[type-mismatch]: expected `Point -> Point -> i32`, found `Point -> Point -> bool`

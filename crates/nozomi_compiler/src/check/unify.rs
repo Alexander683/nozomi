@@ -187,22 +187,23 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub(super) fn require_kind(&mut self, t: &Ty, kind: Kind, span: &Span, what: &str) {
-        match self.resolve(t) {
+    /// Whether `t` is of that kind; if not, it has told so.
+    pub(super) fn require_kind(&mut self, t: &Ty, kind: Kind, span: &Span, what: &str) -> bool {
+        let fits = match self.resolve(t) {
             Ty::Var(v) => match Self::join_kinds(self.vars[v as usize].kind, kind) {
-                Some(k) => self.vars[v as usize].kind = k,
-                None => {
-                    let s = self.show(t);
-                    self.error("type-mismatch", span, format!("{what} needs {}, found `{s}`", kind_name(kind)));
+                Some(k) => {
+                    self.vars[v as usize].kind = k;
+                    true
                 }
+                None => false,
             },
-            ref r => {
-                if !Self::kind_accepts(kind, r) {
-                    let s = self.show(r);
-                    self.error("type-mismatch", span, format!("{what} needs {}, found `{s}`", kind_name(kind)));
-                }
-            }
+            r => Self::kind_accepts(kind, &r),
+        };
+        if !fits {
+            let s = self.show(t);
+            self.error("type-mismatch", span, format!("{what} needs {}, found `{s}`", kind_name(kind)));
         }
+        fits
     }
 
     pub fn show(&self, t: &Ty) -> String {

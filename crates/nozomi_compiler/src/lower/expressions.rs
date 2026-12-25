@@ -122,6 +122,12 @@ impl<'a> Lowerer<'a> {
                     return self.rust_index(b, i, false, span);
                 }
                 let b = deref_all(b);
+                if let (ExprKind::Range { start, end, .. }, Ty::Vector(t)) = (&idx.kind, b.ty.clone()) {
+                    if matches!(end.kind, ExprKind::End) && self.is_copy(&t) {
+                        let (b, start) = (self.borrow(b), self.scalar(start));
+                        return ex(Kind::Std("vector.slice_from", vec![b, start]), Ty::Vector(t), span);
+                    }
+                }
                 let i = self.scalar(idx);
                 if let Ty::Lanes(of, _) = b.ty {
                     let (x, of) = (self.take(b), self.named(of, vec![]));
@@ -285,6 +291,10 @@ impl<'a> Lowerer<'a> {
             ExprKind::Try { expr, label } => {
                 let x = self.expr(expr, None);
                 self.try_(x, label.as_ref(), span)
+            }
+            ExprKind::End => {
+                self.unsupported(span, "a range without an end here");
+                unit(span)
             }
             ExprKind::Range { start, end, inclusive } => {
                 let (a, b) = (self.scalar(start), self.scalar(end));

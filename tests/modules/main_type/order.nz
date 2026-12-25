@@ -1,0 +1,20 @@
+struct Order
+  id: u32
+  state: State
+
+enum State
+  | Open
+  | Closed
+
+const LIMIT: u32 = 2
+
+impl Order
+  let new id = Self { id, state: .Open }
+  let close &mut self =
+    self.state = .Closed
+  let is_open &self =
+    match self.state with
+      | .Open -> true
+      | .Closed -> false
+
+let both (a: Order) (b: Order) = [a, b]

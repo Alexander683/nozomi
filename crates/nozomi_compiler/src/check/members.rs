@@ -92,6 +92,7 @@ impl<'a> Checker<'a> {
                     "fill_next" => self.need_unsafe(span, "calling `fill_next`"),
                     "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
                     "contains" => self.need(&args[0], "Eq", span),
+                    "join" => self.need(&args[0], "Display", span),
                     _ => {}
                 }
             }
@@ -116,6 +117,9 @@ impl<'a> Checker<'a> {
             }
             if name == "sum" {
                 self.require_kind(&ret, Kind::Num, span, "`sum`");
+            }
+            if let ("sort_by", Some(FnParam { ty: Ty::Fn(_, by), .. })) = (name, params.get(1)) {
+                self.need(by, "Ord", span);
             }
             if key == "Atomic" && name.starts_with("fetch_") {
                 self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
@@ -221,6 +225,8 @@ impl<'a> Checker<'a> {
             let t = self.sig(&s, span);
             match (&t, tn.as_str(), name) {
                 (Ty::Fn(ps, _), "Atomic", _) => self.need(&ps[0].ty, ATOMIC, span),
+                (Ty::Fn(ps, _), "String", "from") => self.need(&ps[0].ty, "Display", span),
+                (Ty::Fn(ps, _), "Fs", "write") => self.need(&ps[1].ty, "Display", span),
                 (Ty::Fn(ps, _), _, "from" | "try_from" | "truncate_from") => {
                     self.conversions.push((span.clone(), tn.clone(), name.to_string(), ps[0].ty.clone()));
                 }
@@ -390,6 +396,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "join") => "Vector<T> -> String -> String",
         ("Vector", "zip") => "Vector<T> -> Vector<U> -> Vector<(T, U)>",
         ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
+        ("Vector", "sort_with") => "Vector<T> -> (T -> T -> i32) -> ()",
         ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
         ("MutPtr", "read") => "MutPtr<T> -> T",

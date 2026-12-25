@@ -1,0 +1,20 @@
+/// Ranges, the parts of a Vector, and formats.
+let evens (xs: &Vector<u32>) = xs[..4].filter (_ % 2 == 0)
+
+let main () =
+  let xs: Vector<u32> = [1, 2, 3, 4, 5]
+  let middle = xs.len / 2
+  print "#{xs[1..3]:?} #{xs[1..=3]:?} #{xs[3..]:?} #{xs[..2]:?} #{xs[..=2]:?}"
+  print "#{xs[middle..]:?} #{xs[5..]:?} #{(xs.map (_ * 2))[xs.len - 1..]:?}"
+  print "#{evens xs:?}"
+  let mut stars = ""
+  for _ in 0..3
+    stars.push '*'
+  for _ in 0..=1
+    for _ in xs[3..]
+      stars.push '-'
+  print stars
+  let low: i32 = -5
+  let half = -1.5
+  print "#{low:05}|#{half:07.2}|#{low:>6}|#{low:<6}|#{low:^6}|#{low:03}|#{low:01}"
+  print "#{xs[4]:03}|#{xs[4] + 10:x}|#{"ab":>4}|#{"ab":^5}|"

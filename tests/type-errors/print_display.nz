@@ -1,0 +1,12 @@
+struct Point
+  x: i32
+
+let main () =
+  let a = Point { x: 1 }
+  print a
+  print [1.5]
+  eprint (Some 1.5)
+  let points = [a]
+  print (points.join " ")
+  let text = String.from points
+  print text

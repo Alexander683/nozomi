@@ -475,13 +475,14 @@ pub enum ExprKind {
         label: Option<TryLabel>,
     },
     Await(Box<Expr>),
-    /// `a..b`, `a..=b` (DESIGN-Q: the docs don't define range syntax yet;
-    /// this is Rust's, as the research pages write it).
+    /// `a..b`, and `a..=b` with `b` in it.
     Range {
         start: Box<Expr>,
         end: Box<Expr>,
         inclusive: bool,
     },
+    /// The end of what is indexed, in `xs[2..]`.
+    End,
     /// `...` in a body, or a typed hole `???`.
     Todo,
 }
