@@ -117,7 +117,15 @@ impl<'a> Lowerer<'a> {
                 }
                 let name = source_name(n).to_string();
                 let bound = self.bound.get(n).copied();
+                let is_copied_part = bound.is_some_and(|at| self.copied_parts.contains(&at));
                 let e = self.error("not-mutable", &place.span, format!("`{name}` can't be changed"));
+                if is_copied_part {
+                    e.help = Some(
+                        "it is a copy, so the value it comes from wouldn't change: use `match &mut` or `for mut`"
+                            .into(),
+                    );
+                    return;
+                }
                 e.help = Some(format!("bind it with `let mut {name}`"));
                 e.fix = bound.and_then(|at| Fix::insert(Applies::Machine, at, "mut "));
             }

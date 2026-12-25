@@ -255,17 +255,17 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         let par = self.eat_kw(Keyword::Par);
         self.expect_kw(Keyword::For)?;
+        let first = self.peek().span.start;
         let mutable = self.eat_kw(Keyword::Mut);
         let mut pat = self.node(NodeKind::Pattern, |p| p.pattern())?;
-        if mutable {
-            if let PatKind::Bind { mutable, .. } = &mut pat.kind {
-                *mutable = true;
-            }
+        if let (true, PatKind::Bind { mutable, .. }) = (mutable, &mut pat.kind) {
+            *mutable = true;
+            pat.span.start = first;
         }
         self.expect_kw(Keyword::In)?;
         let iter = self.expr()?;
         let body = self.block_expr()?;
-        Ok(Stmt::For { par, pat, iter, body: Box::new(body), span: self.span_from(start) })
+        Ok(Stmt::For { par, mutable, pat, iter, body: Box::new(body), span: self.span_from(start) })
     }
 
     /// An indented block after a header line.

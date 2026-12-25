@@ -191,11 +191,13 @@ fn run_keeps_what_it_built() {
         }
         String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
     };
-    write("one");
-    assert_eq!(run(true), "x a-b one\nbye\n");
-    assert_eq!(run(false), "x a-b one\nbye\n");
-    write("two");
+    // No earlier run of this test has made the same programs.
+    let (one, two) = (format!("one {}", std::process::id()), format!("two {}", std::process::id()));
+    write(&one);
+    assert_eq!(run(true), format!("x a-b {one}\nbye\n"));
+    assert_eq!(run(false), format!("x a-b {one}\nbye\n"));
+    write(&two);
     assert_eq!(run(false), "");
-    assert_eq!(run(true), "x a-b two\nbye\n");
+    assert_eq!(run(true), format!("x a-b {two}\nbye\n"));
     let _ = std::fs::remove_dir_all(&folder);
 }

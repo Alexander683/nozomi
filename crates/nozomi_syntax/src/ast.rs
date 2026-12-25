@@ -281,6 +281,8 @@ pub enum Stmt {
     /// `par`: the items run on several threads (D100).
     For {
         par: bool,
+        /// `for mut`: the loop changes the items in their place.
+        mutable: bool,
         pat: Pat,
         iter: Expr,
         body: Box<Expr>,

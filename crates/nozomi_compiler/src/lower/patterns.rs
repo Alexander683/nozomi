@@ -20,7 +20,12 @@ impl<'a> Lowerer<'a> {
                 let bound = self.bind(name, *mutable, ty);
                 if let Pat::Bind(core, ..) = &bound {
                     self.bound.insert(core.clone(), p.span.start);
-                    if *mutable && !matches!(ty, Ty::RefMut(_)) {
+                    if self.sees_copies {
+                        self.copied_parts.insert(p.span.start);
+                    }
+                    // A loop over a Map gives a key and a `&mut` to its value.
+                    let is_entry = matches!(ty, Ty::Tuple(ts) if ts.iter().any(|t| matches!(t, Ty::RefMut(_))));
+                    if *mutable && !matches!(ty, Ty::RefMut(_)) && !is_entry {
                         self.note_mutable(p, name);
                     }
                 }
@@ -159,7 +164,16 @@ impl<'a> Lowerer<'a> {
         Pat::Bind(core, ty, copy)
     }
 
-    pub(super) fn arms(&mut self, subject: Expr, arms: &'a [Arm], want: &Ty, span: &Span) -> Expr {
+    /// The pattern of an arm. `is_copy` says that its names are copies of what
+    /// is in the value, so that changing them doesn't change the value.
+    pub(super) fn arm_pat(&mut self, p: &APat, ty: &Ty, is_copy: bool) -> Pat {
+        self.sees_copies = is_copy;
+        let pat = self.pat(p, ty);
+        self.sees_copies = false;
+        pat
+    }
+
+    pub(super) fn arms(&mut self, subject: Expr, is_copy: bool, arms: &'a [Arm], want: &Ty, span: &Span) -> Expr {
         let mut out = Vec::new();
         for arm in arms {
             for p in alternatives(&arm.pat) {
@@ -175,7 +189,7 @@ impl<'a> Lowerer<'a> {
                     })
                 });
                 let arm = self.scoped(|l| {
-                    let pat = l.pat(&p, &sty);
+                    let pat = l.arm_pat(&p, &sty, is_copy);
                     crate::core::Arm { pat, guard, body: l.tail(&arm.body, want) }
                 });
                 out.push(arm);
@@ -183,6 +197,16 @@ impl<'a> Lowerer<'a> {
         }
         ex(Kind::Match(bx(subject), out), want.clone(), span)
     }
+}
+
+/// Does a `match` on this only look at a value that is somewhere else?
+pub(super) fn is_looked_at(written: &ast::Expr, subject: &Expr) -> bool {
+    let is_there = match &subject.ty {
+        Ty::Ref(_) => true,
+        Ty::RefMut(_) => false,
+        _ => is_place(subject) || matches!(subject.kind, Kind::Copy(_)),
+    };
+    is_there && !matches!(written.kind, ExprKind::Move(_))
 }
 
 pub(super) fn binds_names(p: &APat) -> bool {

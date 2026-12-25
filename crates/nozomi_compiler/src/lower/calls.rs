@@ -246,7 +246,7 @@ impl<'a> Lowerer<'a> {
                 let t = result(self);
                 let x = self.arg(&args[0].1, None);
                 let x = self.borrow_place(x);
-                self.arms(x, arms, &t, span)
+                self.arms(x, false, arms, &t, span)
             }
             _ => {
                 let x = self.expr(f, None);

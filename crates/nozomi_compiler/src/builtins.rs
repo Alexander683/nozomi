@@ -148,7 +148,7 @@ pub fn debug(v: &Value) -> String {
         Value::Single(f) => fmt_float(*f as f64, f),
         Value::Char(c) => format!("{c:?}"),
         Value::Str(s) => format!("{:?}", s.borrow()),
-        Value::Tuple(t) => format!("({})", t.iter().map(debug).collect::<Vec<_>>().join(", ")),
+        Value::Tuple(t) => format!("({})", t.borrow().iter().map(debug).collect::<Vec<_>>().join(", ")),
         Value::List(l) => format!("[{}]", l.borrow().iter().map(debug).collect::<Vec<_>>().join(", ")),
         Value::Map(m) => format!(
             "{{{}}}",
@@ -264,6 +264,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
             return err(span, "floats have no `==`: use `.ieee_eq` or compare with a tolerance (D92)")
         }
         (Value::Tuple(x), Value::Tuple(y)) => {
+            let (x, y) = (x.borrow(), y.borrow());
             if x.len() != y.len() {
                 return Ok(false);
             }
@@ -369,7 +370,7 @@ pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering>
         (Value::Char(x), Value::Char(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Str(x), Value::Str(y)) => x.borrow().as_str().cmp(y.borrow().as_str()),
-        (Value::Tuple(x), Value::Tuple(y)) => compare_in_order(x, y, span)?,
+        (Value::Tuple(x), Value::Tuple(y)) => compare_in_order(&x.borrow(), &y.borrow(), span)?,
         (Value::List(x), Value::List(y)) => compare_in_order(&x.borrow(), &y.borrow(), span)?,
         (Value::Struct(x), Value::Struct(y)) => compare_in_order(&x.fields.borrow(), &y.fields.borrow(), span)?,
         (Value::Variant(x), Value::Variant(y)) => match variant_place(x).cmp(&variant_place(y)) {

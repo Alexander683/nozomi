@@ -1,0 +1,6 @@
+let main () =
+  let mut counted: Vector<(String, usize)> = ["a", "bb", "ccc"].map fun s -> (s, 0)
+  par for mut (text, n) in counted
+    n = text.len
+    text.push_str "!"
+  print "#{counted:?}"

@@ -1,0 +1,29 @@
+enum Shape
+  | Circle u32
+  | Point
+
+struct Cat
+  age: u32
+
+let grow (shape: &mut Shape) =
+  match shape with
+    | .Circle r -> r += 1
+    | .Point -> ()
+
+let main () =
+  let mut shape: Shape = .Circle 1
+  grow &mut shape
+  let mut pairs: Vector<(String, u32)> = [("a", 1)]
+  for (_, n) in pairs
+    n += 1
+  let pair: (u32, u32) = (1, 2)
+  match pair with
+    | (a, _) -> a += 1
+  let cat = Cat { age: 1 }
+  if let Cat { age } = cat then age += 1
+  match move pair with
+    | (a, _) -> a += 1
+  let numbers: Vector<u32> = [1, 2]
+  for n in numbers
+    n += 1
+  print pairs.len
