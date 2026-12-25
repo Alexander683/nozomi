@@ -1,0 +1,8 @@
+error[missing-impl]: `Point` can't derive `Copy`, which `&mut i32` lacks
+error[missing-impl]: `Twice` can't derive `Clone`, which `&mut i32` lacks
+error[missing-impl]: `Target` can't derive `Copy`, which `&mut u32` lacks
+error[missing-impl]: `Target` can't derive `Copy`, which `&mut u32` lacks
+error[missing-impl]: `Inside` can't derive `Copy`, which `Held<&mut i32>` lacks
+error[missing-impl]: `Any` can't derive `Copy`, which `&mut T` lacks
+error[missing-impl]: `Names` can't derive `Copy`, which `Vector<&String>` lacks
+error[missing-impl]: `Numbers` can't derive `Clone`, which `Vector<&mut i32>` lacks

@@ -571,7 +571,8 @@ impl<'a> Lowerer<'a> {
             }
             (_, "from") if matches!(ty, Ty::Lanes(..)) => {
                 let x = self.arg(&args[0].1, None);
-                let x = self.take(x);
+                let t = x.ty.strip().clone();
+                let x = self.own_as(x, &t);
                 std(Kind::Std("lanes.from", vec![x]))
             }
             (_, "load") if matches!(ty, Ty::Lanes(..)) => {

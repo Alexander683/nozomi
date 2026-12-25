@@ -196,15 +196,15 @@ impl<'a> Checker<'a> {
             }
             _ => {}
         }
-        // A borrow can be copied, whatever it points to.
+        let copied = as_copied(t, ty);
         let has = |tr: &str| match tr {
-            "Copy" | "Clone" if crate::lower::has_borrow(t) => true,
+            "Copy" | "Clone" => self.implements(&copied, tr) != Some(false),
             "Default" if matches!(t, Type::Ref { .. } | Type::Ptr { .. }) => false,
             _ => self.implements(ty, tr) != Some(false),
         };
         let missing: Vec<String> = deriving.iter().filter(|tr| !has(tr)).map(|tr| format!("`{tr}`")).collect();
         if !missing.is_empty() {
-            let part = if let Type::Ref { .. } = t { crate::print::ty(t) } else { self.show(ty) };
+            let part = if crate::lower::has_borrow(t) { crate::print::ty(t) } else { self.show(ty) };
             let missing = list(&missing);
             self.error("missing-impl", span, format!("`{name}` can't derive {missing}, which `{part}` lacks"));
         }
@@ -643,7 +643,7 @@ impl<'a> Checker<'a> {
                     }
                 } else if is_dyn(n) {
                     Some(tr == "Debug")
-                } else if n == "Atomic" {
+                } else if matches!(n, "Atomic" | MUT_BORROW) {
                     Some(tr == "Debug")
                 } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
                     match tr {
@@ -1060,5 +1060,30 @@ fn list(names: &[impl AsRef<str>]) -> String {
     match names.split_last() {
         Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
         _ => names.concat(),
+    }
+}
+
+/// Stands for a `&mut T` where its copies matter.
+const MUT_BORROW: &str = "&mut";
+
+/// `ty`, written as `t`, with its borrows: a `&` can be copied, whatever it
+/// points to, and a `&mut` can't.
+fn as_copied(t: &Type, ty: &Ty) -> Ty {
+    match (t, ty) {
+        (Type::Ref { mutable, .. }, _) => {
+            if *mutable {
+                con(MUT_BORROW)
+            } else {
+                unit()
+            }
+        }
+        (Type::Option(t) | Type::Array { elem: t, .. } | Type::Slice(t), Ty::Con(n, args)) => {
+            Ty::Con(n.clone(), args.iter().map(|ty| as_copied(t, ty)).collect())
+        }
+        (Type::Path { args: ts, .. }, Ty::Con(n, args)) if ts.len() == args.len() => {
+            Ty::Con(n.clone(), ts.iter().zip(args).map(|(t, ty)| as_copied(t, ty)).collect())
+        }
+        (Type::Tuple(ts), Ty::Tuple(tys)) => Ty::Tuple(ts.iter().zip(tys).map(|(t, ty)| as_copied(t, ty)).collect()),
+        _ => ty.clone(),
     }
 }

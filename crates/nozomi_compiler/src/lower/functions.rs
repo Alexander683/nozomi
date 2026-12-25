@@ -84,7 +84,7 @@ impl<'a> Lowerer<'a> {
                 self.unsupported(&(0..0), &format!("the type `{n}`"));
                 continue;
             };
-            let (copy, deriving) = (self.derives(n, "Copy"), self.deriving(n).to_vec());
+            let (copy, deriving) = (self.is_copy(&ty), self.deriving(n).to_vec());
             let [drop, clone, eq, cmp] = glue.remove(&ty).unwrap_or_default();
             let cloneable = self.cloneable(&ty, &mut HashSet::new());
             p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone, eq, cmp });

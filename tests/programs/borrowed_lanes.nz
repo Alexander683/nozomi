@@ -1,0 +1,20 @@
+/// A borrowed SIMD value wherever a function takes one.
+let widen (bytes: &u8x4) = u32x4.from bytes
+
+let main () =
+  let bytes = u8x4.load [250, 5, 128, 0] 0
+  // `nozomi fmt` removes this `&` outside of a text (D256).
+  print "#{u32x4.from &bytes:?} #{widen bytes:?}"
+  let mut a = i32x4.all 1
+  let b = i32x4.all 3
+  let lent = &a
+  print "#{i64x4.from lent:?} #{lent + &b:?} #{-lent:?} #{lent.sum}"
+  print "#{a.min &b:?} #{a.max &b:?} #{(a.less &b).choose &a &b:?}"
+  let one: i32 = 5
+  let items: Vector<i32> = [1, 2, 3, 4]
+  print "#{i32x4.all &one:?} #{i32x4.load &items 0:?}"
+  print "#{f32x4.from &mut a:?}"
+  let all = [a, b]
+  for x in all
+    print "#{i64x4.from x:?}"
+  print "#{all.map (fun x -> i64x4.from &x):?}"

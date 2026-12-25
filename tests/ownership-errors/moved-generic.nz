@@ -1,0 +1,26 @@
+// `Held<T>` can be copied only if `T` can.
+struct Held<T> deriving Copy
+  item: T
+
+let of_text () =
+  let a = Held { item: "a" }
+  let b = a
+  print "#{a.item} #{b.item}"
+
+let of_a_change () =
+  let mut n: i32 = 1
+  let a = Held { item: &mut n }
+  let b = a
+  b.item += 1
+  a.item += 1
+
+let of_a_borrow () =
+  let text = "a"
+  let a = Held { item: &text }
+  let b = a
+  print "#{a.item} #{b.item}"
+
+let main () =
+  of_text
+  of_a_change
+  of_a_borrow

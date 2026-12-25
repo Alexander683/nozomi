@@ -1,0 +1,2 @@
+8: error[use-after-move]: `a.item` was moved, so it can't be used here
+15: error[use-after-move]: `a.item` was moved, so it can't be used here

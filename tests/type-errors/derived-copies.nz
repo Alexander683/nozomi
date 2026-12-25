@@ -1,0 +1,40 @@
+struct Point deriving Copy
+  x: &mut i32
+
+struct Twice deriving Clone, Eq, Debug
+  x: &mut i32
+
+enum Target deriving Copy
+  | Number (&mut u32)
+  | Two { pair: (i32, (&mut u32)?) }
+
+struct Held<T> deriving Copy
+  item: T
+
+struct Inside deriving Copy
+  held: Held<&mut i32>
+
+struct Any<T> deriving Copy
+  item: &mut T
+
+struct Names deriving Copy
+  names: Vector<&String>
+
+struct Numbers deriving Clone
+  numbers: Vector<&mut i32>
+
+// These can all be copied.
+struct Lent deriving Copy
+  text: &Vector<String>
+  held: Held<&String>
+  pair: (&String, i32)?
+
+struct Listed deriving Clone
+  names: Vector<&String>
+  places: Map<&String, (&i32)?>
+
+// What a `&mut` points to can be compared and shown.
+struct Place deriving Eq, Ord, Hash, Debug
+  x: &mut i32
+
+let main () = print "never runs"
