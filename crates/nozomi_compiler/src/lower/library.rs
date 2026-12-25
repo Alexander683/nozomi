@@ -15,6 +15,7 @@ impl<'a> Lowerer<'a> {
                 let e = self.error("missing-impl", span, "this can't be copied");
                 e.help = Some("it holds a value of a Rust type that has no `Clone`".into());
             }
+            self.check_clone(&recv, span);
             let r = self.borrow(recv);
             return std("clone", vec![r], base);
         }

@@ -1,0 +1,542 @@
+//! What the text of a program shows: names that nothing uses, names that
+//! change their type, and code that can't run.
+
+use super::Found;
+use crate::ast::*;
+use crate::check::{CheckError, Typed};
+use crate::fix::{Applies, Fix};
+use crate::link::short_name;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    /// `true` for one that `let mut` made, so giving it a value doesn't use it.
+    Variable(bool),
+    /// `{ width, height }`: the name says which field it is.
+    Field,
+    Function,
+    /// Its name is given, or it is a part of a struct: no warning.
+    Fixed,
+}
+
+struct Local {
+    name: String,
+    span: Span,
+    what: What,
+    ty: Option<String>,
+    is_used: bool,
+    is_changed: bool,
+}
+
+struct Walker<'a, S> {
+    typed: &'a Typed<'a>,
+    /// The enums of the program itself.
+    enums: HashMap<&'a str, &'a EnumDef>,
+    show: S,
+    scopes: Vec<Vec<Local>>,
+    /// The functions and constants that the current one uses.
+    uses: HashSet<String>,
+    out: Found,
+}
+
+/// `show` writes a type.
+pub(crate) fn walk<'a>(file: &'a File, typed: &'a Typed<'a>, show: impl Fn(&crate::check::Ty) -> String) -> Found {
+    let is_own = |span: &Span| !file.library.iter().any(|l| l.contains(&span.start));
+    let own_enum = |s: &'a Stmt| match s {
+        Stmt::Enum(e) if is_own(&e.span) => Some((e.name.as_str(), e)),
+        _ => None,
+    };
+    let enums = file.items.iter().filter_map(own_enum).collect();
+    let mut w = Walker { typed, enums, show, scopes: Vec::new(), uses: HashSet::new(), out: Found::default() };
+    w.attributes(&file.items);
+    // What always runs or can be called from outside, and what each item uses.
+    let mut used: Vec<String> = Vec::new();
+    let mut items: HashMap<&str, (&Span, HashSet<String>)> = HashMap::new();
+    for item in &file.items {
+        match item {
+            Stmt::Fns { fns, .. } => {
+                for f in fns {
+                    w.function(f, false);
+                    items.insert(&f.name, (&f.span, std::mem::take(&mut w.uses)));
+                }
+            }
+            Stmt::Const { name, value, span, .. } => {
+                w.expr(value);
+                items.insert(name, (span, std::mem::take(&mut w.uses)));
+            }
+            Stmt::Impl(d) => {
+                w.attributes(&d.items);
+                w.methods(&d.items, d.trait_name.is_some());
+                used.extend(std::mem::take(&mut w.uses));
+            }
+            Stmt::Trait(d) => {
+                w.methods(&d.items, true);
+                used.extend(std::mem::take(&mut w.uses));
+            }
+            _ => {}
+        }
+    }
+    if items.contains_key("main") {
+        used.push("main".into());
+        used.extend(file.interfaces.iter().flat_map(|i| i.functions.iter().cloned()));
+        let mut reached = HashSet::new();
+        while let Some(name) = used.pop() {
+            if let Some((_, uses)) = items.get(name.as_str()).filter(|_| reached.insert(name.clone())) {
+                used.extend(uses.iter().cloned());
+            }
+        }
+        let left = items.iter().filter(|(name, _)| !reached.contains(**name) && !name.starts_with("Rust."));
+        for (name, (span, _)) in left {
+            let name = short_name(name);
+            if !name.starts_with('_') && is_own(span) {
+                w.warn("unused-function", span, format!("nothing uses `{name}`")).help =
+                    Some("remove it, or list it in the module's `.nzi` file".into());
+            }
+        }
+    }
+    w.out
+}
+
+impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
+    fn warn(&mut self, code: &'static str, span: &Span, message: impl Into<String>) -> &mut CheckError {
+        self.out.warnings.push(CheckError::new(code, span, message));
+        self.out.warnings.last_mut().expect("it was just pushed")
+    }
+
+    fn attributes(&mut self, statements: &[Stmt]) {
+        let is_attribute = |s: &Stmt| matches!(s, Stmt::Decl { kind: "attribute", .. });
+        for (i, s) in statements.iter().enumerate() {
+            if let Stmt::Decl { kind: "attribute", span } = s {
+                let next = statements[i + 1..].iter().find(|s| !is_attribute(s));
+                self.out.attributes.push((span.clone(), next.map_or(0..0, span_of)));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- names
+
+    fn scope(&mut self, f: impl FnOnce(&mut Self)) {
+        self.scopes.push(Vec::new());
+        f(self);
+        for l in self.scopes.pop().unwrap_or_default() {
+            if l.is_used || l.what == What::Fixed || l.name.starts_with('_') || l.name == "self" {
+                continue;
+            }
+            let name = &l.name;
+            if l.what == What::Function {
+                self.warn("unused-function", &l.span, format!("nothing uses `{name}`")).help = Some("remove it".into());
+                continue;
+            }
+            let message = match l.is_changed {
+                true => format!("`{name}` gets a value, but nothing reads it"),
+                false => format!("nothing uses `{name}`"),
+            };
+            let w = self.warn("unused-variable", &l.span, message);
+            if l.what == What::Field {
+                w.help = Some("leave it out, and end the pattern with `..`".into());
+                continue;
+            }
+            w.help = Some(format!("remove it, or call it `_{name}` if this is on purpose"));
+            let is_alone = l.span.len() == name.len();
+            w.fix = Fix::insert(Applies::Maybe, l.span.start, "_").filter(|_| is_alone);
+        }
+    }
+
+    fn bind(&mut self, name: &str, span: &Span, what: What, ty: Option<String>) {
+        let l = Local { name: name.into(), span: span.clone(), what, ty, is_used: false, is_changed: false };
+        self.scopes.last_mut().expect("a name is in a scope").push(l);
+    }
+
+    fn find(&mut self, name: &str) -> Option<&mut Local> {
+        self.scopes.iter_mut().rev().flat_map(|s| s.iter_mut().rev()).find(|l| l.name == name)
+    }
+
+    fn use_name(&mut self, name: &str) {
+        match self.find(name) {
+            Some(l) => l.is_used = true,
+            None => drop(self.uses.insert(name.to_string())),
+        }
+    }
+
+    fn pat(&mut self, p: &Pat, what: What, ty: Option<String>) {
+        match &p.kind {
+            PatKind::Bind { name, .. } => self.bind(name, &p.span, what, ty),
+            PatKind::As(inner, name) => {
+                self.pat(inner, what, None);
+                self.bind(name, &p.span, what, ty);
+            }
+            PatKind::Tuple(items) => items.iter().for_each(|i| self.pat(i, what, None)),
+            PatKind::Variant { name, args, record } => {
+                // It can be a constant.
+                self.uses.insert(name.clone());
+                args.iter().for_each(|i| self.pat(i, what, None));
+                record.iter().flat_map(|r| &r.0).for_each(|f| self.field(f, what));
+            }
+            PatKind::Struct { fields, .. } => fields.iter().for_each(|f| self.field(f, what)),
+            PatKind::Slice { before, rest, after } => {
+                before.iter().chain(after).for_each(|i| self.pat(i, what, None));
+                if let Some(Some(name)) = rest {
+                    self.bind(name, &p.span, What::Fixed, None);
+                }
+            }
+            // Every side has the same names.
+            PatKind::Or(sides) => {
+                let known = self.scopes.last().map_or(0, Vec::len);
+                for side in sides {
+                    self.scopes.last_mut().expect("a pattern is in a scope").truncate(known);
+                    self.pat(side, what, None);
+                }
+            }
+            PatKind::Lit(e) => self.expr(e),
+            PatKind::Wild | PatKind::Unit => {}
+        }
+    }
+
+    fn field(&mut self, (field, p): &(String, Pat), what: What) {
+        let is_short = matches!(&p.kind, PatKind::Bind { name, .. } if name == field);
+        self.pat(p, if is_short && what != What::Fixed { What::Field } else { what }, None);
+    }
+
+    /// `let rows = rows.len` hides a name with something else (D319).
+    fn check_hidden(&mut self, name: &str, span: &Span, ty: &str) {
+        let Some(old) = self.find(name) else { return };
+        let Some(before) = old.ty.clone().filter(|t| t != ty && is_known(t) && is_known(ty)) else { return };
+        let note = (old.span.clone(), format!("it is a `{before}` here"));
+        let w = self.warn("shadow-type-change", span, format!("`{name}` is a `{ty}` from here on"));
+        w.notes = vec![note];
+        w.help = Some("give the new value a name of its own".into());
+    }
+
+    // ------------------------------------------------------------- functions
+
+    fn methods(&mut self, items: &[Stmt], in_trait: bool) {
+        for item in items {
+            if let Stmt::Fns { fns, .. } = item {
+                fns.iter().for_each(|f| self.function(f, in_trait));
+            }
+        }
+    }
+
+    /// With `in_trait`, the trait decides the parameters.
+    fn function(&mut self, f: &FnDef, in_trait: bool) {
+        // `...`: not written yet, or in Rust.
+        if matches!(f.body.kind, ExprKind::Todo) {
+            return;
+        }
+        let types = match self.typed.fns.get(&(f as *const FnDef)) {
+            Some(crate::check::Ty::Fn(ps, _)) => ps.iter().map(|p| (self.show)(&p.ty)).collect(),
+            _ => Vec::new(),
+        };
+        let mut types = types.into_iter().skip(f.receiver.is_some() as usize);
+        self.scope(|w| {
+            for p in &f.params {
+                let what = if in_trait || p.label.is_some() { What::Fixed } else { What::Variable(false) };
+                w.pat(&p.pat, what, types.next());
+                p.default.iter().for_each(|d| w.expr(d));
+            }
+            w.expr(&f.body);
+        });
+    }
+
+    // ------------------------------------------------------------- statements
+
+    fn block(&mut self, statements: &[Stmt]) {
+        self.attributes(statements);
+        for (i, s) in statements.iter().enumerate() {
+            self.stmt(s);
+            if let Some(next) = statements.get(i + 1).filter(|_| never_ends(s)) {
+                let note = (span_of(s), "nothing after this runs".to_string());
+                self.warn("unreachable-code", &span_of(next), "this never runs").notes = vec![note];
+                // Names that only the dead code uses are fine.
+                statements[i + 1..].iter().for_each(|s| self.stmt(s));
+                return;
+            }
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { pat, value, else_, .. } => {
+                self.expr(value);
+                else_.iter().for_each(|e| self.expr(e));
+                let known = self.typed.exprs.get(&(value as *const Expr));
+                let ty = known.map(|t| (self.show)(t));
+                if let (PatKind::Bind { name, .. }, Some(ty)) = (&pat.kind, &ty) {
+                    self.check_hidden(name, &pat.span, ty);
+                }
+                // Through `let count = &mut total` or a `MutexGuard`, a change
+                // is a use.
+                let is_own = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+                let is_rust = matches!(known, Some(crate::check::Ty::Con(n, _)) if n.starts_with("Rust."));
+                let is_borrow = is_rust || matches!(value.kind, ExprKind::Ref { .. });
+                self.pat(pat, What::Variable(is_own && !is_borrow), ty);
+            }
+            Stmt::Fns { fns, .. } => {
+                fns.iter().for_each(|f| self.bind(&f.name, &f.span, What::Function, None));
+                for f in fns {
+                    // A call of itself doesn't count.
+                    let was_used = self.find(&f.name).is_some_and(|l| l.is_used);
+                    self.function(f, false);
+                    if let Some(l) = self.find(&f.name).filter(|_| fns.len() == 1) {
+                        l.is_used = was_used;
+                    }
+                }
+            }
+            Stmt::Const { name, value, span, .. } => {
+                self.expr(value);
+                self.bind(name, span, What::Fixed, None);
+            }
+            Stmt::Assign { target, value, .. } => {
+                self.expr(value);
+                if let ExprKind::Name(name) = &target.kind {
+                    if let Some(l) = self.find(name).filter(|l| l.what == What::Variable(true)) {
+                        l.is_changed = true;
+                        return;
+                    }
+                }
+                self.expr(target);
+            }
+            Stmt::For { pat, iter, body, .. } => {
+                self.expr(iter);
+                self.scope(|w| {
+                    w.pat(pat, What::Variable(false), None);
+                    w.expr(body);
+                });
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.expr(body);
+            }
+            Stmt::Return { value, guard, .. } => value.iter().chain(guard).for_each(|e| self.expr(e)),
+            Stmt::Next { guard, .. } | Stmt::Break { guard, .. } => guard.iter().for_each(|e| self.expr(e)),
+            Stmt::Fail { value, guard, .. } => {
+                self.expr(value);
+                guard.iter().for_each(|e| self.expr(e));
+            }
+            Stmt::Expr(e) => self.expr(e),
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------- expressions
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Name(name) => self.use_name(name),
+            ExprKind::Block(statements) => self.scope(|w| w.block(statements)),
+            ExprKind::Closure { params, body, .. } => self.scope(|w| {
+                params.iter().for_each(|p| w.pat(p, What::Variable(false), None));
+                w.expr(body);
+            }),
+            ExprKind::Function(arms) => self.arms(arms),
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee);
+                self.check_wildcard(scrutinee, arms);
+                self.arms(arms);
+            }
+            ExprKind::If { cond, then, else_ } => {
+                self.expr(cond);
+                self.expr(then);
+                else_.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::IfLet { pat, value, then, else_ } => {
+                self.expr(value);
+                self.scope(|w| {
+                    w.pat(pat, What::Variable(false), None);
+                    w.expr(then);
+                });
+                else_.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::Binary(op, a, b) => {
+                self.check_bool(e, *op, a, b);
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Index(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.expr(start);
+                self.expr(end);
+            }
+            ExprKind::Field(a, _)
+            | ExprKind::Unary(_, a)
+            | ExprKind::Dyn(a)
+            | ExprKind::Move(a)
+            | ExprKind::Unsafe(a)
+            | ExprKind::Await(a)
+            | ExprKind::Ref { expr: a, .. } => self.expr(a),
+            ExprKind::Call(f, args) => {
+                self.expr(f);
+                args.iter().for_each(|a| self.expr(&a.value));
+            }
+            ExprKind::Try { expr, label } => {
+                self.expr(expr);
+                match label {
+                    Some(TryLabel::Context(e) | TryLabel::Variant { payload: Some(e), .. }) => self.expr(e),
+                    _ => {}
+                }
+            }
+            ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().for_each(|i| self.expr(i)),
+            ExprKind::Struct { fields, .. } => fields.iter().for_each(|(_, v)| self.expr(v)),
+            ExprKind::RecordUpdate { base, fields } => {
+                self.expr(base);
+                fields.iter().for_each(|(_, v)| self.expr(v));
+            }
+            ExprKind::Str(parts) => self.parts(parts),
+            ExprKind::Tagged { tag, parts } => {
+                self.use_name(tag);
+                self.parts(parts);
+            }
+            ExprKind::Unit
+            | ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Variant(_)
+            | ExprKind::OpRef(_)
+            | ExprKind::Todo => {}
+        }
+    }
+
+    fn parts(&mut self, parts: &[StrPart]) {
+        for p in parts {
+            if let StrPart::Hole { expr, .. } = p {
+                self.expr(expr);
+            }
+        }
+    }
+
+    fn arms(&mut self, arms: &[Arm]) {
+        for a in arms {
+            self.scope(|w| {
+                w.pat(&a.pat, What::Variable(false), None);
+                a.guard.iter().for_each(|g| w.expr(g));
+                w.expr(&a.body);
+            });
+        }
+    }
+
+    /// `| _ -> …` on an enum of this program: a variant that is new one day
+    /// would go there without a word (D187).
+    fn check_wildcard(&mut self, value: &Expr, arms: &[Arm]) {
+        let Some(crate::check::Ty::Con(name, _)) = self.typed.exprs.get(&(value as *const Expr)) else { return };
+        let (Some(def), Some(last)) = (self.enums.get(name.as_str()), arms.last()) else { return };
+        if !matches!(last.pat.kind, PatKind::Wild) || last.guard.is_some() {
+            return;
+        }
+        let mut named = Vec::new();
+        arms.iter().for_each(|a| variants_in(&a.pat, &mut named));
+        let left = def.variants.iter().filter(|v| !named.contains(&v.name.as_str()));
+        let left: Vec<String> = left
+            .map(|v| match &v.payload {
+                VariantPayload::None => format!(".{}", v.name),
+                VariantPayload::Tuple(items) => format!(".{}{}", v.name, " _".repeat(items.len())),
+                VariantPayload::Record(_) => format!(".{} {{ .. }}", v.name),
+            })
+            .collect();
+        if left.is_empty() {
+            return;
+        }
+        let w = self.warn("wildcard-match", &last.pat.span, format!("this also takes variants that don't exist yet"));
+        w.help = Some("name what it is for, so that a new variant shows up here".into());
+        w.fix = Fix::replace(Applies::Maybe, last.pat.span.clone(), left.join(" | "));
+    }
+
+    /// `done == true` is `done`.
+    fn check_bool(&mut self, e: &Expr, op: BinOp, a: &Expr, b: &Expr) {
+        let (value, constant) = match (&a.kind, &b.kind) {
+            (_, ExprKind::Bool(c)) => (a, *c),
+            (ExprKind::Bool(c), _) => (b, *c),
+            _ => return,
+        };
+        let is_same = match op {
+            BinOp::Eq => constant,
+            BinOp::Ne => !constant,
+            _ => return,
+        };
+        let is_simple = matches!(value.kind, ExprKind::Name(_) | ExprKind::Field(..));
+        let sides = [e.span.start..value.span.start, value.span.end..e.span.end];
+        let new = match (is_same, is_simple) {
+            (true, _) => ["", ""],
+            (false, true) => ["!", ""],
+            (false, false) => ["!(", ")"],
+        };
+        let edits = sides.into_iter().zip(new).filter(|(s, new)| !s.is_empty() || !new.is_empty());
+        let edits = edits.map(|(span, new)| crate::fix::Edit { span, new: new.into() }).collect();
+        let w = self.warn("bool-comparison", &e.span, format!("comparing with `{constant}` isn't needed"));
+        w.help = Some(if is_same { "use the value itself" } else { "use `!` in front of the value" }.into());
+        w.fix = Some(Fix { applies: Applies::Machine, edits });
+    }
+}
+
+/// The variants that a pattern is about.
+fn variants_in<'a>(p: &'a Pat, out: &mut Vec<&'a str>) {
+    match &p.kind {
+        PatKind::Variant { name, .. } => out.push(name),
+        PatKind::Or(sides) => sides.iter().for_each(|s| variants_in(s, out)),
+        PatKind::As(inner, _) => variants_in(inner, out),
+        _ => {}
+    }
+}
+
+fn is_known(ty: &str) -> bool {
+    !ty.contains(['_', '{'])
+}
+
+/// The whole statement: for a function, with its body.
+fn span_of(s: &Stmt) -> Span {
+    match s {
+        Stmt::Fns { fns, .. } => fns.first().map_or(0..0, |f| f.span.start..fns[fns.len() - 1].body.span.end),
+        Stmt::Impl(d) => d.items.iter().map(span_of).fold(d.span.clone(), |a, b| a.start..a.end.max(b.end)),
+        Stmt::Trait(d) => d.items.iter().map(span_of).fold(d.span.clone(), |a, b| a.start..a.end.max(b.end)),
+        Stmt::Struct(d) => d.span.clone(),
+        Stmt::Enum(d) => d.span.clone(),
+        s => crate::link::stmt_span(s),
+    }
+}
+
+/// Does nothing after this statement run?
+fn never_ends(s: &Stmt) -> bool {
+    match s {
+        Stmt::Return { guard: None, .. }
+        | Stmt::Fail { guard: None, .. }
+        | Stmt::Next { guard: None, .. }
+        | Stmt::Break { guard: None, .. } => true,
+        Stmt::While { cond, body, .. } => matches!(cond.kind, ExprKind::Bool(true)) && !has_break(body),
+        Stmt::Expr(e) => leaves(e),
+        _ => false,
+    }
+}
+
+fn leaves(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Block(statements) => statements.iter().any(never_ends),
+        ExprKind::If { then, else_: Some(other), .. } | ExprKind::IfLet { then, else_: Some(other), .. } => {
+            leaves(then) && leaves(other)
+        }
+        ExprKind::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| leaves(&a.body)),
+        _ => false,
+    }
+}
+
+/// Can a `break` leave the loop with this body?
+fn has_break(e: &Expr) -> bool {
+    let in_stmt = |s: &Stmt| match s {
+        Stmt::Break { .. } => true,
+        Stmt::Expr(e) => has_break(e),
+        Stmt::Let { value, else_, .. } => has_break(value) || else_.as_ref().is_some_and(has_break),
+        _ => false,
+    };
+    match &e.kind {
+        ExprKind::Block(statements) => statements.iter().any(in_stmt),
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            has_break(then) || else_.as_ref().is_some_and(|e| has_break(e))
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| has_break(&a.body)),
+        ExprKind::Unsafe(e) => has_break(e),
+        _ => false,
+    }
+}

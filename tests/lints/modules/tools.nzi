@@ -1,0 +1,2 @@
+val double : u32 -> u32
+val triple : u32 -> u32

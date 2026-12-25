@@ -190,9 +190,10 @@ target/release/nozomi run examples/orders.nz
 | `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates |
 | `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory |
 | `nozomi build file.nz` | Makes a native program |
-| `nozomi check file.nz` | Reports every error, without running anything |
-| `nozomi fix file.nz` | Makes the fixes that need no decision |
-| `nozomi explain code` | Explains an error, such as `use-after-move` |
+| `nozomi check file.nz` | Reports every error and warning, without running anything |
+| `nozomi lint file.nz` | The same, but a warning fails too, for CI. `--pedantic` adds stricter ones |
+| `nozomi fix file.nz` | Makes the fixes that need no decision, for errors and warnings |
+| `nozomi explain code` | Explains an error or a warning, such as `use-after-move` |
 | `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |

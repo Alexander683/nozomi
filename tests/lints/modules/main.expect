@@ -1,0 +1,4 @@
+main.nz:5:1: warning[unused-use]: nothing uses `triple`
+main.nz:6:1: warning[unused-use]: nothing uses `Tools`
+tools.nz:7:1: warning[unused-function]: nothing uses `forgotten`
+rest.nz:3:1: warning[unused-function]: nothing uses `two`

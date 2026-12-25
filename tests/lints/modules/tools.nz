@@ -1,0 +1,7 @@
+let double (n: u32) = twice n
+
+let twice (n: u32) = n * 2
+
+let triple (n: u32) = n * 3
+
+let forgotten () = 5.0

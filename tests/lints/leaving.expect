@@ -1,0 +1,6 @@
+leaving.nz:6:3: warning[unreachable-code]: this never runs
+leaving.nz:14:3: warning[unreachable-code]: this never runs
+leaving.nz:22:7: warning[unreachable-code]: this never runs
+leaving.nz:25:5: warning[unreachable-code]: this never runs
+leaving.nz:30:3: warning[unreachable-code]: this never runs
+leaving.nz:36:3: warning[unreachable-code]: this never runs

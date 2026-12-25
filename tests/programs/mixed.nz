@@ -35,7 +35,7 @@ let main () =
   print "#{ages:?} #{ages.len} #{ages.contains_key "bob"}"
   print "#{ages.remove "ada":?} #{ages.keys:?} #{ages.values:?}"
   let mut seen: u32 = 0
-  let mut note = fun (n: u32) ->
+  let note = fun (n: u32) ->
     seen += n
   note 2
   note 3

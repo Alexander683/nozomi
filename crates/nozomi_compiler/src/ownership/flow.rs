@@ -29,6 +29,11 @@ pub fn errors(graph: &Graph) -> Vec<CheckError> {
     graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).errors()).collect()
 }
 
+/// Every `x.clone` that is the last use of `x`.
+pub fn needless_clones(graph: &Graph) -> Vec<CheckError> {
+    graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).needless_clones()).collect()
+}
+
 struct Flow<'a> {
     locals: &'a [Local],
     nodes: &'a [Node],
@@ -59,6 +64,56 @@ impl<'a> Flow<'a> {
             }
         }
         self.errors
+    }
+
+    fn needless_clones(mut self) -> Vec<CheckError> {
+        if self.nodes.iter().all(|n| n.clone_until.is_none()) {
+            return Vec::new();
+        }
+        self.find_uses();
+        let states = self.states();
+        let mut found = Vec::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            let (Some(end), Act::Borrow { place, .. }, Some(state)) = (node.clone_until, &node.act, &states[i]) else {
+                continue;
+            };
+            // In a generic function, a copy of a number says nothing about the rest.
+            let is_own = self.locals[place.local].moves
+                && self.nodes.iter().any(|n| matches!(n.act, Act::Start(l) if l == place.local));
+            let is_borrowed = self.used_later(i, state).iter().any(|&b| self.borrowed(b).0.local == place.local);
+            let (span, name) = (&node.span, &self.locals[place.local].name);
+            if name.is_none() || !place.path.is_empty() || !is_own || is_borrowed || span.end >= end {
+                continue;
+            }
+            if !self.is_used_after(i, place.local) {
+                let message = format!("{} isn't used after this, so it needs no copy", self.name(place));
+                found.push(CheckError {
+                    help: Some("leave out the `.clone`".into()),
+                    fix: Fix::replace(Applies::Machine, span.end..end, ""),
+                    ..CheckError::new("needless-clone", &(span.start..end), message)
+                });
+            }
+        }
+        found
+    }
+
+    fn is_used_after(&self, step: usize, local: usize) -> bool {
+        let mut work = self.nodes[step].next.clone();
+        let mut seen = HashSet::new();
+        while let Some(i) = work.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            let act = &self.nodes[i].act;
+            let is_part_of_it = matches!(act, Act::Write(p) if p.local == local && !p.path.is_empty());
+            if is_part_of_it || uses(act).contains(&local) {
+                return true;
+            }
+            if starts_over(act) != Some(local) {
+                work.extend(&self.nodes[i].next);
+            }
+        }
+        false
     }
 
     // ------------------------------------------------------------- facts

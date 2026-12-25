@@ -27,9 +27,10 @@ pub fn to_rust(path: &str, source: &str) -> Result<crate::rust::Output, BuildErr
 }
 
 /// Every error in a program, without building it. For the file of a module,
-/// the errors its program has in that file, or in its interface.
-pub fn check(path: &str, source: &str) -> Result<(), BuildError> {
-    checked(path, source).map(|_| ())
+/// the errors its program has in that file, or in its interface. A program
+/// without errors can still have warnings.
+pub fn check(path: &str, source: &str) -> Result<(Vec<CheckError>, Sources), BuildError> {
+    checked(path, source).map(|t| (t.warnings, t.sources))
 }
 
 /// The text of a file, with the type of everything it leaves without one.
@@ -44,11 +45,15 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
         return translate_with(path, source, crate::lower::lower_all);
     };
     let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
-    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) {
-        Err(BuildError::Program(errors, sources)) => (errors, sources),
-        other => return other,
-    };
     let is_here = |file: &str| same_file(&Path::new(file).with_extension("nz").to_string_lossy(), path);
+    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) {
+        Ok(mut t) => {
+            t.warnings.retain(|w| is_here(t.sources.locate(&w.span).0));
+            return Ok(t);
+        }
+        Err(BuildError::Program(errors, sources)) => (errors, sources),
+        Err(e) => return Err(e),
+    };
     errors.retain(|e| is_here(sources.locate(&e.span).0));
     if errors.is_empty() {
         // An error in another file can hide one in this file.
@@ -84,6 +89,7 @@ struct Translated {
     crates: Libraries,
     file: File,
     names: Names,
+    warnings: Vec<CheckError>,
 }
 
 fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
@@ -95,15 +101,15 @@ fn translate_with(
     source: &str,
     lower: for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>,
 ) -> Result<Translated, BuildError> {
-    let crate::link::Linked { file, sources, errors, names, crates } = link_for_build(path, source);
+    let crate::link::Linked { file, sources, errors, names, crates, warnings } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
-    let (errors, _, typed) = check_file_typed(&file);
+    let (errors, _, typed, mut found) = check_file_typed(&file);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
-    let program = match lower(&file, typed, &crates) {
+    let mut program = match lower(&file, typed, &crates) {
         Ok(program) => program,
         Err(errors) => return Err(BuildError::Program(errors, sources)),
     };
@@ -114,42 +120,37 @@ fn translate_with(
         }
         return Err(BuildError::Program(errors, sources));
     }
-    Ok(Translated { program, sources, crates: crates.libraries, file, names })
+    found.warnings.extend(warnings);
+    found.warnings.append(&mut program.warnings);
+    found.warnings.extend(crate::ownership::warnings(&program, &file.library));
+    let warnings = crate::lint::settle(found, &file.library, &sources);
+    Ok(Translated { program, sources, crates: crates.libraries, file, names, warnings })
 }
 
 /// What `rustc` says when something is still borrowed.
 const BORROWED: [&str; 7] = ["E0499", "E0502", "E0505", "E0506", "E0515", "E0597", "E0716"];
 
-/// Compile a program to `out`. The generated Rust stays in `work` as
-/// `main.rs`.
-pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    translate_and_build(path, source, work, out, optimize).map(|_| ())
-}
-
 /// A program that was compiled, and the Rust it became.
-pub(crate) struct Built {
+pub struct Built {
     pub rust: crate::rust::Output,
     pub sources: Sources,
     /// Where the standard library is in `sources`.
     pub library: Vec<Span>,
     pub uses_crates: bool,
+    pub warnings: Vec<CheckError>,
 }
 
-pub(crate) fn translate_and_build(
-    path: &str,
-    source: &str,
-    work: &Path,
-    out: &Path,
-    optimize: bool,
-) -> Result<Built, BuildError> {
-    let Translated { program, sources, crates, file, .. } = translate(path, source)?;
+/// Compile a program to `out`. The generated Rust stays in `work` as
+/// `main.rs`.
+pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<Built, BuildError> {
+    let Translated { program, sources, crates, file, warnings, .. } = translate(path, source)?;
     let mut copied = HashSet::new();
     loop {
         let rust = print(&program, &sources, &copied);
         let (mut errors, borrowed) = compile(&rust, &crates, work, out, optimize)?;
         if errors.is_empty() {
             let uses_crates = !crates.crates.is_empty();
-            return Ok(Built { rust, sources, library: file.library, uses_crates });
+            return Ok(Built { rust, sources, library: file.library, uses_crates, warnings });
         }
         // Something that Rust lends is in the way: try again with a copy of it.
         let is_in_way = |s: &Span| borrowed.iter().any(|b| b.start < s.end && s.start < b.end);

@@ -20,6 +20,9 @@ impl<'a> Lowerer<'a> {
                 let bound = self.bind(name, *mutable, ty);
                 if let Pat::Bind(core, ..) = &bound {
                     self.bound.insert(core.clone(), p.span.start);
+                    if *mutable && !matches!(ty, Ty::RefMut(_)) {
+                        self.note_mutable(p, name);
+                    }
                 }
                 bound
             }

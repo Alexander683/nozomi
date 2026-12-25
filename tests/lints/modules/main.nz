@@ -1,0 +1,8 @@
+mod Tools
+mod Rest
+
+use Crate.Tools.double
+use Crate.Tools.triple
+use Crate.Tools
+
+let main () = print "#{double 2} #{Rest.one}"

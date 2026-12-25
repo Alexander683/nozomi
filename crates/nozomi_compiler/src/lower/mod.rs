@@ -16,6 +16,7 @@ mod dyn_values;
 mod expressions;
 mod functions;
 mod library;
+mod lints;
 mod ownership;
 mod patterns;
 mod rust_calls;
@@ -140,6 +141,11 @@ struct Lowerer<'a> {
     bound: HashMap<String, usize>,
     /// See `Program::borrows`.
     borrows: HashMap<usize, bool>,
+    /// Where each `mut` is, with its pattern and name, and which of those
+    /// something changes.
+    mutable: HashMap<usize, (Span, String)>,
+    changed_names: HashSet<usize>,
+    warnings: Vec<CheckError>,
     /// The function that is being made a value.
     value_of: Option<E<'a>>,
     cx: Ctx<'a>,
@@ -182,6 +188,9 @@ fn lower_from<'a>(
         at: 0..0,
         bound: HashMap::new(),
         borrows: HashMap::new(),
+        warnings: Vec::new(),
+        mutable: HashMap::new(),
+        changed_names: HashSet::new(),
         value_of: None,
         cx: Ctx::default(),
         crates,
@@ -226,13 +235,19 @@ fn lower_from<'a>(
         l.errors.clear();
         l.names.clear();
         l.borrows.clear();
+        l.warnings.clear();
+        l.mutable.clear();
+        l.changed_names.clear();
         l.types.clear();
         l.counter = 0;
         let program = l.program(main, &roots);
         if !l.changed {
             l.errors.sort_by_key(|e| e.span.start);
             l.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
-            return if l.errors.is_empty() { Ok(program) } else { Err(l.errors) };
+            if !l.errors.is_empty() {
+                return Err(l.errors);
+            }
+            return Ok(Program { warnings: l.warnings(), ..program });
         }
     }
 }

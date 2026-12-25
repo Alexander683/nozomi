@@ -2,7 +2,7 @@
 //! byte of memory is and stops at the first wrong use of it.
 
 use crate::ast::Span;
-use crate::build::{translate_and_build, BuildError, Built, CRATE};
+use crate::build::{build, BuildError, Built, CRATE};
 use crate::check::CheckError;
 use crate::json::Json;
 use std::io::{BufRead, BufReader};
@@ -15,7 +15,7 @@ const INSTALL: &str = "`--check-unsafe` needs Miri, a tool of Rust. This install
 
 /// The exit code of the program, or what it did wrong.
 pub fn run(path: &str, source: &str, args: &[String], work: &Path) -> Result<i32, BuildError> {
-    let built = translate_and_build(path, source, work, &work.join("program"), false)?;
+    let built = build(path, source, work, &work.join("program"), false)?;
     if built.uses_crates {
         return Err(BuildError::Tool("`--check-unsafe` can't check a program that uses Rust crates".into()));
     }

@@ -6,6 +6,6 @@ impl Drop for Noisy
 
 let main () =
   let a = Noisy { name: "a" }
-  let list = [Noisy { name: "b" }, Noisy { name: "c" }]
+  let _list = [Noisy { name: "b" }, Noisy { name: "c" }]
   drop a
   print "end"

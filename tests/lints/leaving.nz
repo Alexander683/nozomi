@@ -1,0 +1,40 @@
+let early (n: u32) : u32 =
+  if n > 3 then
+    return 1
+  else
+    return 2
+  n
+
+let guarded (n: u32) =
+  return 1 if n > 3
+  n
+
+let failing (n: u32) : Result<u32, String> =
+  fail "no"
+  Ok n
+
+let looping () =
+  let mut n: u32 = 0
+  while true
+    n += 1
+    if n > 5 then
+      break
+      print "after `break`"
+  for i in 0..n
+    next
+    print "#{i}"
+  while true
+    for _ in 0..n
+      break
+    n += 1
+  print "never"
+
+let by_case (n: u32?) : u32 =
+  match n with
+    | Some n -> return n
+    | None -> return 0
+  5
+
+let main () =
+  print "#{early 1} #{guarded 2} #{failing 3:?} #{by_case None}"
+  looping

@@ -1,0 +1,16 @@
+let area (side: f64) =
+  let side = side * side
+  side
+
+let main () =
+  let names = "ann bob"
+  let names = names.words
+  let names = names.len
+  let row = [1.0, 2.0]
+  let row = row.map (fun x -> x * 2.0)
+  for row in &row
+    let row = area row
+    print "#{row}"
+  let port = "80"
+  let port: u16 = port.parse |> .unwrap
+  print "#{names} #{row:?} #{port}"

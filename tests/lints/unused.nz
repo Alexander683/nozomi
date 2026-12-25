@@ -1,0 +1,46 @@
+use Nozomi.Json
+use Nozomi.Block
+
+const LIMIT: u32 = 5
+
+struct Pair
+  left: u32
+  right: u32
+
+impl Pair
+  let sum &self (extra: u32) = self.left + self.right
+
+trait Shape
+  val area : &self -> u32 -> u32
+
+impl Shape for Pair
+  let area &self scale = self.left * self.right
+
+let first () = second
+let second () = print "only `first` uses this"
+
+let count (n: u32) = if n == 0 then n else count (n - 1)
+
+let _kept (n: u32) = n
+
+let labelled ~(name: String) = 1.5
+
+let main () =
+  let left = 1.0
+  let mut total: u32 = 0
+  total = 5
+  total += 1
+  let mut seen: u32 = 0
+  seen += 1
+  let Pair { left: a, right } = Pair { left: 1, right: 2 }
+  let (b, _c) = (1.0, 2.0)
+  for i in 0..seen
+    print "again"
+  match Some seen with
+    | Some x -> print "some"
+    | None -> ()
+  let helper x = x + 1.0
+  let recursive (n: u32) : u32 = if n == 0 then 0 else recursive (n - 1)
+  let add = fun x y -> x + 1.0
+  let mut block: Block<f64> = Block.new 1
+  print "#{block.len} #{add 1.0 2.0} #{a} #{b}"

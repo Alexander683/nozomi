@@ -1,0 +1,3 @@
+hidden.nz:7:7: warning[shadow-type-change]: `names` is a `Vector<String>` from here on
+hidden.nz:8:7: warning[shadow-type-change]: `names` is a `usize` from here on
+hidden.nz:15:7: warning[shadow-type-change]: `port` is a `u16` from here on

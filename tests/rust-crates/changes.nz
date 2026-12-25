@@ -30,7 +30,7 @@ let main () =
   let mut threads = Vector.new
   for name in ["a", "b", "a"]
     let mine = counts.clone
-    let name = name.clone
+    let name = name
     threads.push (spawn move fun () ->
       let mut held = mine.lock |> .unwrap
       held[name.clone] += 1

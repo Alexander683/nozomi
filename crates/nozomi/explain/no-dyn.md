@@ -20,9 +20,16 @@ trait Shape
   val area : &self -> u32
   val is_larger : &self -> u32 -> bool
 
+struct Square
+  side: u32
+
+impl Shape for Square
+  let area &self = self.side * self.side
+  let is_larger &self area = self.area > area
+
 let show (shape: &dyn Shape) = print shape.area
 
-let main () = print "done"
+let main () = show (dyn &Square { side: 2 })
 ```
 
 Or write a function for every type, `let show<T: Shape> (shape: &T) = …`.
