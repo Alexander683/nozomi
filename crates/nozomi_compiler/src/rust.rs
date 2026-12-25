@@ -20,6 +20,10 @@ mod convert;
 const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
+const SMALL_BLOCKS: &str = include_str!("runtime/small_blocks.rs");
+/// Not for debug builds, whose tools must see every block.
+const MEMORY: &str =
+    "#[cfg(not(debug_assertions))]\n#[global_allocator]\nstatic MEMORY: nz::SmallBlocks = nz::SmallBlocks;\n\n";
 
 pub struct Output {
     pub source: String,
@@ -107,10 +111,12 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         w.function(f);
     }
     w.main(p);
+    w.out.push_str(MEMORY);
     w.out.push_str("mod nz {\n");
     let lanes = lanes_used(&w.out);
     let has_threads = w.out.contains("nz::par_");
     w.out.push_str(RUNTIME);
+    w.out.push_str(SMALL_BLOCKS);
     if has_threads {
         w.out.push_str(THREADS);
     }

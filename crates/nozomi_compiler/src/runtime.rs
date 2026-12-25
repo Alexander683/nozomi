@@ -68,6 +68,7 @@ pub fn fail(e: &impl Show) -> ! {
 /// Run the program on a thread with a large stack, for deep recursion.
 pub fn start(main: impl FnOnce() + Send + 'static) {
     let t = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        keep_blocks();
         main();
         flush();
     });
@@ -942,7 +943,36 @@ pub fn ptr_add<P: Pointer>(p: P, n: usize) -> P { p.add(n) }
 pub fn ptr_read<P: Pointer>(p: P) -> P::To { unsafe { p.at().read() } }
 pub fn ptr_write<T>(p: *mut T, x: T) { unsafe { p.write(x) } }
 pub fn ptr_drop_in_place<T>(p: *mut T) { unsafe { p.drop_in_place() } }
-pub fn ptr_copy_from<T>(to: *mut T, from: *mut T, count: usize) { unsafe { std::ptr::copy(from, to, count) } }
+pub fn ptr_copy_from<T>(to: *mut T, from: *mut T, count: usize) {
+    if size_of::<T>() == 1 && count <= 16 { return unsafe { copy_few(to.cast(), from.cast(), count) } }
+    unsafe { std::ptr::copy(from, to, count) }
+}
+/// Copies up to 16 bytes. Most texts are this short, and a call to `memmove`
+/// takes longer than the copy.
+#[inline(always)]
+unsafe fn copy_few(to: *mut u8, from: *const u8, count: usize) {
+    /// The first `N` bytes and the last `N`, which may overlap. All are read
+    /// before any is written.
+    #[inline(always)]
+    unsafe fn both_ends<const N: usize>(to: *mut u8, from: *const u8, count: usize) {
+        type Bytes<const N: usize> = [std::mem::MaybeUninit<u8>; N];
+        unsafe {
+            let first = from.cast::<Bytes<N>>().read();
+            let last = from.add(count - N).cast::<Bytes<N>>().read();
+            to.cast::<Bytes<N>>().write(first);
+            to.add(count - N).cast::<Bytes<N>>().write(last);
+        }
+    }
+    unsafe {
+        match count {
+            8.. => both_ends::<8>(to, from, count),
+            4.. => both_ends::<4>(to, from, count),
+            2.. => both_ends::<2>(to, from, count),
+            1 => both_ends::<1>(to, from, count),
+            0 => {}
+        }
+    }
+}
 pub fn ptr_place<'a, T>(p: *const T) -> &'a T { unsafe { &*p } }
 pub fn ptr_place_mut<'a, T>(p: *mut T) -> &'a mut T { unsafe { &mut *p } }
 impl<T> Show for *mut T { fn debug(&self, out: &mut String) { out.push_str("*mut") } }

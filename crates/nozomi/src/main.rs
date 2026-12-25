@@ -47,6 +47,7 @@ mod report;
 
 use nozomi_compiler::build::BuildError;
 use nozomi_compiler::lint::PEDANTIC;
+use nozomi_compiler::small_blocks::{keep_blocks, SmallBlocks};
 use report::{build_failed, print_diagnostic, print_error};
 use std::process::ExitCode;
 
@@ -71,7 +72,11 @@ nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version";
 
+#[global_allocator]
+static MEMORY: SmallBlocks = SmallBlocks;
+
 fn main() -> ExitCode {
+    keep_blocks();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // What follows the file of `nozomi run` is for the program.
     let is_run = args.first().is_some_and(|a| a == "run");
@@ -268,6 +273,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
     let handle = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
+            keep_blocks();
             let (result, _) =
                 nozomi_compiler::eval::run_checked(&file, program_args, nozomi_compiler::eval::Output::Stdout, facts);
             match result {

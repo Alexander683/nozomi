@@ -35,3 +35,9 @@ pub fn line_col(source: &str, offset: usize) -> (usize, usize) {
     let col = before.rfind('\n').map(|p| offset - p).unwrap_or(offset + 1);
     (line, col)
 }
+
+/// The allocator of built programs, for the compiler and the interpreter too.
+pub mod small_blocks {
+    use std::sync::atomic::{AtomicBool, Ordering as Order};
+    include!("runtime/small_blocks.rs");
+}

@@ -1,0 +1,182 @@
+
+// ---- small blocks of memory
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::UnsafeCell;
+use std::ptr::null_mut;
+
+/// Gives out blocks of up to `LARGEST` bytes, and leaves larger ones to the
+/// system. A thread keeps the blocks it freed and uses them again, with a list
+/// for every 16 bytes of size. That takes a few instructions, where the system
+/// takes 10 to 20 ns.
+///
+/// Threads give full lists to `SHARED` and take them from there, so memory
+/// that one thread asks for and another one frees goes round. It never goes
+/// back to the system.
+pub struct SmallBlocks;
+
+const LARGEST: usize = 256;
+const SIZES: usize = LARGEST / 16 + 1;
+/// How many blocks make a full list.
+const FULL: usize = 256;
+/// How much to ask the system for at a time.
+const CHUNK: usize = 1 << 18;
+
+/// What a free block holds: the next one on its list and, in the first block
+/// of a list in `SHARED`, the next list.
+struct Free { next: *mut Free, next_list: *mut Free }
+
+struct Blocks {
+    lists: [*mut Free; SIZES],
+    /// How many more blocks each list takes.
+    room: [usize; SIZES],
+    /// `FULL`, or 0 on threads that keep nothing.
+    most: usize,
+    /// Memory that was never used.
+    start: *mut u8,
+    left: usize,
+}
+thread_local! {
+    static MINE: UnsafeCell<Blocks> = const { UnsafeCell::new(Blocks::new()) };
+}
+/// Lets this thread keep blocks. Only for threads that run as long as the
+/// program does: what they keep is lost when they end. The threads of Rust
+/// crates may end, so they share all of theirs.
+pub fn keep_blocks() {
+    // SAFETY: nobody else has a borrow of it.
+    MINE.with(|mine| unsafe { (*mine.get()).most = FULL })
+}
+
+struct Shared { is_taken: AtomicBool, blocks: UnsafeCell<Blocks> }
+// SAFETY: only `with` uses the blocks, for one thread at a time.
+unsafe impl Sync for Shared {}
+static SHARED: Shared = Shared { is_taken: AtomicBool::new(false), blocks: UnsafeCell::new(Blocks::new()) };
+impl Shared {
+    /// For a few instructions only. A Mutex may ask for memory itself.
+    fn with<T>(&self, f: impl FnOnce(&mut Blocks) -> T) -> T {
+        while self.is_taken.swap(true, Order::Acquire) { std::thread::yield_now() }
+        // SAFETY: no other thread has them.
+        let result = f(unsafe { &mut *self.blocks.get() });
+        self.is_taken.store(false, Order::Release);
+        result
+    }
+}
+
+/// A `size` counts in 16 bytes. All of these lists hold free blocks of the
+/// size they are for.
+impl Blocks {
+    const fn new() -> Self {
+        Blocks { lists: [null_mut(); SIZES], room: [0; SIZES], most: 0, start: null_mut(), left: 0 }
+    }
+    #[inline(always)]
+    unsafe fn take(&mut self, size: usize) -> *mut u8 {
+        let block = self.lists[size];
+        if block.is_null() {
+            if self.left >= 16 * size { return unsafe { self.cut(size) } }
+            return unsafe { self.take_more(size) };
+        }
+        self.lists[size] = unsafe { (*block).next };
+        block.cast()
+    }
+    #[inline(always)]
+    unsafe fn put(&mut self, block: *mut Free, size: usize) {
+        unsafe { (*block).next = self.lists[size] }
+        self.lists[size] = block;
+        if self.room[size] == 0 { return unsafe { self.give_list(size) } }
+        self.room[size] -= 1;
+    }
+    #[cold]
+    #[inline(never)]
+    unsafe fn give_list(&mut self, size: usize) {
+        let list = std::mem::replace(&mut self.lists[size], null_mut());
+        self.room[size] = self.most;
+        SHARED.with(|shared| unsafe { shared.add_list(size, list) });
+    }
+    #[cold]
+    #[inline(never)]
+    unsafe fn take_more(&mut self, size: usize) -> *mut u8 {
+        unsafe {
+            if self.most == 0 { return SHARED.with(|shared| shared.take_one(size)) }
+            let list = SHARED.with(|shared| shared.take_list(size));
+            if list.is_null() { return self.ask(size) }
+            self.lists[size] = (*list).next;
+            self.room[size] = self.most;
+            list.cast()
+        }
+    }
+    /// Asks the system for a chunk. This gives null when it has no more.
+    unsafe fn ask(&mut self, size: usize) -> *mut u8 {
+        unsafe {
+            let chunk = System.alloc(Layout::from_size_align_unchecked(CHUNK, 16));
+            if chunk.is_null() { return chunk }
+            (self.start, self.left) = (chunk, CHUNK);
+            self.cut(size)
+        }
+    }
+    /// Memory that was never used. The caller checks that there is enough.
+    #[inline(always)]
+    unsafe fn cut(&mut self, size: usize) -> *mut u8 {
+        let block = self.start;
+        self.start = unsafe { block.add(16 * size) };
+        self.left -= 16 * size;
+        block
+    }
+
+    // For the ones in `SHARED`, whose lists are lists of lists.
+    unsafe fn add_list(&mut self, size: usize, list: *mut Free) {
+        unsafe { (*list).next_list = self.lists[size] }
+        self.lists[size] = list;
+    }
+    unsafe fn take_list(&mut self, size: usize) -> *mut Free {
+        let list = self.lists[size];
+        if !list.is_null() { self.lists[size] = unsafe { (*list).next_list } }
+        list
+    }
+    unsafe fn take_one(&mut self, size: usize) -> *mut u8 {
+        unsafe {
+            let list = self.take_list(size);
+            if list.is_null() { return if self.left >= 16 * size { self.cut(size) } else { self.ask(size) } }
+            if !(*list).next.is_null() { self.add_list(size, (*list).next) }
+            list.cast()
+        }
+    }
+}
+
+fn is_small(layout: Layout) -> bool { layout.size() <= LARGEST && layout.align() <= 16 }
+fn size_of_block(layout: Layout) -> usize { layout.size().div_ceil(16) }
+
+// SAFETY: a block is at least as large as asked, starts at a multiple of 16,
+// and is on a list only while nobody uses it.
+unsafe impl GlobalAlloc for SmallBlocks {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !is_small(layout) { return unsafe { System.alloc(layout) } }
+        MINE.with(|mine| unsafe { (*mine.get()).take(size_of_block(layout)) })
+    }
+    #[inline]
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        if !is_small(layout) { return unsafe { System.dealloc(block, layout) } }
+        MINE.with(|mine| unsafe { (*mine.get()).put(block.cast(), size_of_block(layout)) })
+    }
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !is_small(layout) { return unsafe { System.alloc_zeroed(layout) } }
+        let block = unsafe { self.alloc(layout) };
+        if !block.is_null() { unsafe { block.write_bytes(0, layout.size()) } }
+        block
+    }
+    unsafe fn realloc(&self, block: *mut u8, old: Layout, size: usize) -> *mut u8 {
+        // SAFETY: the caller vouches for the size.
+        let new = unsafe { Layout::from_size_align_unchecked(size, old.align()) };
+        if !is_small(old) && !is_small(new) { return unsafe { System.realloc(block, old, size) } }
+        if is_small(old) && is_small(new) && size_of_block(old) == size_of_block(new) { return block }
+        unsafe {
+            let moved = self.alloc(new);
+            if !moved.is_null() {
+                moved.copy_from_nonoverlapping(block, old.size().min(size));
+                self.dealloc(block, old);
+            }
+            moved
+        }
+    }
+}

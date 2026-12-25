@@ -170,6 +170,7 @@ fn on_threads(threads: usize, job: &(dyn Fn() + Sync)) {
     }
 }
 fn work_for_ever() {
+    keep_blocks();
     WORKING.set(true);
     let mut pool = POOL.lock().unwrap();
     loop {
