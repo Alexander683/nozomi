@@ -191,7 +191,7 @@ impl Printer<'_> {
     pub(super) fn is_named(&self, f: &Function, i: usize, inside: bool) -> bool {
         if let Ty::Fn(params, ret) = f.params[i].1.strip() {
             let is_called = f.lending.given.is_some() && !f.lending.brief.contains(&i);
-            return inside && if self.any_holds(params) { is_called } else { self.gives_borrow(ret) };
+            return inside && if self.any_holds(params) { is_called } else { self.program.holds(ret) };
         }
         let lending = &f.lending;
         let mut given = lending.given.iter().flatten().filter(|g| self.is_named(f, g.0, true));
@@ -204,9 +204,6 @@ impl Printer<'_> {
     fn any_holds(&self, all: &[Ty]) -> bool {
         all.iter().any(|t| self.program.holds(t))
     }
-    fn gives_borrow(&self, ret: &Ty) -> bool {
-        !matches!(ret, Ty::Future(_)) && self.program.holds(ret)
-    }
 
     /// The type of a parameter that is a function. It is called either with
     /// borrows of the other parameters, which the closure may keep, or with any.
@@ -215,7 +212,7 @@ impl Printer<'_> {
         if self.is_named(f, i, true) {
             return borrowed_function(t, |name| self.call_type(name, params, ret, Lifetimes::all(&format!("'in{i}"))));
         }
-        if self.any_holds(params) && self.gives_borrow(ret) {
+        if self.any_holds(params) && self.program.holds(ret) {
             return borrowed_function(t, |name| self.lending_call(name, params, ret));
         }
         self.ty(t)
@@ -223,13 +220,7 @@ impl Printer<'_> {
     /// `Fn(u32) -> bool`, or an `FnMut`.
     pub(super) fn call_type(&self, name: &str, params: &[Ty], ret: &Ty, lifetimes: Lifetimes) -> String {
         let params: Vec<_> = params.iter().map(|t| self.ty_with(t, lifetimes)).collect();
-        let ret = match ret {
-            // Rust has no way to say that a future lasts as long as the
-            // function that gives it. The ownership check knows.
-            Ty::Future(t) => format!("nz::Fut<'static, {}>", self.ty_with(t, lifetimes)),
-            ret => self.ty_with(ret, lifetimes),
-        };
-        format!("{name}({}) -> {ret}", params.join(", "))
+        format!("{name}({}) -> {}", params.join(", "), self.ty_with(ret, lifetimes))
     }
     /// `for<'x> Fn(&'x Held<'x>) -> Held<'x>`: what comes out lasts as long as what
     /// goes in.

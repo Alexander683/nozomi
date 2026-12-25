@@ -1,0 +1,13 @@
+28: error[borrow-outlives-value]: a future that `f` gives borrows what the `fun` owns, so it can't last longer
+30: error[borrow-outlives-value]: a future that this `fun` gives borrows what the `fun` owns, so it can't last longer
+38: error[borrow-outlives-value]: a future that `g` gives borrows what the `fun` owns, so it can't last longer
+43: error[borrow-outlives-value]: a future that this `fun` gives borrows what the `fun` owns, so it can't last longer
+49: error[borrow-conflict]: `f` changes `n`, and a future that it gave can still do that
+59: error[borrow-conflict]: `add` changes `all`, and a future that it gave can still do that
+66: error[borrow-conflict]: this function changes `n`, so there can't be several of its futures at once
+71: error[borrow-conflict]: this function changes `n`, so there can't be several of its futures at once
+78: error[borrow-conflict]: `f` changes `n`, and a future that it gave can still do that
+84: error[borrow-outlives-value]: this value doesn't live long enough for this borrow
+91: error[borrow-conflict]: `text` is still borrowed, so it can't be changed or moved here
+96: error[borrow-outlives-value]: a `fun` can't give a borrow of what it owns or changes
+101: error[borrow-outlives-value]: a `fun` can't give a borrow of what it owns or changes

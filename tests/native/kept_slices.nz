@@ -1,0 +1,91 @@
+// A future keeps a part of a Vector for as long as it needs it.
+struct Work
+  name: String
+  run: async u32
+
+let async total (xs: &Vector<u32>) : u32 =
+  _ = await Time.sleep (millis 1)
+  xs.sum
+
+let async first_of (words: &Vector<String>) : &String =
+  _ = await Time.sleep (millis 1)
+  &words[0]
+
+let async show (words: &Vector<String>) =
+  _ = await Time.sleep (millis 1)
+  print "#{words:?}"
+
+let async grow (all: &mut Vector<u32>) (more: &Vector<u32>) (n: u32) =
+  _ = await Time.sleep (millis 1)
+  for x in more
+    all.push (x + n)
+
+let grow_now (all: &mut Vector<u32>) (more: &Vector<u32>) (n: u32) =
+  for x in more
+    all.push (x + n)
+
+let triple (n: u32) : u32 = n * 3
+
+let start (xs: &Vector<u32>) = total xs[1..]
+
+let begin (xs: &Vector<u32>) : async u32 =
+  print "begins"
+  total xs
+
+let async in_a_loop () =
+  let xs: Vector<u32> = [1, 2, 3, 4, 5, 6]
+  let mut parts = []
+  let n: usize = 3
+  for i in 0..n
+    parts.push (total xs[i * 2..i * 2 + 2])
+  print "#{await join_all parts:?}"
+
+let async in_values () =
+  let xs: Vector<u32> = [1, 2, 3, 4, 5]
+  let work = Work { name: "work".upper, run: total xs[3..] }
+  print "#{work.name} #{await work.run}"
+  match Some (total xs[..3]) with
+    | Some sum -> print (await sum)
+    | None -> ()
+  let from_other = start xs
+  print (await from_other)
+  let began = begin xs[2..]
+  print "after"
+  print (await began)
+
+let async side_by_side () =
+  let xs: Vector<u32> = [1, 2, 3, 4, 5]
+  let (a, b) = await join (total xs[1..]) (total xs[2..])
+  print "#{a} #{b} #{await join_all [total xs[1..], total xs[..2]]:?}"
+  let c = total xs[1..]
+  let d = total xs[2..]
+  print "#{await join c d:?}"
+
+let async of_items () =
+  let lists: Vector<Vector<u32>> = [[1, 2, 3], [4, 5, 6]]
+  print "#{await join_all (lists.map fun xs -> total xs[1..]):?}"
+  print "#{await join_all ((move lists).map fun (xs: Vector<u32>) -> total xs[1..]):?}"
+
+let async in_tasks () =
+  let words = ["a".upper, "b".upper, "c".upper]
+  let first = first_of words[1..]
+  print (await first)
+  await Task.scope fun tasks ->
+    let mine = ["x".upper, "y".upper]
+    tasks.spawn (show mine[1..])
+    tasks.spawn (show words[1..])
+
+let async beside_others () =
+  let xs: Vector<u32> = [1, 2, 3, 4, 5, 6]
+  let mut all: Vector<u32> = []
+  grow_now &mut all xs[1..3] (triple 5)
+  await grow &mut all xs[3..5] (triple 7)
+  print "#{all:?}"
+
+let async main () =
+  await in_a_loop
+  await in_values
+  await side_by_side
+  await of_items
+  await in_tasks
+  await beside_others

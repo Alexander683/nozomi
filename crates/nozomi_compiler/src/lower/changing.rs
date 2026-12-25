@@ -99,11 +99,6 @@ fn leaves(e: &Expr) -> bool {
     }
 }
 
-/// Does Rust only call it once?
-fn is_called_once(std: &str) -> bool {
-    matches!(std, "option.map" | "option.unwrap_or_else" | "result.map" | "result.map_err")
-}
-
 impl FnValue {
     fn add(&mut self, other: &FnValue) {
         self.changes = self.changes.take().or_else(|| other.changes.clone());

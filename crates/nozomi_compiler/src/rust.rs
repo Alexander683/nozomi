@@ -18,7 +18,7 @@ macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 mod convert;
 mod lifetimes;
 
-use crate::ownership::graph::is_late;
+use crate::ownership::graph::{is_early, is_late};
 use lifetimes::Lifetimes;
 
 const RUNTIME: &str = include_str!("runtime.rs");
@@ -130,7 +130,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         shown: HashSet::new(),
         async_calls: p.fns.iter().filter(|f| f.is_async).map(|f| (f.name.as_str(), HashSet::new())).collect(),
         current: "",
-        closures: &Closures { kept: BTreeSet::new(), returned: BTreeMap::new() },
+        closures: &Closures { kept: BTreeSet::new(), returned: BTreeMap::new(), lending: Vec::new() },
         generics: Vec::new(),
         with_behind: HashMap::new(),
     };
@@ -284,7 +284,7 @@ impl<'a> Printer<'a> {
             Ty::Range(t) => format!("nz::Range<{}>", ty(t)),
             Ty::Atomic(t) => format!("nz::Atomic<{}>", ty(t)),
             Ty::Future(t) => format!("nz::Fut<{here}, {}>", ty(t)),
-            Ty::Tasks(t) => format!("nz::Tasks<{}>", ty(t)),
+            Ty::Tasks(t) => format!("nz::Tasks<{here}, {}>", ty(t)),
             Ty::Option(t) => format!("Option<{}>", ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", ty(a), ty(b)),
             Ty::Tuple(ts) => format!("({},)", all(ts)),
@@ -329,13 +329,6 @@ impl<'a> Printer<'a> {
         match self.lasting_items(items) {
             Some(items) => format!("nz::borrows::<_, {items}>({code})"),
             None => code,
-        }
-    }
-    /// The same for a function's own type, as in `ty_with`.
-    fn function_result(&self, t: &Ty) -> String {
-        match t {
-            Ty::Future(t) => format!("nz::Fut<'static, {}>", self.ty(t)),
-            t => self.ty(t),
         }
     }
     /// Can threads share this value? A program's own pointers and the values
@@ -1217,12 +1210,7 @@ impl{args} nz::Show for {name}{args} {{
     /// A call's arguments. When the first one is borrowed mutably, the
     /// others are worked out before it: `xs.push xs.len`.
     fn call(&mut self, f: &str, xs: &[Expr], at: Option<&Span>) {
-        let simple = |x: &Expr| match &x.kind {
-            Kind::Int(_) | Kind::Bool(_) | Kind::Char(_) | Kind::Float(_) | Kind::Closure { .. } => true,
-            Kind::Copy(p) | Kind::Move(p) => matches!(p.kind, Kind::Local(_)),
-            _ => false,
-        };
-        let early = xs.first().is_some_and(|x| matches!(x.kind, Kind::RefMut(_))) && !xs[1..].iter().all(simple);
+        let early = is_early(xs);
         if !early {
             put!(self, "{f}(");
             self.list(xs);
@@ -1246,10 +1234,33 @@ impl{args} nz::Show for {name}{args} {{
         for (x, n) in xs.iter().zip(&names) {
             self.declare_borrowed(x);
             put!(self, "let {n} = ");
-            self.expr(x);
+            if is_lent_part(x) {
+                self.header(x);
+            } else {
+                self.expr(x);
+            }
             put!(self, "; ");
         }
-        names.iter().map(|n| format!("{n}, ")).collect()
+        let given = xs.iter().zip(names).map(|(x, n)| if is_lent_part(x) { self.lent_header(&n, &x.ty) } else { n });
+        given.map(|x| format!("{x}, ")).collect()
+    }
+
+    /// The header of a part of a Vector, as a value.
+    fn header(&mut self, part: &Expr) {
+        let Kind::Std(name, xs) = &part.kind else { unreachable!("a part") };
+        let make = format!("nz::{}", name.replace('.', "_").replace("lent", "part"));
+        self.call(&make, xs, Some(&part.span));
+    }
+    /// What borrows the items, from a variable with such a header.
+    fn lent_header(&self, name: &str, ty: &Ty) -> String {
+        self.with_lasting_items(format!("nz::lend(&{name})"), ty)
+    }
+    fn with_lasting_items(&self, vector: String, ty: &Ty) -> String {
+        let Ty::Vector(items) = ty.strip() else { unreachable!("a part") };
+        match self.lasting_items(items) {
+            Some(items) => format!("nz::lent_borrows::<_, {items}>({vector})"),
+            None => vector,
+        }
     }
 
     /// What a `let` borrows lives as long as its variable (as `lasts` says in
@@ -1348,7 +1359,16 @@ impl{args} nz::Show for {name}{args} {{
                 // It holds itself, so it needs a box after all.
                 let is_inside_itself = self.leads_to(f, self.current);
                 put!(self, "{}", if is_inside_itself { "nz::fut(" } else { "" });
-                self.call(f, xs, None);
+                if is_early(xs) && xs.iter().any(is_lent_part) {
+                    // The future outlives the block with the arguments, so it takes them along.
+                    let names = self.early(&xs[1..]);
+                    let first = self.fresh("a");
+                    put!(self, "let {first} = ");
+                    self.expr(&xs[0]);
+                    put!(self, "; async move {{ {f}({first}, {names}).await }} }}");
+                } else {
+                    self.call(f, xs, None);
+                }
                 put!(self, "{}", if is_inside_itself { ")" } else { "" });
             }
             Kind::Std(name, xs) => {
@@ -1360,12 +1380,23 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, "{{ ");
                 for (name, value) in values {
                     put!(self, "let {name} = ");
-                    self.expr(value);
+                    if is_part(value) {
+                        self.header(value);
+                    } else {
+                        self.expr(value);
+                    }
                     put!(self, "; ");
                 }
-                put!(self, "async move {{ (");
-                self.future(x);
-                put!(self, ").await }} }}");
+                if self.makes_future(x) {
+                    put!(self, "async move {{ (");
+                    self.future(x);
+                    put!(self, ").await }} }}");
+                } else {
+                    // The function runs now, and only its future later.
+                    put!(self, "nz::started(async move {{ let work = ");
+                    self.expr(x);
+                    put!(self, "; nz::later().await; work.await }}) }}");
+                }
             }
             Kind::Scope(name, body) => {
                 let Ty::Future(result) = &e.ty else { unreachable!() };
@@ -1373,7 +1404,7 @@ impl{args} nz::Show for {name}{args} {{
                 let (result, end) = (self.ty(result), if error == "()" { "end" } else { "end_fallible" });
                 put!(
                     self,
-                    "async {{ let mut {name}: nz::Tasks<{error}> = nz::Tasks::new(); let limits = {name}.limits(); "
+                    "async {{ let mut {name}: nz::Tasks<'_, {error}> = nz::Tasks::new(); let limits = {name}.limits(); "
                 );
                 put!(self, "let result: {result} = nz::under(limits, async {{ ");
                 let (loops, inline) = (std::mem::take(&mut self.loops), self.inline.take());
@@ -1567,8 +1598,9 @@ impl{args} nz::Show for {name}{args} {{
                     let ty = if closures.kept.contains(n) { "_".into() } else { self.ty(t) };
                     put!(self, "mut {n}: {ty}, ");
                 }
-                let (ret, is_future) = (self.function_result(ret), matches!(**ret, Ty::Future(_)));
-                put!(self, "| -> {ret} {{ {}", if is_future { "nz::unbound(" } else { "" });
+                let ret = self.ty(ret);
+                let is_lending = closures.lending.contains(&e.span);
+                put!(self, "| -> {ret} {{ {}", if is_lending { "nz::unbound(" } else { "" });
                 for (n, t) in params.iter().filter(|p| closures.kept.contains(&p.0)) {
                     let ty = self.ty(t);
                     put!(self, "let mut {n}: {ty} = {n}; ");
@@ -1576,7 +1608,7 @@ impl{args} nz::Show for {name}{args} {{
                 let inline = self.inline.take();
                 self.expr(body);
                 self.inline = inline;
-                put!(self, " {}}})", if is_future { ")" } else { "" });
+                put!(self, " {}}})", if is_lending { ")" } else { "" });
                 if lends.is_some() {
                     put!(self, " }}");
                 }
@@ -1925,6 +1957,15 @@ impl{args} nz::Show for {name}{args} {{
                 }
                 self.call(&format!("nz::{}", n.replace('.', "_")), xs, None);
                 self.lent.push((start..self.out.len(), e.span.clone()));
+            }
+            "vector.header" | "vector.lent_header" => {
+                let Kind::Local(name) = &xs[0].kind else { unreachable!("a header has a name") };
+                let borrow = if n == "vector.header" {
+                    self.with_lasting_items(format!("&*{name}"), &e.ty)
+                } else {
+                    self.lent_header(name, &e.ty)
+                };
+                put!(self, "{borrow}");
             }
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),

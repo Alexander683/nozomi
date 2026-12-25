@@ -361,7 +361,8 @@ differences:
 - Text in quotes is a `String`, and there is no `&str`.
 - `xs[i]` stops the program when `i` doesn't exist; `xs.get i` gives an Option.
 - `xs[2..5]` is a place inside `xs`: `sum xs[2..5]` and `let part = &xs[2..5]` copy
-  nothing. A part can only be read, and needs a name to be kept in something.
+  nothing. A part can only be read, and needs a name to be kept in something. A future
+  can keep one without: `futures.push (total xs[2..5])`.
 - The steps of a chain are lazy: in `xs.map f |> .filter g |> .first`, each item goes
   through all steps before the next one starts, and no Vector is made in between. A
   name for a step, `let ys = xs.map f`, makes it a Vector.
@@ -525,6 +526,10 @@ task 2
 - All tasks share one thread, so a long calculation stops them all: use `par for`
   for it. A `fun` can't `await`, and an `async` method can't be called through a
   `dyn`.
+- A future borrows its arguments until it is awaited or dropped. If a closure owns
+  something (`move fun`), a future that it gives can't outlive the closure: leave out the
+  `move`. If a closure changes something, `await` each of its futures before the next
+  call. `check` refuses both.
 
 ## Channels
 

@@ -1,0 +1,116 @@
+let async say (text: &String) =
+  _ = await Time.sleep (millis 1)
+  print text
+
+let async count (total: &mut u32) =
+  let old = total
+  _ = await Time.sleep (millis 1)
+  total = old + 1
+
+let async pair (a: &String) (b: &String) =
+  _ = await Time.sleep (millis 1)
+  print "#{a} #{b}"
+
+let async twice (f: () -> async ()) =
+  await f ()
+  await f ()
+
+let call (f: () -> async ()) : async () = f ()
+
+let async both (f: () -> async ()) =
+  _ = await join (f ()) (f ())
+
+struct Held
+  word: &String
+
+let returned (text: String) =
+  let f = move fun () -> say text
+  f ()
+
+let through_another (text: String) = call (move fun () -> say text)
+
+let async spawned () =
+  await Task.scope fun tasks ->
+    let text = "a".upper
+    let f = move fun () -> say text
+    if true then
+      let g = f
+      tasks.spawn (g ())
+
+let async mapped () =
+  let words = ["a".upper, "b".upper]
+  let end = "end".upper
+  _ = await join_all (words.map (move fun word -> pair word end))
+
+let async called_twice () =
+  let mut n = 0
+  let f = fun () -> count &mut n
+  let a = f ()
+  let b = f ()
+  _ = await join a b
+  print n
+
+let async changed_later () =
+  let mut all = [""]
+  let add = fun word ->
+    all.push word
+    say all[0]
+  let a = add "a"
+  let b = add "b"
+  await a
+  await b
+
+let async all_at_once () =
+  let mut n = 0
+  let numbers: Vector<u32> = [1, 2]
+  _ = await join_all (numbers.map fun _ -> count &mut n)
+  print n
+
+let async given_to_another () =
+  let mut n = 0
+  await both (fun () -> count &mut n)
+  print n
+
+let async moved () =
+  let mut n = 0
+  let f = fun () -> count &mut n
+  let a = f ()
+  let g = f
+  await a
+  await g ()
+
+let async too_short () =
+  let text = "a".upper
+  let later = twice (fun () -> say text)
+  await later
+
+let async changed_meanwhile () =
+  let mut text = "a".upper
+  let f = fun () -> say text
+  let later = twice f
+  text.push_str "b"
+  await later
+
+let async others () =
+  let own = "own".upper
+  let hold = move fun () -> Held { word: &own }
+  print (hold ()).word
+  let mut all = [""]
+  let last = fun word ->
+    all.push word
+    Held { word: &all[0] }
+  print (last "a").word
+
+let async main () =
+  await returned "a"
+  await through_another "a"
+  await spawned
+  await mapped
+  await called_twice
+  await changed_later
+  await all_at_once
+  await given_to_another
+  await moved
+  await too_short
+  await changed_meanwhile
+  await others

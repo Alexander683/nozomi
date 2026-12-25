@@ -75,7 +75,10 @@ them, to know what was moved before each step and which borrows are used after i
 **`rustc` checks once more.** The Rust that Nozomi writes is ordinary, so `rustc` finds
 a wrong borrow that Nozomi missed. `rust.rs` remembers which Nozomi code each piece
 came from, so the error still points at the `.nz` file. A program that `check` accepts
-and `build` refuses is a bug here.
+and `build` refuses is a bug here. One thing `rustc` can't see: a Rust closure can't
+say that its future borrows from the closure. `nz::unbound` hides that borrow, only for
+closures that `ownership/lending.rs` found, and there `flow.rs` alone makes sure that the
+future ends in time.
 
 **How a parameter is passed is inferred.** Without a type, it starts as a borrow. If the
 body changes it, it becomes a `&mut`, and if the body keeps it, it is moved in.

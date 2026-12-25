@@ -427,6 +427,9 @@ pub struct Lending {
     /// The parameters that are functions and that it calls with a borrow of
     /// something of its own. Those can't keep what they are called with.
     pub brief: BTreeSet<usize>,
+    /// The parameters that are functions and that it has several futures of at the same
+    /// time. Those can't borrow what a function changes.
+    pub together: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -450,6 +453,14 @@ pub struct Closures {
     /// The closure gives it back, and nothing else. Is it one that changes
     /// what is around it?
     pub returned: BTreeMap<String, bool>,
+    /// The closures whose future borrows what they own or change, or lasts longer than
+    /// Rust can be told. The ownership check has seen that it ends in time.
+    pub lending: Vec<Span>,
+}
+
+/// Does this function of the library call the one that it gets only once?
+pub fn is_called_once(std: &str) -> bool {
+    matches!(std, "option.map" | "option.unwrap_or_else" | "result.map" | "result.map_err")
 }
 
 /// `xs[2..5]`: a place inside `xs`, as `xs[2]` is.

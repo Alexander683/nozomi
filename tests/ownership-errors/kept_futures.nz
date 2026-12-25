@@ -1,0 +1,76 @@
+struct Work
+  name: String
+  run: async ()
+
+let async say (text: &String) =
+  _ = await Time.sleep (millis 1)
+  print text
+
+let async count (total: &mut u32) =
+  _ = await Time.sleep (millis 1)
+  total += 1
+
+let async show (xs: &Vector<u32>) =
+  _ = await Time.sleep (millis 1)
+  print "#{xs:?}"
+
+let eat (text: String) = print text
+
+let put (all: &Channel<&Vector<u32>>) (xs: &Vector<u32>) =
+  _ = all.try_send xs
+
+let spawn (tasks: &mut Tasks<()>) (xs: &Vector<u32>) = tasks.spawn (show xs)
+
+// It still has the borrow when it is dropped.
+let async never_awaited () =
+  let text = "a".upper
+  let _later = say text
+  eat text
+
+let async still_counts () =
+  let mut n = 0
+  let _later = count &mut n
+  n += 1
+  print n
+
+let async gone_first () =
+  let mut all: Vector<async ()> = []
+  if true then
+    let text = "a".upper
+    all.push (say text)
+  print all.len
+
+let async older () =
+  let mut all = [say "a"]
+  let text = "a".upper
+  all.push (say text)
+  _ = await join_all all
+
+// The rest of `work` is still there.
+let async a_part () =
+  let mut text = "a".upper
+  let work = Work { name: "b", run: say text }
+  await work.run
+  text.push_str "b"
+
+let async parts_that_stay () =
+  let xs: Vector<u32> = [1, 2, 3]
+  let jobs: Channel<&Vector<u32>> = Channel.new 5
+  put jobs xs[1..]
+  await Task.scope fun tasks ->
+    spawn &mut tasks xs[1..]
+
+let async part_changes () =
+  let mut xs: Vector<u32> = [1, 2, 3]
+  let later = show xs[1..]
+  xs.push 4
+  await later
+
+let async main () =
+  await never_awaited
+  await still_counts
+  await gone_first
+  await older
+  await a_part
+  await parts_that_stay
+  await part_changes

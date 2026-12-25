@@ -406,7 +406,7 @@ impl<'a> Lowerer<'a> {
             && self.type_of(&def.body) == Ty::Unit;
         let is_method_of_dyn = self.cx.self_name.as_deref().is_some_and(is_dyn);
         last_steps(&def.body, &mut self.last_steps);
-        let body = if is_method_of_dyn {
+        let mut body = if is_method_of_dyn {
             let names = params.iter().map(|p| p.0.clone()).collect();
             ex(Kind::Dispatch(def.name.clone(), names), ret.clone(), &def.span)
         } else if implicit_ok {
@@ -422,6 +422,7 @@ impl<'a> Lowerer<'a> {
                 ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span)
             }
         };
+        self.settle_futures(&mut body, false);
         Function {
             name: job.name,
             generics: job.generics,

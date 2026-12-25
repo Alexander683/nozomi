@@ -37,6 +37,10 @@ fn numbers(p: &Program) -> HashMap<String, usize> {
 fn find_in_all(p: &mut Program, library: &[Span]) {
     let mut open = Vec::new();
     for i in 0..p.fns.len() {
+        if is_core(&p.fns[i], library) {
+            let functions = p.fns[i].params.iter().enumerate().filter(|(_, (_, t))| matches!(t.strip(), Ty::Fn(..)));
+            p.fns[i].lending.together = functions.map(|(i, _)| i).collect();
+        }
         let f = &p.fns[i];
         let returns = p.holds(&f.ret);
         let can_keep = |t: &Ty| match t {
@@ -44,11 +48,11 @@ fn find_in_all(p: &mut Program, library: &[Span]) {
             Ty::Ref(t) => p.holds(t) && points(p, t),
             t => has_behind(p, t),
         };
-        if !returns && !f.params.iter().any(|(_, t)| can_keep(t) || calls_with_borrow(p, t)) {
+        if !returns && !f.params.iter().any(|(_, t)| can_keep(t) || calls_with_borrow(p, t) || gives_borrow(p, t)) {
             continue;
         }
         if is_core(f, library) {
-            p.fns[i].lending = of_core(p, f);
+            p.fns[i].lending = Lending { together: f.lending.together.clone(), ..of_core(p, f) };
         } else {
             open.push(i);
         }
@@ -88,6 +92,9 @@ fn find_in_all(p: &mut Program, library: &[Span]) {
                 _ => flow::lending(&graph::build_open(p, f)),
             };
             found.kept.extend(kept_behind_pointer(p, f));
+            if f.params.iter().any(|(_, t)| matches!(t, Ty::RefMut(_)) && gives_borrow(p, t)) {
+                found.together.extend(flow::together(&graph::build(p, f)));
+            }
             if unknown.contains(&i) {
                 found.returned.extend(anything(p, f));
             }
@@ -121,6 +128,7 @@ fn of_any(p: &Program, numbers: &HashMap<String, usize>, f: &Function, method: &
         all.returned.extend(of.returned.iter().map(|r| (r.0, inside(r.0, r.1))));
         all.kept.extend(of.kept.iter().map(|k| Kept { inside: inside(k.from, k.inside), ..*k }));
         all.brief.extend(&of.brief);
+        all.together.extend(&of.together);
         match (&mut all.given, &of.given) {
             (Some(all), Some(of)) => all.extend(of.iter().map(|g| (g.0, g.1, inside(g.1, g.2)))),
             _ if m.params.iter().any(|t| calls_with_borrow(p, t)) => all.given = None,

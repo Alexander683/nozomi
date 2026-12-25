@@ -1,6 +1,8 @@
 //! What was moved before each step, and which borrows are used after it.
 
-use super::graph::{Act, Body, Capture, From, Given, Graph, How, Local, Node, Origin, Place, Step, Uses};
+use super::graph::{
+    short_capture, Act, Body, Capture, From, Given, Graph, How, Local, Node, Origin, Place, Step, Uses,
+};
 use crate::ast::Span;
 use crate::check::CheckError;
 use crate::core::{Closures, Kept, Lending, Ty};
@@ -40,6 +42,7 @@ pub fn errors(graph: &Graph) -> (Vec<CheckError>, Closures) {
         let mut flow = Flow::new(graph, body);
         flow.find_errors();
         errors.append(&mut flow.errors);
+        closures.lending.extend(flow.lending);
         for (holder, is_kept) in flow.closures {
             let of = graph.locals[holder].given.as_ref().expect("a closure's parameter");
             if is_kept {
@@ -50,6 +53,16 @@ pub fn errors(graph: &Graph) -> (Vec<CheckError>, Closures) {
         }
     }
     (errors, closures)
+}
+
+/// The parameters that are functions and that this one has several futures of at once.
+pub fn together(graph: &Graph) -> BTreeSet<usize> {
+    let all = graph.bodies.iter().map(|body| {
+        let mut flow = Flow::new(graph, body);
+        flow.find_errors();
+        flow.together
+    });
+    all.flatten().collect()
 }
 
 /// Every `x.clone` that is the last use of `x`.
@@ -117,6 +130,9 @@ struct Flow<'a> {
     /// The parameters of closures that outlive a call, and whether they stay
     /// somewhere. Otherwise the closure only gives them back.
     closures: BTreeMap<usize, bool>,
+    /// See `Closures::lending` and `Lending::together`.
+    lending: HashSet<Span>,
+    together: BTreeSet<usize>,
     errors: Vec<CheckError>,
     reported: HashSet<(usize, usize)>,
 }
@@ -131,8 +147,22 @@ impl<'a> Flow<'a> {
         let used_after = vec![BTreeSet::new(); nodes.len()];
         let dropped_after = used_after.clone();
         let outside = captures.iter().map(|c| c.place.local).filter(|&l| locals[l].holds).collect();
-        let (closures, errors, reported) = Default::default();
-        Flow { graph, locals, nodes, captures, outside, before, used_after, dropped_after, closures, errors, reported }
+        let (closures, lending, together, errors, reported) = Default::default();
+        Flow {
+            graph,
+            locals,
+            nodes,
+            captures,
+            outside,
+            before,
+            used_after,
+            dropped_after,
+            closures,
+            lending,
+            together,
+            errors,
+            reported,
+        }
     }
 
     fn find_errors(&mut self) {
@@ -145,6 +175,7 @@ impl<'a> Flow<'a> {
             if let Some(state) = state {
                 self.check_kept(state);
                 self.check_brief(i, state);
+                self.check_given(i, state);
                 if !self.nodes[i].is_inside {
                     self.check(i, state, &there[i]);
                 }
@@ -213,7 +244,7 @@ impl<'a> Flow<'a> {
         });
         self.dropped_after = self.after(|act| {
             let gone = starts_over(act).into_iter();
-            gone.filter(|&l| !matches!(act, Act::Hold { .. }) && !self.locals[l].drops.is_empty()).collect()
+            gone.filter(|&l| !matches!(act, Act::Hold { .. }) && self.locals[l].has_drop).collect()
         });
     }
     /// The variables that these steps use, before each has a new value.
@@ -322,7 +353,8 @@ impl<'a> Flow<'a> {
                 state.moved.retain(|&m| self.moved_place(m).local != *local);
                 self.forget(state, |at| at.local == *local);
             }
-            Act::Read(_) | Act::Change(_) | Act::Use(_) | Act::Wait(_) | Act::Return(_) | Act::Nothing => {}
+            Act::Read(_) | Act::Change(_) | Act::Use(_) | Act::Together(_) => {}
+            Act::Wait(_) | Act::Return(_) | Act::Nothing => {}
         }
     }
 
@@ -467,12 +499,47 @@ impl<'a> Flow<'a> {
         }
         all
     }
-    /// The borrows that a function gives, other than what it is called with.
+    /// The borrows that a function gives, other than what it is called with. If what it
+    /// gives borrows what the function has, that needs the function too.
     fn results(&self, state: &State, function: usize) -> Borrows {
-        let given = |b: &usize| self.locals[self.borrowed(*b).0.local].given.is_some();
+        let of = |b: &usize| &self.locals[self.borrowed(*b).0.local];
+        let results = self.results_of(state, function);
+        let given = results.iter().flat_map(|&l| state.held(l)).filter(|b| of(b).given.is_none() && !of(b).is_env);
+        let mut all: Borrows = given.copied().collect();
+        let is_lending = self.is_lending(state, &results);
+        if is_lending || !self.unknown(state, function, &results).is_empty() {
+            let own = state.held(function).iter().filter(|b| of(b).given.is_none() && of(b).result_of.is_none());
+            all.extend(own.filter(|b| is_lending || self.nodes[**b].is_call));
+        }
+        all
+    }
+    /// What holds the borrows that it gives.
+    fn results_of(&self, state: &State, function: usize) -> BTreeSet<usize> {
         let of = self.reached(function, state, Borrows::new()).into_iter().map(|b| self.borrowed(b).0.local);
-        let all = of.filter(|&l| self.locals[l].result_of.is_some()).flat_map(|l| state.held(l));
-        all.filter(|b| !given(b)).copied().collect()
+        of.filter(|&l| self.locals[l].result_of.is_some()).collect()
+    }
+    /// Is what it gives still right after the function itself is gone? A closure that owns
+    /// nothing only has borrows, and those last.
+    fn outlasts(&self, state: &State, function: usize) -> bool {
+        let results = self.results_of(state, function);
+        !results.is_empty() && !self.env_borrows(state, &results).any(|b| !self.borrowed(b).1)
+    }
+    /// Does it give a future that borrows what the function owns or changes?
+    fn is_lending(&self, state: &State, results: &BTreeSet<usize>) -> bool {
+        self.env_borrows(state, results).next().is_some()
+    }
+    fn env_borrows<'s>(&'s self, state: &'s State, results: &'s BTreeSet<usize>) -> impl Iterator<Item = usize> + 's {
+        // Anything else than a future that does this is an error where the closure is.
+        let gives_future = |l: &usize| self.locals[*l].closure.as_ref().is_some_and(|c| c.gives_future);
+        let held = results.iter().copied().filter(gives_future).flat_map(|l| state.held(l));
+        held.copied().filter(|&b| self.locals[self.borrowed(b).0.local].is_env)
+    }
+    /// The parameters that this function calls, if only those know whether they do that.
+    fn unknown(&self, state: &State, function: usize, results: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let held = results.iter().flat_map(|&l| state.held(l)).chain(state.held(function));
+        let of = held.map(|&b| (self.borrowed(b), &self.locals[self.borrowed(b).0.local].function));
+        let of = of.filter(|((_, mutable), f)| *mutable && f.changes.is_none()).flat_map(|(_, f)| &f.calls);
+        of.copied().collect()
     }
     /// The borrows in what these borrows are of.
     fn inside(&self, state: &State, borrows: &Borrows, depth: usize) -> Borrows {
@@ -624,6 +691,7 @@ impl<'a> Flow<'a> {
                 continue;
             }
             match act {
+                Act::End(_) if !self.nodes[b].is_for_later && self.outlasts(state, place.local) => {}
                 Act::End(_) => {
                     let mut dropped = self.dropped_after[i].difference(&self.used_after[i]);
                     let user = dropped.find(|&&l| self.used_by_drop(l, state, Borrows::new()).contains(&b));
@@ -642,7 +710,7 @@ impl<'a> Flow<'a> {
         };
         let used = self.used_after[i].iter().chain(&self.outside).filter(|&&l| Some(l) != new);
         let used = used.fold(Borrows::new(), |all, &local| self.reached(local, state, all));
-        let dropped = self.dropped_after[i].iter().filter(|&&l| Some(l) != new && !self.has_no_drops(l, state));
+        let dropped = self.dropped_after[i].iter().filter(|&&l| Some(l) != new && !self.is_moved(l, state));
         dropped.fold(used, |all, &local| self.used_by_drop(local, state, all))
     }
     /// What a variable holds, and what is held by what it leads to.
@@ -663,16 +731,15 @@ impl<'a> Flow<'a> {
         }
         all
     }
-    /// Is every part with a `drop` moved out of it?
-    fn has_no_drops(&self, local: usize, state: &State) -> bool {
-        let is_moved = |part: &Place| state.moved.iter().any(|&m| part.is_in(self.moved_place(m)));
-        self.locals[local].drops.iter().all(is_moved)
+    /// Without a part of it, the rest still has its `drop`. To `rustc` that uses all that
+    /// the whole value held.
+    fn is_moved(&self, local: usize, state: &State) -> bool {
+        state.moved.iter().any(|&m| *self.moved_place(m) == Place { local, path: vec![] })
     }
 
     /// Another task that wants the lock would stop the thread for ever.
     fn check_locks(&mut self, i: usize, locks: &[usize], state: &State) {
-        let is_moved = |l: usize| state.moved.iter().any(|&m| *self.moved_place(m) == Place { local: l, path: vec![] });
-        if locks.iter().any(|&l| !is_moved(l)) {
+        if locks.iter().any(|&l| !self.is_moved(l, state)) {
             self.errors.push(CheckError {
                 help: Some("let it go first: `drop` it, or use it in a function that doesn't wait".into()),
                 ..CheckError::new("lock-while-waiting", &self.nodes[i].span, "a lock can't be held during an `await`")
@@ -748,8 +815,10 @@ impl<'a> Flow<'a> {
         let is_own = |l: usize| self.nodes.iter().any(|n| matches!(n.act, Act::Start(s) if s == l));
         for &b in state.held(value) {
             let (place, _) = self.borrowed(b);
-            if !place.is_behind_reference() && is_own(place.local) && self.reported.insert((b, place.local)) {
-                let mut e = self.too_short(place, &self.nodes[i].span);
+            let lasts = !self.nodes[b].is_for_later && self.outlasts(state, place.local);
+            let is_short = !place.is_behind_reference() && is_own(place.local) && !lasts;
+            if is_short && self.reported.insert((b, place.local)) {
+                let mut e = self.too_short(b, place, &self.nodes[i].span);
                 e.notes = self.note(b, i, "it is borrowed here");
                 self.errors.push(e);
             }
@@ -761,13 +830,52 @@ impl<'a> Flow<'a> {
     fn check_kept(&mut self, state: &State) {
         for &b in self.outside.iter().flat_map(|&l| state.held(l)) {
             let (place, _) = self.borrowed(b);
-            let is_short = self.captures.iter().any(|c| c.is_short && place.is_in(&c.place));
-            if is_short && !place.path.contains(&Step::Deref(false)) && self.reported.insert((b, place.local)) {
+            if short_capture(place, self.captures).is_some() && self.reported.insert((b, place.local)) {
                 let help =
                     "a borrow of what a `fun` changes or owns lasts for one call: store a copy made with `.clone`";
-                let e = self.too_short(place, &self.nodes[b].span);
+                let e = self.too_short(b, place, &self.nodes[b].span);
                 self.errors.push(CheckError { help: Some(help.into()), ..e });
             }
+        }
+    }
+
+    /// A closure can give a future that borrows what the closure has, but nothing else that
+    /// does.
+    fn check_given(&mut self, i: usize, state: &State) {
+        match &self.nodes[i].act {
+            Act::StoreAt { into, from } => {
+                let Some(closure) = &self.locals[into.local].closure else { return };
+                if !state.held(*from).iter().any(|&b| self.locals[self.borrowed(b).0.local].is_env) {
+                    return;
+                }
+                if closure.gives_future {
+                    self.lending.insert(closure.span.clone());
+                    return;
+                }
+                let e = CheckError::new(
+                    "borrow-outlives-value",
+                    &self.nodes[i].span,
+                    "a `fun` can't give a borrow of what it owns or changes",
+                );
+                self.errors.push(CheckError { help: Some("give a copy, made with `.clone`".into()), ..e });
+            }
+            Act::Together(function) => {
+                let results = self.results_of(state, *function);
+                if !self.is_lending(state, &results) {
+                    self.together.extend(self.unknown(state, *function, &results));
+                    return;
+                }
+                let changes = results.iter().filter_map(|&l| self.locals[l].closure.as_ref()?.changes.as_ref()).next();
+                let (what, notes) = match changes {
+                    Some((place, at)) => (self.name(place), vec![(at.clone(), "it is changed here".to_string())]),
+                    None => ("something".to_string(), vec![]),
+                };
+                let message = format!("this function changes {what}, so there can't be several of its futures at once");
+                let help = "`await` each one before the next call, in a loop, or share the value in a `Mutex`";
+                let e = CheckError::new("borrow-conflict", &self.nodes[i].span, message);
+                self.errors.push(CheckError { notes, help: Some(help.into()), ..e });
+            }
+            _ => {}
         }
     }
 
@@ -784,11 +892,16 @@ impl<'a> Flow<'a> {
                 return self.too_brief(b, i, "this `fun` keeps what it is called with, and that ends too early here");
             }
         }
+        let mut futures = Vec::new();
         for (&local, held) in &state.holds {
             let into = &self.locals[local];
             if let (Some(first), true) = (into.result_of, into.is_brief) {
                 let is_other = |b: &&usize| !is_brief(b) && self.borrowed(**b).0.local < first;
                 if let Some(&b) = held.iter().find(is_other) {
+                    if let Some(closure) = into.closure.as_ref().filter(|c| c.gives_future) {
+                        futures.push(closure.span.clone());
+                        continue;
+                    }
                     let text = "this `fun` is called with borrows that end early, so it can't give a longer one";
                     return self.too_brief(b, i, text);
                 }
@@ -799,6 +912,7 @@ impl<'a> Flow<'a> {
                 }
             }
         }
+        self.lending.extend(futures);
     }
     fn too_brief(&mut self, borrow: usize, i: usize, message: &str) {
         if self.reported.insert((borrow, usize::MAX)) {
@@ -811,9 +925,9 @@ impl<'a> Flow<'a> {
     /// A panic runs each `drop` too, the last variable first. So one that uses
     /// a borrow can't hold it for a while either.
     fn check_unwound(&mut self, state: &State) {
-        let users = (0..self.locals.len()).filter(|&l| !self.locals[l].drops.is_empty());
+        let users = (0..self.locals.len()).filter(|&l| self.locals[l].has_drop);
         for user in users.collect::<Vec<_>>() {
-            if !state.holds.contains_key(&user) || self.outside.contains(&user) || self.has_no_drops(user, state) {
+            if !state.holds.contains_key(&user) || self.outside.contains(&user) || self.is_moved(user, state) {
                 continue;
             }
             for b in self.used_by_drop(user, state, Borrows::new()) {
@@ -828,7 +942,7 @@ impl<'a> Flow<'a> {
 
     /// `user` is what still uses the borrow in its `drop`.
     fn outlives(&mut self, borrow: usize, place: &Place, user: Option<usize>) {
-        let mut e = self.too_short(place, &self.nodes[borrow].span);
+        let mut e = self.too_short(borrow, place, &self.nodes[borrow].span);
         if let (Some(user), Some(_)) = (user, &self.locals[place.local].name) {
             let (user, name) = (self.name(&Place { local: user, path: vec![] }), self.name(place));
             e.help =
@@ -836,11 +950,17 @@ impl<'a> Flow<'a> {
         }
         self.errors.push(e);
     }
-    fn too_short(&self, place: &Place, span: &Span) -> CheckError {
+    fn too_short(&self, borrow: usize, place: &Place, span: &Span) -> CheckError {
         let message = format!("{} doesn't live long enough for this borrow", self.name(place));
         let mut e = CheckError::new("borrow-outlives-value", span, message);
         let local = &self.locals[place.local];
-        if local.is_part {
+        if matches!(local.ty.strip(), Ty::Fn(..)) && !self.nodes[borrow].is_for_later {
+            let function = if local.name.is_some() { self.name(place) } else { "this `fun`".into() };
+            e.message = format!("a future that {function} gives borrows what the `fun` owns, so it can't last longer");
+            let help = "leave out the `move` if the value lasts long enough outside, or write an `async` function \
+                        that takes the value and awaits this in it";
+            e.help = Some(help.into());
+        } else if local.is_part {
             e.help = Some("give the part a name first, as in `let part = &xs[1..]`, or copy it with `.clone`".into());
         } else if local.name.is_none() {
             e.help = Some("give the value a name first, in a `let` of its own".into());
@@ -850,6 +970,20 @@ impl<'a> Flow<'a> {
 
     fn conflict(&mut self, i: usize, borrow: usize, place: &Place, how: Use, is_here: bool) {
         let name = self.name(place);
+        let function = &self.locals[place.local].function;
+        if self.nodes[borrow].is_call && function.is_changing() {
+            // The future of an earlier call still has it.
+            let Some((what, _)) = &function.changes else {
+                self.together.extend(&function.calls);
+                return;
+            };
+            let message = format!("{name} changes {what}, and a future that it gave can still do that");
+            let help = "`await` that future before this, or share the value in a `Mutex`";
+            let e = CheckError::new("borrow-conflict", &self.nodes[i].span, message);
+            let notes = self.note(borrow, i, "the future is made here");
+            self.errors.push(CheckError { notes, help: Some(help.into()), ..e });
+            return;
+        }
         if self.report_to_givers(i, place) {
             return;
         }
@@ -1007,7 +1141,9 @@ fn uses(act: &Act) -> Vec<usize> {
         Act::Hold { from, .. } => from.iter().map(of).collect(),
         Act::Store { into: to, from, .. } | Act::Give { to, from, .. } => from.iter().map(of).chain([*to]).collect(),
         Act::StoreAt { into, from } if into.is_behind_reference() => vec![*from, into.local],
-        Act::StoreAt { from, .. } | Act::Use(from) | Act::Uses(from) | Act::Return(from) => vec![*from],
+        Act::StoreAt { from, .. } | Act::Use(from) | Act::Together(from) | Act::Uses(from) | Act::Return(from) => {
+            vec![*from]
+        }
         Act::Write(_) | Act::Start(_) | Act::End(_) | Act::Wait(_) | Act::Nothing => vec![],
     }
 }

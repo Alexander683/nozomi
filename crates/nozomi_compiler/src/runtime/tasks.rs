@@ -16,10 +16,23 @@ use std::time::{Duration, Instant};
 /// A future of any function.
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 pub fn fut<'a, T>(f: impl Future<Output = T> + 'a) -> Fut<'a, T> { Box::pin(f) }
+impl<T> Show for Fut<'_, T> { fn debug(&self, out: &mut String) { out.push_str("async") } }
 
-/// A future that says nothing about how long it lasts, for a function value.
-/// The ownership check has seen that it is done before what it borrows is gone.
-pub fn unbound<T>(f: Fut<'_, T>) -> Fut<'static, T> { unsafe { std::mem::transmute(f) } }
+/// The future of a closure that borrows what the closure owns or changes, which Rust has no
+/// way to say. The ownership check has seen that it is done before the closure is gone or is
+/// called again.
+pub fn unbound<'a, T>(f: Fut<'_, T>) -> Fut<'a, T> { unsafe { std::mem::transmute(f) } }
+
+/// A future that has already run up to its `later`.
+pub fn started<'a, T>(f: impl Future<Output = T> + 'a) -> Fut<'a, T> {
+    let mut f = fut(f);
+    let _ = f.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    f
+}
+pub async fn later() {
+    let mut is_started = false;
+    poll_fn(|_| if std::mem::replace(&mut is_started, true) { Poll::Ready(()) } else { Poll::Pending }).await
+}
 
 struct Task {
     /// `None` for the program itself, and for a task that is done.
@@ -120,10 +133,11 @@ pub fn run<T>(main: impl Future<Output = T>) -> T {
     }
 }
 
-/// Start a task next to the others. What it borrows has to be there until it is
-/// done, which the ownership check has seen.
-fn start_task(limits: Rc<Limits>, work: impl Future<Output = ()>) {
-    let work = RefCell::new(Some(unbound(fut(under(limits, work)))));
+/// Start a task next to the others.
+/// SAFETY: what it borrows has to be there until it is done.
+unsafe fn start_task(limits: Rc<Limits>, work: impl Future<Output = ()>) {
+    let work = fut(under(limits, work));
+    let work = RefCell::new(Some(unsafe { std::mem::transmute::<Fut<'_, ()>, Fut<'static, ()>>(work) }));
     wake(&Rc::new(Task { work, is_ready: Cell::new(false) }));
 }
 
@@ -319,8 +333,9 @@ pub async fn waiters_wait(at: *mut u8) -> u8 {
 
 // ---- side by side
 
-/// The tasks of a `Task.scope`, which can fail with an `E`.
-pub struct Tasks<E> { all: Rc<Family<E>> }
+/// The tasks of a `Task.scope`, which can fail with an `E`. What they borrow lasts for `'a`,
+/// so Rust sees that it is there until the call of `end`, which waits for them.
+pub struct Tasks<'a, E> { all: Rc<Family<E>>, borrows: std::marker::PhantomData<Cell<&'a ()>> }
 struct Family<E> {
     limits: Rc<Limits>,
     left: Cell<usize>,
@@ -346,10 +361,11 @@ impl<E> Family<E> {
         poll_fn(|_| if self.left.get() == 0 { Poll::Ready(()) } else { Poll::Pending }).await
     }
 }
-impl<E> Tasks<E> {
+impl<'a, E: 'a> Tasks<'a, E> {
     pub fn new() -> Self {
         let limits = Limits::inside(None);
-        Tasks { all: Rc::new(Family { limits, left: Cell::new(0), failed: RefCell::new(None), parent: task() }) }
+        let all = Family { limits, left: Cell::new(0), failed: RefCell::new(None), parent: task() };
+        Tasks { all: Rc::new(all), borrows: std::marker::PhantomData }
     }
     pub fn limits(&self) -> Rc<Limits> { self.all.limits.clone() }
     pub async fn end<T>(self, result: T) -> T {
@@ -365,23 +381,27 @@ impl<E> Tasks<E> {
             (None, Err(())) => unreachable!("a failure is kept"),
         }
     }
-    fn start<T>(&self, work: impl Future<Output = T>, done: impl FnOnce(&Family<E>, T)) {
+    fn start<T: 'a>(&self, work: impl Future<Output = T> + 'a, done: impl FnOnce(&Family<E>, T) + 'a) {
         let all = self.all.clone();
         all.left.set(all.left.get() + 1);
-        start_task(all.limits.clone(), async move {
-            done(&all, work.await);
-            all.finish();
-        });
+        // SAFETY: a scope always comes to its `end`, because a future that was started is never
+        // dropped before it is done. Until then, `'a` lasts.
+        unsafe {
+            start_task(all.limits.clone(), async move {
+                done(&all, work.await);
+                all.finish();
+            })
+        }
     }
 }
-pub fn tasks_spawn<E>(tasks: &mut Tasks<E>, work: impl Future<Output = ()>) { tasks.start(work, |_, ()| ()) }
-pub fn tasks_spawn_fallible<E>(tasks: &mut Tasks<E>, work: impl Future<Output = Result<(), E>>) {
+pub fn tasks_spawn<'a, E: 'a>(tasks: &mut Tasks<'a, E>, work: impl Future<Output = ()> + 'a) { tasks.start(work, |_, ()| ()) }
+pub fn tasks_spawn_fallible<'a, E: 'a>(tasks: &mut Tasks<'a, E>, work: impl Future<Output = Result<(), E>> + 'a) {
     tasks.start(work, |all, result| if let Err(e) = result { all.fail(e) })
 }
-pub fn tasks_spawn_isolated<E, F>(
-    tasks: &mut Tasks<E>,
-    work: impl Future<Output = Result<(), F>>,
-    text: impl FnOnce(F) -> String,
+pub fn tasks_spawn_isolated<'a, E: 'a, F: 'a>(
+    tasks: &mut Tasks<'a, E>,
+    work: impl Future<Output = Result<(), F>> + 'a,
+    text: impl FnOnce(F) -> String + 'a,
 ) {
     tasks.start(work, |_, result| if let Err(e) = result { log(text(e)) })
 }
@@ -478,10 +498,10 @@ select!(select_7: a x A, b y B, c z C, d w D, e v E, f u F, g t G);
 select!(select_8: a x A, b y B, c z C, d w D, e v E, f u F, g t G, h s H);
 
 /// Each one is a task, so that one which goes on doesn't touch the others.
-pub async fn join_all<'a, T>(all: impl Into<Vector<Fut<'a, T>>>) -> Vector<T> {
+pub async fn join_all<'a, T: 'a>(all: impl Into<Vector<Fut<'a, T>>>) -> Vector<T> {
     let all = all.into();
     let results: Rc<Vec<Cell<Option<T>>>> = Rc::new(all.iter().map(|_| Cell::new(None)).collect());
-    let tasks = Tasks::<()>::new();
+    let tasks = Tasks::<'a, ()>::new();
     for (i, work) in all.into_iter().enumerate() {
         let results = results.clone();
         tasks.start(work, move |_, value| results[i].set(Some(value)));

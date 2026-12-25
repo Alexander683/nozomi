@@ -1,0 +1,96 @@
+// What a closure owns or changes can be borrowed by the future that it gives, as long as
+// each one is done before the next call.
+let async say (text: &String) =
+  _ = await Time.sleep (millis 1)
+  print text
+
+let async count (total: &mut u32) =
+  let old = total
+  _ = await Time.sleep (millis 1)
+  total = old + 1
+
+let async later (x: u32) : u32 =
+  _ = await Time.sleep (millis 1)
+  x * 10
+
+let async add (all: &mut Vector<String>) (word: &String) =
+  _ = await Time.sleep (millis 1)
+  all.push word.clone
+
+let async pair (a: &String) (b: &String) : String =
+  _ = await Time.sleep (millis 1)
+  "#{a} #{b}"
+
+let async each (xs: &Vector<String>) (f: &String -> async ()) =
+  for x in xs
+    await f x
+
+let async thrice (f: () -> async ()) =
+  await f ()
+  await f ()
+  await f ()
+
+let run_all (xs: &Vector<u32>) (f: u32 -> async u32) = join_all (xs.map fun x -> f x)
+
+let start (tasks: &mut Tasks<()>) (f: () -> async ()) = tasks.spawn (f ())
+
+let make (n: u32) =
+  let next = n + 1
+  let f = move fun () -> later next
+  f ()
+
+let async one_after_another () =
+  let mut n = 0
+  let f = fun () -> count &mut n
+  await f ()
+  await f ()
+  await thrice f
+  await thrice (fun () -> count &mut n)
+  print n
+  let mut all = ["s".upper]
+  await each ["a", "b"] (fun word -> add &mut all word)
+  print "#{all:?}"
+
+let async owned () =
+  let text = "abc".upper
+  let f = move fun () -> say text
+  await f ()
+  _ = await join (f ()) (f ())
+  await thrice f
+  let other = "def".upper
+  await thrice (move fun () -> say other)
+  print (await make 3)
+
+let async changed_before () =
+  let mut n: u32 = 0
+  let next = fun () ->
+    n += 1
+    later n
+  let a = next ()
+  let b = next ()
+  print "#{await join a b:?}"
+  let xs: Vector<u32> = [1, 2, 3]
+  let mut sum: u32 = 0
+  let all = await run_all xs fun x ->
+    sum += x
+    later x
+  print "#{sum} #{all:?}"
+
+let async borrowed () =
+  let words = ["a".upper, "b".upper]
+  let end = "end".upper
+  print "#{await join_all (words.map fun word -> pair word end):?}"
+  let mut n = 0
+  let one: u32? = Some 1
+  match one.map (fun _ -> count &mut n) with
+    | Some counted -> await counted
+    | None -> ()
+  print n
+  await Task.scope fun tasks ->
+    start &mut tasks (fun () -> say end)
+
+let async main () =
+  await one_after_another
+  await owned
+  await changed_before
+  await borrowed

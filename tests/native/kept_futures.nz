@@ -1,0 +1,34 @@
+struct Work
+  name: String
+  run: async u32
+
+let async later (x: u32) : u32 =
+  _ = await Time.sleep (millis 1)
+  x * 10
+
+let async say (text: &String) =
+  _ = await Time.sleep (millis 1)
+  print text
+
+// Its body runs when it is called, and the future that it gives later.
+let start (text: &String) =
+  print "started"
+  say text
+
+let async main () =
+  let work = Work { name: "work".upper, run: later 1 }
+  print "#{work:?}"
+  print (await work.run)
+  let said = start "made".upper
+  print "after"
+  await said
+  let text = "text".upper
+  let mut maybe = Some (say text)
+  match move maybe with
+    | Some said -> await said
+    | None -> ()
+  maybe = None
+  drop text
+  match maybe with
+    | Some _ -> print "still there"
+    | None -> print "gone"

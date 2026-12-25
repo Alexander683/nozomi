@@ -22,6 +22,11 @@ fn lend_items(e: &mut Expr) {
     e.kind = Kind::Std(if name == "vector.part" { "vector.lent" } else { "vector.lent_from" }, xs);
 }
 
+/// Is it `&xs[2..5]`?
+pub(super) fn is_part_borrow(e: &Expr) -> bool {
+    matches!(&e.kind, Kind::Ref(p) if is_part(p))
+}
+
 impl Lowerer<'_> {
     /// `xs[2..5]`, or `xs[2..]`. Of a Vector that nothing else has, the rest is
     /// dropped.
@@ -49,7 +54,8 @@ impl Lowerer<'_> {
             Ty::Ref(t) | Ty::RefMut(t) | Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => self.keeps(t, vector, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.keeps(a, vector, seen) || self.keeps(b, vector, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.keeps(t, vector, seen)),
-            Ty::Fn(..) => true,
+            // A future has all that it was made with, and a task too.
+            Ty::Fn(..) | Ty::Future(_) | Ty::Tasks(_) => true,
             Ty::Named(n, _) if is_rust(t) || is_dyn(n) => true,
             Ty::Named(..) if !seen.contains(t) => {
                 seen.push(t.clone());
@@ -63,15 +69,32 @@ impl Lowerer<'_> {
     /// The arguments of a call whose result can't have the header of a part.
     pub(super) fn lend_parts(&mut self, args: &mut [Expr], result: &Ty) {
         for i in 0..args.len() {
-            if !matches!(&args[i].kind, Kind::Ref(p) if is_part(p)) {
-                continue;
-            }
-            let vector = args[i].ty.strip().clone();
-            let others: Vec<Ty> =
-                args.iter().filter(|a| !matches!(a.ty, Ty::Ref(_))).map(|a| a.ty.strip().clone()).collect();
-            if !others.iter().chain([result]).any(|t| self.keeps(t, &vector, &mut Vec::new())) {
+            if is_part_borrow(&args[i]) && !self.stays(args, i, result) {
                 lend_items(&mut args[i]);
             }
+        }
+    }
+    /// Can the borrow in `args[i]` be somewhere after a call that gives a `result`?
+    pub(super) fn stays(&mut self, args: &[Expr], i: usize, result: &Ty) -> bool {
+        let of = args[i].ty.strip().clone();
+        // `jobs.try_send job` keeps the job, though it only borrows the channel.
+        let mut can_store = |t: &Ty| !matches!(t, Ty::Ref(t) if !self.has_pointer(t, &mut Vec::new()));
+        let others: Vec<Ty> = args.iter().map(|a| a.ty.clone()).filter(|t| can_store(t)).collect();
+        let mut all = others.iter().map(Ty::strip).chain([result]);
+        all.any(|t| self.keeps(t, &of, &mut Vec::new()))
+    }
+    fn has_pointer(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match t {
+            Ty::Ptr(..) => true,
+            Ty::Named(n, _) if is_rust(t) || is_dyn(n) => true,
+            Ty::Named(..) if !seen.contains(t) => {
+                seen.push(t.clone());
+                self.variants(t).into_iter().flat_map(|v| v.fields).any(|f| self.has_pointer(&f.ty, seen))
+            }
+            Ty::Ref(t) | Ty::RefMut(t) | Ty::Vector(t) | Ty::Option(t) => self.has_pointer(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.has_pointer(a, seen) || self.has_pointer(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.has_pointer(t, seen)),
+            _ => false,
         }
     }
 }

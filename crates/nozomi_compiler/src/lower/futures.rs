@@ -109,44 +109,77 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Std(name, xs), ty, span)
     }
 
+    /// Every future that isn't awaited where it is made takes along the values that nothing
+    /// else has. One that is awaited only borrows them.
+    pub(super) fn settle_futures(&mut self, e: &mut Expr, is_awaited: bool) {
+        let is_for_await = match &e.kind {
+            Kind::Await(_) => true,
+            Kind::Std(name, _) => is_awaited && is_together(name),
+            Kind::Keeping(..) => true,
+            Kind::Vector(_) => is_awaited,
+            _ => false,
+        };
+        e.parts(&mut |x| self.settle_futures(x, is_for_await));
+        let Ty::Future(result) = &e.ty else { return };
+        if !is_awaited {
+            let future = std::mem::replace(e, unit(&(0..0)));
+            *e = self.kept(future, None);
+        } else if let Kind::Call(_, xs) = &mut e.kind {
+            self.lend_parts(xs, result);
+        }
+    }
+
     /// A future that is used after this statement: it takes along the values
     /// that nothing else has, and the variables that were `made_after` this one.
     pub(super) fn kept(&mut self, mut x: Expr, made_after: Option<usize>) -> Expr {
         let span = x.span.clone();
-        // A result that borrows one of those values would lose it.
-        let lends = matches!(&x.ty, Ty::Future(t) if self.holds(t));
         if let Kind::Call(_, xs) = &mut x.kind {
             xs.iter_mut().for_each(written_borrow);
         }
+        let taken: Vec<bool> = match (&x.kind, &x.ty) {
+            (Kind::Call(_, xs), Ty::Future(result)) => {
+                (0..xs.len()).map(|i| self.is_taken(xs, i, result, made_after)).collect()
+            }
+            _ => vec![],
+        };
         match &mut x.kind {
             Kind::Block(_, Some(last)) => {
                 let future = std::mem::replace(last, bx(unit(&span)));
                 *last = bx(self.kept(*future, made_after));
                 x
             }
-            Kind::Std("within" | "join" | "try_join" | "race", xs) => {
+            Kind::Std(name, xs) if is_together(name) => {
                 for x in xs {
                     let part = std::mem::replace(x, unit(&span));
                     *x = if matches!(part.ty, Ty::Future(_)) { self.kept(part, made_after) } else { part };
                 }
                 x
             }
-            Kind::Call(_, xs) if !lends && xs.iter().any(|x| is_taken(x, made_after)) => {
+            Kind::Call(_, xs) if taken.contains(&true) => {
+                let lasts = matches!(&x.ty, Ty::Future(t) if self.holds(t));
                 let mut values = Vec::new();
-                for x in xs {
+                for (x, is_taken) in xs.iter_mut().zip(taken) {
                     let given = std::mem::replace(x, unit(&span));
                     let name = self.fresh("kept");
                     let (at, ty) = (given.span.clone(), given.ty.clone());
-                    if !is_taken(&given, made_after) {
+                    if !is_taken {
                         *x = ex(Kind::Move(bx(ex(Kind::Local(name.clone()), ty.clone(), &at))), ty, &at);
                         values.push((name, given));
                         continue;
                     }
                     let Kind::Ref(value) = given.kind else { unreachable!("checked by `is_taken`") };
                     let of = value.ty.clone();
-                    let value = if is_place(&value) { ex(Kind::Move(value), of.clone(), &at) } else { *value };
-                    *x = ex(Kind::Ref(bx(ex(Kind::Local(name.clone()), of, &at))), ty, &at);
-                    values.push((name, value));
+                    let local = ex(Kind::Local(name.clone()), of.clone(), &at);
+                    *x = match *value {
+                        value if is_part(&value) => {
+                            self.keep_part(value, (name, local), made_after, lasts, &mut values)
+                        }
+                        value => {
+                            let value = if is_place(&value) { ex(Kind::Move(bx(value)), of, &at) } else { value };
+                            values.push((name, value));
+                            ex(Kind::Ref(bx(local)), ty, &at)
+                        }
+                    };
                 }
                 let ty = x.ty.clone();
                 ex(Kind::Keeping(values, bx(x)), ty, &span)
@@ -154,6 +187,60 @@ impl<'a> Lowerer<'a> {
             _ => x,
         }
     }
+
+    /// The header of a part, which a future takes along. If the future also takes the Vector,
+    /// that is what it has the part of.
+    fn keep_part(
+        &mut self,
+        part: Expr,
+        (name, local): (String, Expr),
+        made_after: Option<usize>,
+        lasts: bool,
+        values: &mut Vec<(String, Expr)>,
+    ) -> Expr {
+        let (at, of) = (part.span.clone(), part.ty.clone());
+        if !is_part_of_taken(&part, made_after) {
+            values.push((name, part));
+            let how = if lasts { "vector.lent_header" } else { "vector.header" };
+            return ex(Kind::Std(how, vec![local]), of.by_ref(), &at);
+        }
+        let Kind::Std(how, mut xs) = part.kind else { unreachable!("a part") };
+        let (places, vector) = (xs.remove(1), xs.remove(0));
+        let Kind::Ref(vector) = vector.kind else { unreachable!("checked by `is_part_of_taken`") };
+        let places_name = self.fresh("places");
+        let places_there = ex(Kind::Local(places_name.clone()), places.ty.clone(), &at);
+        let places_there = ex(Kind::Copy(bx(places_there)), places.ty.clone(), &at);
+        values.push((places_name, places));
+        let part_of = |vector: Expr| {
+            let vector = ex(Kind::Ref(bx(vector)), of.clone().by_ref(), &at);
+            let part = ex(Kind::Std(how, vec![vector, places_there.clone()]), of.clone(), &at);
+            ex(Kind::Ref(bx(part)), of.clone().by_ref(), &at)
+        };
+        // Places that it doesn't have are found here, and not when the future runs.
+        let look = Stmt::Expr(part_of((*vector).clone()));
+        let vector = ex(Kind::Move(vector), of.clone(), &at);
+        values.push((name, ex(Kind::Block(vec![look], Some(bx(vector))), of.clone(), &at)));
+        part_of(local)
+    }
+
+    /// Is `xs[i]` a borrow of a value that is gone before the future is done? A result that
+    /// borrows the value would lose it.
+    fn is_taken(&mut self, xs: &[Expr], i: usize, result: &Ty, made_after: Option<usize>) -> bool {
+        let Kind::Ref(value) = &xs[i].kind else { return false };
+        match &value.kind {
+            Kind::Str(_) => false,
+            _ if matches!(value.ty, Ty::Fn(..)) => false,
+            _ if is_part(value) && !is_part_of_taken(value, made_after) => !self.stays(xs, i, result),
+            _ if self.holds(result) => false,
+            Kind::Local(name) => made_after.is_some_and(|n| number(name) > n),
+            _ => is_part(value) || !is_place(value),
+        }
+    }
+}
+
+/// Does it run the futures that it gets?
+fn is_together(std: &str) -> bool {
+    matches!(std, "within" | "join" | "try_join" | "join_all" | "race")
 }
 
 /// `f &x` is `f x`: both lend `x` itself.
@@ -166,13 +253,9 @@ fn written_borrow(x: &mut Expr) {
     }
 }
 
-/// Is it lent a value that is gone before the future is done?
-fn is_taken(x: &Expr, made_after: Option<usize>) -> bool {
-    let Kind::Ref(value) = &x.kind else { return false };
-    match &value.kind {
-        Kind::Str(_) => false,
-        _ if matches!(value.ty, Ty::Fn(..)) => false,
-        Kind::Local(name) => made_after.is_some_and(|n| number(name) > n),
-        _ => !is_place(value),
-    }
+/// Is it a part of a variable that the future takes along?
+fn is_part_of_taken(part: &Expr, made_after: Option<usize>) -> bool {
+    let Kind::Std(_, xs) = &part.kind else { return false };
+    let Kind::Ref(vector) = &xs[0].kind else { return false };
+    matches!((&vector.kind, made_after), (Kind::Local(name), Some(n)) if number(name) > n)
 }
