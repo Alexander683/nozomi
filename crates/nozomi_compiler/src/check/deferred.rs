@@ -195,14 +195,27 @@ impl<'a> Checker<'a> {
                     return Some(Deferred::Member { recv, name, result, span, trusted });
                 }
                 let outer = std::mem::replace(&mut self.trusted, trusted);
-                let t = self.member(&recv, &name, &span);
+                let mut t = self.member(&recv, &name, &span);
                 self.trusted = outer;
                 // A call of it was checked without knowing what it takes.
                 if let Ty::Fn(params, _) = self.resolve(&t) {
                     let calls = std::mem::take(&mut self.late_calls);
                     let (its, others): (Vec<_>, Vec<_>) = calls.into_iter().partition(|c| c.0 == result);
                     self.late_calls = others;
-                    its.iter().for_each(|(_, args)| self.label_order(&params, args));
+                    let before = self.errors.len();
+                    for (_, args) in its {
+                        self.label_order(&params, &args);
+                        for (label, _, at) in &args {
+                            if label.is_some() && !params.iter().any(|p| p.label == *label) {
+                                let label = label.as_deref().unwrap_or_default();
+                                self.error("type-mismatch", at, format!("there is no parameter `~{label}`"));
+                            }
+                        }
+                    }
+                    // The call didn't have this shape: one mistake, one message.
+                    if self.errors.len() > before {
+                        t = Ty::Error;
+                    }
                 }
                 self.expect(&result, &t, &span);
                 None

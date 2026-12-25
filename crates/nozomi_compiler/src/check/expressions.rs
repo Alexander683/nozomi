@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fix::Edit;
+use crate::lower::is_method_step;
 
 impl<'a> Checker<'a> {
     pub(super) fn infer(&mut self, e: &'a Expr) -> Ty {
@@ -33,6 +34,7 @@ impl<'a> Checker<'a> {
                         if spec.as_deref().is_some_and(|s| s.contains('.')) {
                             self.require_kind(&t, Kind::Float, &expr.span, "a precision in a format spec");
                         }
+                        self.check_shown(expr);
                         if !spec.as_deref().is_some_and(|s| s.ends_with('?')) {
                             self.need(&t, "Display", &expr.span);
                         }
@@ -116,6 +118,10 @@ impl<'a> Checker<'a> {
                 self.is_scope = is_scope(&ft) && matches!(args[0].value.kind, ExprKind::Closure { .. });
                 let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
+                if let ([given], true) = (args.as_slice(), self.makes_text(f)) {
+                    self.check_shown(&given.value);
+                }
+                self.offer_wrapping_operator(f, &argv);
                 if matches!(&f.kind, ExprKind::Field(of, _) if matches!(&of.kind, ExprKind::Name(n) if n == SELECT)) {
                     self.events.extend(args.iter().map(|a| &a.value));
                 }
@@ -261,7 +267,8 @@ impl<'a> Checker<'a> {
                         }
                     };
                     self.pat(p, &t, &mut binds);
-                    let help = "take the value by a name and `match` it, or write a `function` with an arm for each case";
+                    let help =
+                        "take the value by a name and `match` it, or write a `function` with an arm for each case";
                     self.only_patterns.push(OnlyPattern { pat: p, ty: t.clone(), help });
                     ps.push(t);
                 }
@@ -671,20 +678,35 @@ impl<'a> Checker<'a> {
                 ExprKind::Await(step) => (&**step, true),
                 _ => (awaiting, false),
             };
-            let (ft, mut argv) = match &step.kind {
-                ExprKind::Call(f, args) => {
-                    let ft = self.infer(f);
-                    let argv = self.arguments(&ft, Some((&lt, &a.span)), args);
-                    (ft, argv)
+            let mut r = match &step.kind {
+                // `x |> .m a` is `x.m a`, so `a` is not inside a closure.
+                ExprKind::Closure { params, body, .. } if is_method_step(params) => {
+                    self.scopes.push(HashMap::new());
+                    let mut binds = Vec::new();
+                    self.pat(&params[0], &lt, &mut binds);
+                    self.bind_all(binds, &step.span);
+                    let r = self.infer(body);
+                    self.scopes.pop();
+                    self.expr_types.push((step, fn_ty(vec![lt], r.clone())));
+                    r
                 }
-                ExprKind::Closure { .. } => {
-                    self.closure_params = vec![lt.clone()];
-                    (self.infer(step), Vec::new())
+                _ => {
+                    let (ft, mut argv) = match &step.kind {
+                        ExprKind::Call(f, args) => {
+                            let ft = self.infer(f);
+                            let argv = self.arguments(&ft, Some((&lt, &a.span)), args);
+                            (ft, argv)
+                        }
+                        ExprKind::Closure { .. } => {
+                            self.closure_params = vec![lt.clone()];
+                            (self.infer(step), Vec::new())
+                        }
+                        _ => (self.infer(step), Vec::new()),
+                    };
+                    argv.insert(0, (None, lt, a.span.clone()));
+                    self.call(&ft, argv, span)
                 }
-                _ => (self.infer(step), Vec::new()),
             };
-            argv.insert(0, (None, lt, a.span.clone()));
-            let mut r = self.call(&ft, argv, span);
             if awaits {
                 // `x |> await f`: the type before the `await`.
                 self.expr_types.push((step, r.clone()));
@@ -785,6 +807,27 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is this `print`, `eprint`, `log` or `String.from`?
+    fn makes_text(&self, f: &Expr) -> bool {
+        match &f.kind {
+            ExprKind::Name(n) => {
+                matches!(n.as_str(), "print" | "eprint" | "log") && self.free_fns.iter().all(|f| f.name != *n)
+            }
+            ExprKind::Field(of, name) => name == "from" && matches!(&of.kind, ExprKind::Name(n) if n == "String"),
+            _ => false,
+        }
+    }
+
+    /// `print (continue)` would print nothing, and a built program can't say
+    /// which type that is.
+    fn check_shown(&mut self, value: &Expr) {
+        if crate::lint::leaves(value) {
+            let message = "this leaves before there is a value to show";
+            let e = self.error("type-mismatch", &value.span, message);
+            e.help = Some("write it on a line of its own".into());
+        }
+    }
+
     /// Is this the call of `assert` that ends with a message? Says so if it is.
     fn is_message(&mut self, call: &Span) -> bool {
         match self.message_of_assert.take_if(|(at, _)| at == call) {
@@ -840,8 +883,7 @@ impl<'a> Checker<'a> {
                             if given.len() == 1 { "was" } else { "were" }
                         ),
                     );
-                    e.help =
-                        Some("there is no currying: a call passes every argument that has no default".into());
+                    e.help = Some("there is no currying: a call passes every argument that has no default".into());
                     for (_, at, aspan) in &args {
                         let _ = self.unify(at, &Ty::Error, aspan);
                     }

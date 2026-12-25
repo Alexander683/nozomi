@@ -139,8 +139,10 @@ impl<'a> Checker<'a> {
                 if px.len() != py.len() {
                     return Err((self.zonk(&a), self.zonk(&b)));
                 }
+                // Only a function that is called by its name has labels, so a
+                // value can't stand where a call names one.
                 for (x, y) in px.clone().iter().zip(py.clone().iter()) {
-                    if self.unify(&x.ty, &y.ty, at).is_err() {
+                    if x.label != y.label || self.unify(&x.ty, &y.ty, at).is_err() {
                         return Err((self.zonk(&a), self.zonk(&b)));
                     }
                 }
@@ -167,7 +169,11 @@ impl<'a> Checker<'a> {
             let is_awaited_late = matches!(&f, Ty::Con(n, args) if n == ASYNC && self.could_be(&args[0], &e));
             let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
             err.label = Some(format!("this is a `{fs}`"));
-            if is_dyn(&es) && !is_dyn(&fs) {
+            if has_labels(&e) && !has_labels(&f) {
+                err.help = Some("a function value has no labels: call it without `~`".into());
+            } else if has_labels(&f) && !has_labels(&e) {
+                err.help = Some("only a call by its name has labels: pass a closure that calls it".into());
+            } else if is_dyn(&es) && !is_dyn(&fs) {
                 err.help = Some("make one with `dyn &…`".into());
             } else if inside_e.is_some_and(|t| t == f || fs.starts_with('{')) {
                 err.help = Some(format!("make one with `{es}.from`"));
@@ -532,4 +538,9 @@ impl<'a> Checker<'a> {
 pub(crate) fn impl_args(imp: &ImplDef) -> impl Iterator<Item = String> + '_ {
     let args: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
     args.iter().map(|a| crate::eval::type_last_name(a).unwrap_or_default())
+}
+
+/// Is this a function type that names a label?
+fn has_labels(t: &Ty) -> bool {
+    matches!(t, Ty::Fn(params, _) if params.iter().any(|p| p.label.is_some()))
 }

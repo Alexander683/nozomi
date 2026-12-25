@@ -1,0 +1,27 @@
+/// Labels work wherever the type of what is called has them.
+struct Greeter
+  name: String
+
+impl Greeter
+  let greet &self ~to ~(mark = "!") = "#{self.name} greets #{to}#{mark}"
+
+trait Shown
+  val show : &self -> ~width:u32 -> String
+
+impl Shown for Greeter
+  let show &self ~width = "#{self.name}:#{width}"
+
+let through<T: Shown> (x: &T) = x.show ~width:3
+
+let area width ~(height: u32 = 2) : u32 = width * height
+
+let later g = g.greet ~to:"Bo" ~mark:"?"
+
+let main () =
+  let g = Greeter { name: "Ada" }
+  print (g.greet ~to:"Eve")
+  print (later g)
+  print (through g)
+  print (area 4)
+  print (area 4 ~height:3)
+  print ([g].map (_.greet ~to:"all" ~mark:".") |> .join ",")

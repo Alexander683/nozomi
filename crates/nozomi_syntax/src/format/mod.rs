@@ -5,6 +5,9 @@
 //! the text there. It never changes what a program does, or which lines are
 //! nested. Broken code is formatted too, as far as the parser
 //! understands it.
+//!
+//! It knows no types. A name that a file gives to something of its own isn't
+//! taken for an old spelling.
 
 mod assert_parens;
 mod calls;
@@ -18,6 +21,7 @@ mod spelling;
 mod tests;
 mod types;
 mod view;
+mod wrapping;
 
 use crate::layout::{is_header, layout, EventKind};
 use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
@@ -31,6 +35,7 @@ use old_spellings::*;
 use spacing::*;
 use spelling::*;
 use types::*;
+pub use wrapping::wrapping_operator;
 
 /// Format `source` canonically.
 ///
@@ -73,7 +78,6 @@ const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("discard_spelling", discard_spelling),
     ("match_borrow_removal", match_borrow_removal),
     ("closure_canonicalization", closure_canonicalization),
-    ("wrapping_op_removal", wrapping_op_removal),
     ("deref_assign_removal", deref_assign_removal),
     ("literal_suffix_removal", literal_suffix_removal),
     ("optional_type_removal", optional_type_removal),

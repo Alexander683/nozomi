@@ -89,3 +89,28 @@ impl View {
         self.span(id).map_or("", |(start, end)| &self.tree().source[start..end])
     }
 }
+
+/// Does this file give the name to something of its own? Then a `.name` can
+/// mean that, and isn't an old spelling.
+pub(super) fn gives_name(source: &str, name: &str) -> bool {
+    if !source.contains(name) {
+        return false;
+    }
+    let view = View::new(source);
+    let is_given = view.all(NodeKind::Token).any(|id| {
+        let parent = view.parent(id).map(|p| view.node(p).kind);
+        view.token(id) == name && !matches!(parent, Some(NodeKind::Path | NodeKind::Member | NodeKind::Error))
+    });
+    is_given
+}
+
+/// Does this file have a type of this name?
+pub(super) fn has_type(source: &str, name: &str) -> bool {
+    if !source.contains(name) {
+        return false;
+    }
+    let view = View::new(source);
+    let kinds = [NodeKind::StructItem, NodeKind::EnumItem, NodeKind::TypeAlias];
+    let is_declared = kinds.into_iter().any(|k| view.all(k).any(|item| view.tokens(&view.kids(item)).contains(&name)));
+    is_declared
+}

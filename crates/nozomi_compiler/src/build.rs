@@ -190,7 +190,7 @@ fn translate_program(
     }
     let (mut errors, _, typed, mut found) = check_file_typed(&file);
     if !errors.is_empty() {
-        crate::fix::move_arguments(&mut errors, &sources);
+        crate::fix::write_fixes(&mut errors, &sources);
         return Err(BuildError::Program(errors, sources));
     }
     let mut program = match lower(&file, typed, &crates) {
@@ -327,7 +327,7 @@ pub fn analyze(path: &str, source: &str, open: &HashMap<PathBuf, String>) -> Ana
         errors.append(&mut link_errors);
     } else {
         let (mut type_errors, facts, typed, mut found) = check_file_typed(&file);
-        crate::fix::move_arguments(&mut type_errors, &sources);
+        crate::fix::write_fixes(&mut type_errors, &sources);
         collect_typed_stmts(&file.items, &typed, &mut expr_types, &mut fn_types, &mut self_types);
         params = typed.params.clone();
         variants = facts.variants;

@@ -1,5 +1,6 @@
 //! `Option<T>` is `T?`, and bounds go inside the `<…>`.
 
+use super::view::has_type;
 use super::*;
 
 /// Rewrites **`Option<T>` → `T?`**, the one spelling of an optional
@@ -39,6 +40,9 @@ use super::*;
 /// a path segment (`std::User?` would read as the optional `std::User`, a
 /// different type). Only the bare `Option<User>` is rewritten.
 pub(super) fn optional_type_removal(source: &str) -> String {
+    if has_type(source, "Option") {
+        return source.to_string();
+    }
     let mut current = source.to_string();
     for _ in 0..1000 {
         let once = optional_type_round(&current);

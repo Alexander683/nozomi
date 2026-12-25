@@ -268,7 +268,10 @@ fn a_value_that_cant_be_moved_out_has_a_copy_only_if_there_is_one() {
     let (_, out, _) = nozomi(&["check", "--json", path]);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 4, "{out}");
-    assert!(lines[0].contains("borrow it with `&` where a borrow is enough") && lines[0].contains("\"new\":\".clone\""), "{out}");
+    assert!(
+        lines[0].contains("borrow it with `&` where a borrow is enough") && lines[0].contains("\"new\":\".clone\""),
+        "{out}"
+    );
     assert!(lines[1].contains("`name` is borrowed from here") && lines[1].contains("\"new\":\".clone\""), "{out}");
     assert!(lines[2].contains("`word` is borrowed from here"), "{out}");
     assert!(lines[3].contains("it can't be copied: borrow it with `&`") && !lines[3].contains("\"fix\":{"), "{out}");
@@ -642,4 +645,47 @@ fn fix_writes_continue_for_next_only_where_it_is_certain() {
     let (is_good, _, _) = nozomi(&["fix", path.to_str().unwrap()]);
     assert!(!is_good);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), kept);
+}
+
+/// Integers have no `wrapping_add`, only `+%`. The fix keeps the meaning.
+#[test]
+fn a_wrapping_method_of_an_integer_becomes_the_operator() {
+    let program = |lines: &str| format!("let main () =\n  let a: u8 = 200\n  let b: u8 = 100\n{lines}\n");
+    for (old, new) in [
+        ("  print (a.wrapping_add b)", "  print (a +% b)"),
+        ("  print a.wrapping_sub(b)", "  print (a -% b)"),
+        ("  let c = a.wrapping_mul 3\n  print c", "  let c = a *% 3\n  print c"),
+        ("  let c = 2 * a.wrapping_add b\n  print c", "  let c = 2 * (a +% b)\n  print c"),
+        ("  let c = a.wrapping_add(b + 1)\n  print c", "  let c = a +% (b + 1)\n  print c"),
+        ("  let c = a.wrapping_add(b).wrapping_mul(b)\n  print c", "  let c = (a +% b) *% b\n  print c"),
+        ("  if a.wrapping_add b == 0 then print a", "  if (a +% b) == 0 then print a"),
+        (
+            "  let c = [a.wrapping_add b, (a.wrapping_sub b)]\n  print c.len",
+            "  let c = [a +% b, (a -% b)]\n  print c.len",
+        ),
+    ] {
+        let path = file("wrapping", &program(old));
+        let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+        assert!(is_good, "{old}: {out}{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), program(new), "{old}");
+    }
+}
+
+/// The two sides must be integers of one type, and a program's own method stays.
+#[test]
+fn another_wrapping_method_has_no_fix() {
+    for text in [
+        "let main () =\n  let a: u8 = 200\n  let b: u16 = 100\n  print (a.wrapping_add b)\n",
+        "let main () =\n  let a: f64 = 1.0\n  print (a.wrapping_add 2.0)\n",
+        "let main () =\n  let a: u8 = 1\n  print (a.wrapping_add \"b\")\n",
+    ] {
+        let path = file("no-wrapping", text);
+        nozomi(&["fix", path.to_str().unwrap()]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+    let own = "struct X\n  n: u8\n\nimpl X\n  let wrapping_add &self x = self.n + x\n\nlet main () =\n  let a = X { n: 1 }\n  print (a.wrapping_add 2)\n";
+    let path = file("own-wrapping", own);
+    let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(is_good, "{out}{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), own);
 }

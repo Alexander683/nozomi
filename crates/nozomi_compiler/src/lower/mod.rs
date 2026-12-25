@@ -17,7 +17,7 @@ pub(crate) use borrows::has_borrow;
 pub(crate) use functions::is_script;
 mod calls;
 mod changing;
-pub(crate) use calls::section;
+pub(crate) use calls::{is_method_step, section};
 mod dyn_values;
 mod expressions;
 mod functions;

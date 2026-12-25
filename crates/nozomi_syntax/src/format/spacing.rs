@@ -413,8 +413,11 @@ pub(super) fn brace_spacing(source: &str) -> String {
                 let gap = &source[prev.range.end..token.range.start];
                 if gap.chars().all(|c| c == ' ' || c == '\t') {
                     // One space before a `{` (when it is not at the start
-                    // of a line); a `}` follows its group's last token.
-                    edits.push((prev.range.end, token.range.start, " "));
+                    // of a line or inside a bracket); a `}` follows its
+                    // group's last token.
+                    let opens = matches!(prev.kind, TokenKind::Punct(Punct::LParen | Punct::LBracket));
+                    let is_inside = opens && token.kind == TokenKind::Punct(Punct::LBrace);
+                    edits.push((prev.range.end, token.range.start, if is_inside { "" } else { " " }));
                 }
             }
         }
@@ -424,20 +427,25 @@ pub(super) fn brace_spacing(source: &str) -> String {
             // to `comma_spacing` (no space before a comma), so the brace
             // pass leaves it alone (`[Point { x: 1 }, Point { y: 2 }]`).
             // A `}` followed by a closer (`)`/`]`): nested closers group
-            // and touch (`Ok (Db { handle })`).
+            // and touch (`Ok (Db { handle })`). A `.` or `[` there is the
+            // author's: touching, it is part of the value.
+            // A type's `:` touches it.
+            let is_type = token.kind == TokenKind::Punct(Punct::RBrace) && next.kind == TokenKind::Punct(Punct::Colon);
             let owner_owns_it = token.kind == TokenKind::Punct(Punct::RBrace)
                 && matches!(
                     next.kind,
                     TokenKind::Punct(Punct::Comma)
                         | TokenKind::Punct(Punct::RParen)
                         | TokenKind::Punct(Punct::RBracket)
+                        | TokenKind::Punct(Punct::Dot)
+                        | TokenKind::Punct(Punct::LBracket)
                 );
             if next.line == token.line && !next.multiline && !owner_owns_it {
                 let gap = &source[token.range.end..next.range.start];
                 if gap.chars().all(|c| c == ' ' || c == '\t') {
                     // One space after a `{` and one space before a `}`
                     // (empty braces get one space too).
-                    edits.push((token.range.end, next.range.start, " "));
+                    edits.push((token.range.end, next.range.start, if is_type { "" } else { " " }));
                 }
             }
         }

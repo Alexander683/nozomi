@@ -1,0 +1,4 @@
+error[type-mismatch]: there is no parameter `~at`
+error[type-mismatch]: expected `~y:String -> ~x:String -> _`, found `String -> String -> ()`
+error[type-mismatch]: expected `~x:String -> _`, found `String -> String`
+error[type-mismatch]: expected `~y:String -> ~x:String -> _`, found `String -> String -> ()`

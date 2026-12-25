@@ -17,6 +17,12 @@ pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a
     is_it.then_some((f, name, args))
 }
 
+/// Is this a step such as `.name args` or `.a.name args`, and not a function
+/// that the program wrote? What it holds then belongs to the function around it.
+pub(crate) fn is_method_step(params: &[APat]) -> bool {
+    matches!(params, [APat { kind: PatKind::Bind { name, .. }, .. }] if is_made_up(name))
+}
+
 /// Is there a `return` in `e` that leaves what `e` is in?
 fn returns(e: &mut Expr) -> bool {
     match e.kind {
@@ -259,7 +265,7 @@ impl<'a> Lowerer<'a> {
                 }
                 // `x |> .m a` means `x.m a` (no closure): a `try` in `a` is
                 // the function's.
-                let is_closure = section(params, body).is_none();
+                let is_closure = !is_method_step(params);
                 self.called_at_once(&t, is_closure, span, |l| {
                     let mut stmts = Vec::new();
                     for (p, (_, a)) in params.iter().zip(&args) {

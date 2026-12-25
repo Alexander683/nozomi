@@ -1,0 +1,8 @@
+let main () =
+  let r: Range<u32> = 0..3
+  for _ in r
+    print ((continue))
+    eprint (break)
+    let text = "#{(continue)}"
+    _ = String.from ((break))
+    print ((if text.is_empty then continue else break))

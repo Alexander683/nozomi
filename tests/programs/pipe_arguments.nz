@@ -1,0 +1,39 @@
+/// `x |> .m a` means `x.m a`: a `try`, a jump or an `await` in `a` belongs to
+/// the function around it.
+struct Text
+  s: String
+
+let has (y: Result<String, String>) : Result<bool, String> =
+  let found = "abc" |> .contains (try y)
+  Ok found
+
+let count (y: Result<String, String>) : Result<usize, String> =
+  let parts = " abc " |> .trim |> .split (try y) |> .len
+  Ok parts
+
+let deep (y: String?) : bool? =
+  let x = Text { s: "abc" }
+  let found = x |> .s.contains (try y)
+  Some found
+
+let early (s: &String) =
+  let found = s |> .contains (return "left early")
+  "#{found}"
+
+let rounds () =
+  let r: Range<u32> = 0..5
+  for i in r
+    let a = "abc" |> .contains (if i == 1 then continue else "a")
+    let b = "abc" |> .contains (if i == 3 then break else "z")
+    print "#{i} #{a} #{b}"
+
+let async pick () : String = "b"
+
+let async main () =
+  print "#{has (Ok "b"):?} #{has (Err "no"):?}"
+  print "#{count (Ok "b"):?} #{count (Err "no"):?}"
+  print "#{deep (Some "c"):?} #{deep None:?}"
+  print (early "x")
+  rounds
+  let waited = "abc" |> .contains (await pick)
+  print waited

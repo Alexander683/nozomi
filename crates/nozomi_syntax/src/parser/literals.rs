@@ -15,7 +15,8 @@ impl Parser<'_> {
             return Ok(ExprKind::Str(self.string_parts(t.span.start + 1, t.span.end - 1, true)?));
         }
         if text.starts_with("r\"") {
-            return Ok(ExprKind::Str(vec![StrPart::Text(text[2..text.len() - 1].to_string())]));
+            let inner = text.get(2..text.len() - 1).ok_or(())?;
+            return Ok(ExprKind::Str(vec![StrPart::Text(inner.to_string())]));
         }
         if text.starts_with("b\"") {
             let parts = self.string_parts(t.span.start + 2, t.span.end - 1, true)?;
@@ -28,7 +29,7 @@ impl Parser<'_> {
             return Ok(ExprKind::Bytes(bytes));
         }
         if first == b'\'' {
-            let inner = &text[1..text.len() - 1];
+            let inner = text.get(1..text.len() - 1).ok_or(())?;
             let s = unescape(inner).map_err(|m| self.error(t.span.clone(), m))?;
             let mut chars = s.chars();
             let c = chars.next().unwrap_or('\0');
@@ -118,10 +119,8 @@ impl Parser<'_> {
     /// over several lines, the indentation that its lines share isn't part of it,
     /// and neither are the line breaks next to the quotes.
     pub(super) fn string_parts(&mut self, start: usize, end: usize, escapes: bool) -> PResult<Vec<StrPart>> {
-        if end < start {
-            return Err(()); // a lone quote
-        }
-        let s = &self.src[start..end];
+        // Without a closing quote, which the lexer has reported, `end` can be anywhere.
+        let s = self.src.get(start..end).ok_or(())?;
         let bytes = s.as_bytes();
         let mut parts = Vec::new();
         let mut text = String::new();

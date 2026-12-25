@@ -344,3 +344,13 @@ fn wrong_numbers_and_escapes_are_errors() {
     assert!(one("'\\n").contains("closing `'`"));
     assert!(one("''").contains("no character"));
 }
+
+#[test]
+fn a_text_without_its_end_is_one_error() {
+    for start in ["\"", "r\"", "b\"", "sql\"", "\"#{f \"", "'\\"] {
+        for text in ["", "a", "é", "😀"] {
+            let source = format!("let a = {start}{text}");
+            assert!(!parse(&source).errors.is_empty(), "{source}");
+        }
+    }
+}

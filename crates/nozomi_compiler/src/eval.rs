@@ -980,10 +980,10 @@ impl<'a> Interp<'a> {
                 Ok(r)
             }
             ExprKind::Binary(BinOp::Pipe, a, b) => {
-                let Some((it, name, body)) = section(b) else {
+                let Some((it, name, body)) = method_step(b) else {
                     return self.eval_binary(BinOp::Pipe, a, b, env, &e.span);
                 };
-                self.wants_steps = takes_steps(name);
+                self.wants_steps = name.is_some_and(takes_steps);
                 let (v, at) = self.locate_borrow(a, env)?;
                 let scope = Scope::new(Some(env.clone()));
                 scope.define(it, at.unwrap_or_else(|| Slot::own(v.copied())));
@@ -2153,12 +2153,15 @@ fn takes_items(f: &Value) -> bool {
     matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend"))
 }
 
-/// The name, the method and the call in the second half of `x |> .method args`.
-fn section(step: &Expr) -> Option<(&str, &str, &Expr)> {
+/// The name, the method and the body of the second half of `x |> .method args`.
+fn method_step(step: &Expr) -> Option<(&str, Option<&str>, &Expr)> {
     let ExprKind::Closure { params, body, .. } = &step.kind else { return None };
-    let (_, name, _) = crate::lower::section(params, body)?;
+    if !crate::lower::is_method_step(params) {
+        return None;
+    }
     let PatKind::Bind { name: it, .. } = &params[0].kind else { return None };
-    Some((it, name, body))
+    let method = crate::lower::section(params, body).map(|(_, name, _)| name);
+    Some((it, method, body))
 }
 
 pub fn is_item(s: &Stmt) -> bool {

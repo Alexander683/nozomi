@@ -20,8 +20,9 @@ pub struct Edit {
     pub from: Option<Span>,
 }
 
-/// Give the edits that move an argument their text.
-pub fn move_arguments(errors: &mut [crate::check::CheckError], sources: &crate::link::Sources) {
+/// Make the fixes that need the text of the program: those that move an
+/// argument, and those that write an operator for a method.
+pub fn write_fixes(errors: &mut [crate::check::CheckError], sources: &crate::link::Sources) {
     let text = sources.whole();
     // With `~label:` before the value, if it has one.
     let argument = |value: &Span| {
@@ -29,6 +30,14 @@ pub fn move_arguments(errors: &mut [crate::check::CheckError], sources: &crate::
         let is_labelled = before.ends_with(['~', ':']);
         is_labelled.then(|| before.rfind('~')).flatten().unwrap_or(value.start)..value.end
     };
+    for error in errors.iter_mut() {
+        let Some(name_end) = error.wraps else { continue };
+        let (_, file, at) = sources.locate(&(name_end..name_end));
+        let offset = name_end - at.start;
+        if let Some((range, new)) = nozomi_syntax::format::wrapping_operator(file, at.start) {
+            error.fix = Fix::replace(Applies::Machine, offset + range.start..offset + range.end, new);
+        }
+    }
     for edit in errors.iter_mut().filter_map(|e| e.fix.as_mut()).flat_map(|f| &mut f.edits) {
         if let Some(from) = edit.from.take() {
             edit.new = text[argument(&from)].to_string();

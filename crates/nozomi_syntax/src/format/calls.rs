@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use super::view::{gives_name, has_type};
 use super::*;
 use crate::tree::Tree;
 
@@ -136,6 +137,9 @@ fn takes_anything(tree: &Tree) -> HashSet<&str> {
 /// and before `atom_paren_removal`, so `Box::new (5)` becomes `(5)` and
 /// then `5` (parens around an atom go).
 pub(super) fn box_new_removal(source: &str) -> String {
+    if has_type(source, "Box") {
+        return source.to_string();
+    }
     let parse = crate::parse(source);
     let tree = &parse.tree;
     let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
@@ -406,6 +410,9 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
 /// spelling. `.iter_mut()` and `.into_iter()` before `for` have their own
 /// rewrites below.
 pub(super) fn iter_removal(source: &str) -> String {
+    if gives_name(source, "iter") {
+        return source.to_string();
+    }
     let parse = crate::parse(source);
     let tree = &parse.tree;
 
@@ -527,6 +534,9 @@ pub(super) fn into_iter_removal(source: &str) -> String {
 /// `ForStmt` gets the `.method()` removed and `insert` put touching the
 /// place's first token.
 pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> String {
+    if gives_name(source, method) {
+        return source.to_string();
+    }
     let parse = crate::parse(source);
     let tree = &parse.tree;
 

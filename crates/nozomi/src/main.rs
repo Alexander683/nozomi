@@ -467,7 +467,7 @@ fn ready(path: &str, source: &str, with_examples: bool) -> Result<Ready, ExitCod
     }
     let (mut type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
     if !type_errors.is_empty() {
-        nozomi_compiler::fix::move_arguments(&mut type_errors, &sources);
+        nozomi_compiler::fix::write_fixes(&mut type_errors, &sources);
         type_errors.iter().for_each(|e| print_error(&sources, e));
         report::count(type_errors.len());
         return Err(ExitCode::FAILURE);

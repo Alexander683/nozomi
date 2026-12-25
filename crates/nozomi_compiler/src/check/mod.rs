@@ -39,9 +39,9 @@ use crate::Whole;
 use exhaustive::*;
 use expressions::*;
 use hints::{nearest, own_word};
+pub use members::builtin_signature;
 use module::*;
 use names::*;
-pub use members::builtin_signature;
 pub use names::{names_in, names_in_fn};
 pub(crate) use names::{refs_expr, refs_stmt};
 use nozomi_syntax::parser::{is_made_up, parse_type, EVENT, SELECT};
@@ -168,12 +168,15 @@ pub struct CheckError {
     pub notes: Vec<(Span, String)>,
     pub help: Option<String>,
     pub fix: Option<Fix>,
+    /// Where the name of a `wrapping_` method ends that an operator can
+    /// replace. The fix is made later, since it needs the text.
+    pub wraps: Option<usize>,
 }
 
 impl CheckError {
     pub fn new(code: &'static str, span: &Span, message: impl Into<String>) -> CheckError {
         let (span, message) = (span.clone(), message.into());
-        CheckError { code, message, span, label: None, notes: vec![], help: None, fix: None }
+        CheckError { code, message, span, label: None, notes: vec![], help: None, fix: None, wraps: None }
     }
 
     /// With the names of types as the program writes them.

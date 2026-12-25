@@ -1,6 +1,6 @@
 //! Other spellings of a construct become the one canonical spelling.
 
-use super::view::View;
+use super::view::gives_name;
 use super::*;
 use crate::tree::Tree;
 
@@ -13,15 +13,7 @@ use crate::tree::Tree;
 ///
 /// A file that gives the name `unless` to something of its own keeps it.
 pub(super) fn unless_removal(source: &str) -> String {
-    if !source.contains("unless") {
-        return source.to_string();
-    }
-    let view = View::new(source);
-    let is_name = |id| {
-        let parent = view.parent(id).map(|p| view.node(p).kind);
-        view.token(id) == "unless" && !matches!(parent, Some(NodeKind::Path | NodeKind::Member | NodeKind::Error))
-    };
-    if view.all(NodeKind::Token).any(is_name) {
+    if !source.contains("unless") || gives_name(source, "unless") {
         return source.to_string();
     }
     let lexed = lex(source);
@@ -334,7 +326,8 @@ pub(super) fn labelled_try_removal(source: &str) -> String {
         let tokens: Vec<u32> = children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Token).collect();
         if tokens.len() < 2
             || text(&tree.node(tokens[0]).range) != "."
-            || (text(&tree.node(tokens[1]).range) != "map_err" && text(&tree.node(tokens[1]).range) != "ok_or")
+            || !matches!(text(&tree.node(tokens[1]).range), "map_err" | "ok_or")
+            || gives_name(source, text(&tree.node(tokens[1]).range))
         {
             continue;
         }
@@ -397,137 +390,6 @@ pub(super) fn labelled_try_removal(source: &str) -> String {
             continue;
         }
         edits.push((tree.node(tokens[0]).range.start, end, format!(" else .{variant}")));
-    }
-    apply_edits(source, dedupe_by_range(edits))
-}
-
-/// Wrapping methods become wrapping operators.
-/// `hash.wrapping_mul(31)` becomes `hash *% 31`; `wrapping_add` becomes
-/// `+%` and `wrapping_sub` becomes `-%`. The three operators are single
-/// lexer tokens, so the rewrite is textual: the `.name(` and the `)` come
-/// off and the operator goes between the object and the argument. A
-/// method-call `Member` holds the `.` and the name token, and the call's
-/// `()` sits in an `Arg` child of that `Member` (the same shape
-/// `iter_mut_removal` above reads).
-///
-/// Both the paren-call form (`hash.wrapping_mul(31)`) and the juxtaposed
-/// form (`hash.wrapping_mul 31`, an `Arg` without parens) are rewritten;
-/// calls with no argument or a top-level comma (soup) are left alone. The
-/// result re-parses as a `BinOp` on the single-token operator, so
-/// `operator_spacing` below gives the operator its canonical spacing even
-/// if the author's gaps were odd.
-pub(super) fn wrapping_op_removal(source: &str) -> String {
-    let parse = crate::parse(source);
-    let tree = &parse.tree;
-    let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
-
-    // The first and last token of a node's subtree: the argument's text.
-    fn token_bounds(tree: &crate::tree::Tree, id: u32) -> Option<(usize, usize)> {
-        let mut first: Option<usize> = None;
-        let mut last: Option<usize> = None;
-        let mut stack = vec![id];
-        while let Some(id) = stack.pop() {
-            for &c in tree.child_ids(id) {
-                let child = tree.node(c);
-                if child.kind == NodeKind::Token {
-                    if first.map_or(true, |f| child.range.start < f) {
-                        first = Some(child.range.start);
-                    }
-                    if last.map_or(true, |l| child.range.end > l) {
-                        last = Some(child.range.end);
-                    }
-                }
-                stack.push(c);
-            }
-        }
-        match (first, last) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        }
-    }
-
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    let mut stack: Vec<u32> = vec![tree.root];
-    while let Some(id) = stack.pop() {
-        let children = tree.child_ids(id).to_vec();
-        stack.extend(children.iter().copied());
-        let node = tree.node(id);
-        if node.kind != NodeKind::Member {
-            continue;
-        }
-        let tokens: Vec<u32> = children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Token).collect();
-        if tokens.len() < 2 || text(&tree.node(tokens[0]).range) != "." {
-            continue;
-        }
-        let op = match text(&tree.node(tokens[1]).range) {
-            "wrapping_add" => "+%",
-            "wrapping_sub" => "-%",
-            "wrapping_mul" => "*%",
-            _ => continue,
-        };
-
-        // The call's argument, in one of two shapes:
-        // - paren form: an `Arg` inside the `Member`, whose children are
-        //   `(`, the argument's own `Arg` node(s) and raw `,` tokens, `)`;
-        // - juxtaposed form: the `Arg` is a *sibling* of the
-        //   `Member` under the enclosing `Path`.
-        // One argument only: a paren call with two `Arg`s or a comma, or a
-        // Path with two sibling `Arg`s, is soup and stays.
-        let (arg_span, end) = match children.iter().find(|&&c| tree.node(c).kind == NodeKind::Arg) {
-            Some(&arg) => {
-                let arg_children = tree.child_ids(arg).to_vec();
-                let inner: Vec<u32> =
-                    arg_children.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Arg).collect();
-                let comma = arg_children.iter().any(|&c| {
-                    let child = tree.node(c);
-                    child.kind == NodeKind::Token && text(&child.range) == ","
-                });
-                let close = arg_children.iter().rev().find(|&&c| {
-                    let child = tree.node(c);
-                    child.kind == NodeKind::Token && text(&child.range) == ")"
-                });
-                if inner.len() != 1 || comma {
-                    continue;
-                }
-                let Some(span) = token_bounds(tree, inner[0]) else { continue };
-                let Some(close) = close else { continue }; // unbalanced soup
-                (span, tree.node(*close).range.end)
-            }
-            None => {
-                // Juxtaposed form: the `Arg` is a sibling of the
-                // `Path` (the enclosing node of the `Member`), not of it.
-                let path = parent_of_node(tree, id);
-                if path == u32::MAX || tree.node(path).kind != NodeKind::Path {
-                    continue;
-                }
-                let parent = parent_of_node(tree, path);
-                if parent == u32::MAX {
-                    continue;
-                }
-                let siblings = tree.child_ids(parent).to_vec();
-                let args: Vec<u32> = siblings.iter().copied().filter(|&c| tree.node(c).kind == NodeKind::Arg).collect();
-                if args.len() != 1 {
-                    continue;
-                }
-                let Some(span) = token_bounds(tree, args[0]) else { continue };
-                (span, tree.node(args[0]).range.end)
-            }
-        };
-        let arg_text = &source[arg_span.0..arg_span.1];
-        // `2 * a.wrapping_add(b)` is `2 * (a +% b)`.
-        let path = parent_of_node(tree, id);
-        let around = parent_of_node(tree, path);
-        let is_operand = around != u32::MAX
-            && (matches!(tree.node(around).kind, NodeKind::BinOp | NodeKind::Prefix)
-                || tree.child_ids(around).iter().any(|&c| tree.node(c).kind == NodeKind::BinOp));
-        let is_last = token_span(tree, path).is_some_and(|(_, last)| last <= end);
-        let mut close = "";
-        if is_operand && is_last {
-            let start = token_span(tree, path).unwrap().0;
-            edits.push((start, start, "(".to_string()));
-            close = ")";
-        }
-        edits.push((tree.node(tokens[0]).range.start, end, format!(" {op} {arg_text}{close}")));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -736,6 +598,9 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 /// inference (`let x = y.into()`) or the type of a parameter
 /// (`push (z.into ())`).
 pub(super) fn into_removal(source: &str) -> String {
+    if gives_name(source, "into") {
+        return source.to_string();
+    }
     let parse = crate::parse(source);
     let tree = &parse.tree;
     let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
@@ -1103,7 +968,7 @@ pub(super) fn rc_clone_removal(source: &str) -> String {
             rc_names.push(name);
         }
     }
-    if rc_names.is_empty() {
+    if rc_names.is_empty() || gives_name(source, "clone") {
         return source.to_string();
     }
 

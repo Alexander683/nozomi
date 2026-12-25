@@ -1,0 +1,20 @@
+/// A function value has no labels, so a call of one can't name any.
+struct Greeter
+  name: String
+
+impl Greeter
+  let greet &self ~to = "#{self.name} greets #{to}"
+
+let use_it g = g ~y:"b" ~x:"a"
+
+let one g = g ~x:"1"
+
+let hand_on g = use_it g
+
+let late g = g.greet ~at:"b"
+
+let main () =
+  use_it fun x y -> print "#{x} #{y}"
+  print (one fun n -> "#{n}!")
+  hand_on fun x y -> print "#{x} #{y}"
+  print (late Greeter { name: "Ada" })

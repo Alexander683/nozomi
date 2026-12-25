@@ -8,6 +8,32 @@ use crate::builtins::steps::takes_steps;
 const RAW_MEMORY: &[&str] = &["alloc", "resize", "free"];
 
 impl<'a> Checker<'a> {
+    /// Integers have no `wrapping_add`. If both sides are integers of one
+    /// type, the error says which operator wraps, and gets a fix.
+    pub(super) fn offer_wrapping_operator(&mut self, f: &Expr, args: &[(Option<String>, Ty, Span)]) {
+        let (ExprKind::Field(of, name), [(None, given, _)]) = (&f.kind, args) else { return };
+        let operator = match name.as_str() {
+            "wrapping_add" => "+%",
+            "wrapping_sub" => "-%",
+            "wrapping_mul" => "*%",
+            _ => return,
+        };
+        let receiver = self.expr_types.iter().rev().find(|(e, _)| std::ptr::eq(*e, &**of));
+        let Some(Ty::Con(int, _)) = receiver.map(|(_, t)| self.resolve(t)) else { return };
+        let fits = match self.resolve(given) {
+            Ty::Con(other, _) => other == int,
+            Ty::Var(v) => self.vars[v as usize].kind == Kind::Int,
+            _ => false,
+        };
+        if !INTS.contains(&int.as_str()) || !fits {
+            return;
+        }
+        if let Some(error) = self.errors.iter_mut().rev().find(|e| e.span == f.span) {
+            error.help = Some(format!("integers wrap with an operator: `{operator}`"));
+            error.wraps = Some(f.span.end);
+        }
+    }
+
     /// `t.name`: a field, a method (called when it takes no arguments),
     /// or a tuple element.
     pub(super) fn member(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {

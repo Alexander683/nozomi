@@ -71,22 +71,25 @@ impl Inbox {
         Arc::new(Inbox { state: Mutex::new(InboxState::default()), ready: Condvar::new() })
     }
 
-    fn push(&self, item: Incoming) {
+    /// Add what arrived together in one step, so that the server doesn't check the
+    /// first of several edits.
+    fn push_all(&self, items: &mut Vec<Incoming>) {
         let mut s = self.state.lock().unwrap();
-        if let Incoming::Message(ref msg) = item {
-            let method = msg.get("method").and_then(Json::str).unwrap_or("");
-            if method == "$/cancelRequest" {
-                if let Some(id) = msg.get("params").and_then(|p| p.get("id")).and_then(RequestId::from_json) {
-                    s.cancelled.insert(id);
+        for item in items.drain(..) {
+            if let Incoming::Message(ref msg) = item {
+                let method = msg.get("method").and_then(Json::str).unwrap_or("");
+                if method == "$/cancelRequest" {
+                    if let Some(id) = msg.get("params").and_then(|p| p.get("id")).and_then(RequestId::from_json) {
+                        s.cancelled.insert(id);
+                    }
+                    continue;
                 }
-                self.ready.notify_one();
-                return;
+                if is_doc_sync_method(method) {
+                    s.doc_generation = s.doc_generation.wrapping_add(1);
+                }
             }
-            if is_doc_sync_method(method) {
-                s.doc_generation = s.doc_generation.wrapping_add(1);
-            }
+            s.queue.push_back(item);
         }
-        s.queue.push_back(item);
         self.ready.notify_one();
     }
 
@@ -169,21 +172,24 @@ pub fn command(_args: &[String]) -> ExitCode {
     std::thread::spawn(move || {
         let stdin = io::stdin();
         let mut reader = BufReader::new(stdin.lock());
-        loop {
-            match read_message(&mut reader) {
+        let mut arrived = Vec::new();
+        let mut is_open = true;
+        while is_open {
+            arrived.push(match read_message(&mut reader) {
                 Ok(Some(text)) => match json::parse(&text) {
-                    Some(msg) => reader_inbox.push(Incoming::Message(msg)),
-                    None => reader_inbox.push(Incoming::ParseError("invalid JSON".into())),
+                    Some(msg) => Incoming::Message(msg),
+                    None => Incoming::ParseError("invalid JSON".into()),
                 },
-                Ok(None) => {
-                    reader_inbox.push(Incoming::Eof);
-                    break;
-                }
+                Ok(None) => Incoming::Eof,
                 Err(err) => {
                     eprintln!("nozomi lsp: read error: {err}");
-                    reader_inbox.push(Incoming::Eof);
-                    break;
+                    Incoming::Eof
                 }
+            });
+            is_open = !matches!(arrived.last(), Some(Incoming::Eof));
+            // The next message, or its beginning, may be here already.
+            if !is_open || reader.buffer().is_empty() {
+                reader_inbox.push_all(&mut arrived);
             }
         }
     });

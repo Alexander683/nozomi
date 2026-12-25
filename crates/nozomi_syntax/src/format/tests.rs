@@ -361,47 +361,32 @@ fn map_err_and_ok_or_become_labelled_try() {
     assert_eq!(format(taken), taken);
 }
 
-/// The `wrapping_add`/`wrapping_sub`/`wrapping_mul` methods are
-/// replaced by the `+%`, `-%` and `*%` operators.
+/// Only the checker knows if a `wrapping_add` is of an integer, so `nozomi fix`
+/// rewrites it and the formatter doesn't.
 #[test]
-fn wrapping_methods_become_operators() {
-    // The doc's spelling: `hash.wrapping_mul(31)` becomes `hash *% 31`.
-    let bad = "let hash = hash.wrapping_mul(31)\n";
-    let canonical = "let hash = hash *% 31\n";
-    assert_eq!(format(bad), canonical);
-    assert_eq!(format(canonical), canonical); // stable
+fn a_wrapping_method_stays() {
+    for source in ["let x = 2 * a.wrapping_add b\n", "let h = h.wrapping_mul 31\n", "let n = n.wrapping_sub 1\n"] {
+        assert_eq!(format(source), source);
+    }
+}
 
-    let bad = "let sum = sum.wrapping_add(byte)\n";
-    let canonical = "let sum = sum +% byte\n";
-    assert_eq!(format(bad), canonical);
-
-    let bad = "let n = n.wrapping_sub(1)\n";
-    let canonical = "let n = n -% 1\n";
-    assert_eq!(format(bad), canonical);
-
-    // The juxtaposed (no-paren) call form rewrites too.
-    let bad = "let hash = hash.wrapping_mul 31\n";
-    let canonical = "let hash = hash *% 31\n";
-    assert_eq!(format(bad), canonical);
-
-    // Chained: both members rewrite in one pass.
-    let bad = "let hash = hash.wrapping_mul(2).wrapping_add(1)\n";
-    let canonical = "let hash = (hash *% 2) +% 1\n";
-    assert_eq!(format(bad), canonical);
-
-    // An argument that is itself a call keeps its text intact; note
-    // `call_spacing` (which runs first) has already canonicalised the
-    // inner call to the juxtaposed spelling.
-    let bad = "let hash = hash.wrapping_mul(fib n)\n";
-    let canonical = "let hash = hash *% (fib n)\n";
-    assert_eq!(format(bad), canonical);
-    assert_eq!(format(canonical), canonical);
-
-    // Soup stays: no argument, or two arguments.
-    let empty = "let hash = hash.wrapping_mul\n";
-    assert_eq!(format(empty), empty);
-    let two = "let hash = hash.wrapping_mul 2 3\n";
-    assert_eq!(format(two), two);
+/// A file that gives one of these names to something of its own keeps the calls.
+#[test]
+fn a_files_own_names_are_not_old_spellings() {
+    for source in [
+        "impl X\n  let map_err &self f = f\n\nlet v = try x.map_err E::A\n",
+        "impl X\n  let into &self (u: ()) = 1\n\nlet s: String = x.into ()\n",
+        "impl X\n  let iter &self (u: ()) = 1\n\nlet main () = print x.iter ().len\n",
+        "impl X\n  let iter_mut &self (u: ()) = 1\n\nlet main () =\n  for v in x.iter_mut ()\n    print v\n",
+        "impl X\n  let into_iter &self (u: ()) = 1\n\nlet main () =\n  for v in x.into_iter ()\n    print v\n",
+        "impl X\n  let clone &self (u: ()) = 1\n\nlet a = Arc.new 1\nlet b = a.clone ()\n",
+        "struct Box\n  n: i64\n\nenum T\n  | Node Box<T>\n\nlet b = Box.new 5\n",
+        "struct Option<T>\n  v: T\n\nlet f (o: Option<i64>) = o.v\n",
+    ] {
+        let formatted = format(source);
+        let kept = source.replace("::", ".");
+        assert_eq!(formatted.replace(" ()", "()"), kept.replace(" ()", "()"), "{source}");
+    }
 }
 
 #[test]
@@ -1853,16 +1838,23 @@ fn an_optional_function_has_parentheses() {
 }
 
 #[test]
-fn a_wrapping_method_keeps_its_place() {
-    assert_becomes(&[
-        ("let x = 2 * a.wrapping_add(b)\n", "let x = 2 * (a +% b)\n"),
-        ("let x = a.wrapping_sub(b) * 2\n", "let x = (a -% b) * 2\n"),
-        ("let x = -a.wrapping_sub(1)\n", "let x = -(a -% 1)\n"),
-    ]);
-}
-
-#[test]
 fn new_literals_and_labels_in_holes_stay() {
     let source = "let a = [1e-5, 1e+5, 1_000e3]\nlet b = [0o17]\nlet c = ['\\u{41}', '\\u{10FFFF}']\nlet d = \"#{f ~a:b:>5} #{f ~a:x}\"\n";
     assert_eq!(format(source), source);
+}
+
+/// A `{` touches the parenthesis around its pattern, and what touches a `}`
+/// stays: `{ … } .a` is another program.
+#[test]
+fn braces_beside_parentheses_and_fields() {
+    for source in [
+        "let g ({ a }: P) = a\n",
+        "let j (({ a }, b): (P, u8)) = a\n",
+        "let k = fun ({ a }: P) -> a\n",
+        "let n = { p with a: 1 }.a\n",
+        "let m = { p with a: v }[0]\n",
+    ] {
+        assert_eq!(format(source), source);
+    }
+    assert_eq!(format("let g ( { a } : P) = a\n"), "let g ({ a }: P) = a\n");
 }
