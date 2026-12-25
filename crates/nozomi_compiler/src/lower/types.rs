@@ -142,10 +142,10 @@ impl<'a> Lowerer<'a> {
                 }
                 self.named(&n, args)
             }
-            Type::Ref { mutable: true, .. } => {
-                self.unsupported(&(0..0), "a `&mut` stored in a struct or an enum");
-                Ty::Unit
-            }
+            Type::Ref { mutable: true, inner } => match self.written(inner, generics) {
+                Ty::RefMut(t) => Ty::RefMut(t),
+                t => Ty::RefMut(bx(t)),
+            },
             Type::Ref { inner, .. } => {
                 let t = self.written(inner, generics);
                 self.lent(t)

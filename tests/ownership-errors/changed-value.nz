@@ -1,0 +1,4 @@
+let twice (n: u32) : u32 = n * 2
+
+let main () =
+  twice 1 = 5

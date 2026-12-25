@@ -922,7 +922,7 @@ impl{args} nz::Show for {name}{args} {{
                 (Held::Own, true) => self.binds(p, Held::Mut, v),
                 (Held::Own, false) => self.binds(p, Held::Ref, v),
                 (_, true) => self.binds(p, Held::Mut, &format!("(&mut **{v})")),
-                _ => self.binds(p, Held::Ref, &format!("(*{v})")),
+                _ => self.binds(p, Held::Ref, &format!("(&**{v})")),
             },
             Pat::As(p, b) => {
                 self.binds(p, held, v);

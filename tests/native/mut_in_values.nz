@@ -1,0 +1,24 @@
+/// A `&mut` to a number in a Vector, a tuple and an Option isn't a copy.
+let both (a: &mut u32) (b: &mut u32) : Vector<&mut u32> = [a, b]
+let larger (a: &mut u32) (b: &mut u32) : &mut u32 = if a > b then a else b
+let maybe (a: &mut u32) (yes: bool) : &mut u32? = if yes then Some a else None
+
+let main () =
+  let mut n: u32 = 1
+  let mut m: u32 = 1
+  let (a, _) = (&mut n, 1.5)
+  a += 1
+  for mut x in [&mut n, &mut m]
+    x += 1
+  let mut o = Some &mut n
+  match &mut o with
+    | Some x -> x += 1
+    | None -> print "none"
+  let c = if n > 3 then Some &mut n else None
+  if let Some x = move c then x += 10
+  print "#{n} #{m}"
+  for x in both (&mut n) (&mut m)
+    x += 100
+  larger (&mut n) (&mut m) = 5
+  if let Some x = maybe (&mut n) true then x += 1
+  print "#{n} #{m}"

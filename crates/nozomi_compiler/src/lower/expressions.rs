@@ -214,7 +214,7 @@ impl<'a> Lowerer<'a> {
                         return unit(span);
                     };
                     let p = self.local(n, span);
-                    payload.push(self.take(p));
+                    payload.push(self.own_as(p, &f.ty));
                 }
                 let v = ex(Kind::Variant(def.name.clone(), payload), ty.clone(), span);
                 ex(Kind::Block(stmts, Some(bx(v))), ty, span)

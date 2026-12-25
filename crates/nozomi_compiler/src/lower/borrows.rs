@@ -120,16 +120,50 @@ pub(crate) fn has_borrow(t: &Type) -> bool {
 
 // ------------------------------------------------- without a written type
 
+/// Is there a `&mut` in the value that `e` gives? It counts for a number too,
+/// where a `&` is only a copy.
+fn lends_mut(e: E) -> bool {
+    match &e.kind {
+        ExprKind::Ref { mutable, .. } => *mutable,
+        ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(lends_mut),
+        ExprKind::Struct { fields, .. } => fields.iter().any(|f| lends_mut(&f.1)),
+        ExprKind::Call(f, args) => {
+            let makes_variant = match &f.kind {
+                ExprKind::Name(n) => matches!(n.as_str(), "Some" | "Ok" | "Err"),
+                ExprKind::Variant(_) | ExprKind::Field(..) => true,
+                _ => false,
+            };
+            makes_variant && args.iter().any(|a| lends_mut(&a.value))
+        }
+        ExprKind::If { then, else_, .. } | ExprKind::IfLet { then, else_, .. } => {
+            lends_mut(then) || else_.as_ref().is_some_and(|e| lends_mut(e))
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| lends_mut(&a.body)),
+        ExprKind::Block(stmts) => matches!(stmts.last(), Some(ast::Stmt::Expr(e)) if lends_mut(e)),
+        _ => false,
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// The type of `e` with the borrows that it holds: `[&a, &b]` is a
     /// `Vector<&String>`.
     pub(super) fn held_type(&mut self, e: E<'a>) -> Ty {
         let plain = self.type_of(e);
-        if self.is_copy(&plain) || matches!(plain, Ty::Fn(..)) {
+        if self.is_copy(&plain) && !lends_mut(e) || matches!(plain, Ty::Fn(..)) {
             return plain;
         }
-        let held = self.tried(|l| l.held(e)).unwrap_or(plain.clone());
-        filled(&held, &plain)
+        let mut disagree = false;
+        let held = self.tried(|l| {
+            let errors = l.errors.len();
+            let held = l.held(e);
+            disagree = held.is_none() && l.errors.len() == errors;
+            held
+        });
+        if disagree && lends_mut(e) {
+            self.error("type-mismatch", &e.span, "one branch gives a `&mut`, and another one a value").help =
+                Some("give a `&mut` in both".into());
+        }
+        filled(&held.unwrap_or(plain.clone()), &plain)
     }
 
     /// The same for what a closure gives, if it takes `params`.
@@ -188,7 +222,8 @@ impl<'a> Lowerer<'a> {
                     l.held(last)
                 });
             }
-            _ if self.is_copy(&plain) => plain,
+            ExprKind::Name(n) if n == "None" && self.lookup(n).is_none() => Ty::Option(bx(Ty::Error)),
+            _ if self.is_copy(&plain) && !lends_mut(e) => plain,
             ExprKind::If { then, else_: Some(other), .. } => {
                 let (then, other) = (self.held(then)?, self.held(other)?);
                 same(&then, &other)?
@@ -215,7 +250,6 @@ impl<'a> Lowerer<'a> {
                         ty.clone()
                     }
                 }
-                None if n == "None" => Ty::Option(bx(Ty::Error)),
                 _ => self.expr(e, None).ty,
             },
             ExprKind::Call(f, args) => match (&f.kind, args.as_slice(), &plain) {

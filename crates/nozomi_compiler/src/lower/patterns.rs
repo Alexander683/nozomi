@@ -126,6 +126,9 @@ impl<'a> Lowerer<'a> {
     pub(super) fn part(&mut self, p: &APat, field: Ty, through: fn(Ty) -> Ty) -> Pat {
         match &field {
             Ty::Ref(_) => Pat::Deref(false, bx(self.pat(p, &field))),
+            Ty::RefMut(to) if matches!(through(Ty::Unit), Ty::Ref(_)) => {
+                Pat::Deref(false, bx(self.pat(p, &to.clone().by_ref())))
+            }
             Ty::RefMut(_) => Pat::Deref(true, bx(self.pat(p, &field))),
             _ => self.pat(p, &through(field)),
         }

@@ -1,0 +1,42 @@
+struct Editor
+  words: &mut Vector<String>
+  count: usize
+
+enum Target
+  | Number (&mut u32)
+  | Nothing
+
+let edit (words: &mut Vector<String>) : Editor = Editor { words, count: 0 }
+
+let copied () =
+  let mut words = ["a"]
+  let e = edit &mut words
+  let f = e.clone
+  print f.count
+
+let read_only (e: &Editor) = e.words.push "x"
+
+let through_two (e: &mut Editor) =
+  let shared = &e
+  shared.count += 1
+  shared.words.push "x"
+
+let through_a_match (t: &mut Target) =
+  match t with
+    | .Number n -> n += 1
+    | .Nothing -> print "nothing"
+
+let one_branch (yes: bool) =
+  let (mut n, other): (u32, u32?) = (1, None)
+  let c = if yes then Some &mut n else other
+  if let Some mut x = move c then x += 1
+  print n
+
+let main () =
+  copied
+  let mut words = ["a"]
+  let mut e = edit &mut words
+  read_only e
+  through_two &mut e
+  through_a_match &mut Target.Nothing
+  one_branch true

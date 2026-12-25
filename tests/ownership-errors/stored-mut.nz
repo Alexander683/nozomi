@@ -1,0 +1,33 @@
+struct Editor
+  words: &mut Vector<String>
+  count: usize
+
+let edit (words: &mut Vector<String>) : Editor = Editor { words, count: 0 }
+
+let used_while_stored () =
+  let mut words = ["a"]
+  let mut e = edit &mut words
+  print words.len
+  e.words.push "b"
+
+let stored_twice () =
+  let mut words = ["a"]
+  let mut e = edit &mut words
+  let mut f = edit &mut words
+  e.words.push "b"
+  f.words.push "c"
+
+let gone () : Editor =
+  let mut words = ["a"]
+  edit &mut words
+
+let twice_in_a_list () =
+  let mut n: u32 = 1
+  for mut x in [&mut n, &mut n]
+    x += 1
+
+let main () =
+  used_while_stored
+  stored_twice
+  print gone.count
+  twice_in_a_list
