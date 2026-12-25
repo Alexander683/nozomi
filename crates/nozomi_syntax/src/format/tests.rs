@@ -1212,6 +1212,10 @@ fn where_clauses_move_into_angle_brackets() {
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical);
 
+    // Kept: a field with that name.
+    let field = "struct Meeting\n  where: (i64, String)\n\nlet near = Meeting { where: (1, \"here\") }\n";
+    assert_eq!(format(field), field);
+
     // Kept: `.where` is a member access, `where::foo` a path segment,
     // and a `where` in the name position is the declaration's name.
     let member = "let n = foo.where\n";

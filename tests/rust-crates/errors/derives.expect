@@ -1,0 +1,4 @@
+1: error[rust-crate]: the Rust crate has no `shapes.Nothing`
+4: error[rust-crate]: the Rust crate has no derive called `shapes.Area`
+7: error[rust-crate]: `package.toml` doesn't list a Rust crate `nowhere`
+10: error[rust-crate]: `Rust.std.clone.Clone` can't be derived

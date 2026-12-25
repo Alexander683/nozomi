@@ -17,6 +17,9 @@ pub struct Docs {
     pub operators: Vec<(Id, &'static str)>,
     /// The items at each public path.
     at: HashMap<String, Vec<Id>>,
+    /// `pub use clap_builder::*`: a path, and the module of another crate that is
+    /// seen there.
+    pub whole: Vec<(String, String)>,
 }
 
 pub struct Declared {
@@ -96,7 +99,7 @@ impl Docs {
             }
         }
         let (public, at, operators) = (HashMap::new(), HashMap::new(), Vec::new());
-        let mut docs = Docs { name: name.into(), index, declared, public, operators, at };
+        let mut docs = Docs { name: name.into(), index, declared, public, operators, at, whole: Vec::new() };
         docs.find_paths(root?);
         docs.operators = docs.find_operators();
         Some(docs)
@@ -116,6 +119,9 @@ impl Docs {
                 let (target, short) = if kind == "use" {
                     let Some(target) = data.has("id").and_then(id) else { continue };
                     if data.get("is_glob").is_some_and(Json::is_true) {
+                        if let Some(other) = self.declared.get(&target).filter(|d| !d.own && d.kind == "module") {
+                            self.whole.push((path.clone(), other.path.join("::")));
+                        }
                         modules.push_back((target, path.clone()));
                         continue;
                     }

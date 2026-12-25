@@ -90,6 +90,7 @@ impl<'a> Lowerer<'a> {
             p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone, eq, cmp });
         }
         p.filled_maps = std::mem::take(&mut self.filled);
+        p.twins = std::mem::take(&mut self.twins);
         p.borrows = std::mem::take(&mut self.borrows);
         p.lent_types = self.crates.types.iter().filter(|t| t.1.lifetimes > 0).map(|t| t.0.clone()).collect();
         p
@@ -126,7 +127,12 @@ impl<'a> Lowerer<'a> {
         for (name, methods) in &self.t.methods {
             roots.extend(methods.iter().map(|(def, _)| (Some(name.clone()), *def)));
         }
-        roots.retain(|(of, def)| !is_library(def) && is_concrete(def) && !is_rust(of.as_ref().unwrap_or(&def.name)));
+        roots.retain(|(of, def)| {
+            !is_library(def)
+                && !crate::rust_crates::is_foreign(def)
+                && is_concrete(def)
+                && !is_rust(of.as_ref().unwrap_or(&def.name))
+        });
         roots.sort_by_key(|(_, def)| def.span.start);
         roots
     }

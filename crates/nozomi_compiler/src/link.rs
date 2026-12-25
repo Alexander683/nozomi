@@ -25,7 +25,7 @@ use crate::dyn_traits;
 use crate::fix::{Applies, Edit, Fix};
 pub use examples::has_examples;
 
-use crate::rust_crates::{is_number, Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
+use crate::rust_crates::{is_number, Crates, Derives, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use nozomi_syntax::lexer::{lex, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -221,7 +221,8 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_example
         items.append(&mut m.items);
     }
     items.append(&mut l.modules[main].items);
-    let imported = l.rust.take().map(|rust| rust.finish(&l.members)).unwrap_or_default();
+    let mut imported = l.rust.take().map(|rust| rust.finish(&l.members, &own_methods(&items))).unwrap_or_default();
+    imported.crates.derives = std::mem::take(&mut l.derives);
     items.splice(..0, imported.items);
     let interfaces = l.interfaces();
     let library =
@@ -240,6 +241,21 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_example
     tests.sort_by_key(|t| t.span.start);
     let file = File { items, interfaces, library, refused, unnamed, shapes, tests };
     Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
+}
+
+/// The functions that the program's types have: `User.parse`.
+fn own_methods(items: &[Stmt]) -> HashSet<String> {
+    let mut own = HashSet::new();
+    for item in items {
+        let Stmt::Impl(d) = item else { continue };
+        let Some(of) = crate::eval::type_last_name(&d.ty) else { continue };
+        for item in &d.items {
+            if let Stmt::Fns { fns, .. } = item {
+                own.extend(fns.iter().map(|f| format!("{of}.{}", f.name)));
+            }
+        }
+    }
+    own
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -329,6 +345,7 @@ struct Linker {
     program: String,
     with_examples: bool,
     rust: Option<Importer>,
+    derives: HashMap<String, Derives>,
     // The module being resolved:
     at: usize,
     uses: HashMap<String, Target>,
@@ -1034,13 +1051,35 @@ impl Linker {
         Some((t, used))
     }
 
-    /// The item of a Rust crate that `regex.Regex.new` starts with.
-    fn rust_path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
+    /// `deriving Rust.serde.Serialize`
+    fn rust_derives(&mut self, name: &str, deriving: &[String], is_generic: bool, span: &Span) {
+        let mut paths = Vec::new();
+        for full in deriving {
+            let path: Vec<&str> = full.split('.').collect();
+            if path.len() < 3 || path[0] != "Rust" {
+                continue;
+            }
+            let Some(rust) = self.importer() else { return };
+            match rust.derive(&path[1..], (!is_generic).then_some(name), span) {
+                Ok(path) if paths.contains(&path) => {}
+                Ok(path) => paths.push(path),
+                Err((message, help)) => self.error("rust-crate", span, message, help),
+            }
+        }
+        if !paths.is_empty() {
+            self.derives.insert(name.to_string(), Derives { paths, span: span.clone() });
+        }
+    }
+    /// What reads the Rust crates, unless they can't be built.
+    fn importer(&mut self) -> Option<&mut Importer> {
         let program = &self.program;
         let rust = self.rust.get_or_insert_with(|| Importer::new(program));
-        if rust.failed {
-            return None;
-        }
+        (!rust.failed).then_some(rust)
+    }
+
+    /// The item of a Rust crate that `regex.Regex.new` starts with.
+    fn rust_path(&mut self, names: &[&str], span: &Span) -> Option<(Target, usize)> {
+        let rust = self.importer()?;
         let found = rust.resolve(names, span);
         match found {
             Ok((Found::Function(full), used)) => Some((Target::Item(full, Item::Value), used)),
@@ -1246,6 +1285,7 @@ impl Linker {
             Stmt::Struct(d) => {
                 d.fields.iter_mut().for_each(|f| self.ty(&mut f.1, &d.generics, &d.span));
                 d.name = self.modules[at].full(&d.name);
+                self.rust_derives(&d.name, &d.deriving, !d.generics.is_empty(), &d.span);
             }
             Stmt::Enum(d) => {
                 for v in &mut d.variants {
@@ -1258,6 +1298,7 @@ impl Linker {
                     }
                 }
                 d.name = self.modules[at].full(&d.name);
+                self.rust_derives(&d.name, &d.deriving, !d.generics.is_empty(), &d.span);
             }
             Stmt::Trait(d) => {
                 let span = d.span.clone();

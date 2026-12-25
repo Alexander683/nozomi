@@ -11,8 +11,7 @@ pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
 }
 
-fn made(path: Path, params: Vec<RustTy>, xs: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
-    let ret = RustTy::inside(&ty);
+fn made(path: Path, params: Vec<RustTy>, xs: Vec<Expr>, ret: RustTy, ty: Ty, span: &Span) -> Expr {
     let lends = (0..xs.len()).map(|i| (i, false)).collect();
     let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false, lends };
     ex(Kind::Rust(bx(f), xs), ty, span)
@@ -29,6 +28,18 @@ fn learn_lengths(t: &RustTy, e: E, ret: &RustTy, types: &mut HashMap<String, Rus
             learn_lengths(t, first, ret, types);
         }
     }
+}
+/// A part of a type that keeps it from having a Rust derive.
+fn first_without_twin(t: &RustTy, crates: &Crates) -> Option<RustTy> {
+    let lacks = match t {
+        RustTy::Core(_) | RustTy::Ref(..) => true,
+        RustTy::Named(n, _) => crates.types.get(n).is_some_and(|t| t.lifetimes > 0),
+        _ => false,
+    };
+    if lacks {
+        return Some(t.clone());
+    }
+    t.parts().into_iter().find_map(|t| first_without_twin(t, crates))
 }
 /// The result of a call as Rust returns it.
 fn raw(f: &RustFn) -> RustFn {
@@ -127,10 +138,44 @@ impl<'a> Lowerer<'a> {
                 self.named(n, args)
             }
             RustTy::Core(t) => t.clone(),
+            RustTy::Twin(t) => {
+                self.need_twin(t);
+                t.clone()
+            }
             RustTy::Param(p) => {
                 let e = self.error("annotation-needed", span, format!("the type `{p}` of this Rust call isn't known"));
                 e.help = Some("annotate the binding its result goes into".into());
                 Ty::Unit
+            }
+        }
+    }
+
+    /// Rust will see values of this type, which has a Rust derive.
+    fn need_twin(&mut self, t: &Ty) {
+        let Ty::Named(n, _) = t else { return };
+        if !self.twins.insert(t.clone()) {
+            return;
+        }
+        let span = self.crates.derives[n].span.clone();
+        let fields: Vec<Field> = self.variants(t).into_iter().flat_map(|v| v.fields).collect();
+        for f in fields {
+            let seen = self.crates.inside(&f.ty);
+            let lacks = match first_without_twin(&seen, self.crates) {
+                Some(RustTy::Core(t)) => format!("`{t}` in its field `{}` has none", f.name),
+                Some(_) => format!("its field `{}` holds a borrow", f.name),
+                None => {
+                    self.plain(&seen, &span);
+                    continue;
+                }
+            };
+            self.error("missing-impl", &span, format!("`{t}` has a Rust derive, but {lacks}"));
+        }
+    }
+    /// The Rust types in this one have twins of the program's types.
+    pub(super) fn need_twins_in(&mut self, args: &[Ty]) {
+        if !self.crates.derives.is_empty() {
+            for t in args {
+                self.plain(&self.crates.inside(t), &(0..0));
             }
         }
     }
@@ -283,10 +328,10 @@ impl<'a> Lowerer<'a> {
                 // Nozomi's own, without a copy.
                 let is_inside = |t: &RustTy| t.any(&|t| matches!(t, RustTy::Named(..)) && t.mentions(name));
                 let is_free = own.is_some_and(|g| g.is_free) && !f.params.iter().chain([&f.ret]).any(is_inside);
-                if is_free && !RustTy::inside(t).holds_borrow() {
+                if is_free && !self.crates.inside(t).holds_borrow() {
                     return (name.clone(), RustTy::Core(t.clone()));
                 }
-                let t = match (own.map(|g| g.text), RustTy::inside(t)) {
+                let t = match (own.map(|g| g.text), self.crates.inside(t)) {
                     (Some(TextAs::Borrowed), RustTy::Text(_)) => RustTy::Ref(false, RustTy::Text(Text::Str).boxed()),
                     (Some(TextAs::Unsized), RustTy::Text(_)) => RustTy::Text(Text::Str),
                     (Some(TextAs::Unsized), RustTy::Vec(t)) => RustTy::Slice(t),
@@ -371,7 +416,7 @@ impl<'a> Lowerer<'a> {
             let mut subst = Subst::default();
             self.learn(&ps[0].ty, x.ty.strip(), &mut subst);
             let types = subst.params.iter();
-            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), RustTy::inside(t))).collect();
+            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), self.crates.inside(t))).collect();
             let of = first.with(&types);
             let known = !of.any(&|t| matches!(t, RustTy::Param(_)));
             // `impl<T> Trait for T` comes after one for exactly this type.
@@ -404,7 +449,7 @@ impl<'a> Lowerer<'a> {
                 self.learn(&p.ty, &a.ty, &mut subst);
             }
             let types = subst.params.iter();
-            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), RustTy::inside(t))).collect();
+            let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), self.crates.inside(t))).collect();
             let params: Vec<RustTy> = f.params.iter().map(|p| p.with(&types)).collect();
             let known = |t: &RustTy| !t.any(&|t| matches!(t, RustTy::Param(_)));
             let fits = params.iter().zip(args).all(|(p, a)| known(p) && self.plain(p, span) == *a.ty.strip());
@@ -549,7 +594,7 @@ impl<'a> Lowerer<'a> {
             (_, Some(e)) => &e.generics,
             _ => return None,
         };
-        let types = generics.iter().cloned().zip(args.iter().map(RustTy::inside)).collect();
+        let types = generics.iter().cloned().zip(args.iter().map(|t| self.crates.inside(t))).collect();
         Some(self.crates.types.get(n)?.fields.get(key)?.with(&types))
     }
 
@@ -603,7 +648,7 @@ impl<'a> Lowerer<'a> {
 
     pub(super) fn rust_variant(&mut self, name: &str, args: Args<'a>, ty: Ty, span: &Span) -> Expr {
         let Ty::Named(n, _) = &ty else { return unit(span) };
-        let path = Path::Variant(RustTy::inside(&ty), name.to_string());
+        let path = Path::Variant(self.crates.inside(&ty), name.to_string());
         if !self.crates.types.contains_key(n) {
             return unit(span);
         }
@@ -614,7 +659,7 @@ impl<'a> Lowerer<'a> {
             xs.push(self.given(a, &t, span));
             params.push(t);
         }
-        made(path, params, xs, ty, span)
+        made(path, params, xs, self.crates.inside(&ty), ty, span)
     }
 
     /// `Point { x: 1, y: 2 }`, or `.Rect { width: 1, height: 2 }`
@@ -645,16 +690,18 @@ impl<'a> Lowerer<'a> {
         }
         let names = fields.iter().map(|f| f.0.clone()).collect();
         let (params, xs) = self.rust_fields(&ty, variant, fields);
-        made(Path::Record(RustTy::inside(&ty), variant.map(String::from), names), params, xs, ty, span)
+        let of = self.crates.inside(&ty);
+        made(Path::Record(of.clone(), variant.map(String::from), names), params, xs, of, ty, span)
     }
 
     /// `{ point with x: 1 }`
     pub(super) fn rust_update(&mut self, base: Expr, fields: &'a [(String, crate::ast::Expr)], span: &Span) -> Expr {
         let ty = base.ty.clone();
         let (mut params, mut xs) = self.rust_fields(&ty, None, fields);
-        params.insert(0, RustTy::inside(&ty));
+        let of = self.crates.inside(&ty);
+        params.insert(0, of.clone());
         xs.insert(0, base);
-        made(Path::Update(fields.iter().map(|f| f.0.clone()).collect()), params, xs, ty, span)
+        made(Path::Update(fields.iter().map(|f| f.0.clone()).collect()), params, xs, of, ty, span)
     }
 
     fn rust_fields(
@@ -701,7 +748,8 @@ impl<'a> Lowerer<'a> {
     pub(super) fn set_in_rust(&mut self, place: &Expr, value: E<'a>, span: &Span) -> Option<Expr> {
         let (place, t) = self.rust_place(place)?;
         let x = self.given(&Arg::Ast(value), &t, span);
-        Some(made(Path::Set, vec![RustTy::Ref(true, t.clone().boxed()), t], vec![place, x], Ty::Unit, span))
+        let params = vec![RustTy::Ref(true, t.clone().boxed()), t];
+        Some(made(Path::Set, params, vec![place, x], RustTy::Unit, Ty::Unit, span))
     }
 
     /// Do something to a place that starts at such a copy: `body` gets the
@@ -817,7 +865,7 @@ impl<'a> Lowerer<'a> {
         let types = names
             .iter()
             .zip(args)
-            .filter_map(|(n, t)| if let RustTy::Param(p) = n { Some((p.clone(), RustTy::inside(t))) } else { None })
+            .filter_map(|(n, t)| if let RustTy::Param(p) = n { Some((p.clone(), self.crates.inside(t))) } else { None })
             .collect();
         Some(f.ret.with(&types))
     }

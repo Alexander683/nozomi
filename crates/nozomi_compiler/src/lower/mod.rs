@@ -186,6 +186,8 @@ struct Lowerer<'a> {
     crates: &'a Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
     filled: HashMap<Ty, String>,
+    /// The types with a Rust derive that Rust sees values of.
+    twins: HashSet<Ty>,
 }
 
 /// Lower a checked file. The checker must have found no errors.
@@ -244,6 +246,7 @@ fn lower_from<'a>(
         cx: Ctx::default(),
         crates,
         filled: HashMap::new(),
+        twins: HashSet::new(),
     };
     let mut main = None;
     let mut top_level = None;

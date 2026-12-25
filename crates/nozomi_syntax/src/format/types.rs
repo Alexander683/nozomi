@@ -291,7 +291,8 @@ pub(super) fn where_clause_removal(source: &str) -> String {
         {
             continue;
         }
-        if tokens.get(index + 1).is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon)) {
+        // A bound starts with a name: `where: String` is a field.
+        if tokens.get(index + 1).is_some_and(|t| !t.text(source).starts_with(char::is_alphabetic)) {
             continue;
         }
 

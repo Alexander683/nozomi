@@ -171,6 +171,31 @@ the rest of the program. [Some things are missing](#what-doesnt-work-yet).
 A Rust trait brings its methods to Nozomi's own types: after
 `use Rust.rand.seq.SliceRandom`, a Vector can `cards.shuffle &mut rng`.
 
+A struct or an enum gets a Rust derive by its path. Here is JSON, with
+`serde = { version = "1", features = ["derive"] }` and `serde_json = "1"`:
+
+```nozomi
+use Rust.serde_json.from_str
+use Rust.serde_json.to_string
+
+struct User deriving Rust.serde.Serialize, Rust.serde.Deserialize
+  name: String
+  tags: Vector<String>
+  boss: User?
+
+let main () =
+  let ada = User { name: "ada", tags: ["math"], boss: None }
+  let bob = User { name: "bob", tags: [], boss: Some ada }
+  let text = try to_string bob
+  print text
+  let back: User = try from_str text
+  print back.boss.unwrap.name
+```
+
+It works with Nozomi's own String, Vector and Map: Rust gets a twin of the type,
+with its own ones in it. The derived trait's functions are there too, so a struct
+that derives `Rust.clap.Parser` can read the command line with `Args.parse`.
+
 Rust's own library is there too, without a `package.toml`:
 
 ```nozomi
@@ -227,7 +252,7 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: macros, derives, async functions, and crates that lean on
+- **Rust crates**: macros, the attributes of a derive, async functions, and crates that lean on
   associated types, such as `nalgebra`.
 - **Nozomi libraries.** There is no package manager for them.
 - **C interop** is designed, but not built.

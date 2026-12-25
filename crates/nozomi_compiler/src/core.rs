@@ -136,6 +136,8 @@ pub struct Program {
     pub crates: Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
     pub filled_maps: HashMap<Ty, String>,
+    /// The types with a Rust derive that Rust sees values of.
+    pub twins: std::collections::HashSet<Ty>,
     /// The borrows in the type of each name that has any, by where it is
     /// written.
     pub borrows: HashMap<usize, crate::ast::Type>,

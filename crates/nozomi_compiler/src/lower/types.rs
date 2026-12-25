@@ -112,6 +112,11 @@ impl<'a> Lowerer<'a> {
                     self.types.push(t.clone());
                     // Find the types its fields use.
                     self.variants(&t);
+                    if let Ty::Named(n, args) = &t {
+                        if n.starts_with("Rust.") {
+                            self.need_twins_in(args);
+                        }
+                    }
                 }
                 t
             }

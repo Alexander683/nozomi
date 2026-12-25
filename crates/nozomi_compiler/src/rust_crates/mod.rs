@@ -26,13 +26,49 @@ pub struct Crates {
     pub fns: HashMap<String, Vec<RustFn>>,
     /// Structs and enums, by `Rust.regex.Regex`.
     pub types: HashMap<String, RustType>,
+    /// The types of the program with a Rust derive.
+    pub derives: HashMap<String, Derives>,
     pub libraries: Libraries,
+}
+
+/// `deriving Rust.serde.Serialize`
+#[derive(Debug, Clone)]
+pub struct Derives {
+    /// `::serde::Serialize`
+    pub paths: Vec<String>,
+    /// The type that has them.
+    pub span: crate::ast::Span,
 }
 
 impl Crates {
     /// Does the program use any Rust? Then only `rustc` can run it.
     pub fn is_used(&self) -> bool {
         !self.fns.is_empty() || !self.types.is_empty()
+    }
+    /// How a type of the program is spelled inside a Rust type: the `String`
+    /// of an `IndexMap<String, u32>` is Rust's.
+    pub fn inside(&self, t: &Ty) -> RustTy {
+        let one = |t: &Ty| self.inside(t).boxed();
+        match t {
+            Ty::Unit => RustTy::Unit,
+            Ty::Bool => RustTy::Prim("bool".into()),
+            Ty::Char => RustTy::Prim("char".into()),
+            Ty::Int(n) | Ty::Float(n) => RustTy::Prim(n.to_string()),
+            Ty::Str => RustTy::Text(Text::String),
+            Ty::Vector(t) => RustTy::Vec(one(t)),
+            Ty::Option(t) => RustTy::Option(one(t)),
+            Ty::Result(a, b) => RustTy::Result(one(a), one(b)),
+            Ty::Map(a, b) => RustTy::Map(one(a), one(b)),
+            Ty::Tuple(ts) => RustTy::Tuple(ts.iter().map(|t| self.inside(t)).collect()),
+            Ty::Ref(t) => RustTy::Ref(false, one(t)),
+            Ty::RefMut(t) => RustTy::Ref(true, one(t)),
+            Ty::Named(n, _) if is_number(n) => RustTy::Number(n.clone()),
+            Ty::Named(n, args) if n.starts_with("Rust.") => {
+                RustTy::Named(n.clone(), args.iter().map(|t| self.inside(t)).collect())
+            }
+            Ty::Named(n, _) if self.derives.contains_key(n) => RustTy::Twin(t.clone()),
+            t => RustTy::Core(t.clone()),
+        }
     }
 }
 
@@ -153,6 +189,9 @@ pub enum RustTy {
     Param(String),
     /// A type of the program that has no Rust spelling here.
     Core(Ty),
+    /// A type of the program with a Rust derive. Rust gets a twin of it, with a
+    /// `String` and a `Vec` where the type itself has Nozomi's own.
+    Twin(Ty),
 }
 
 /// The kinds of text Rust has. Nozomi has one: `String`.
@@ -251,7 +290,7 @@ impl RustTy {
         use RustTy::*;
         let mut one = |t: &RustTy| f(t).boxed();
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Number(_) => self.clone(),
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Twin(_) | Number(_) => self.clone(),
             Vec(t) => Vec(one(t)),
             Slice(t) => Slice(one(t)),
             Array(t, n) => Array(one(t), n.clone()),
@@ -276,7 +315,7 @@ impl RustTy {
     pub fn parts(&self) -> Vec<&RustTy> {
         use RustTy::*;
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Number(_) => vec![],
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Twin(_) | Number(_) => vec![],
             Vec(t)
             | Impl(t)
             | Slice(t)
@@ -329,30 +368,6 @@ impl RustTy {
             Ref(m, t) => RustTy::behind(mutable && *m, t),
             Unit => Unit,
             t => Ref(mutable, t.clone().boxed()),
-        }
-    }
-    /// How a type of the program is spelled inside a Rust type: the `String`
-    /// of an `IndexMap<String, u32>` is Rust's.
-    pub fn inside(t: &Ty) -> RustTy {
-        let one = |t: &Ty| RustTy::inside(t).boxed();
-        match t {
-            Ty::Unit => RustTy::Unit,
-            Ty::Bool => RustTy::Prim("bool".into()),
-            Ty::Char => RustTy::Prim("char".into()),
-            Ty::Int(n) | Ty::Float(n) => RustTy::Prim(n.to_string()),
-            Ty::Str => RustTy::Text(Text::String),
-            Ty::Vector(t) => RustTy::Vec(one(t)),
-            Ty::Option(t) => RustTy::Option(one(t)),
-            Ty::Result(a, b) => RustTy::Result(one(a), one(b)),
-            Ty::Map(a, b) => RustTy::Map(one(a), one(b)),
-            Ty::Tuple(ts) => RustTy::Tuple(ts.iter().map(RustTy::inside).collect()),
-            Ty::Ref(t) => RustTy::Ref(false, one(t)),
-            Ty::RefMut(t) => RustTy::Ref(true, one(t)),
-            Ty::Named(n, _) if is_number(n) => RustTy::Number(n.clone()),
-            Ty::Named(n, args) if n.starts_with("Rust.") => {
-                RustTy::Named(n.clone(), args.iter().map(RustTy::inside).collect())
-            }
-            t => RustTy::Core(t.clone()),
         }
     }
     pub fn with(&self, types: &HashMap<String, RustTy>) -> RustTy {

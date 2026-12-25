@@ -123,6 +123,13 @@ impl<'a> Checker<'a> {
             let (deriving, others): (Vec<&String>, Vec<_>) =
                 deriving.iter().partition(|tr| DERIVABLE.contains(&tr.as_str()));
             let is_rust = name.starts_with("Rust.");
+            let (from_rust, others): (Vec<&String>, Vec<_>) =
+                others.into_iter().partition(|tr| tr.starts_with("Rust.") && tr.matches('.').count() > 1);
+            let has_drop = self.impls.get(name).is_some_and(|all| all.iter().any(|tr| tr == "Drop"));
+            if let Some(tr) = from_rust.first().filter(|_| has_drop) {
+                let message = format!("`{name}` can't derive `{tr}`: it has a `drop`, and Rust would take it apart");
+                self.error("unsupported", span, message);
+            }
             for tr in others.into_iter().filter(|_| !is_rust) {
                 let e = self.error("unsupported", span, format!("`{tr}` can't be derived"));
                 e.help = Some(format!("a type can derive {}", list(&DERIVABLE)));
@@ -136,8 +143,43 @@ impl<'a> Checker<'a> {
                 let ty = self.conv_type(t, &params, span);
                 if !is_rust {
                     self.check_part(name, &deriving, t, &ty, span);
+                    for tr in &from_rust {
+                        if crate::lower::has_borrow(t) {
+                            let message = format!("`{name}` can't derive `{tr}`: it holds a borrow");
+                            self.error("missing-impl", span, message).help = Some("let it own what it holds".into());
+                        } else {
+                            self.check_rust_part(name, tr, &ty, span);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Rust can have its own String, Vector and Map, and the types that have the
+    /// same derive.
+    fn check_rust_part(&mut self, name: &str, tr: &str, ty: &Ty, span: &Span) {
+        let is_known = match self.resolve(ty) {
+            Ty::Error | Ty::Param(_) => true,
+            Ty::Tuple(ts) => return ts.iter().for_each(|t| self.check_rust_part(name, tr, t, span)),
+            Ty::Con(n, args) => match n.as_str() {
+                "Vector" | "Map" | "Option" | "Result" => {
+                    return args.iter().for_each(|t| self.check_rust_part(name, tr, t, span));
+                }
+                "String" | "bool" | "char" => true,
+                n => {
+                    INTS.contains(&n)
+                        || FLOATS.contains(&n)
+                        || n.starts_with("Rust.")
+                        || self.impls.get(n).is_some_and(|all| all.iter().any(|d| d == tr))
+                }
+            },
+            _ => false,
+        };
+        if !is_known {
+            let part = self.show(ty);
+            let e = self.error("missing-impl", span, format!("`{name}` can't derive `{tr}`, which `{part}` lacks"));
+            e.help = Some("Rust knows numbers, text, Vector, Map and Option, and types with the same derive".into());
         }
     }
 

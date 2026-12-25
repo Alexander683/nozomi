@@ -44,6 +44,8 @@ pub struct Importer {
     traits: Vec<Pending>,
     /// The impls of operators that are done, by crate.
     operators: HashSet<(String, Id)>,
+    /// The traits that types of the program derive.
+    derived: Vec<(String, Pending)>,
     /// How many each operator has.
     versions: HashMap<String, usize>,
     items: Vec<Stmt>,
@@ -54,6 +56,9 @@ pub struct Importer {
     refused: HashMap<String, Refused>,
     /// The `use` line being read.
     span: Span,
+    /// The crates that a listed one shows as its own: `clap_builder`, and the
+    /// `clap` it is seen in.
+    seen_in: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -140,12 +145,14 @@ impl Importer {
             queue: Vec::new(),
             traits: Vec::new(),
             operators: HashSet::new(),
+            derived: Vec::new(),
             versions: HashMap::new(),
             items: Vec::new(),
             named: HashSet::new(),
             shapes: HashMap::new(),
             refused: HashMap::new(),
             span: 0..0,
+            seen_in: HashMap::new(),
         }
     }
 
@@ -169,11 +176,8 @@ impl Importer {
         self.package.as_ref().is_some_and(|p| p.names().any(|n| n == krate))
     }
 
-    /// The item that `regex.Regex.new` starts with, and how many of the names
-    /// it took.
-    pub fn resolve(&mut self, path: &[&str], span: &Span) -> Result<(Found, usize), Problem> {
-        self.span = span.clone();
-        let krate = path[0];
+    /// What `rustdoc` says about a crate that the program names.
+    fn listed(&mut self, krate: &str) -> Result<Rc<Docs>, Problem> {
         if matches!(krate, "core" | "alloc") {
             return Err((format!("`Rust.{krate}` is a part of `Rust.std`"), Some("write `Rust.std`".into())));
         }
@@ -186,8 +190,87 @@ impl Importer {
                 Some(format!("add it under `[rust]`, as in `{krate} = \"1\"`")),
             ));
         }
-        let mut docs =
-            self.docs(krate).map_err(|e| (format!("`rustdoc` can't read the crate `{krate}`:\n{e}"), None))?;
+        let docs = self.docs(krate).map_err(|e| (format!("`rustdoc` can't read the crate `{krate}`:\n{e}"), None))?;
+        for (path, whole) in &docs.whole {
+            let of = whole.split("::").next().unwrap_or_default();
+            if !self.lists(of) && !STD.contains(&of) {
+                self.seen_in.entry(whole.clone()).or_insert(path.clone());
+            }
+        }
+        Ok(docs)
+    }
+    /// Where `clap::Arg` is, if `clap` only shows it: `clap_builder::Arg`.
+    fn behind_star(&mut self, docs: &Docs, path: &str) -> Option<(Rc<Docs>, String)> {
+        for (seen, whole) in &docs.whole {
+            let Some(rest) = path.strip_prefix(seen.as_str()).filter(|r| r.starts_with("::")) else { continue };
+            let there = format!("{whole}{rest}");
+            let Ok(other) = self.docs(whole.split("::").next().unwrap_or_default()) else { continue };
+            if !other.at(&there).is_empty() {
+                return Some((other, there));
+            }
+        }
+        None
+    }
+    /// The path of an item that the program can write.
+    fn as_seen(&self, path: String) -> String {
+        let seen = self.seen_in.iter().find_map(|(whole, seen)| {
+            let rest = path.strip_prefix(whole.as_str()).filter(|r| r.starts_with("::"))?;
+            Some(format!("{seen}{rest}"))
+        });
+        seen.unwrap_or(path)
+    }
+
+    /// The derive that `serde.Serialize` names, as Rust writes it. `of` is the type
+    /// that has it, which gets the functions of the trait unless it is generic.
+    pub fn derive(&mut self, path: &[&str], of: Option<&str>, span: &Span) -> Result<String, Problem> {
+        self.span = span.clone();
+        let (krate, short) = (path[0], path[path.len() - 1]);
+        let full = format!("Rust.{}", path.join("."));
+        if krate == "std" {
+            return Err((
+                format!("`{full}` can't be derived"),
+                Some(format!("Nozomi has its own: `deriving {short}`")),
+            ));
+        }
+        let docs = self.listed(krate)?;
+        let rust = path.join("::");
+        let (there, at) = match docs.at(&rust) {
+            [] => self.behind_star(&docs, &rust).unwrap_or((docs, rust.clone())),
+            _ => (docs, rust.clone()),
+        };
+        let found = there.at(&at);
+        let is = |kind: &str, id: Id| there.declared(id).is_some_and(|d| d.kind == kind);
+        // `rustdoc` says nothing about a derive that is hidden.
+        let is_hidden = |s: &mut Self| {
+            let macros = s.package.as_ref().map(|p| p.macros_of(krate)).unwrap_or_default();
+            macros.iter().any(|m| {
+                let Ok(docs) = s.docs(m) else { return false };
+                let found = docs.at(&format!("{m}::{short}")).iter().filter_map(|id| docs.item(*id));
+                found.map(|item| inner(item)).any(|(kind, about)| {
+                    kind == "proc_macro" && about.get("kind").and_then(Json::str) == Some("derive")
+                })
+            })
+        };
+        if found.iter().any(|id| is("proc_derive", *id)) || is_hidden(self) {
+            let of_trait = found.iter().find(|id| is("trait", **id)).and_then(|id| self.origin(&there, *id).ok());
+            if let (Some((docs, id)), Some(of)) = (of_trait, of) {
+                self.derived.push((of.to_string(), Pending { name: rust.clone(), docs, id, span: span.clone() }));
+            }
+            return Ok(format!("::{rust}"));
+        }
+        let has_any = !found.is_empty();
+        let help =
+            format!("some crates need a feature for it: `{krate} = {{ version = \"1\", features = [\"derive\"] }}`");
+        let what = if has_any { "no derive called" } else { "no" };
+        Err((format!("the Rust crate has {what} `{}`", path.join(".")), has_any.then_some(help)))
+    }
+
+    /// The item that `regex.Regex.new` starts with, and how many of the names
+    /// it took.
+    pub fn resolve(&mut self, path: &[&str], span: &Span) -> Result<(Found, usize), Problem> {
+        self.span = span.clone();
+        let krate = path[0];
+        let mut docs = self.listed(krate)?;
         // Where the item is in `docs`, and how the program names it.
         let mut at = krate.to_string();
         let mut seen = at.clone();
@@ -195,6 +278,9 @@ impl Importer {
             let inside = at.clone();
             at = format!("{at}::{part}");
             seen = format!("{seen}.{part}");
+            if docs.at(&at).is_empty() {
+                (docs, at) = self.behind_star(&docs, &at).unwrap_or((docs, at));
+            }
             let kind = |id: Id| docs.declared(id).map(|d| d.kind.as_str()).unwrap_or("");
             let mut ids = docs.at(&at).iter().copied();
             let Some(id) = ids.clone().find(|id| kind(*id) != "macro").or(ids.next()) else {
@@ -286,8 +372,12 @@ impl Importer {
     }
 
     /// The declarations, once the whole program is known. `members` holds
-    /// every `.name` in it.
-    pub fn finish(mut self, members: &HashSet<String>) -> Imported {
+    /// every `.name` in it, and `own` the methods it has itself: `User.parse`.
+    pub fn finish(mut self, members: &HashSet<String>, own: &HashSet<String>) -> Imported {
+        for (of, p) in std::mem::take(&mut self.derived) {
+            self.span = p.span.clone();
+            self.derived_methods(&of, &p, members, own);
+        }
         for t in std::mem::take(&mut self.traits) {
             self.span = t.span.clone();
             self.trait_methods(&t, members);
@@ -325,8 +415,9 @@ impl Importer {
             // `alloc::rc::Rc` is `std::rc::Rc`.
             origin.public(own_id).and_then(|p| p.split_once("::")).map(|p| format!("std::{}", p.1))
         } else {
-            let listed = self.lists(&origin.name);
-            docs.public(id).or_else(|| origin.public(own_id).filter(|_| listed)).map(String::from)
+            let listed = self.lists(&origin.name) || self.seen_in.contains_key(&origin.name);
+            let public = docs.public(id).or_else(|| origin.public(own_id).filter(|_| listed));
+            public.map(|p| self.as_seen(p.to_string()))
         };
         let Some(public) = public else {
             return Err(format!(
@@ -639,13 +730,65 @@ impl Importer {
     }
 
     /// The path a program names a trait by, if it can.
+    /// What a derive gives a type: the functions of its trait, and of the ones that
+    /// needs.
+    fn derived_methods(&mut self, of: &str, p: &Pending, members: &HashSet<String>, own: &HashSet<String>) {
+        let self_ty = RustTy::Twin(Ty::Named(of.to_string(), vec![]));
+        let mut scope = Scope {
+            docs: p.docs.clone(),
+            self_ty: Some(self_ty.clone()),
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
+        let mut fns = Vec::new();
+        let (mut left, mut seen) = (vec![(p.docs.clone(), p.id)], HashSet::new());
+        while let Some((docs, id)) = left.pop() {
+            let is_std = STD.contains(&docs.name.as_str());
+            let is_new = !is_std && seen.insert((docs.name.clone(), id));
+            let Some(about) = docs.item(id).map(|i| inner(i).1).filter(|_| is_new) else { continue };
+            for b in about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().filter_map(bound) {
+                left.extend(b.id.and_then(|id| self.origin(&docs, id).ok()));
+            }
+            let path = if id == p.id { Some(p.name.clone()) } else { self.trait_path(&docs, id) };
+            let Some(path) = path.filter(|_| type_params(about).is_empty()) else { continue };
+            scope.docs = docs.clone();
+            for item in ids(about.get("items")).into_iter().filter_map(|id| docs.item(id)) {
+                let n = name(item).to_string();
+                let full = format!("{of}.{n}");
+                let is_known = own.contains(&full) || self.crates.fns.contains_key(&full);
+                if inner(item).0 != "function" || !members.contains(&n) || is_known {
+                    continue;
+                }
+                let path = Path::Method(self_ty.clone(), Some((format!("::{path}"), vec![])), n.clone());
+                match self.signature(item, &n, path, &scope) {
+                    Ok((def, f)) => {
+                        self.crates.fns.insert(full, vec![f]);
+                        fns.push(def);
+                    }
+                    Err(why) => drop(self.refused.insert(full, why)),
+                }
+            }
+        }
+        if !fns.is_empty() {
+            self.items.push(Stmt::Impl(ImplDef {
+                trait_name: None,
+                ty: written_type(&self_ty),
+                bounds: vec![],
+                items: vec![Stmt::Fns { rec: false, fns }],
+                span: self.span.clone(),
+            }));
+        }
+    }
+
     fn trait_path(&mut self, docs: &Rc<Docs>, id: Id) -> Option<String> {
         let declared = docs.declared(id)?;
         if STD.contains(&declared.path[0].as_str()) {
             // `core::str::traits::FromStr` is `std::str::FromStr`.
             return Some(format!("std::{}::{}", declared.path[1], declared.path.last()?));
         }
-        docs.public(id).map(String::from).or_else(|| self.public_elsewhere(&declared.path))
+        docs.public(id).map(String::from).or_else(|| self.public_elsewhere(&declared.path)).map(|p| self.as_seen(p))
     }
 
     /// The type that a list of bounds comes down to: a function, a list, text
@@ -1653,7 +1796,7 @@ impl Importer {
 
     /// The public path of another crate's item, if the program lists it.
     fn public_elsewhere(&mut self, declared: &[String]) -> Option<String> {
-        if !self.lists(&declared[0]) {
+        if !self.lists(&declared[0]) && !self.seen_in.contains_key(&declared[0]) {
             return None;
         }
         let docs = self.docs(&declared[0]).ok()?;
@@ -1891,6 +2034,7 @@ fn written_type(t: &RustTy) -> Type {
         RustTy::Fn(ps, r) => Type::Fn { params: ps.iter().map(written_type).collect(), ret: Box::new(written_type(r)) },
         RustTy::Error => path("Error", vec![]),
         RustTy::Named(n, args) => path(n, args.iter().map(written_type).collect()),
-        RustTy::Core(_) => Type::Infer,
+        RustTy::Twin(Ty::Named(n, _)) => path(n, vec![]),
+        RustTy::Core(_) | RustTy::Twin(_) => Type::Infer,
     }
 }

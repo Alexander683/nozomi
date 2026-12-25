@@ -1,0 +1,64 @@
+/// Types of the program with a Rust derive. Rust gets a twin with its own String,
+/// Vec and HashMap in it.
+use Rust.shapes.Packed
+use Rust.shapes.blank_out
+use Rust.shapes.keep
+use Rust.shapes.pack
+use Rust.shapes.read
+
+enum Role deriving Clone, Rust.shapes.Part
+  | Guest
+  | Member u32 String
+  | Admin { since: u32, loop: bool }
+
+struct Tag deriving Clone, Rust.shapes.Part, Rust.shapes.Silent
+  name: String
+  next: Tag?
+
+struct User deriving Clone, Rust.shapes.Part
+  name: String
+  ref: (i64, char)
+  roles: Vector<Role>
+  scores: Map<String, f64>
+  tag: Tag?
+
+struct Page<T> deriving Rust.shapes.Part
+  items: Vector<T>
+  number: u32
+
+impl User
+  /// Its own, and not the one of the trait.
+  let both &self (other: &User) : String = "#{self.name} + #{other.name}"
+
+struct Holder
+  packed: Packed<User>
+
+let main () =
+  let mut scores: Map<String, f64> = Map.new
+  scores["go"] = 1.5
+  scores["chess"] = 2.0
+  let roles = [Role.Guest, .Member 3 "x", .Admin { since: 2020, loop: true }]
+  let tag = Some (Tag { name: "a", next: Some (Tag { name: "b", next: None }) })
+  let mut user = User { name: "ann", ref: (-4, 'q'), roles, scores, tag }
+  print user.shown
+
+  let blank = User.blank
+  print "#{blank:?} #{Role.blank:?}"
+  print "#{user.both blank}, #{(Role.Member 1 "y").both (.Guest)}"
+
+  // Rust changes its twin, and the value here follows.
+  let mut copy = user.clone
+  blank_out (&mut copy)
+  let old = user.clear
+  print "[#{copy.name}] [#{user.name}] #{user.roles.len} #{old.name}"
+
+  // Inside a list, a generic Rust type, a function and a result.
+  let known = keep [old.clone, user] (fun u -> u.scores.len == 2)
+  print "#{known.len} #{known[0].name}"
+  let holder = Holder { packed: pack old }
+  print "#{holder.packed.show} #{holder.packed.count} #{holder.packed.part.name}"
+  let page = pack (Page { items: known, number: 7 })
+  print "#{page.show.len > 100} #{page.open.items[0].roles:?}"
+  let found: Result<Role, String> = read true
+  let missing: Result<Tag, String> = read false
+  print "#{found:?} #{missing:?}"
