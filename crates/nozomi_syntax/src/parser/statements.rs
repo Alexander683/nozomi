@@ -35,6 +35,25 @@ impl Parser<'_> {
 
     /// After an INDENT: statements until the matching DEDENT.
     pub(super) fn block_body(&mut self) -> Vec<Stmt> {
+        self.nested(|p| Ok(p.block_statements())).unwrap_or_else(|()| {
+            self.skip_block();
+            Vec::new()
+        })
+    }
+
+    /// Skip to the end of the block that this is in, over the blocks in it.
+    fn skip_block(&mut self) {
+        let mut depth = 1;
+        while depth > 0 && self.kind() != K::Eof {
+            match self.bump().kind {
+                K::Indent => depth += 1,
+                K::Dedent => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    fn block_statements(&mut self) -> Vec<Stmt> {
         let mut out = Vec::new();
         loop {
             self.skip_newlines();

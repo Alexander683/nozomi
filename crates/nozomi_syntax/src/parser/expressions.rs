@@ -107,6 +107,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn unary(&mut self) -> PResult<Expr> {
+        self.nested(|p| p.unary_inner())
+    }
+
+    fn unary_inner(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         let kind = match self.kind() {
             K::P(Punct::Minus | Punct::Bang | Punct::Star) => {
@@ -158,7 +162,7 @@ impl Parser<'_> {
         self.node(NodeKind::Path, |p| {
             p.node(kind, |p| {
                 p.bump();
-                operand(p)
+                p.nested(operand)
             })
         })
     }
@@ -747,7 +751,9 @@ impl Parser<'_> {
             return Ok(None);
         }
         if self.at_kw(Keyword::If) {
-            return Ok(Some(Box::new(self.node(NodeKind::Path, |p| p.node(NodeKind::IfStmt, |p| p.if_expr()))?)));
+            return Ok(Some(Box::new(
+                self.nested(|p| p.node(NodeKind::Path, |p| p.node(NodeKind::IfStmt, |p| p.if_expr())))?,
+            )));
         }
         Ok(Some(Box::new(self.body()?)))
     }

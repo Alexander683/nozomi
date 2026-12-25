@@ -76,6 +76,10 @@ enum Step {
     Close,
 }
 
+/// How many parts of a program can be inside each other. Each one takes some
+/// of the stack, here and in all that reads the program later.
+const MOST_NESTED: usize = 128;
+
 struct Parser<'s> {
     /// The whole file's text; spans index into it.
     src: &'s str,
@@ -95,6 +99,8 @@ struct Parser<'s> {
     else_taken: bool,
     /// Between the brackets of `xs[…]`, where a range needs no end.
     in_index: bool,
+    /// How many parts of the program are around this one.
+    depth: usize,
 }
 
 type PResult<T> = Result<T, ()>;
@@ -135,6 +141,7 @@ impl<'s> Parser<'s> {
             statement_at: usize::MAX,
             else_taken: false,
             in_index: false,
+            depth: 0,
         }
     }
 
@@ -157,6 +164,19 @@ impl<'s> Parser<'s> {
             p.flat = before;
             r
         })
+    }
+
+    /// A rule that can hold itself goes through here on its way.
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        if self.depth == MOST_NESTED {
+            let help = "give a part of it a name with `let`, or make it a function";
+            self.mistake(self.peek().span.clone(), "this is nested too deeply", help, Vec::new());
+            return Err(());
+        }
+        self.depth += 1;
+        let r = parse(self);
+        self.depth -= 1;
+        r
     }
 
     fn peek(&self) -> &Tok {

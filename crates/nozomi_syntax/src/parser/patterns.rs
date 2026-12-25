@@ -109,7 +109,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn record_pattern_fields(&mut self) -> PResult<(Vec<(String, Pat)>, bool)> {
-        self.node(NodeKind::RecordPattern, |p| p.record_pattern_inner())
+        self.node(NodeKind::RecordPattern, |p| p.nested(|p| p.record_pattern_inner()))
     }
 
     pub(super) fn record_pattern_inner(&mut self) -> PResult<(Vec<(String, Pat)>, bool)> {
@@ -141,11 +141,11 @@ impl Parser<'_> {
     }
 
     pub(super) fn pattern_atom(&mut self) -> PResult<Pat> {
-        match self.kind() {
-            K::P(Punct::LParen) => self.node(NodeKind::TuplePattern, |p| p.pattern_atom_inner()),
-            K::P(Punct::LBracket) => self.node(NodeKind::RecordPattern, |p| p.pattern_atom_inner()),
-            _ => self.pattern_atom_inner(),
-        }
+        self.nested(|p| match p.kind() {
+            K::P(Punct::LParen) => p.node(NodeKind::TuplePattern, |p| p.pattern_atom_inner()),
+            K::P(Punct::LBracket) => p.node(NodeKind::RecordPattern, |p| p.pattern_atom_inner()),
+            _ => p.pattern_atom_inner(),
+        })
     }
 
     pub(super) fn pattern_atom_inner(&mut self) -> PResult<Pat> {

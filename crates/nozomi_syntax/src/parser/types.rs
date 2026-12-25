@@ -28,7 +28,7 @@ impl Parser<'_> {
     pub(super) fn ty_atom(&mut self) -> PResult<Type> {
         // `async T` is what a call of an `async` function gives.
         if self.eat_kw(Keyword::Async) {
-            return Ok(Type::Path { segments: vec![ASYNC.into()], args: vec![self.ty_atom()?] });
+            return Ok(Type::Path { segments: vec![ASYNC.into()], args: vec![self.nested(|p| p.ty_atom())?] });
         }
         let mut t = self.ty_whole()?;
         while self.at_p(Punct::Question) && self.peek().touches {
@@ -39,6 +39,10 @@ impl Parser<'_> {
     }
 
     fn ty_whole(&mut self) -> PResult<Type> {
+        self.nested(|p| p.ty_whole_inner())
+    }
+
+    fn ty_whole_inner(&mut self) -> PResult<Type> {
         Ok(match self.kind() {
             K::P(Punct::Amp) => self.node(NodeKind::TypeRef, |p| {
                 p.bump();
