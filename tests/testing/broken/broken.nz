@@ -1,2 +1,2 @@
 #[test]
-let never_runs () = assert (missing 1)
+let never_runs () = assert missing 1

@@ -18,8 +18,8 @@ error: this isn't true
   right: 5
   --> main.nz:11:10
    |
-11 |   assert (double 2 == 5)
-   |          ^^^^^^^^^^^^^^^
+11 |   assert double 2 == 5
+   |          ^^^^^^^^^^^^^
 
 ";
 
@@ -36,8 +36,8 @@ error: this isn't true
   right: 4
  --> order.nzi:8:16
   |
-8 | ///     assert (total [1, 2] == total [2, 2])
-  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+8 | ///     assert total [1, 2] == total [2, 2]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ";
 
@@ -90,4 +90,29 @@ fn what_it_cannot_do() {
     assert_eq!(test(&["--slow"]), (false, "`nozomi test` has no `--slow`\n".into()));
     let (is_good, out) = test(&["nowhere.nz"]);
     assert!(!is_good && out.starts_with("nowhere.nz: ") && out.contains("didn't run"), "{out}");
+}
+
+/// D421: without parentheses, a wrong comparison still shows both sides, and
+/// the text of the condition is all of it.
+#[test]
+fn a_wrong_assert_without_parentheses() {
+    let folder = std::env::temp_dir().join(format!("nozomi-testing-{}-assert", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = "let main () =\n  let a: u32 = 1\n  assert (a + 1) * 2 == 5\n";
+    std::fs::write(folder.join("main.nz"), source).unwrap();
+    let run = |program: &Path, args: &[&str]| {
+        let out = Command::new(program).args(args).current_dir(&folder).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let nozomi = Path::new(env!("CARGO_BIN_EXE_nozomi"));
+
+    let (is_good, err) = run(nozomi, &["run", "main.nz"]);
+    assert!(!is_good && err.starts_with("error: this isn't true\n  left:  4\n  right: 5\n"), "{err}");
+    assert!(err.contains("3 |   assert (a + 1) * 2 == 5\n  |          ^^^^^^^^^^^^^^^^\n"), "{err}");
+
+    let (is_good, err) = run(nozomi, &["build", "main.nz", "-o", "program"]);
+    assert!(is_good, "{err}");
+    let (is_good, err) = run(&folder.join("program"), &[]);
+    assert!(!is_good && err.starts_with("error: this isn't true: `(a + 1) * 2 == 5`\n  left:  4\n"), "{err}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }

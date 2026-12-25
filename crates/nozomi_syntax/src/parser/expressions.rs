@@ -193,11 +193,54 @@ impl Parser<'_> {
             && !is_upper(self.text_of(self.peek_at(1)))
     }
 
+    /// Is this `assert` with what it asserts after it, and not the name alone?
+    fn at_assert(&self) -> bool {
+        if !self.at_ident_text("assert") {
+            return false;
+        }
+        let t = self.peek_at(1);
+        match t.kind {
+            K::Ident | K::Lit | K::P(Punct::LParen) => true,
+            K::P(Punct::LBracket | Punct::LBrace | Punct::Amp | Punct::Dot | Punct::Bang) => !t.touches,
+            K::P(Punct::Minus | Punct::Star) => !t.touches && self.peek_at(2).touches,
+            K::Kw(k) => matches!(
+                k,
+                Keyword::True
+                    | Keyword::False
+                    | Keyword::Fun
+                    | Keyword::Function
+                    | Keyword::Async
+                    | Keyword::Move
+                    | Keyword::Unsafe
+                    | Keyword::Try
+                    | Keyword::Await
+                    | Keyword::If
+                    | Keyword::Match
+            ),
+            _ => false,
+        }
+    }
+
+    /// `assert` takes the whole expression after it (D421).
+    fn assert_call(&mut self) -> PResult<Expr> {
+        let start = self.peek().span.start;
+        let callee = self.node(NodeKind::Path, |p| {
+            let name = p.bump_text();
+            Expr { kind: ExprKind::Name(name), span: p.span_from(start) }
+        });
+        let value = self.node(NodeKind::Arg, |p| p.nested(|p| p.expr()))?;
+        let kind = ExprKind::Call(Box::new(callee), vec![Arg { label: None, value }]);
+        Ok(Expr { kind, span: self.span_from(start) })
+    }
+
     /// A callee, its juxtaposed arguments and leading-dot lines.
     pub(super) fn call(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         if self.at_ident_text("dyn") && self.peek_at(1).kind == K::P(Punct::Amp) {
             return self.dyn_reference();
+        }
+        if self.at_assert() {
+            return self.assert_call();
         }
         let shorthand = self.at_shorthand();
         // `orders` and the leading-dot lines right under it are one node.

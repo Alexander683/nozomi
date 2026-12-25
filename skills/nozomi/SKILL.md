@@ -716,8 +716,8 @@ let half (n: u32) =
 
 #[test]
 let halves_even_numbers () =
-  assert (try half 8 == 4)
-  assert (half 7 == Err "7 is odd")
+  assert try half 8 == 4
+  assert half 7 == Err "7 is odd"
 
 let main () = print (try half 10)
 ```
@@ -727,7 +727,8 @@ let main () = print (try half 10)
 ```
 
 `assert` works in any code, also in a program that was built, and shows both
-sides of a comparison. The condition goes in parentheses:
+sides of a comparison. It takes all that follows it as the condition, so
+`assert a == b` needs no parentheses:
 
 ```text
 error: this isn't true: `try half 8 == 5`
@@ -746,7 +747,7 @@ indented by four spaces more than the comment:
 ```text
 /// Adds up prices.
 ///
-///     assert (total [1, 2] == 3)
+///     assert total [1, 2] == 3
 val total : &Vector<u32> -> u32
 ```
 
@@ -807,7 +808,7 @@ value is marked with `!`, which isn't part of its name.
 | `a & b`, `a \| b` on numbers | `a && b`, `a \|\| b` |
 | `a <> b`, `not x` | `a != b`, `!x` |
 | `loop { … }` | `while true` |
-| `assert_eq a b`, `assert a == b` | `assert (a == b)` |
+| `assert_eq a b` | `assert a == b` |
 | `f !x` | `f (!x)` |
 | `load(x).await?` | `try await load x` |
 | `x.iter().map(f).collect()` | `x.map f` |

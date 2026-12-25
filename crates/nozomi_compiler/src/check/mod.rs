@@ -795,7 +795,7 @@ impl<'a> Checker<'a> {
             &expressions::last_expr_span(&def.body),
             format!("nothing looks at this `{shown}`"),
         );
-        e.help = Some("a test says what has to be true with `assert (…)`".into());
+        e.help = Some("a test says what has to be true with `assert …`".into());
     }
 
     fn finish(&mut self) {

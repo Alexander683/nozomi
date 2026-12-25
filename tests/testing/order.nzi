@@ -1,9 +1,9 @@
 /// Adds up prices.
 ///
 ///     let none: Vector<u32> = []
-///     assert (total &none == 0)
+///     assert total &none == 0
 ///
 /// Order doesn't matter:
 ///
-///     assert (total [1, 2] == total [2, 2])
+///     assert total [1, 2] == total [2, 2]
 val total : &Vector<u32> -> u32

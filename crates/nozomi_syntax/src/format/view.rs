@@ -35,6 +35,18 @@ impl View {
             .filter(move |&id| self.node(id).kind == kind && (id == root || self.parents[id as usize].is_some()))
     }
 
+    pub(super) fn errors(&self) -> usize {
+        self.parse.errors.len()
+    }
+
+    /// Is this what an `assert` asserts?
+    pub(super) fn is_asserted(&self, id: u32) -> bool {
+        let Some(parent) = self.parent(id).filter(|_| self.is(id, NodeKind::Arg)) else { return false };
+        let kids = self.kids(parent);
+        let at = kids.iter().position(|&c| c == id).unwrap_or(0);
+        at > 0 && self.is(kids[at - 1], NodeKind::Path) && self.tokens(&self.kids(kids[at - 1])) == ["assert"]
+    }
+
     pub(super) fn parent(&self, id: u32) -> Option<u32> {
         self.parents[id as usize]
     }

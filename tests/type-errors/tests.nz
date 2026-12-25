@@ -9,7 +9,7 @@ impl Cat
   let name_of &self = self.name.clone
 
 #[test]
-let takes_one (n: u32) = assert (n == 3)
+let takes_one (n: u32) = assert n == 3
 
 #[test]
 struct Dog

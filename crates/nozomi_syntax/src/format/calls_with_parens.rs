@@ -202,6 +202,7 @@ impl Calls<'_> {
         let mut id = chain;
         while let Some(parent) = self.view.parent(id) {
             match self.view.node(parent).kind {
+                NodeKind::Arg if self.view.is_asserted(parent) => return false,
                 NodeKind::Arg => {
                     let list = self.view.parent(parent).map(|p| self.view.kids(p)[0]);
                     return list.is_none_or(|first| self.view.token(first) != "(");

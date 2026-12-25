@@ -1,8 +1,6 @@
 let main () =
   let names = ["Ada", "Bob"]
   let n: u32 = 2
-  assert names.len == 2
-  assert names.is_empty || n > 1
   assert n
   assert (n == 2) "n is two"
   assert_eq n 2

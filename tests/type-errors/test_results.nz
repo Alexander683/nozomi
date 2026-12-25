@@ -13,7 +13,7 @@ let good () = Ok ()
 
 #[test]
 let gives_text () =
-  assert (half 2 == 1)
+  assert half 2 == 1
   if half 4 == 2 then Ok "yes" else Err "no"
 
 let main () = print (half 3)

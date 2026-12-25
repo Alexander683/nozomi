@@ -17,7 +17,7 @@ Say what has to be true with `assert`:
 let half (n: u32) = n / 2
 
 #[test]
-let halves () = assert (half 7 == 3)
+let halves () = assert half 7 == 3
 
 let main () = print (half 7)
 ```
@@ -30,7 +30,7 @@ finds an `Err`:
 let read_age (text: &String) : Result<u8, String> = text.parse
 
 #[test]
-let reads_ages () = assert (try read_age "41" == 41)
+let reads_ages () = assert try read_age "41" == 41
 
 let main () = print (try read_age "41")
 ```

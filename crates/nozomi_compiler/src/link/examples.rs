@@ -4,7 +4,7 @@
 //! ```text
 //! /// Adds tax to a price.
 //! ///
-//! ///     assert (add_tax 100 25 == 125)
+//! ///     assert add_tax 100 25 == 125
 //! val add_tax : u32 -> u32 -> u32
 //! ```
 

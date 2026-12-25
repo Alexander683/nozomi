@@ -3,9 +3,9 @@ let async later (n: u32) =
   n + 1
 
 #[test]
-let async waits () = assert (await later 1 == 2)
+let async waits () = assert await later 1 == 2
 
 #[test]
 let async waits_wrong () =
   print "about to fail"
-  assert (await later 1 == 3)
+  assert await later 1 == 3

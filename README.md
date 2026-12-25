@@ -122,7 +122,7 @@ error[non-exhaustive]: this `match` doesn't cover every `Status`
 #[test]
 let open_orders_only () =
   let orders = [order 1 .Pending, order 2 .Cancelled]
-  assert (count_open orders == 2)
+  assert count_open orders == 2
 ```
 
 `nozomi test` finds and runs them, and a wrong `assert` shows both sides:
@@ -134,8 +134,8 @@ error: this isn't true
   right: 2
   --> orders.nz:15:10
    |
-15 |   assert (count_open orders == 2)
-   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+15 |   assert count_open orders == 2
+   |          ^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 ### Rust crates work

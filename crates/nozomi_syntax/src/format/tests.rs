@@ -1724,3 +1724,39 @@ fn a_move_closure_stays_a_closure() {
     assert_eq!(format(source), source);
     assert_eq!(format("let f x = g (fun a b -> a + b)\n"), "let f x = g (+)\n");
 }
+
+/// D421: `assert` takes a whole expression.
+#[test]
+fn assert_loses_the_parentheses_around_all_of_it() {
+    assert_becomes(&[
+        ("assert (a == b)\n", "assert a == b\n"),
+        ("assert(a == b)\n", "assert a == b\n"),
+        ("assert(a) == b\n", "assert a == b\n"),
+        ("assert(a, b) == c\n", "assert (a, b) == c\n"),
+        ("assert ((a == b)) // why\n", "assert a == b // why\n"),
+        ("assert (!done)\n", "assert !done\n"),
+        ("assert (f(x) == 1)\n", "assert f x == 1\n"),
+        ("assert f(x) == 1\n", "assert f x == 1\n"),
+        ("assert (xs |> sorted)\n", "assert xs |> sorted\n"),
+        ("assert (xs.all (_ > 0))\n", "assert xs.all (_ > 0)\n"),
+        ("g (fun x -> assert (x > 0))\n", "g (fun x -> assert x > 0)\n"),
+    ]);
+}
+
+#[test]
+fn assert_keeps_the_parentheses_that_it_needs() {
+    for source in [
+        "assert (a + b) * c == d\n",
+        "assert (a == b) && (c == d)\n",
+        "assert (a, b) == (c, d)\n",
+        "assert ()\n",
+        "assert (_ > 0)\n",
+        "assert (- a < 0)\n",
+        "assert (f x).is_some\n",
+        "assert (a\n  == b)\n",
+        "assert (a == // why\n  b)\n",
+        "if c then assert (try ok x) else skip\n",
+    ] {
+        assert_eq!(format(source), source);
+    }
+}

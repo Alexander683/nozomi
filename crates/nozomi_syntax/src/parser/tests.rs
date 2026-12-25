@@ -1,3 +1,4 @@
+use crate::ast::{Expr, ExprKind, Stmt};
 use crate::parse;
 use crate::tree::Tree;
 
@@ -278,4 +279,34 @@ fn distinct_is_contextual() {
         })
         .collect();
     assert_eq!(is_distinct, [true, false]);
+}
+
+/// D421: what follows `assert` is one expression.
+#[test]
+fn assert_takes_a_whole_expression() {
+    let asserted = |source: &str| {
+        let (file, errors) = super::parse_file(source);
+        assert!(errors.is_empty(), "errors in {source:?}: {errors:?}");
+        let [Stmt::Expr(Expr { kind: ExprKind::Call(_, args), .. })] = &file.items[..] else {
+            panic!("not one call: {source:?}")
+        };
+        let [arg] = &args[..] else { panic!("not one argument: {source:?}") };
+        source[arg.value.span.clone()].to_string()
+    };
+    for whole in [
+        "a == b",
+        "xs.len > 2 && ok",
+        "!done",
+        "f x == y",
+        "-a < 0",
+        "xs |> sorted",
+        "a\n    + 1 == 2",
+        "(a == b) && (c == d)",
+        "a..b",
+    ] {
+        let source = format!("assert {whole}\n");
+        assert_eq!(asserted(&source), whole);
+        check(&source);
+    }
+    check("let all = xs.map assert\nlet f = assert\n");
 }

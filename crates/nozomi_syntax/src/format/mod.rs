@@ -9,6 +9,7 @@
 //! The rules are in "## `nozomi fmt`" and "## Canonical Form" of the design's
 //! `toolchain.md`.
 
+mod assert_parens;
 mod calls;
 mod calls_with_parens;
 mod edits;
@@ -24,6 +25,7 @@ mod view;
 use crate::layout::{is_header, layout, EventKind};
 use crate::lexer::{lex, Keyword, Punct, Token, TokenKind, TriviaKind};
 use crate::tree::NodeKind;
+use assert_parens::assert_parens;
 use calls::*;
 use calls_with_parens::call_parens;
 use edits::*;
@@ -68,6 +70,7 @@ const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("into_removal", into_removal),
     ("rc_clone_removal", rc_clone_removal),
     ("call_parens", call_parens),
+    ("assert_parens", assert_parens),
     ("call_borrow_removal", call_borrow_removal),
     ("box_new_removal", box_new_removal),
     ("atom_paren_removal", atom_paren_removal),
