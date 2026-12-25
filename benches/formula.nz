@@ -1,0 +1,47 @@
+/// A formula as a tree, worked out for many points.
+struct Point deriving Copy, Clone
+  x: f64
+  y: f64
+  z: f64
+  time: f64
+
+enum Formula
+  | X
+  | Y
+  | Z
+  | Time
+  | Number f64
+  | Add { left: Formula, right: Formula }
+  | Multiply { left: Formula, right: Formula }
+
+let value (formula: &Formula) (at: Point) : f64 =
+  match formula with
+    | .X -> at.x
+    | .Y -> at.y
+    | .Z -> at.z
+    | .Time -> at.time
+    | .Number n -> n
+    | .Add { left, right } -> value left at + value right at
+    | .Multiply { left, right } -> value left at * value right at
+
+let make (depth: u32) (seed: u32) : Formula =
+  if depth == 0 then
+    match seed % 5 with
+      | 0 -> .X
+      | 1 -> .Y
+      | 2 -> .Z
+      | 3 -> .Time
+      | _ -> .Number 0.5
+  else
+    let left = make (depth - 1) (seed * 3 + 1)
+    let right = make (depth - 1) (seed * 5 + 2)
+    if seed % 2 == 0 then .Add { left, right } else .Multiply { left, right }
+
+let main () =
+  let formula = make 8 1
+  let size: u32 = 200000
+  let mut total = 0.0
+  for n in 0..size
+    let x = f64.from n / f64.from size
+    total += value formula (Point { x, y: 1.0 - x, z: x * x, time: 0.5 })
+  print "#{total:.6}"

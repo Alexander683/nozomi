@@ -192,7 +192,7 @@ impl<'a> Checker<'a> {
                 Binding { scheme: Scheme::mono(Ty::Error), auto_call: def.unit_param && def.params.is_empty() },
             );
         }
-        for group in self.sccs(&nodes) {
+        for group in self.sccs(&nodes, &file.library) {
             for &n in &group {
                 self.check_node(n);
             }

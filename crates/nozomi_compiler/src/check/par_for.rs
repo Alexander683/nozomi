@@ -107,8 +107,12 @@ impl<'a> Checker<'a> {
         None
     }
 
-    /// Strongly connected components of the call graph, callees first.
-    pub(super) fn sccs(&self, nodes: &[NodeId]) -> Vec<Vec<NodeId>> {
+    /// Strongly connected components of the call graph, callees first. A name is
+    /// all it goes by, so it can have calls that aren't there, but the library
+    /// never calls the program.
+    pub(super) fn sccs(&self, nodes: &[NodeId], library: &[Span]) -> Vec<Vec<NodeId>> {
+        let is_library = |n: NodeId| library.iter().any(|part| part.contains(&self.node_def(n).span.start));
+        let in_library: Vec<bool> = nodes.iter().map(|n| is_library(*n)).collect();
         let index_of: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
         let free_by_name: HashMap<&str, NodeId> =
             self.free_fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), NodeId::Free(i))).collect();
@@ -118,10 +122,11 @@ impl<'a> Checker<'a> {
         }
         let edges: Vec<Vec<usize>> = nodes
             .iter()
-            .map(|n| {
+            .enumerate()
+            .map(|(i, n)| {
                 let mut names = Vec::new();
                 let mut members = Vec::new();
-                refs_expr(&self.node_def(*n).body, &mut names, &mut members);
+                refs_fn(self.node_def(*n), &mut names, &mut members);
                 let mut out = Vec::new();
                 for nm in names {
                     if let Some(t) = free_by_name.get(nm.as_str()) {
@@ -135,6 +140,7 @@ impl<'a> Checker<'a> {
                     let ts = ts.filter(|t| self.core_file(**t).is_none_or(|f| self.core_file(*n) == Some(f)));
                     out.extend(ts.map(|t| index_of[t]));
                 }
+                out.retain(|to| in_library[*to] || !in_library[i]);
                 out
             })
             .collect();

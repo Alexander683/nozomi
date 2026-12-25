@@ -8,6 +8,72 @@ pub fn names_in(e: &Expr, names: &mut Vec<String>) {
     refs_expr(e, names, &mut Vec::new());
 }
 
+/// The same for a function. Its own parameters aren't among them.
+pub fn names_in_fn(f: &FnDef, names: &mut Vec<String>) {
+    refs_fn(f, names, &mut Vec::new());
+}
+
+pub(super) fn refs_fn(f: &FnDef, names: &mut Vec<String>, members: &mut Vec<String>) {
+    f.params.iter().filter_map(|p| p.default.as_ref()).for_each(|d| refs_expr(d, names, members));
+    without(f.params.iter().map(|p| &p.pat), names, |names| refs_expr(&f.body, names, members));
+}
+
+/// Calls `find`, and leaves out what it finds that these patterns bind.
+fn without<'a>(pats: impl IntoIterator<Item = &'a Pat>, names: &mut Vec<String>, find: impl FnOnce(&mut Vec<String>)) {
+    let mut bound = Vec::new();
+    pats.into_iter().for_each(|p| bound_by(p, &mut bound));
+    let mut found = Vec::new();
+    find(&mut found);
+    names.extend(found.into_iter().filter(|name| !bound.contains(name)));
+}
+
+fn bound_by(p: &Pat, names: &mut Vec<String>) {
+    match &p.kind {
+        PatKind::Wild | PatKind::Lit(_) | PatKind::Unit => {}
+        PatKind::Bind { name, .. } => names.push(name.clone()),
+        PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|p| bound_by(p, names)),
+        PatKind::Variant { args, record, .. } => {
+            args.iter().for_each(|p| bound_by(p, names));
+            record.iter().flat_map(|r| &r.0).for_each(|(_, p)| bound_by(p, names));
+        }
+        PatKind::Struct { fields, .. } => fields.iter().for_each(|(_, p)| bound_by(p, names)),
+        PatKind::Slice { before, rest, after } => {
+            before.iter().chain(after).for_each(|p| bound_by(p, names));
+            names.extend(rest.iter().flatten().cloned());
+        }
+        PatKind::As(inner, name) => {
+            names.push(name.clone());
+            bound_by(inner, names);
+        }
+    }
+}
+
+fn refs_arms(arms: &[Arm], names: &mut Vec<String>, members: &mut Vec<String>) {
+    for a in arms {
+        without([&a.pat], names, |names| {
+            refs_expr(&a.body, names, members);
+            if let Some(g) = &a.guard {
+                refs_expr(g, names, members);
+            }
+        });
+    }
+}
+
+/// A name that a statement binds isn't free in the ones after it.
+fn refs_block(stmts: &[Stmt], names: &mut Vec<String>, members: &mut Vec<String>) {
+    let Some((first, rest)) = stmts.split_first() else { return };
+    refs_stmt(first, names, members);
+    match first {
+        Stmt::Let { pat, .. } => without([pat], names, |names| refs_block(rest, names, members)),
+        Stmt::Fns { fns, .. } => {
+            let mut found = Vec::new();
+            refs_block(rest, &mut found, members);
+            names.extend(found.into_iter().filter(|name| !fns.iter().any(|f| f.name == *name)));
+        }
+        _ => refs_block(rest, names, members),
+    }
+}
+
 /// Names and member names an expression mentions, for the call graph.
 pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<String>) {
     match &e.kind {
@@ -46,13 +112,8 @@ pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<Str
             refs_expr(base, names, members);
             fields.iter().for_each(|(_, v)| refs_expr(v, names, members));
         }
-        ExprKind::Closure { body, .. } => refs_expr(body, names, members),
-        ExprKind::Function(arms) => arms.iter().for_each(|a| {
-            refs_expr(&a.body, names, members);
-            if let Some(g) = &a.guard {
-                refs_expr(g, names, members);
-            }
-        }),
+        ExprKind::Closure { params, body, .. } => without(params, names, |names| refs_expr(body, names, members)),
+        ExprKind::Function(arms) => refs_arms(arms, names, members),
         ExprKind::If { cond, then, else_ } => {
             refs_expr(cond, names, members);
             refs_expr(then, names, members);
@@ -60,23 +121,18 @@ pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<Str
                 refs_expr(e, names, members);
             }
         }
-        ExprKind::IfLet { value, then, else_, .. } => {
+        ExprKind::IfLet { pat, value, then, else_ } => {
             refs_expr(value, names, members);
-            refs_expr(then, names, members);
+            without([pat], names, |names| refs_expr(then, names, members));
             if let Some(e) = else_ {
                 refs_expr(e, names, members);
             }
         }
         ExprKind::Match { scrutinee, arms } => {
             refs_expr(scrutinee, names, members);
-            arms.iter().for_each(|a| {
-                refs_expr(&a.body, names, members);
-                if let Some(g) = &a.guard {
-                    refs_expr(g, names, members);
-                }
-            });
+            refs_arms(arms, names, members);
         }
-        ExprKind::Block(stmts) => stmts.iter().for_each(|s| refs_stmt(s, names, members)),
+        ExprKind::Block(stmts) => refs_block(stmts, names, members),
         ExprKind::Str(parts) | ExprKind::Tagged { parts, .. } => parts.iter().for_each(|p| {
             if let StrPart::Hole { expr, .. } = p {
                 refs_expr(expr, names, members);
@@ -94,15 +150,15 @@ pub(crate) fn refs_stmt(s: &Stmt, names: &mut Vec<String>, members: &mut Vec<Str
                 refs_expr(e, names, members);
             }
         }
-        Stmt::Fns { fns, .. } => fns.iter().for_each(|f| refs_expr(&f.body, names, members)),
+        Stmt::Fns { fns, .. } => fns.iter().for_each(|f| refs_fn(f, names, members)),
         Stmt::Const { value, .. } => refs_expr(value, names, members),
         Stmt::Assign { target, value, .. } => {
             refs_expr(target, names, members);
             refs_expr(value, names, members);
         }
-        Stmt::For { iter, body, .. } => {
+        Stmt::For { pat, iter, body, .. } => {
             refs_expr(iter, names, members);
-            refs_expr(body, names, members);
+            without([pat], names, |names| refs_expr(body, names, members));
             members.push("next".into());
         }
         Stmt::While { cond, body, .. } => {
