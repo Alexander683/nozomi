@@ -1,6 +1,6 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
-use crate::ast::{File, Span};
+use crate::ast::{File, Span, Test};
 use crate::check::{check_file_typed, CheckError, Typed};
 use crate::core::{MethodFields, Program};
 use crate::kept;
@@ -64,7 +64,7 @@ fn types_with_holes(path: &str, source: &str) -> Result<(String, MethodFields), 
     let mut holes = Vec::new();
     // A function that calls one without types has an error without it.
     let (borrows, fields) = loop {
-        let mut l = link_for_build(&main, &text);
+        let mut l = link_for_build(&main, &text, false);
         crate::interface::without(&mut l.file.items, &holes);
         let (mut errors, _, typed, _) = check_file_typed(&l.file);
         if errors.is_empty() {
@@ -86,7 +86,7 @@ fn types_with_holes(path: &str, source: &str) -> Result<(String, MethodFields), 
         }
         holes.extend(more);
     };
-    let l = link_for_build(&main, &text);
+    let l = link_for_build(&main, &text, false);
     let open = crate::check::open_types::open_types(&l.file, &borrows, &holes, |at, name| l.names.of(at, name));
     Ok((crate::annotate::annotate(path, source, &l.sources, &open), fields))
 }
@@ -100,11 +100,11 @@ fn program_of(path: &str, source: &str) -> Result<(String, String), BuildError> 
 
 fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     let Some(main) = crate::program::main_file(Path::new(path)) else {
-        return translate_with(path, source, crate::lower::lower_all);
+        return translate_with(path, source, crate::lower::lower_all, false);
     };
     let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
     let is_here = |file: &str| same_file(&Path::new(file).with_extension("nz").to_string_lossy(), path);
-    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all) {
+    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all, false) {
         Ok(mut t) => {
             t.warnings.retain(|w| is_here(t.sources.locate(&w.span).0));
             return Ok(t);
@@ -125,8 +125,8 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
 
 /// The same before the interpreter runs a program, which is allowed to use
 /// what `nozomi build` can't compile yet. Can the interpreter run it?
-pub fn check_to_run(path: &str, source: &str) -> Result<bool, BuildError> {
-    match translate_with(path, source, crate::lower::lower_all) {
+pub fn check_to_run(path: &str, source: &str, with_examples: bool) -> Result<bool, BuildError> {
+    match translate_with(path, source, crate::lower::lower_all, with_examples) {
         // It would change a copy.
         Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.file.library)),
         Err(BuildError::Program(mut errors, sources)) => {
@@ -151,13 +151,13 @@ struct Translated {
 }
 
 fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
-    translate_with(path, source, crate::lower::lower)
+    translate_with(path, source, crate::lower::lower, false)
 }
 
 type Lower = for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>;
 
-fn translate_with(path: &str, source: &str, lower: Lower) -> Result<Translated, BuildError> {
-    let mut done = translate_program(path, source, lower);
+fn translate_with(path: &str, source: &str, lower: Lower, with_examples: bool) -> Result<Translated, BuildError> {
+    let mut done = translate_program(path, source, lower, with_examples);
     match &mut done {
         Ok(t) => t.warnings.iter_mut().for_each(CheckError::with_written_names),
         Err(BuildError::Program(errors, _)) => errors.iter_mut().for_each(CheckError::with_written_names),
@@ -166,8 +166,9 @@ fn translate_with(path: &str, source: &str, lower: Lower) -> Result<Translated, 
     done
 }
 
-fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translated, BuildError> {
-    let crate::link::Linked { file, sources, errors, names, crates, warnings } = link_for_build(path, source);
+fn translate_program(path: &str, source: &str, lower: Lower, with_examples: bool) -> Result<Translated, BuildError> {
+    let crate::link::Linked { file, sources, errors, names, crates, warnings } =
+        link_for_build(path, source, with_examples);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
@@ -207,6 +208,7 @@ const BORROWED: [&str; 7] = ["E0499", "E0502", "E0505", "E0506", "E0515", "E0597
 
 /// A program that was compiled, and the Rust it became.
 pub struct Built {
+    pub tests: Vec<Test>,
     pub rust: crate::rust::Output,
     pub sources: Sources,
     /// Where the standard library is in `sources`.
@@ -224,7 +226,24 @@ pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) 
 /// Build a program for `nozomi run`, unless an earlier run did. Gives the path
 /// of the program, which is in `work` when it can't be kept.
 pub fn build_to_run(path: &str, source: &str, work: &Path) -> Result<PathBuf, BuildError> {
-    let t = translate(path, source)?;
+    build_and_keep(translate(path, source)?, work)
+}
+
+/// The tests of a program, and a program that runs the one whose number it is
+/// given.
+pub fn build_tests(path: &str, source: &str, work: &Path) -> Result<(PathBuf, Vec<Test>, Sources), BuildError> {
+    let mut t = translate_with(path, source, crate::lower::lower_tests, true)?;
+    let (tests, sources) = (std::mem::take(&mut t.file.tests), t.sources.clone());
+    Ok((build_and_keep(t, work)?, tests, sources))
+}
+
+/// The same as `build`, for a program that runs tests.
+pub(crate) fn build_tests_in(path: &str, source: &str, work: &Path) -> Result<Built, BuildError> {
+    let t = translate_with(path, source, crate::lower::lower_tests, true)?;
+    build_translated(t, work, &work.join("program"), false)
+}
+
+fn build_and_keep(t: Translated, work: &Path) -> Result<PathBuf, BuildError> {
     let place = kept::place(&print(&t.program, &t.sources, &HashSet::new()).source, &t.crates);
     if kept::is_there(&place) {
         return Ok(place);
@@ -242,7 +261,7 @@ fn build_translated(t: Translated, work: &Path, out: &Path, optimize: bool) -> R
         let (mut errors, borrowed) = compile(&rust, &crates, work, out, optimize)?;
         if errors.is_empty() {
             let uses_crates = !crates.crates.is_empty();
-            return Ok(Built { rust, sources, library: file.library, uses_crates, warnings });
+            return Ok(Built { tests: file.tests, rust, sources, library: file.library, uses_crates, warnings });
         }
         // Something that Rust lends is in the way: try again with a copy of it.
         let is_in_way = |s: &Span| borrowed.iter().any(|b| b.start < s.end && s.start < b.end);

@@ -532,6 +532,9 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
             }
         }
     }
+    for test in &file.tests {
+        c.check_test(&test.name, &typed);
+    }
     let mut errors = c.errors;
     // What the library's code says doesn't help.
     let is_shown = |at: &Span| *at != NOWHERE && !file.library.iter().any(|part| part.contains(&at.start));
@@ -737,6 +740,29 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         self.error("type-mismatch", span, format!("`{to}.{name}` can't take a `{shown}`")).help = help;
+    }
+
+    /// A test that gives something back checks nothing.
+    fn check_test(&mut self, name: &str, typed: &Typed) {
+        let Some(def) = typed.free_fns.get(name) else { return };
+        let Some(Ty::Fn(_, ret)) = typed.fns.get(&(*def as *const _)) else { return };
+        let mut ret = &**ret;
+        while let Ty::Con(n, of) = ret {
+            if n != ASYNC && n != "Result" {
+                break;
+            }
+            ret = &of[0];
+        }
+        if matches!(ret, Ty::Error | Ty::Var(_)) || *ret == unit() {
+            return;
+        }
+        let shown = self.show(ret);
+        let e = self.error(
+            "wrong-test",
+            &expressions::last_expr_span(&def.body),
+            format!("nothing looks at this `{shown}`"),
+        );
+        e.help = Some("a test says what has to be true with `assert (…)`".into());
     }
 
     fn finish(&mut self) {

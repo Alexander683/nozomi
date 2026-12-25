@@ -10,15 +10,23 @@ use std::process::ExitCode;
 
 /// `error: message`, then the line with the span underlined.
 pub fn print_diagnostic(path: &str, source: &str, span: Range<usize>, message: &str) {
+    eprint!("{}", diagnostic(path, source, span, message));
+}
+
+/// The same for a place in any file of a program.
+pub fn drawn_at(sources: &Sources, span: &Range<usize>, message: &str) -> String {
+    let (path, source, span) = sources.locate(span);
+    diagnostic(path, source, span, message)
+}
+
+fn diagnostic(path: &str, source: &str, span: Range<usize>, message: &str) -> String {
     let (line, column) = line_and_column(source, span.start);
     let text = source.lines().nth(line - 1).unwrap_or("");
     let width = source.get(span.start..span.end).and_then(|s| s.lines().next()).map_or(1, |s| s.chars().count().max(1));
     let gutter = line.to_string().len();
-    eprintln!("error: {message}");
-    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
-    eprintln!("{:gutter$} |", "");
-    eprintln!("{line} | {text}");
-    eprintln!("{:gutter$} | {}{}", "", " ".repeat(column - 1), "^".repeat(width));
+    let marks = " ".repeat(column - 1) + &"^".repeat(width);
+    let edge = " ".repeat(gutter);
+    format!("error: {message}\n{edge}--> {path}:{line}:{column}\n{edge} |\n{line} | {text}\n{edge} | {marks}\n")
 }
 
 pub fn build_failed(e: BuildError) -> ExitCode {
@@ -50,6 +58,10 @@ pub fn warnings(sources: &Sources, all: &[CheckError]) {
 /// `nozomi explain` pointer.
 pub fn print_error(sources: &Sources, e: &CheckError) {
     print_problem(sources, e, "error");
+}
+
+pub fn drawn_error(sources: &Sources, e: &CheckError) -> String {
+    drawn(sources, e, "error").0
 }
 
 fn print_problem(sources: &Sources, e: &CheckError, level: &str) {

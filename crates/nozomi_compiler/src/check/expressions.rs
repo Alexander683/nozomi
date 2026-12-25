@@ -595,8 +595,26 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `assert a == b` is `(assert a) == b`: where the `a` starts.
+    fn asserted_too_little(&self, mut first: &Expr) -> Option<usize> {
+        while let ExprKind::Binary(_, a, _) = &first.kind {
+            first = a;
+        }
+        let ExprKind::Call(f, args) = &first.kind else { return None };
+        let is_assert = matches!(&f.kind, ExprKind::Name(n) if n == "assert") && self.lookup("assert").is_none();
+        args.first().filter(|_| is_assert).map(|a| a.value.span.start)
+    }
+
     pub(super) fn binary(&mut self, op: BinOp, a: &'a Expr, b: &'a Expr, span: &Span) -> Ty {
         use BinOp::*;
+        if let Some(start) = self.asserted_too_little(a) {
+            let message = "`assert` takes only what stands right after it";
+            let e = self.error("type-mismatch", &(start..span.end), message);
+            e.help = Some("put the whole condition in parentheses: `assert (a == b)`".into());
+            let edit = |at: usize, new: &str| crate::fix::Edit { span: at..at, new: new.into() };
+            e.fix = Some(Fix { applies: Applies::Machine, edits: vec![edit(start, "("), edit(span.end, ")")] });
+            return unit();
+        }
         if op == Pipe {
             // `x |> f a` means `f x a` (D149); `x |> try await f` applies, then
             // awaits, then `try`.
@@ -889,6 +907,7 @@ impl<'a> Checker<'a> {
                 return fn_ty(vec![shown], unit());
             }
             "drop" => return self.sig("T -> ()", span),
+            "assert" => return self.sig("bool -> ()", span),
             "within" => return self.sig("Time.Duration -> async T -> async T", span),
             "join" => return self.sig("async A -> async B -> async (A, B)", span),
             "join_all" => return self.sig("Vector<async T> -> async Vector<T>", span),
@@ -899,6 +918,11 @@ impl<'a> Checker<'a> {
         if self.is_type_name(n) {
             let e = self.error("type-mismatch", span, format!("`{n}` is a type, not a value"));
             e.help = Some(format!("call one of its functions, as in `{n}.new`"));
+            return Ty::Error;
+        }
+        if matches!(n, "assert_eq" | "assert_ne" | "assert_equal" | "debug_assert") {
+            let e = self.error("unknown-name", span, format!("`{n}` is not defined"));
+            e.help = Some("write `assert (a == b)`: it shows both sides if they differ".into());
             return Ty::Error;
         }
         if let Some(own) = own_word(n) {

@@ -131,7 +131,11 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     for f in &p.fns {
         w.function(f);
     }
-    w.main(p);
+    if p.main.is_empty() {
+        w.tests(p);
+    } else {
+        w.main(p);
+    }
     w.out.push_str(MEMORY);
     w.out.push_str("mod nz {\n");
     let lanes = lanes_used(&w.out);
@@ -637,17 +641,17 @@ impl{args} nz::Show for {name}{args} {{
             }
         }
         let args: Vec<String> = (0..p.args.len()).map(|i| format!("a{i}")).collect();
-        let fallible = p.fns.iter().any(|f| f.name == p.main && matches!(f.ret, Ty::Result(..)));
-        let mut call = format!("{}({})", p.main, args.join(", "));
-        if p.fns.iter().any(|f| f.name == p.main && f.is_async) {
-            call = format!("nz::run({call})");
+        let start = start(p, &p.main, &args.join(", "));
+        put!(self, "        {start};\n    }});\n}}\n\n");
+    }
+
+    /// The test with the number that the program is given.
+    fn tests(&mut self, p: &Program) {
+        put!(self, "fn main() {{\n    nz::start(|| {{\n        match std::env::args().nth(1).as_deref() {{\n");
+        for (i, name) in p.tests.iter().enumerate() {
+            put!(self, "            Some(\"{i}\") => {},\n", start(p, name, ""));
         }
-        if fallible {
-            put!(self, "        if let Err(e) = {call} {{ nz::fail(&e) }}\n");
-        } else {
-            put!(self, "        {call};\n");
-        }
-        put!(self, "    }});\n}}\n\n");
+        put!(self, "            _ => {{}}\n        }}\n    }});\n}}\n\n");
     }
 
     // ------------------------------------------------------------- statements
@@ -1314,28 +1318,12 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, "{after}");
             }
             Kind::Compare(op, a, b) => {
-                use BinOp::*;
-                let float = matches!(a.ty.strip(), Ty::Float(_));
-                if float && matches!(op, Lt | Le | Gt | Ge) {
-                    put!(self, "(nz::order(*");
-                    self.expr(a);
-                    put!(self, ", *");
-                    self.expr(b);
-                    let at = self.at(&e.span);
-                    let test = match op {
-                        Lt => "is_lt",
-                        Le => "is_le",
-                        Gt => "is_gt",
-                        _ => "is_ge",
-                    };
-                    put!(self, ", {at}).{test}())");
-                    return;
-                }
-                put!(self, "(*");
+                let (before, between, after) = self.comparison(*op, &a.ty, &e.span);
+                put!(self, "{before}");
                 self.expr(a);
-                put!(self, " {} *", op.text());
+                put!(self, "{between}");
                 self.expr(b);
-                put!(self, ")");
+                put!(self, "{after}");
             }
             Kind::And(a, b) | Kind::Or(a, b) => {
                 put!(self, "(");
@@ -1577,6 +1565,39 @@ impl{args} nz::Show for {name}{args} {{
         }
     }
 
+    /// What stands around the two sides of a comparison, which are borrows.
+    fn comparison(&mut self, op: BinOp, of: &Ty, span: &Span) -> (String, String, String) {
+        let is_float = matches!(of.strip(), Ty::Float(_));
+        let test = match op {
+            BinOp::Lt if is_float => "is_lt",
+            BinOp::Le if is_float => "is_le",
+            BinOp::Gt if is_float => "is_gt",
+            BinOp::Ge if is_float => "is_ge",
+            _ => return ("(*".into(), format!(" {} *", op.text()), ")".into()),
+        };
+        let at = self.at(span);
+        ("(nz::order(*".into(), ", *".into(), format!(", {at}).{test}())"))
+    }
+
+    fn assert(&mut self, what: &Expr) {
+        let words: Vec<&str> = self.sources.text(&what.span).split_whitespace().collect();
+        let (words, at) = (words.join(" "), self.at(&what.span));
+        let text = without_parens(&words);
+        let Kind::Compare(op, a, b) = &what.kind else {
+            put!(self, "if !");
+            self.expr(what);
+            put!(self, " {{ nz::not_true({text:?}, None, {at}) }}");
+            return;
+        };
+        put!(self, "match (");
+        self.expr(a);
+        put!(self, ", ");
+        self.expr(b);
+        let (before, between, after) = self.comparison(*op, &a.ty, &what.span);
+        put!(self, ") {{ (left, right) => if !{before}left{between}right{after} ");
+        put!(self, "{{ nz::not_true({text:?}, Some([left, right]), {at}) }} }}");
+    }
+
     /// A field's new value, in a box if the type is recursive there.
     fn field(&mut self, x: &Expr, f: Option<&Field>) {
         if f.is_some_and(|f| f.boxed) {
@@ -1650,6 +1671,7 @@ impl{args} nz::Show for {name}{args} {{
                 }
                 put!(self, "nz::{n}(whole) }}");
             }
+            "assert" => self.assert(&xs[0]),
             "default" => {
                 let ty = self.ty(&e.ty);
                 put!(self, "nz::default::<{ty}>()");
@@ -1961,4 +1983,29 @@ impl Output {
 /// The Rust trait for `dyn Shapes.Shape`.
 fn rust_name(ty: &str) -> String {
     format!("Dyn_{}", ty.trim_start_matches("dyn ").replace('.', "_"))
+}
+
+/// Call a function that a program starts in, and say so if it fails.
+fn start(p: &Program, name: &str, args: &str) -> String {
+    let mut call = format!("{name}({args})");
+    if p.fns.iter().any(|f| f.name == name && f.is_async) {
+        call = format!("nz::run({call})");
+    }
+    match p.fns.iter().any(|f| f.name == name && matches!(f.ret, Ty::Result(..))) {
+        true => format!("if let Err(e) = {call} {{ nz::fail(&e) }}"),
+        false => call,
+    }
+}
+
+/// `(a == b)` without the parentheses, but not `(a).b == (c)`.
+fn without_parens(text: &str) -> &str {
+    let inside = text.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
+    let mut depth = 0;
+    let is_whole = inside.is_some_and(|inside| {
+        inside.chars().all(|c| {
+            depth += (c == '(') as i32 - (c == ')') as i32;
+            depth >= 0
+        })
+    });
+    inside.filter(|_| is_whole).unwrap_or(text)
 }

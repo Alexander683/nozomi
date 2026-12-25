@@ -1,0 +1,18 @@
+struct Cat
+  name: String
+
+/// Looking for a borrow in a list of borrows compares what they point at.
+let main () =
+  let (a, b, c) = ("x", "y", "z")
+  let cat = Cat { name: "x" }
+  let names = [&a, &b]
+  let which = &b
+  print "#{names.contains a} #{names.contains which} #{names.contains c}"
+  print "#{names.contains cat.name} #{names.contains "x"} #{names == [&a, which]}"
+  let mut ages: Map<&String, u32> = Map.new
+  ages[&a] = 3
+  ages[which] += 4
+  print "#{ages.contains_key a} #{ages.contains_key cat.name} #{ages.contains_key c}"
+  print "#{ages.get which:?} #{ages.get cat.name:?} #{ages.remove which:?} #{ages:?}"
+  let inside = names.map fun name -> names.contains name
+  print "#{inside:?}"

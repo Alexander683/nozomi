@@ -190,20 +190,32 @@ struct Lowerer<'a> {
 
 /// Lower a checked file. The checker must have found no errors.
 pub fn lower<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
-    lower_from(file, typed, crates, false)
+    lower_from(file, typed, crates, What::Main)
+}
+
+/// The tests instead of `main`.
+pub fn lower_tests<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
+    lower_from(file, typed, crates, What::Tests)
 }
 
 /// With every function of the program, also those that `main` doesn't use,
 /// except generic ones that nothing calls. It needs no `main`.
 pub fn lower_all<'a>(file: &'a ast::File, typed: Typed<'a>, crates: &'a Crates) -> Result<Program, Vec<CheckError>> {
-    lower_from(file, typed, crates, true)
+    lower_from(file, typed, crates, What::All)
+}
+
+#[derive(PartialEq)]
+enum What {
+    Main,
+    Tests,
+    All,
 }
 
 fn lower_from<'a>(
     file: &'a ast::File,
     typed: Typed<'a>,
     crates: &'a Crates,
-    all: bool,
+    what: What,
 ) -> Result<Program, Vec<CheckError>> {
     let mut l = Lowerer {
         t: typed,
@@ -261,11 +273,20 @@ fn lower_from<'a>(
         l.unsupported(&span, "a statement outside a function");
         return Err(l.errors);
     }
-    if main.is_none() && !all {
+    if main.is_none() && what == What::Main {
         l.error("no-main", &(0..0), "there is no `main` to build");
         return Err(l.errors);
     }
-    let roots = if all { l.roots(file) } else { Vec::new() };
+    let roots = if what == What::All { l.roots(file) } else { Vec::new() };
+    let is_test = |def: &&FnDef| file.tests.iter().any(|t| t.name == def.name);
+    let functions = file.items.iter().filter_map(|i| if let ast::Stmt::Fns { fns, .. } = i { Some(fns) } else { None });
+    let mut tests: Vec<&FnDef> = functions.flatten().filter(is_test).collect();
+    match what {
+        What::Tests => main = None,
+        _ => tests.clear(),
+    }
+    // As `file.tests` has them.
+    tests.sort_by_key(|def| def.span.start);
     loop {
         l.changed = false;
         l.is_used = true;
@@ -277,7 +298,7 @@ fn lower_from<'a>(
         l.changed_names.clear();
         l.types.clear();
         l.counter = 0;
-        let program = l.program(main, &roots);
+        let program = l.program(main, &tests, &roots);
         if !l.changed {
             l.errors.sort_by_key(|e| e.span.start);
             l.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);

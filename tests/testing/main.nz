@@ -1,0 +1,13 @@
+mod Order
+
+let double (n: u32) = n * 2
+
+#[test]
+let doubles () = assert (double 2 == 4)
+
+#[test]
+let doubles_wrong () =
+  print "about to fail"
+  assert (double 2 == 5)
+
+let main () = print "#{double (Order.total [1, 2])}"

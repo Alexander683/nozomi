@@ -205,6 +205,13 @@ impl<'a> Lowerer<'a> {
         if &e.ty == want || diverges(&e) {
             return self.take(e);
         }
+        // An item of a `Vector<&String>`, for a method that takes any `&T`.
+        if let Ty::Ref(item) = want {
+            if matches!(**item, Ty::Ref(_)) {
+                let (e, span) = (self.own_as(e.clone(), item), e.span);
+                return ex(Kind::Ref(bx(e)), want.clone(), &span);
+            }
+        }
         if let Ty::Ref(_) | Ty::RefMut(_) = want {
             let e = if let Ty::Ref(_) = want { self.borrow(e) } else { self.borrow_mut(e) };
             return self.same_borrows(e, want);

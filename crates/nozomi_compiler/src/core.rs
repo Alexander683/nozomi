@@ -126,6 +126,8 @@ pub struct Program {
     /// The function `main` became, and how to fill its parameters from the
     /// command line.
     pub main: String,
+    /// The same for tests, which are there instead of a `main`.
+    pub tests: Vec<String>,
     pub args: Vec<MainArg>,
     /// The types of Rust crates it uses, and those crates.
     pub rust_types: Vec<Ty>,

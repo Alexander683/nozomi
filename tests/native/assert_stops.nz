@@ -1,0 +1,8 @@
+let double (n: &u32) : u32 =
+  print "once"
+  n * 2
+
+let async main () =
+  _ = await Time.sleep (millis 1)
+  assert (double 3 == 7)
+  print "it never gets here"

@@ -18,7 +18,8 @@ most likely works as in Rust, with the spelling below.
 3. `nozomi fix file.nz`: makes the fixes that need no decision.
 4. `nozomi explain code`: more about one error, such as `use-after-move`.
 5. `nozomi run file.nz`, or `nozomi build file.nz` for a fast program.
-6. `nozomi fmt file.nz`: there is one spelling for everything, and this knows it.
+6. `nozomi test`: runs the tests in this folder.
+7. `nozomi fmt file.nz`: there is one spelling for everything, and this knows it.
 
 Write `???` where you don't know what to put: the error says which type fits
 there. `nozomi types file.nz` shows every type that was inferred.
@@ -693,6 +694,53 @@ crate, list it under `[rust]` in `package.toml`, and write `use Rust.regex.Regex
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
 a number in it: `Matrix<f64, 2, 3>`.
 
+## Tests
+
+A test is a function with `#[test]` above it, next to the code it is about. It
+fails when an `assert` isn't true, when anything else stops it, or when it gives
+an `Err`:
+
+```nozomi
+let half (n: u32) =
+  fail "#{n} is odd" if n % 2 == 1
+  Ok (n / 2)
+
+#[test]
+let halves_even_numbers () =
+  assert (try half 8 == 4)
+  assert (half 7 == Err "7 is odd")
+
+let main () = print (try half 10)
+```
+
+```text
+5
+```
+
+`assert` works in any code, also in a program that was built, and shows both
+sides of a comparison. The condition goes in parentheses:
+
+```text
+error: this isn't true: `try half 8 == 5`
+  left:  4
+  right: 5
+```
+
+`nozomi test` runs all tests of the programs in this folder. `nozomi test
+order.nz` takes one file, and `nozomi test half` those with `half` in their name.
+They run at the same time, so two tests shouldn't write the same file. A test can
+be `async`.
+
+An example in a comment above a function or a type runs as a test too. It is
+indented by four spaces more than the comment:
+
+```text
+/// Adds up prices.
+///
+///     assert (total [1, 2] == 3)
+val total : &Vector<u32> -> u32
+```
+
 ## Library
 
 Arguments follow the name. `T?` is an `Option<T>`. A method that changes its
@@ -747,7 +795,9 @@ value is marked with `!`, which isn't part of its name.
 | `a & b`, `a \| b` on numbers | `a && b`, `a \|\| b` |
 | `a <> b`, `not x` | `a != b`, `!x` |
 | `loop { … }` | `while true` |
+| `assert_eq a b`, `assert a == b` | `assert (a == b)` |
+| `f !x` | `f (!x)` |
 | `load(x).await?` | `try await load x` |
 | `x.iter().map(f).collect()` | `x.map f` |
 
-There is no `panic`, `assert`, macro, `unsafe impl` or garbage collection.
+There is no `panic`, macro, `unsafe impl` or garbage collection.

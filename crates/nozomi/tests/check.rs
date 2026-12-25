@@ -1,6 +1,7 @@
 //! `nozomi check <file.nz>`: exit 0 and no output for a good file, exit 1
 //! and every error for a broken one.
 
+use std::path::Path;
 use std::process::Command;
 
 fn check(args: &[&str]) -> (Option<i32>, String, String) {
@@ -205,4 +206,14 @@ fn run_keeps_what_it_built() {
     assert_eq!(run(false), "");
     assert_eq!(run(true), format!("x a-b {two}\nbye\n"));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// `nozomi fmt` turns it into `deriving Eq`, but until then it does nothing.
+#[test]
+fn derive_attributes_are_errors() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("derive.nz");
+    std::fs::write(&file, "#[derive(Eq)]\nstruct Cat\n  name: String\n\nlet main () = print \"hi\"\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).arg("check").arg(&file).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && text.contains("write `struct Order deriving Eq`"), "{text}");
 }

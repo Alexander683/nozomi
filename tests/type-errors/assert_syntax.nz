@@ -1,0 +1,4 @@
+let main () =
+  let names = ["Ada", "Bob"]
+  assert !names.is_empty
+  print !names.is_empty

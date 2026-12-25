@@ -163,6 +163,11 @@ impl Draft<'_> {
         lines.iter().map(|line| format!("{indent}{line}\n")).collect()
     }
 
+    fn is_test(&self, start: usize) -> bool {
+        let mut above = self.source[..start].lines().rev().map(str::trim).skip_while(|l| l.is_empty());
+        above.by_ref().take_while(|l| l.starts_with("///") || l.starts_with("#[")).any(|l| l == "#[test]")
+    }
+
     fn item(&self, item: &Stmt) -> String {
         match item {
             // Its fields stay private: they are only in the source.
@@ -183,7 +188,7 @@ impl Draft<'_> {
                 head + &lines.map(|m| self.member(m, "", Some(&i.ty))).collect::<String>()
             }
             Stmt::Fns { fns, .. } => {
-                let shown = fns.iter().filter(|f| f.name != "main");
+                let shown = fns.iter().filter(|f| f.name != "main" && !self.is_test(f.span.start));
                 shown.map(|f| self.documented(f.span.start, "", &self.val(f, None))).collect::<Vec<_>>().join("\n")
             }
             Stmt::Const { name, ty, span, .. } => {

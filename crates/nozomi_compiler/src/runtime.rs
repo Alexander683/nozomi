@@ -58,6 +58,16 @@ pub fn trap(message: &str, at: &str) -> ! {
     eprintln!("error: {message}\n --> {at}");
     std::process::exit(1)
 }
+#[cold]
+#[inline(never)]
+pub fn not_true(what: &str, sides: Option<[&dyn Show; 2]>, at: &str) -> ! {
+    let mut shown = String::new();
+    for (name, x) in ["\n  left:  ", "\n  right: "].iter().zip(sides.iter().flatten()) {
+        shown.push_str(name);
+        x.debug(&mut shown);
+    }
+    trap(&format!("this isn't true: `{what}`{}", &*shown), at)
+}
 pub fn fail(e: &impl Show) -> ! {
     flush();
     let mut s = String::new();

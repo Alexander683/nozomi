@@ -1,0 +1,11 @@
+let async later (n: u32) =
+  _ = await Time.sleep (millis 1)
+  n + 1
+
+#[test]
+let async waits () = assert (await later 1 == 2)
+
+#[test]
+let async waits_wrong () =
+  print "about to fail"
+  assert (await later 1 == 3)

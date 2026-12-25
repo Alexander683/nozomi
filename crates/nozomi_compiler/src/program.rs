@@ -10,6 +10,30 @@ pub fn main_file(file: &Path) -> Option<PathBuf> {
     find(file, &mut Vec::new())
 }
 
+/// The files in a folder, and in those inside it, that have tests.
+pub fn files_with_tests(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut inside: Vec<PathBuf> =
+        std::fs::read_dir(folder).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
+    inside.sort();
+    for path in inside {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.is_dir() {
+            let is_other = name.starts_with('.') || ["target", "node_modules"].contains(&&*name);
+            if !is_other && !path.is_symlink() {
+                found.extend(files_with_tests(&path));
+            }
+        } else if name.ends_with(".nz") || name.ends_with(".nzi") {
+            let has_tests = |text: String| text.contains("#[test]") || crate::link::has_examples(&text);
+            if std::fs::read_to_string(&path).is_ok_and(has_tests) {
+                found.push(path.with_extension("nz"));
+            }
+        }
+    }
+    found.dedup();
+    found
+}
+
 fn find(file: &Path, seen: &mut Vec<PathBuf>) -> Option<PathBuf> {
     if seen.iter().any(|s| s == file) {
         return None;

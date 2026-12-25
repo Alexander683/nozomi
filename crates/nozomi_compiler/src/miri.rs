@@ -2,11 +2,11 @@
 //! byte of memory is and stops at the first wrong use of it.
 
 use crate::ast::Span;
-use crate::build::{build, BuildError, Built, CRATE};
+use crate::build::{build, build_tests_in, BuildError, Built, CRATE};
 use crate::check::CheckError;
 use crate::json::Json;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const INSTALL: &str = "`--check-unsafe` needs Miri, a tool of Rust. This installs it:
@@ -15,41 +15,71 @@ const INSTALL: &str = "`--check-unsafe` needs Miri, a tool of Rust. This install
 
 /// The exit code of the program, or what it did wrong.
 pub fn run(path: &str, source: &str, args: &[String], work: &Path) -> Result<i32, BuildError> {
-    let built = build(path, source, work, &work.join("program"), false)?;
-    if built.uses_crates {
-        return Err(BuildError::Tool("`--check-unsafe` can't check a program that uses Rust crates".into()));
+    let program = Checked::new(build(path, source, work, &work.join("program"), false)?, work)?;
+    match program.run(args, Stdio::inherit(), &mut |line| eprintln!("{line}"))? {
+        (_, Some(e)) => Err(BuildError::Program(vec![e], program.built.sources)),
+        (code, None) => Ok(code),
     }
-    let toolchain = toolchain()?;
-    let library = library(&toolchain)?;
-    let failed = |e: std::io::Error| BuildError::Tool(format!("cannot run Miri: {e}"));
-    let mut miri = Command::new("rustup")
-        .args(["run", &toolchain, "miri", "--edition=2024", "--error-format=json", "--crate-name", CRATE, "--sysroot"])
-        .arg(library)
-        // Files, the time and the environment are the real ones.
-        .args(["-Zmiri-disable-isolation", "-Zmiri-tree-borrows"])
-        .arg(work.join("main.rs"))
-        .arg("--")
-        .args(args)
-        .env("RUSTC_BOOTSTRAP", CRATE)
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    let mut found = None;
-    for line in BufReader::new(miri.stderr.take().expect("it is piped")).lines() {
-        let line = line.map_err(failed)?;
-        // What the program itself prints can stand before it on the line.
-        let at = line.find("{\"$message_type\"").unwrap_or(line.len());
-        match crate::json::parse(&line[at..]) {
-            Some(d) if found.is_none() => found = problem(&built, &d),
-            // After the error, Miri shows the memory it is about.
-            None if found.is_none() => eprintln!("{line}"),
-            _ => {}
+}
+
+/// The tests of a program, to run in Miri.
+pub fn tests(path: &str, source: &str, work: &Path) -> Result<Checked, BuildError> {
+    Checked::new(build_tests_in(path, source, work)?, work)
+}
+
+/// A program that Miri can run.
+pub struct Checked {
+    pub built: Built,
+    toolchain: String,
+    library: String,
+    main: PathBuf,
+}
+
+impl Checked {
+    fn new(built: Built, work: &Path) -> Result<Checked, BuildError> {
+        if built.uses_crates {
+            return Err(BuildError::Tool("`--check-unsafe` can't check a program that uses Rust crates".into()));
         }
+        let toolchain = toolchain()?;
+        Ok(Checked { built, library: library(&toolchain)?, toolchain, main: work.join("main.rs") })
     }
-    let status = miri.wait().map_err(failed)?;
-    match found {
-        Some(e) => Err(BuildError::Program(vec![e], built.sources)),
-        None => Ok(status.code().unwrap_or(1)),
+
+    /// The exit code, and what the program did wrong. `say` gets each line of
+    /// its error output.
+    pub fn run(
+        &self,
+        args: &[String],
+        out: Stdio,
+        say: &mut dyn FnMut(&str),
+    ) -> Result<(i32, Option<CheckError>), BuildError> {
+        let failed = |e: std::io::Error| BuildError::Tool(format!("cannot run Miri: {e}"));
+        let mut miri = Command::new("rustup")
+            .args(["run", &self.toolchain, "miri", "--edition=2024", "--error-format=json"])
+            .args(["--crate-name", CRATE, "--sysroot", &self.library])
+            // Files, the time and the environment are the real ones.
+            .args(["-Zmiri-disable-isolation", "-Zmiri-tree-borrows"])
+            .arg(&self.main)
+            .arg("--")
+            .args(args)
+            .env("RUSTC_BOOTSTRAP", CRATE)
+            .stdout(out)
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        let mut found = None;
+        for line in BufReader::new(miri.stderr.take().expect("it is piped")).lines() {
+            let line = line.map_err(failed)?;
+            // What the program itself prints can stand before it on the line.
+            let at = line.find("{\"$message_type\"").unwrap_or(line.len());
+            match crate::json::parse(&line[at..]) {
+                Some(d) if found.is_none() => found = problem(&self.built, &d),
+                // After the error, Miri shows the memory it is about.
+                None if found.is_none() => say(&line),
+                _ => {}
+            }
+        }
+        let status = miri.wait().map_err(failed)?;
+        Ok((status.code().unwrap_or(1), found))
     }
 }
 

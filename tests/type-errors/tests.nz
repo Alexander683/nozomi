@@ -1,0 +1,24 @@
+struct Cat
+  name: String
+
+impl Cat
+  #[test]
+  let purrs () = assert true
+
+  #[tset]
+  let name_of &self = self.name.clone
+
+#[test]
+let takes_one (n: u32) = assert (n == 3)
+
+#[test]
+struct Dog
+  name: String
+
+#[test(slow)]
+let slow () = assert true
+
+let main () =
+  #[test]
+  let inside () = assert true
+  inside

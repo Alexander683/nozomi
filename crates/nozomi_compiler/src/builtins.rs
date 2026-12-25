@@ -43,7 +43,7 @@ fn nanos_since_start() -> i64 {
 }
 
 pub fn is_prelude_fn(n: &str) -> bool {
-    matches!(n, "print" | "eprint" | "log" | "drop" | "within" | "join" | "join_all" | "try_join" | "race")
+    matches!(n, "print" | "eprint" | "log" | "drop" | "assert" | "within" | "join" | "join_all" | "try_join" | "race")
 }
 
 pub fn is_builtin_type(n: &str) -> bool {
@@ -867,6 +867,10 @@ pub fn call<'a>(
             Ok(Value::Unit)
         }
         "drop" => Ok(Value::Unit),
+        "assert" => match a(0)? {
+            Value::Bool(true) => Ok(Value::Unit),
+            _ => err(span, "this isn't true"),
+        },
 
         // ---- any
         "any.clone" | "str.clone" | "list.clone" | "map.clone" => Ok(r.deep_clone()),
