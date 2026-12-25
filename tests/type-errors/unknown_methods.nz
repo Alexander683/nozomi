@@ -1,0 +1,26 @@
+use Nozomi.SortedMap
+
+struct Cat
+  name: String
+
+impl Cat
+  let greeting &self = "hi"
+
+let main () =
+  let xs: Vector<u32> = [1]
+  print xs.length
+  print (xs.iter.map (_ + 1) |> .len)
+  print ("a".to_uppercase)
+  print (xs[0].to_string)
+  let cat = Cat { name: "x" }
+  print cat.greting
+  print cat.nmae
+  print cat.wings
+  let mut m: SortedMap<u32, u32> = SortedMap.new
+  _ = m.insert 1 2
+  print m[1]
+  print (m.has 1)
+  print m.average
+  for line in Io.lines
+    let parts = line.split " "
+    print parts[0]

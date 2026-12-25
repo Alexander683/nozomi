@@ -1,0 +1,42 @@
+Each line of the input has some text with the brackets `(` `)` `[` `]` `{` `}`.
+Print one line for each:
+
+- `ok` if every bracket is closed by the right one, in the right order;
+- `wrong N` if the bracket at place N (the first character is 1) closes nothing
+  or closes the wrong kind. Only the first such bracket counts;
+- `open N` if the line ends with brackets still open, where N is the place of
+  the last one that was opened and never closed.
+--- in
+f(a[1], {b})
+(]
+((x)
+--- out
+ok
+wrong 2
+open 1
+--- in
+()[]{}
+)
+([)]
+{[(
+--- out
+ok
+wrong 1
+wrong 3
+open 3
+--- in
+no brackets
+a(b
+((())
+]]
+--- out
+ok
+open 2
+open 1
+wrong 1
+--- in
+{ ( [ ] ) }
+{ ( [ ) ] }
+--- out
+ok
+wrong 7

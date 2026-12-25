@@ -1,0 +1,49 @@
+The first line of the input is a width. The rest is a text with paragraphs, which
+are separated by one empty line. Print the text with the words of each paragraph
+filled into lines: as many words in each line as fit in the width, with one space
+between them. A word that is longer than the width stands on a line of its own.
+Keep one empty line between paragraphs. The width counts characters, not bytes.
+--- in
+10
+The quick brown fox
+jumps over
+
+the dog
+--- out
+The quick
+brown fox
+jumps over
+
+the dog
+--- in
+5
+a b c d e f
+extraordinary x
+--- out
+a b c
+d e f
+extraordinary
+x
+--- in
+1
+a b
+
+c
+--- out
+a
+b
+
+c
+--- in
+12
+schöne grüße aus köln und
+   düsseldorf   heute
+
+ende
+--- out
+schöne grüße
+aus köln und
+düsseldorf
+heute
+
+ende

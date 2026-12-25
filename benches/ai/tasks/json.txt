@@ -1,0 +1,45 @@
+The input is a JSON value over one or more lines: objects, arrays, strings, whole
+numbers, `true`, `false` and `null`. Strings have no escapes other than `\"` and
+`\\`. Print it on one line without spaces outside of strings, and with the keys
+of each object in alphabetical order. A key appears once in each object. If the
+input isn't correct JSON, print `error`. Write the parser yourself, without a
+JSON library.
+--- in
+{
+  "b": [1, 2, {"d": null, "c": true}],
+  "a": "x y"
+}
+--- out
+{"a":"x y","b":[1,2,{"c":true,"d":null}]}
+--- in
+[1, 2,]
+--- out
+error
+--- in
+[]
+--- out
+[]
+--- in
+"a \"quoted\" \\ text"
+--- out
+"a \"quoted\" \\ text"
+--- in
+{"a": {}, "": [[], [[-5]]], "B": false}
+--- out
+{"":[[],[[-5]]],"B":false,"a":{}}
+--- in
+{"a" 1}
+--- out
+error
+--- in
+[1] 2
+--- out
+error
+--- in
+{"k": tru}
+--- out
+error
+--- in
+{"a": [1, 2}
+--- out
+error

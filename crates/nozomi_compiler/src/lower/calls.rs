@@ -464,6 +464,7 @@ impl<'a> Lowerer<'a> {
             ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
+            ("Io", "read_all") => return std(Kind::Std("io.read_all", vec![])),
             (_, "MAX") if int => return std(Kind::Limit("MAX")),
             (_, "MIN") if int => return std(Kind::Limit("MIN")),
             (_, "PI") if float => return std(Kind::Limit("PI")),

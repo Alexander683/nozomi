@@ -32,6 +32,32 @@ impl Parser<'_> {
         Ok(pat)
     }
 
+    /// A pattern that isn't in brackets, where `.Rect w, h` and `a, b` are
+    /// habits from other languages.
+    pub(super) fn pattern_without_commas(&mut self) -> PResult<Pat> {
+        let start = self.peek().span.start;
+        let mut pat = self.pattern()?;
+        if !self.at_p(Punct::Comma) {
+            return Ok(pat);
+        }
+        let (mut items, mut commas) = (Vec::new(), Vec::new());
+        while self.at_p(Punct::Comma) {
+            commas.push((self.bump().span, String::new()));
+            items.push(self.pattern()?);
+        }
+        let range = self.span_from(start);
+        if let PatKind::Variant { args, record: None, .. } = &mut pat.kind {
+            args.extend(items);
+            let help = "write `.Rect width height`";
+            self.mistake(range, "the values of a variant have no commas between them", help, commas);
+            return Ok(pat);
+        }
+        let edits = vec![(start..start, "(".to_string()), (range.end..range.end, ")".to_string())];
+        self.mistake(range.clone(), "a tuple needs parentheses", "write `(a, b)`", edits);
+        items.insert(0, pat);
+        Ok(Pat { kind: PatKind::Tuple(items), span: range })
+    }
+
     /// A `|` at the start of a line opens the next arm, never an
     /// alternative.
     pub(super) fn pipe_starts_arm(&self) -> bool {

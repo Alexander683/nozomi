@@ -1,0 +1,53 @@
+Each line of the input is a calculation with whole numbers, `+`, `-`, `*`, `/`,
+parentheses, and spaces that mean nothing. `*` and `/` come before `+` and `-`,
+and operators of the same rank go from left to right. A `-` can also stand
+before a number, a parenthesis or another such `-`: `-(2 - -3)`. `/` drops the
+fraction, so `-7 / 2` is -3.
+
+Print the result of each line, `error: zero` if it divides by zero, and
+`error: syntax` if it isn't a whole calculation. A line with a syntax error
+prints that, also when it divides by zero. All values fit in 64 bits.
+--- in
+1 + 2 * 3
+(1 + 2) * 3
+4 / (2 - 2)
+2 +
+--- out
+7
+9
+error: zero
+error: syntax
+--- in
+-(2 - -3)
+-7 / 2
+100 / 5 / 2
+10 - 4 - 3
+--- out
+-5
+-3
+10
+3
+--- in
+((4)
+4)
+
+1 2
+* 3
+--- out
+error: syntax
+error: syntax
+error: syntax
+error: syntax
+error: syntax
+--- in
+2*(3+4)*5-1
+--5
+1/0+
+-2*-3
+(8/(3-1))-(6-10)
+--- out
+69
+5
+error: syntax
+6
+8

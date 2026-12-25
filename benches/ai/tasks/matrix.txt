@@ -1,0 +1,48 @@
+The input has two matrices of whole numbers with an empty line between them.
+Each row is a line of numbers separated by one space. Print their product in the
+same form, or `error: AxB and CxD` with the rows and columns of both, such as
+`error: 2x3 and 2x3`, if they can't be multiplied.
+--- in
+1 2
+3 4
+
+5 6
+7 8
+--- out
+19 22
+43 50
+--- in
+1 2 3
+4 5 6
+
+1 2 3
+4 5 6
+--- out
+error: 2x3 and 2x3
+--- in
+1 2 3
+
+1
+-2
+3
+--- out
+6
+--- in
+2
+3
+
+4 5 6
+--- out
+8 10 12
+12 15 18
+--- in
+1 0
+0 1
+5 5
+
+9 8 7
+6 5 4
+--- out
+9 8 7
+6 5 4
+75 65 55

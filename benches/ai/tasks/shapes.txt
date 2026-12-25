@@ -1,0 +1,41 @@
+Each line of the input is a shape with its sizes, which can have decimals:
+`circle R`, `rect W H` or `triangle A B C` with its three sides. Print the area
+and the way around of each with two decimals: `rect 12.00 14.00`. For a triangle
+that can't exist, because one side is as long as the other two together or longer,
+print `triangle impossible`. At the end, print `largest KIND AREA` for the shape
+with the largest area, the first one if several have it, or `largest none` if
+there is no shape with an area.
+--- in
+rect 3 4
+circle 1
+triangle 3 4 5
+--- out
+rect 12.00 14.00
+circle 3.14 6.28
+triangle 6.00 12.00
+largest rect 12.00
+--- in
+triangle 1 2 3
+--- out
+triangle impossible
+largest none
+--- in
+rect 2.5 2
+rect 5 1
+triangle 2 2 2
+triangle 1 1 5
+--- out
+rect 5.00 9.00
+rect 5.00 12.00
+triangle 1.73 6.00
+triangle impossible
+largest rect 5.00
+--- in
+circle 0.5
+circle 10.25
+rect 100 0.01
+--- out
+circle 0.79 3.14
+circle 330.06 64.40
+rect 1.00 200.02
+largest circle 330.06

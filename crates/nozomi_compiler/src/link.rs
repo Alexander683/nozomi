@@ -21,7 +21,7 @@ mod type_names;
 use crate::ast::*;
 use crate::check::CheckError;
 use crate::dyn_traits;
-use crate::fix::{Applies, Fix};
+use crate::fix::{Applies, Edit, Fix};
 use crate::rust_crates::{is_number, Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use nozomi_syntax::lexer::{lex, Keyword, TokenKind};
 use std::collections::{HashMap, HashSet};
@@ -356,7 +356,11 @@ impl Linker {
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
-        self.errors.extend(errors.into_iter().map(|e| CheckError::new("syntax", &e.range, e.message)));
+        self.errors.extend(errors.into_iter().map(|e| {
+            let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new }).collect();
+            let fix = (!edits.is_empty()).then_some(Fix { applies: Applies::Machine, edits });
+            CheckError { help: e.help, fix, ..CheckError::new("syntax", &e.range, e.message) }
+        }));
         type_names::wrappers_as_structs(file.items)
     }
 
@@ -932,18 +936,30 @@ impl Linker {
     /// An unknown name that is a module somewhere: say how to reach it.
     fn suggest(&mut self, name: &str, span: &Span) {
         if STD.iter().any(|s| s.0 == name) {
-            self.error(
-                "unknown-name",
-                span,
-                format!("`{name}` is not defined"),
-                Some(format!("it is in the standard library: add `use Nozomi.{name}`")),
-            );
+            let line = format!("use Nozomi.{name}");
+            let help = format!("it is in the standard library: add `{line}`");
+            let fix = self.with_use_line(&line, span);
+            let message = format!("`{name}` is not defined");
+            self.error("unknown-name", span, message, Some(help));
+            if let Some(e) = self.errors.last_mut().filter(|e| e.span == *span) {
+                e.fix = fix;
+            }
         } else if let Some(m) =
             self.modules.iter().find(|m| !m.std && !m.name.is_empty() && m.name.rsplit('.').next() == Some(name))
         {
             let help = format!("add `use Crate.{}`", m.name);
             self.error("unknown-name", span, format!("`{name}` is not defined"), Some(help));
         }
+    }
+
+    /// Adds a `use` line to the file that `at` is in.
+    fn with_use_line(&self, line: &str, at: &Span) -> Option<Fix> {
+        let module = self.modules.iter().find(|m| m.range.contains(&at.start))?;
+        let (place, end) = match module.use_lines.first() {
+            Some((_, first)) => (first.start, "\n"),
+            None => (module.range.start, "\n\n"),
+        };
+        Fix::replace(Applies::Machine, place..place, format!("{line}{end}"))
     }
 
     fn use_line(&mut self, path: &[String], span: &Span) {

@@ -1,0 +1,32 @@
+Count the words in a text. A word is a run of the letters a to z; upper case
+counts as lower case, and everything else separates words. Print each word and
+its count, `the 3`, one per line: the highest count first, and words with the
+same count in alphabetical order.
+--- in
+The cat saw the dog.
+The dog ran!
+--- out
+the 3
+dog 2
+cat 1
+ran 1
+saw 1
+--- in
+one
+--- out
+one 1
+--- in
+Don't stop; don't STOP
+
+42 stop-signs
+--- out
+stop 3
+don 2
+t 2
+signs 1
+--- in
+b a c a b c a
+--- out
+a 3
+b 2
+c 2

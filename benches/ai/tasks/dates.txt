@@ -1,0 +1,40 @@
+Each line of the input has one or two dates such as `2026-12-25`. For one date,
+print its day of the week: `Friday`. For two, print the number of days from the
+first to the second, which is negative if the second is earlier. For a date that
+doesn't exist, such as `2026-02-30`, print `error DATE`, for the first such date in
+the line. Years go from 1600 to 2400, with the leap years of today's calendar.
+Calculate this yourself, without a library for dates.
+--- in
+2026-12-25
+2026-12-24 2027-01-01
+2026-02-30
+--- out
+Friday
+8
+error 2026-02-30
+--- in
+2000-02-29
+1900-02-29
+2024-03-01 2024-02-28
+--- out
+Tuesday
+error 1900-02-29
+-2
+--- in
+1600-01-01 2400-12-31
+1600-01-01
+2400-02-29
+--- out
+292559
+Saturday
+Tuesday
+--- in
+2026-13-01
+2026-00-10 2026-01-32
+2026-01-01 2026-04-31
+1999-12-31 1999-12-31
+--- out
+error 2026-13-01
+error 2026-00-10
+error 2026-04-31
+0

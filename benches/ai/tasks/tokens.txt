@@ -1,0 +1,78 @@
+Split a small program into tokens. Print one line for each token: its line number
+(the first is 1), its kind and its text, as in `2 name total`. The kinds are:
+
+- `name`: letters, digits and `_`, not starting with a digit. The names `if`,
+  `else`, `while` and `let` are of the kind `word`;
+- `number`: digits;
+- `text`: everything from one `"` to the next one in the same line, printed with
+  its quotes;
+- `sign`: `==`, `!=`, `<=`, `>=`, or one of `+ - * / = < > ( ) { } ;`
+
+Spaces separate tokens and are left out. `//` starts a comment that goes to the
+end of the line. For any other character, or a `"` that isn't closed in its line,
+print `LINE error CHARACTER` (the character is the quote in that case) and stop.
+Letters are a to z and A to Z.
+--- in
+let x = 10; // ten
+while x >= 2 {
+--- out
+1 word let
+1 name x
+1 sign =
+1 number 10
+1 sign ;
+2 word while
+2 name x
+2 sign >=
+2 number 2
+2 sign {
+--- in
+a==b!=c<=d=e
+--- out
+1 name a
+1 sign ==
+1 name b
+1 sign !=
+1 name c
+1 sign <=
+1 name d
+1 sign =
+1 name e
+--- in
+print("a // b" + "c")
+if_ 12ab _x1
+--- out
+1 name print
+1 sign (
+1 text "a // b"
+1 sign +
+1 text "c"
+1 sign )
+2 name if_
+2 number 12
+2 name ab
+2 name _x1
+--- in
+x = 5 ? 3
+y
+--- out
+1 name x
+1 sign =
+1 number 5
+1 error ?
+--- in
+ok;
+
+s = "abc
+t = 1
+--- out
+1 name ok
+1 sign ;
+3 name s
+3 sign =
+3 error "
+--- in
+a ! b
+--- out
+1 name a
+1 error !

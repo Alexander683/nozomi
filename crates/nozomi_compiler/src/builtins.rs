@@ -31,7 +31,7 @@ pub const STAND_INS: &[&str] = &[
     "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_whitespace is_uppercase is_lowercase to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
     "Vector.new Vector.from Vector.filled Map.new String.new String.from, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
-    "Fs.read Fs.write Io.read_line",
+    "Fs.read Fs.write Io.read_line Io.read_all",
     "Atomic.new; Atomic: load store swap fetch_add fetch_sub",
     "f32x8.all f32x8.load f32x8.from; f32x8: store equal less greater min max abs sqrt sum largest smallest; boolx8: any all count places choose",
 ];
@@ -722,7 +722,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
             format!("Intrinsics.{name}")
         }
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
-        ("Io", "read_line") => return call(it, "Io.read_line", None, vec![], span),
+        ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span),
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from") => "String.from".to_string(),
         ("Atomic", "new") => "Atomic.new".to_string(),
@@ -1439,13 +1439,17 @@ pub fn call<'a>(
                 Err(e) => Value::err(Value::str(e.to_string())),
             })
         }
+        "Io.read_all" => {
+            it.flush();
+            std::io::read_to_string(std::io::stdin()).map(Value::str).or_else(|e| err(span, e.to_string()))
+        }
         "Io.read_line" => {
             it.flush();
             let mut line = String::new();
             Ok(match std::io::stdin().read_line(&mut line) {
                 Ok(0) => Value::none(),
                 Ok(_) => Value::some(Value::str(line.trim_end_matches(['\n', '\r']))),
-                Err(e) => Value::err(Value::str(e.to_string())),
+                Err(e) => return err(span, e.to_string()),
             })
         }
         _ => err(span, format!("`{name}` isn't available in the interpreter")),

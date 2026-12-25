@@ -1,11 +1,20 @@
 //! Every example in the guide for AI is right: it has no error or warning, is
 //! formatted, and prints the text that follows it.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+/// What the example that reads its input gets.
+const INPUT: &str = "tea 3\nlamp 5\ntea 4\n";
 
 fn nozomi(args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nozomi"));
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    // Most commands end without reading it.
+    let _ = child.stdin.take().unwrap().write_all(INPUT.as_bytes());
+    let out = child.wait_with_output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 

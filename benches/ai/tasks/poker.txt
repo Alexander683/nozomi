@@ -1,0 +1,40 @@
+Each line of the input has five different playing cards such as `TH`: the rank (2 to
+9, T, J, Q, K, A) and the suit (C, D, H, S), separated by one space. Print what each
+hand is: `straight flush`, `four of a kind`, `full house`, `flush`, `straight`,
+`three of a kind`, `two pairs`, `pair` or `high card`. Only the best name counts. In
+a straight, the five ranks follow each other, and an ace can also stand before the 2.
+After the name, print the rank that counts, as one character: the rank of the four,
+of the three, or of the (higher) pair, and for all others the highest card. That is
+5 for the straight A 2 3 4 5.
+--- in
+TH JH QH KH AH
+2C 2D 9S 9H KD
+3C 5D 7H 9S JC
+--- out
+straight flush A
+two pairs 9
+high card J
+--- in
+AC 2D 3H 4S 5C
+AC 2C 3C 4C 5C
+QC KD AH 2S 3C
+--- out
+straight 5
+straight flush 5
+high card A
+--- in
+7C 7D 7H 2S 2C
+7C 2D 2H 2S 2C
+9H 2H 4H 6H TH
+--- out
+full house 7
+four of a kind 2
+flush T
+--- in
+6C 6D 6H 2S 3C
+2C 3D 4H 6S 6C
+9C TD JH QS KC
+--- out
+three of a kind 6
+pair 6
+straight K

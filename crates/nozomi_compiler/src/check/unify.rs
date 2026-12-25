@@ -61,6 +61,19 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// What is open in a type that meets an error stays unknown.
+    fn give_up(&mut self, t: &Ty) {
+        match self.resolve(t) {
+            Ty::Var(x) => self.vars[x as usize].link = Some(Ty::Error),
+            Ty::Con(_, items) | Ty::Tuple(items) => items.iter().for_each(|t| self.give_up(t)),
+            Ty::Fn(params, ret) => {
+                params.iter().for_each(|p| self.give_up(&p.ty));
+                self.give_up(&ret);
+            }
+            _ => {}
+        }
+    }
+
     /// Unify; on failure return the two clashing types, fully resolved.
     pub(super) fn unify(&mut self, a: &Ty, b: &Ty, at: &Span) -> Result<(), (Ty, Ty)> {
         let a = self.resolve(a);
@@ -72,7 +85,10 @@ impl<'a> Checker<'a> {
                 self.vars[*x as usize].link = Some(Ty::Error);
                 Ok(())
             }
-            (Ty::Error, _) | (_, Ty::Error) => Ok(()),
+            (Ty::Error, t) | (t, Ty::Error) => {
+                self.give_up(t);
+                Ok(())
+            }
             (Ty::Var(x), Ty::Var(y)) if x == y => Ok(()),
             (Ty::Param(a2), Ty::Param(b2)) if a2 == b2 => Ok(()),
             (Ty::Var(x), Ty::Var(y)) => {

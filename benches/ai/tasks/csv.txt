@@ -1,0 +1,43 @@
+The input is a CSV file, and its first line has the names of the columns. Fields
+are separated by commas. A field in double quotes can have commas in it, and `""`
+in it stands for one quote. All lines have the same number of fields. Print the
+table with spaces after each field, so that every column is as wide as its widest
+field and there are two spaces between columns. Print no spaces at the end of a
+line. Below the first line, print a line with a `-` for each character of the
+column's width, also with two spaces between columns.
+--- in
+name,price
+tea,5
+"milk, fresh",12
+--- out
+name         price
+-----------  -----
+tea          5
+milk, fresh  12
+--- in
+a
+1
+--- out
+a
+-
+1
+--- in
+x,y,z
+"say ""hi""",,3
+,"",
+long value,"a,b",c
+--- out
+x           y    z
+----------  ---  -
+say "hi"         3
+
+long value  a,b  c
+--- in
+id,städte
+1,Köln
+22,Ulm
+--- out
+id  städte
+--  ------
+1   Köln
+22  Ulm

@@ -1,0 +1,52 @@
+Keep the stock of a shop. The lines of the input are:
+
+- `add NAME COUNT PRICE`: add COUNT items, and set their price. The price is in
+  cents. A new item is added at the end of the stock.
+- `sell NAME COUNT`: take COUNT items out and print `sold NAME for EUROS`, the
+  count times the price. If the item was never added, print `no NAME`. If there
+  are too few, print `only N NAME` and sell nothing. An item stays in the stock
+  when its count is 0.
+- `list`: print `NAME COUNT PRICE` for every item, in the order in which they
+  were first added, and then `total EUROS` for the whole stock.
+
+Euros have two decimals: `12.50`. Names have no spaces.
+--- in
+add tea 10 250
+sell tea 3
+sell milk 1
+list
+--- out
+sold tea for 7.50
+no milk
+tea 7 2.50
+total 17.50
+--- in
+list
+--- out
+total 0.00
+--- in
+add a 1 5
+add b 2 100
+add a 4 99
+sell a 6
+sell a 5
+sell a 1
+list
+--- out
+only 5 a
+sold a for 4.95
+only 0 a
+a 0 0.99
+b 2 1.00
+total 2.00
+--- in
+add pen 1000 7
+sell pen 1
+sell pen 999
+add pen 1 8
+list
+--- out
+sold pen for 0.07
+sold pen for 69.93
+pen 1 0.08
+total 0.08

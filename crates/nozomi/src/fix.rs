@@ -68,7 +68,8 @@ fn fix(path: &str, source: &str) -> (String, Vec<String>) {
         let count = |all: &[CheckError]| all.iter().filter(|o| name(o) == name(e)).count();
         let after = check(path, &new);
         let left = problems(&after).map(|p| p.0).unwrap_or_default();
-        let is_worse = after.is_err() && (result.is_ok() || left.iter().any(|e| e.code == "syntax"));
+        let unread = |all: &[CheckError]| all.iter().filter(|e| e.code == "syntax").count();
+        let is_worse = after.is_err() && (result.is_ok() || unread(left) > unread(all));
         let is_solved = count(left) < count(all) && !is_worse;
         if !is_solved || matches!(after, Err(BuildError::Tool(_))) {
             refused.push(name(e));

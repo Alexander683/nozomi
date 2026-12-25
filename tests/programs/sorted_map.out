@@ -10,3 +10,4 @@ carl
 Some 3 None false Some 4
 Some ("ann", 1) Some ("eve", 4) 2
 0 true true true
+["ant", "bee", "cat"] [1, 2, 0] [("ant", 1), ("bee", 2), ("cat", 0)]

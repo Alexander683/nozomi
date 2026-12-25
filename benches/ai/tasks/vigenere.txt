@@ -1,0 +1,28 @@
+Each line of the input is `encode KEY TEXT` or `decode KEY TEXT`, with a key of
+small letters. To encode, move each letter of the text forward in the alphabet by
+the place of the next letter of the key (a is 0, b is 1), going from z back to a
+and starting the key again when it ends. Capitals stay capitals. Other
+characters stay as they are and use up no letter of the key. `decode` undoes
+this. Print each result.
+--- in
+encode lemon Attack at Dawn!
+decode b Bcd
+--- out
+Lxfopv ef Rnhr!
+Abc
+--- in
+encode a Same text, 123
+encode zz abc xyz
+--- out
+Same text, 123
+zab wxy
+--- in
+decode lemon Lxfopv ef Rnhr!
+--- out
+Attack at Dawn!
+--- in
+encode key The quick, brown fox
+decode key Dlc aygmo, zbsux jmh
+--- out
+Dlc aygmo, zbsux jmh
+The quick, brown fox

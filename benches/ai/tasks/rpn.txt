@@ -1,0 +1,50 @@
+Each line of the input is a calculation in reverse Polish notation with whole
+numbers and the operators `+`, `-`, `*` and `/`, separated by one space: `3 4 -`
+is 3 - 4. `/` drops the fraction, so `-7 2 /` is -3. Print the result of each
+line, or one of these:
+
+- `error: stack` if an operator finds fewer than two values, or if the line
+  doesn't end with exactly one value;
+- `error: zero` for a division by zero;
+- `error: token X` for a token X that is neither a whole number nor an operator.
+
+The first error in a line, from left to right, is the one to print. All values
+fit in 64 bits.
+--- in
+3 4 -
+1 0 /
+1 2
+5 x +
+--- out
+-1
+error: zero
+error: stack
+error: token x
+--- in
+-7 2 /
+7 -2 /
+2 3 4 * +
+--- out
+-3
+-3
+14
+--- in
++
+1 +
+1 2 + 3 + 4 *
+10 5 5 - /
+--- out
+error: stack
+error: stack
+24
+error: zero
+--- in
+1 2 foo bar
+9
+1 0 / x
+-3 -4 *
+--- out
+error: token foo
+9
+error: zero
+12

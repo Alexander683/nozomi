@@ -275,9 +275,16 @@ impl Parser<'_> {
                 let payload = if p.at_p(Punct::LBrace) {
                     VariantPayload::Record(p.record_field_types()?)
                 } else {
-                    let mut tys = Vec::new();
+                    let (mut tys, mut commas, start) = (Vec::new(), Vec::new(), p.peek().span.start);
                     while !p.at_line_end() && !p.at_ident_text("from") {
                         tys.push(p.ty_atom()?);
+                        if p.at_p(Punct::Comma) {
+                            commas.push((p.bump().span, String::new()));
+                        }
+                    }
+                    if !commas.is_empty() {
+                        let message = "the types of a variant have no commas between them";
+                        p.mistake(p.span_from(start), message, "write `| Rect f64 f64`", commas);
                     }
                     if tys.is_empty() {
                         VariantPayload::None

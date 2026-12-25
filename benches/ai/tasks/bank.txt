@@ -1,0 +1,55 @@
+Keep the accounts of a bank. The lines of the input are `open NAME`,
+`deposit NAME AMOUNT`, `withdraw NAME AMOUNT` and `transfer FROM TO AMOUNT`, with
+whole amounts above 0. Every line that can't be done changes nothing and prints
+one of these errors with its line number (the first line is 1):
+
+- `line 3: NAME exists` when the account to open is there already;
+- `line 3: no account NAME` when an account isn't there. In a transfer, FROM is
+  checked first;
+- `line 3: NAME has only BALANCE` when there is too little in it;
+- `line 3: same account` for a transfer from an account to itself, checked after
+  that the account exists.
+
+At the end, print `NAME BALANCE` for each account in alphabetical order.
+--- in
+open bob
+open ann
+deposit ann 50
+transfer ann bob 20
+withdraw bob 30
+--- out
+line 5: bob has only 20
+ann 30
+bob 20
+--- in
+open a
+open a
+deposit b 1
+transfer a c 1
+transfer x y 1
+transfer a a 5
+--- out
+line 2: a exists
+line 3: no account b
+line 4: no account c
+line 5: no account x
+line 6: same account
+a 0
+--- in
+open z
+deposit z 100
+withdraw z 100
+withdraw z 1
+open y
+transfer z y 1
+transfer y z 1
+--- out
+line 4: z has only 0
+line 6: z has only 0
+line 7: y has only 0
+y 0
+z 0
+--- in
+transfer q q 1
+--- out
+line 1: no account q

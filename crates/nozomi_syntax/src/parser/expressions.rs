@@ -170,7 +170,7 @@ impl Parser<'_> {
             return false;
         }
         match t.kind {
-            K::Ident => !matches!(self.text(), "as" | "deriving" | "from" | "do"),
+            K::Ident => !matches!(self.text(), "as" | "deriving" | "do"),
             K::Lit | K::P(Punct::LParen) | K::P(Punct::LBracket) | K::P(Punct::Amp) | K::P(Punct::Tilde) => true,
             K::P(Punct::LBrace) => true,
             K::P(Punct::Dot) => !t.first_on_line && self.peek_at(1).kind == K::Ident,
@@ -599,7 +599,7 @@ impl Parser<'_> {
                 let (scrutinee, arms) = self.node(NodeKind::MatchExpr, |p| {
                     p.bump();
                     let scrutinee = p.expr()?;
-                    p.expect_kw(Keyword::With)?;
+                    p.expect_word_before_block(start, Keyword::With)?;
                     Ok((scrutinee, p.node(NodeKind::Block, |p| p.arms())?))
                 })?;
                 ExprKind::Match { scrutinee: Box::new(scrutinee), arms }
@@ -686,7 +686,7 @@ impl Parser<'_> {
             let pat = self.node(NodeKind::Pattern, |p| p.pattern())?;
             self.expect_p(Punct::Assign)?;
             let value = self.expr()?;
-            self.expect_kw(Keyword::Then)?;
+            self.expect_word_before_block(start, Keyword::Then)?;
             let then = self.with_else_taken(true, |p| p.body())?;
             let else_ = self.else_branch()?;
             return Ok(Expr {
@@ -695,7 +695,7 @@ impl Parser<'_> {
             });
         }
         let cond = self.expr()?;
-        self.expect_kw(Keyword::Then)?;
+        self.expect_word_before_block(start, Keyword::Then)?;
         let then = self.with_else_taken(true, |p| p.body())?;
         let else_ = self.else_branch()?;
         Ok(Expr {
@@ -747,8 +747,22 @@ impl Parser<'_> {
             }
             let r = self.node(NodeKind::Arm, |p| {
                 p.bump(); // |
-                let pat = p.node(NodeKind::Pattern, |p| p.pattern())?;
-                let guard = if p.eat_kw(Keyword::When) { Some(p.node(NodeKind::Guard, |p| p.expr())?) } else { None };
+                let pat = p.node(NodeKind::Pattern, |p| p.pattern_without_commas())?;
+                if p.at_kw(Keyword::If) {
+                    let span = p.peek().span.clone();
+                    let edit = (span.clone(), "when".to_string());
+                    p.mistake(
+                        span,
+                        "a condition on an arm starts with `when`",
+                        "`| Some n when n > 9 -> …`",
+                        vec![edit],
+                    );
+                }
+                let guard = if p.eat_kw(Keyword::When) || p.eat_kw(Keyword::If) {
+                    Some(p.node(NodeKind::Guard, |p| p.expr())?)
+                } else {
+                    None
+                };
                 // `| job <- jobs.recv -> …`: a `select` arm waits.
                 if p.at_p(Punct::Lt) && p.peek_at(1).kind == K::P(Punct::Minus) {
                     p.bump();

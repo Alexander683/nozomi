@@ -187,9 +187,12 @@ impl<'a> Checker<'a> {
         let s = self.show(&rt);
         let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")).or_else(|| r.get(&format!("({name})"))));
         match why {
-            Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
-            None => self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")),
-        };
+            Some(why) => drop(self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}"))),
+            None => {
+                let help = self.member_hint(&rt, name);
+                self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")).help = help;
+            }
+        }
         Ty::Error
     }
 
@@ -331,9 +334,16 @@ impl<'a> Checker<'a> {
         match self.refused.and_then(|r| r.get(&format!("{tn}.{name}"))) {
             Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
             None => {
-                let can_derive = name == "default" && self.structs.contains_key(&tn);
+                let help = if name == "default" && self.structs.contains_key(&tn) {
+                    Some(format!("derive it: `struct {tn} deriving Default`"))
+                } else {
+                    self.function_hint(&tn, name)
+                };
                 let e = self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined"));
-                e.help = can_derive.then(|| format!("derive it: `struct {tn} deriving Default`"));
+                e.help = help;
+                if (tn.as_str(), name) == ("Io", "lines") {
+                    e.fix = Fix::replace(Applies::Machine, span.clone(), "Io.read_all.lines");
+                }
                 e
             }
         };
@@ -357,11 +367,15 @@ impl<'a> Checker<'a> {
                 con(lanes(n).expect("a SIMD type").0)
             }
             Ty::Con(n, _) if n == "Map" => {
+                let _ = self.unify(idx, &Ty::Error, span);
                 let e = self.error("type-mismatch", span, "reading `m[k]` isn't allowed");
                 e.help = Some("write `m.get k`, which returns an Option (D267)".into());
                 Ty::Error
             }
-            Ty::Error => Ty::Error,
+            Ty::Error => {
+                let _ = self.unify(idx, &Ty::Error, span);
+                Ty::Error
+            }
             other if self.is_rust(other) => {
                 let one = matches!(self.resolve(idx), Ty::Var(v) if self.vars[v as usize].kind != Kind::Any);
                 if one {
@@ -377,8 +391,11 @@ impl<'a> Checker<'a> {
                 self.rust_operator(INDEX, &given, span)
             }
             other => {
+                let _ = self.unify(idx, &Ty::Error, span);
                 let s = self.show(other);
-                self.error("type-mismatch", span, format!("a `{s}` can't be indexed"));
+                let has_get = matches!(other, Ty::Con(n, _) if self.has_method(n, "get"));
+                let e = self.error("type-mismatch", span, format!("a `{s}` can't be indexed"));
+                e.help = has_get.then(|| "write `.get key`, which returns an Option".into());
                 Ty::Error
             }
         }
@@ -404,7 +421,7 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn has_method(&self, tn: &str, name: &str) -> bool {
+    pub(super) fn has_method(&self, tn: &str, name: &str) -> bool {
         self.methods.get(tn).is_some_and(|ms| ms.iter().any(|(m, _)| m == name))
     }
 
@@ -594,6 +611,7 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Fs", "read") => "String -> Result<String, Io.Error>",
         ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
         ("Io", "read_line") => "String?",
+        ("Io", "read_all") => "String",
         ("Ptr", "null_mut") => "MutPtr<T>",
         ("Ptr", "null") => "ConstPtr<T>",
         ("Ptr", "from_mut") => "T -> MutPtr<T>",

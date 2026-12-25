@@ -1,0 +1,10 @@
+error[type-mismatch]: a `Vector<u32>` has no field or method `length`
+error[type-mismatch]: a `String` has no field or method `to_uppercase`
+error[type-mismatch]: a `u32` has no field or method `to_string`
+error[type-mismatch]: a `Cat` has no field or method `greting`
+error[type-mismatch]: a `Cat` has no field or method `nmae`
+error[type-mismatch]: a `Cat` has no field or method `wings`
+error[type-mismatch]: a `SortedMap<u32, u32>` can't be indexed
+error[type-mismatch]: a `SortedMap<u32, u32>` has no field or method `has`
+error[type-mismatch]: a `SortedMap<u32, u32>` has no field or method `average`
+error[unknown-name]: `Io.lines` isn't defined

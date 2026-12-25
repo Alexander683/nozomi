@@ -236,11 +236,20 @@ impl Tree {
     }
 }
 
-/// A parse error: a range and a message. Errors never stop the parse.
+/// A parse error. Errors never stop the parse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub range: std::ops::Range<usize>,
     pub message: String,
+    pub help: Option<String>,
+    /// Changes to the text that make it right.
+    pub edits: Vec<(std::ops::Range<usize>, String)>,
+}
+
+impl ParseError {
+    pub fn new(range: std::ops::Range<usize>, message: impl Into<String>) -> ParseError {
+        ParseError { range, message: message.into(), help: None, edits: Vec::new() }
+    }
 }
 
 /// A finished parse: the tree and every error found along the way.
@@ -356,7 +365,7 @@ impl<'a> Builder<'a> {
 
     /// Record an error at `range`.
     pub fn error(&mut self, range: std::ops::Range<usize>, message: impl Into<String>) {
-        self.errors.push(ParseError { range, message: message.into() });
+        self.errors.push(ParseError::new(range, message));
     }
 
     /// Close the tree, attaching whatever trivia is left, and hand it back.

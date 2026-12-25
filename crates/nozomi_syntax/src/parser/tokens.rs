@@ -52,12 +52,7 @@ pub(super) fn layout_lexed(lexed: &Lexed, source: &str, base: usize, errors: &mu
         .iter()
         .map(|e| (&e.range, &e.message))
         .chain(layouted.errors.iter().map(|e| (&e.range, &e.message)));
-    errors.extend(
-        found.map(|(range, message)| ParseError {
-            range: range.start + base..range.end + base,
-            message: message.clone(),
-        }),
-    );
+    errors.extend(found.map(|(range, message)| ParseError::new(range.start + base..range.end + base, message)));
     let end = source.len() + base;
     let events = &layouted.events;
     let mut out: Vec<Tok> = Vec::with_capacity(events.len() + 1);

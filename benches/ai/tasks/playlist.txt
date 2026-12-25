@@ -1,0 +1,71 @@
+Keep a list of songs, and which one is playing. Song names have no spaces, and
+none is in the list twice. The lines of the input are:
+
+- `add SONG`: add it at the end. The first song added to an empty list starts to
+  play.
+- `after OLD NEW`: add the song NEW right after OLD.
+- `remove SONG`: remove it. If it was playing, the next one plays, or the first
+  one if it was the last.
+- `next` and `back`: play the next or the previous song. After the last comes the
+  first, and the other way round.
+- `show`: print all songs separated by one space, with a `*` before the one that is
+  playing, or `empty`.
+
+A line that names a song which isn't there, or adds one which is, prints
+`error: SONG` and changes nothing. In `after`, OLD is checked first. `next` and
+`back` do nothing when the list is empty.
+--- in
+add a
+add b
+after a c
+show
+next
+remove c
+show
+--- out
+*a c b
+a *b
+--- in
+show
+next
+add x
+back
+remove x
+show
+add y
+show
+--- out
+empty
+empty
+*y
+--- in
+add a
+add a
+after z a
+after a a
+remove q
+show
+--- out
+error: a
+error: z
+error: a
+error: q
+*a
+--- in
+add a
+add b
+add c
+back
+show
+remove c
+show
+back
+remove a
+show
+next
+show
+--- out
+a b *c
+*a b
+*b
+*b
