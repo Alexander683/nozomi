@@ -1,0 +1,4 @@
+error[unsupported]: a view of some fields isn't supported yet
+error[annotation-needed]: `new` has a type that isn't written yet
+error[syntax]: leave out `'a`: Nozomi has no lifetimes
+error[unsupported]: a view of some fields isn't supported yet

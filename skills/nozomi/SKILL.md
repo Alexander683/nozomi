@@ -465,6 +465,8 @@ let main () =
 
 Everything in it is public, unless there is a `shapes.nzi` with the public
 types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
+`nozomi interface shapes.nz` prints a draft of it: remove what is private, and
+write a type for each `_`.
 
 `Set`, `List`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under

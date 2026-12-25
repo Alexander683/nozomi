@@ -23,6 +23,7 @@ use crate::check::CheckError;
 use crate::dyn_traits;
 use crate::fix::{Applies, Fix};
 use crate::rust_crates::{Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
+use nozomi_syntax::lexer::{lex, Keyword, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -316,9 +317,11 @@ impl Linker {
         let start = self.sources.add(path, text);
         let range = start..start + text.len();
         let mut items = self.parse(range.clone());
+        self.left_out(range.clone());
         let interface = interface.map(|(nzi, text)| {
             let start = self.sources.add(nzi.clone(), &text);
             let listed = self.parse(start..start + text.len());
+            self.left_out(start..start + text.len());
             self.apply_interface(&nzi, listed, &mut items)
         });
         self.add_impls(&mut items);
@@ -355,6 +358,25 @@ impl Linker {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
         self.errors.extend(errors.into_iter().map(|e| CheckError::new("syntax", &e.range, e.message)));
         type_names::wrappers_as_structs(file.items)
+    }
+
+    /// What the parser reads and leaves out: `'a`, which nothing in a program
+    /// needs, and `async`.
+    fn left_out(&mut self, part: Span) {
+        let text = &self.sources.text[part.clone()];
+        if !text.contains('\'') && !text.contains("async") {
+            return;
+        }
+        for t in lex(text).tokens {
+            let span = part.start + t.range.start..part.start + t.range.end;
+            if t.kind == TokenKind::Lifetime {
+                let message = format!("leave out `{}`: Nozomi has no lifetimes", self.sources.text(&span));
+                let help = "the compiler finds out what a borrow points into".to_string();
+                self.error("syntax", &span, message, Some(help));
+            } else if t.kind == TokenKind::Keyword(Keyword::Async) {
+                self.error("unsupported", &span, "`async` isn't supported yet".into(), None);
+            }
+        }
     }
 
     /// Check what `order.nzi` lists against the items of `order.nz`, and give
@@ -524,14 +546,21 @@ impl Linker {
         out
     }
 
+    /// A `val` line that the parser skipped.
+    fn unread_val(&mut self, span: &Span) {
+        // `left_out` has an error for `async`.
+        if self.sources.text(span).contains("self {") {
+            let help = "write it without the fields: the method borrows all of them".to_string();
+            self.error("unsupported", span, "a view of some fields isn't supported yet".into(), Some(help));
+        } else if !self.sources.text(span).contains("async ") {
+            let help = "it looks like `val name : &self -> u32 -> ~label:bool -> String`".to_string();
+            self.error("syntax", span, "this `val` line can't be read".into(), Some(help));
+        }
+    }
+
     fn not_in_interface(&mut self, item: &Stmt, source: &str) {
         match item {
-            Stmt::Decl { kind: "val", span } => self.error(
-                "unsupported",
-                span,
-                "this `val` line has something that can't be checked yet".into(),
-                Some("lifetimes, `async` and field views aren't there yet".into()),
-            ),
+            Stmt::Decl { kind: "val", span } => self.unread_val(span),
             Stmt::Decl { span, kind } => {
                 self.error("unsupported", span, format!("`{kind}` isn't supported in an interface yet"), None)
             }
@@ -571,6 +600,18 @@ impl Linker {
     /// Give `def` the types of its `val` line, and compare what both write.
     /// `of` is what `Self` stands for.
     fn apply_val(&mut self, file: &str, v: ValDef, def: &mut FnDef, of: &str) {
+        let is_hole =
+            |t: &Type| crate::print::ty(t).split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "_");
+        if v.params.iter().map(|p| &p.ty).chain([&v.ret]).any(is_hole) {
+            let help = "an interface says every type: put it where the `_` is".to_string();
+            self.error(
+                "annotation-needed",
+                &v.span,
+                format!("`{}` has a type that isn't written yet", v.name),
+                Some(help),
+            );
+            return;
+        }
         let unit = matches!(&v.params[..], [ValParam { label: None, ty: Type::Tuple(t), .. }] if t.is_empty());
         let params = if unit { Vec::new() } else { v.params };
         let same = v.receiver == def.receiver
@@ -1130,6 +1171,7 @@ impl Linker {
                 }
                 t.name = self.modules[at].full(&t.name);
             }
+            Stmt::Decl { kind: "val", span } => self.unread_val(span),
             Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Decl { .. } => {}
             other => {
                 if at != 0 {
@@ -1160,6 +1202,7 @@ impl Linker {
                     self.ty(ty, generics, &t.span);
                 }
             }
+            Stmt::Decl { kind: "val", span } => self.unread_val(span),
             _ => {}
         }
     }

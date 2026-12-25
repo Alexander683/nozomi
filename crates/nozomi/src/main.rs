@@ -24,6 +24,9 @@
 //! `nozomi types <file.nz>` — print the file with the type of everything that
 //! has none in it (`nozomi_compiler::annotate`).
 //!
+//! `nozomi interface <file.nz>` — print a draft of the file's `.nzi`
+//! (`nozomi_compiler::interface`).
+//!
 //! `nozomi build <file.nz> [-o <program>] [--debug]` — compile a program to a
 //! native binary, next to the file unless `-o` names a place. It goes through
 //! Rust, so it needs `rustc` (D341). `--rust` prints the Rust instead.
@@ -68,6 +71,8 @@ nozomi explain <code>           explain an error, such as `use-after-move`:
 nozomi guide                    how to write Nozomi, for an AI: a name, such as
                                 `Json`, shows a module of the library
 nozomi types <file.nz>          show the file with every type written out
+nozomi interface <file.nz>      show a draft of its `.nzi`, with `_` for what
+                                the code doesn't say: --all, when it has one
 nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version";
@@ -102,6 +107,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "guide") {
         return guide::command(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "interface") {
+        return interface_command(&args[1..]);
     }
     if args.first().is_some_and(|a| a == "fix") {
         return fix::command(&args[1..]);
@@ -139,6 +147,35 @@ fn main() -> ExitCode {
             Err(e) => build_failed(e),
         },
         _ => fmt(path, &source),
+    }
+}
+
+/// Print a draft of a module's `.nzi`. The one it has decides what is public,
+/// so `--all` must ask for the rest (D157).
+fn interface_command(args: &[String]) -> ExitCode {
+    let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
+    let ([path], true) = (files.as_slice(), flags.iter().all(|f| *f == "--all")) else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("{path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let own = std::path::Path::new(path).with_extension("nzi");
+    if flags.is_empty() && own.exists() {
+        eprintln!("`{}` is there already: `--all` shows a draft with everything in `{path}`", own.display());
+        return ExitCode::FAILURE;
+    }
+    match nozomi_compiler::build::interface(path, &source) {
+        Ok(draft) => {
+            print!("{draft}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => build_failed(e),
     }
 }
 

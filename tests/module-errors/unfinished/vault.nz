@@ -1,0 +1,13 @@
+struct Vault
+  coins: u32
+  name: String
+
+trait Locked
+  val open : &self {coins} -> bool
+
+impl Vault
+  let new coins = Vault { coins, name: "gold" }
+  let coins &self = self.coins
+  let name &self : &String = &self.name
+  let add &mut self coins =
+    self.coins += coins

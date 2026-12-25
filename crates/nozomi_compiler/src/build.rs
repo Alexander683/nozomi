@@ -36,8 +36,55 @@ pub fn check(path: &str, source: &str) -> Result<(Vec<CheckError>, Sources), Bui
 /// The text of a file, with the type of everything it leaves without one.
 pub fn types(path: &str, source: &str) -> Result<String, BuildError> {
     let t = checked(path, source)?;
-    let open = crate::check::open_types::open_types(&t.file, &t.program.borrows, |at, name| t.names.of(at, name));
+    let name = |at: &Span, name: &str| t.names.of(at, name);
+    let open = crate::check::open_types::open_types(&t.file, &t.program.borrows, &[], name);
     Ok(crate::annotate::annotate(path, source, &t.sources, &open))
+}
+
+/// A draft of the `.nzi` for the file of a module, with `_` for each type that
+/// its code leaves open.
+pub fn interface(path: &str, source: &str) -> Result<String, BuildError> {
+    let is_open = |e: &CheckError| e.code == "annotation-needed";
+    let typed = match types(path, source) {
+        Err(BuildError::Program(errors, _)) if errors.iter().all(is_open) => types_with_holes(path, source)?,
+        other => other?,
+    };
+    let listed = std::fs::read_to_string(Path::new(path).with_extension("nzi")).unwrap_or_default();
+    Ok(crate::interface::draft(&typed, &listed))
+}
+
+/// `types` for a file with functions that nothing says the types of.
+fn types_with_holes(path: &str, source: &str) -> Result<String, BuildError> {
+    let (main, text) = program_of(path, source)?;
+    let mut holes = Vec::new();
+    // A function that calls one without types has an error without it.
+    let borrows = loop {
+        let mut l = link_for_build(&main, &text);
+        crate::interface::without(&mut l.file.items, &holes);
+        let (mut errors, _, typed, _) = check_file_typed(&l.file);
+        if errors.is_empty() {
+            match crate::lower::lower_all(&l.file, typed, &l.crates) {
+                Ok(program) => break program.borrows,
+                Err(e) => errors = e,
+            }
+        }
+        let places: Vec<usize> = errors.iter().map(|e| e.span.start).collect();
+        let more = crate::interface::around(&l.file.items, &places);
+        if more.is_empty() {
+            break Default::default();
+        }
+        holes.extend(more);
+    };
+    let l = link_for_build(&main, &text);
+    let open = crate::check::open_types::open_types(&l.file, &borrows, &holes, |at, name| l.names.of(at, name));
+    Ok(crate::annotate::annotate(path, source, &l.sources, &open))
+}
+
+/// The main file of the program that a file belongs to, and its text.
+fn program_of(path: &str, source: &str) -> Result<(String, String), BuildError> {
+    let Some(main) = crate::program::main_file(Path::new(path)) else { return Ok((path.into(), source.into())) };
+    let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
+    Ok((main.to_string_lossy().into_owned(), text))
 }
 
 fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {

@@ -254,16 +254,26 @@ pub fn pat(p: &Pat) -> String {
     }
 }
 
+/// `&(T?)` is a borrow of an Option, and `&T?` an Option of a borrow (D140).
+pub(crate) fn behind_borrow(inner: String) -> String {
+    if inner.ends_with('?') {
+        format!("({inner})")
+    } else {
+        inner
+    }
+}
+
 /// A type as the program would write it.
 pub fn ty(t: &Type) -> String {
     let all = |ts: &[Type]| ts.iter().map(ty).collect::<Vec<_>>();
     match t {
         Type::Path { segments, args } if args.is_empty() => segments.join("."),
         Type::Path { segments, args } => format!("{}<{}>", segments.join("."), all(args).join(", ")),
-        Type::Ref { mutable, inner } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty(inner)),
+        Type::Ref { mutable, inner } => format!("&{}{}", if *mutable { "mut " } else { "" }, behind_borrow(ty(inner))),
         Type::Ptr { mutable, inner } => format!("*{} {}", if *mutable { "mut" } else { "const" }, ty(inner)),
         Type::Tuple(ts) => format!("({})", all(ts).join(", ")),
         Type::Dyn(name) => format!("dyn {name}"),
+        Type::Array { elem, len: Some(len) } => format!("[{}; {}]", ty(elem), expr(len)),
         Type::Array { elem, .. } | Type::Slice(elem) => format!("[{}]", ty(elem)),
         Type::Option(t) => format!("{}?", ty(t)),
         Type::Fn { params, ret } => format!("({} -> {})", all(params).join(" -> "), ty(ret)),
