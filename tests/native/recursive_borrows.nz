@@ -1,0 +1,65 @@
+/// More types that contain themselves: with borrows, beside collections, and
+/// two that contain each other.
+use Nozomi.Heap
+struct Dir
+  name: String
+  inside: Vector<Dir>
+  best: Heap<u32>
+  parent: (u32, Dir)?
+
+struct View
+  text: &String
+  rest: View?
+
+enum Json
+  | Null
+  | Many Vector<Json>
+  | Tagged String Json
+
+struct A
+  n: u32
+  b: B?
+
+struct B
+  a: A?
+
+let last (v: &View) : &String =
+  match v.rest with
+    | Some r -> last r
+    | None -> v.text
+
+let depth (j: &Json) : u32 =
+  match j with
+    | .Null -> 0
+    | .Many all -> 1 + (all.map (fun j -> depth j)).max.unwrap_or 0
+    | .Tagged _ j -> 1 + depth j
+
+let find (d: &mut Dir) : &mut String =
+  match &mut d.parent with
+    | Some (_, p) -> &mut p.name
+    | None -> &mut d.name
+
+let main () =
+  let (one, two) = ("one", "two")
+  let v = View { text: &one, rest: Some (View { text: &two, rest: None }) }
+  print "#{last v} #{v:?}"
+  let j: Json = .Tagged "a" (.Many [.Null, .Tagged "b" .Null])
+  print "#{depth j} #{j:?}"
+  let a = A { n: 1, b: Some (B { a: Some (A { n: 2, b: None }) }) }
+  print "#{a:?}"
+  let top = Dir { name: "top", inside: [], best: Heap.new, parent: None }
+  let mut d = Dir { name: "d", inside: [], best: Heap.new, parent: Some (3, top) }
+  let name = find (&mut d)
+  name = "changed"
+  d.best.push 4
+  d.name = "own"
+  match d.parent with
+    | Some (3, Dir { name, .. }) -> print "#{name} #{d.name} #{d.best.len}"
+    | _ -> print "no"
+  let all = [j, .Null]
+  par for x in all
+    if depth x > 9 then print "deep"
+  for x in move all
+    match move x with
+      | .Tagged name (.Many items) -> print "#{name} #{items.len}"
+      | _ -> print "other"

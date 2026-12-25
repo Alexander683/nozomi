@@ -1,0 +1,20 @@
+6 17 1
+Node { key: 5, left: Some Node { key: 2, left: Some Node { key: 1, left: None, right: None }, right: Some Node { key: 3, left: None, right: None } }, right: Some Node { key: 8, left: None, right: Some Node { key: 9, left: None, right: None } } }
+true false true false
+true false 1
+false 17 6
+Node { key: 5, left: Some Node { key: 80, left: Some Node { key: 81, left: None, right: None }, right: Some Node { key: 9, left: None, right: None } }, right: None }
+170 4
+Node { key: 50, left: Some Node { key: 4, left: None, right: None }, right: Some Node { key: 80, left: Some Node { key: 81, left: None, right: None }, right: Some Node { key: 9, left: None, right: None } } }
+50 Some Node { key: 4, left: None, right: None }
+2 Node { key: 2, left: Some Node { key: 1, left: None, right: None }, right: Some Node { key: 5, left: Some Node { key: 3, left: None, right: None }, right: Some Node { key: 8, left: None, right: Some Node { key: 9, left: None, right: None } } } }
+[25, 0] 2
+4 Tree { value: "a", parts: (Some Tree { value: "c", parts: (None, Err "no") }, Ok Tree { value: "b", parts: (Some Tree { value: "c", parts: (None, Err "no") }, Err "none") }) }
+c b
+a b c c true
+Folder { name: "a", first: Some Entry { folder: Folder { name: "b", first: Some Entry { folder: Folder { name: "c", first: None }, rest: None } }, rest: Some Entry { folder: Folder { name: "c", first: None }, rest: None } } }
+If { test: Num 1, yes: Pair Sides { sign: '+', left: Zero, right: Neg (Neg (Num 3)) }, no: None } 3
+If { test: Num 1, yes: Pair Sides { sign: '+', left: Num 1, right: Neg (Neg (Num 4)) }, no: None } 5 true false
+Pair Sides { sign: '+', left: Num 1, right: Num 4 } None
+-1 6
+42 -42 true false

@@ -90,7 +90,7 @@ impl<'a> Lowerer<'a> {
         let (name, ty) = match (name, given.as_slice()) {
             ("within", [_]) => {
                 let time = xs[0].clone();
-                let nanos = ex(Kind::Field(bx(time), "nanos".into(), false), Ty::Int("u64"), span);
+                let nanos = ex(Kind::Field(bx(time), "nanos".into()), Ty::Int("u64"), span);
                 xs[0] = ex(Kind::Copy(bx(nanos)), Ty::Int("u64"), span);
                 ("within", xs[1].ty.clone())
             }

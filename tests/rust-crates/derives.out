@@ -6,3 +6,6 @@ ann + , Role::Member 1 "y" and Role::Guest
 User name:"ann" ref:(-4, 'q') roles:[Role::Guest; Role::Member 3 "x"; Role::Admin since:2020 loop:true] scores:{chess=2.0 go=1.5} tag:Tag name:"a" next:Tag name:"b" next:- 1 ann
 true [Guest, Member 3 "x", Admin { since: 2020, loop: true }]
 Ok Guest Err "nothing"
+Rule::Both first:Rule::Not Rule::Any count:2 second:Rule::Any Rule::Both first:Rule::Not Rule::Any count:2 second:Rule::Any and Rule::Any
+[Both { first: Not Any, count: 2, second: Any }]
+Any

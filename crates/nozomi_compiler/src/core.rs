@@ -228,8 +228,8 @@ pub enum TypeKind {
 pub struct Field {
     pub name: String,
     pub ty: Ty,
-    /// The type contains itself through this field, so it is stored in a
-    /// box (D278).
+    /// The type contains itself through this field, so all the fields of its
+    /// struct or variant are stored together, in one box (D278).
     pub boxed: bool,
 }
 
@@ -406,7 +406,7 @@ pub enum Kind {
     // borrow.
     Local(String),
     /// A field of a struct place, or an element of a tuple place.
-    Field(Box<Expr>, String, bool),
+    Field(Box<Expr>, String),
     /// An element of a Vector place; out of bounds traps.
     Index(Box<Expr>, Box<Expr>),
     /// What a reference points to.

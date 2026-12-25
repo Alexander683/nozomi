@@ -177,6 +177,32 @@ fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {
     }
 }
 
+/// The empty places of a tree need no memory of their own, and a value has one
+/// box, however many trees are in it.
+#[test]
+fn a_tree_has_one_box_for_each_node() {
+    let source = "struct Node
+  key: u32
+  left: Node?
+  right: Node?
+
+enum Tree
+  | Leaf
+  | Both Tree Tree
+
+let main () =
+  let node = Node { key: 1, left: None, right: None }
+  let tree: Tree = .Both .Leaf .Leaf
+  match tree with
+    | .Leaf -> print node.key
+    | .Both _ _ -> print (node.key + 1)
+";
+    let rust = nozomi_compiler::build::to_rust("tree.nz", source).map_err(show).unwrap().source;
+    let program = rust.split("mod nz {").next().unwrap();
+    assert_eq!(program.matches(": Box<").count() + program.matches("(Box<").count(), 2, "{program}");
+    assert_eq!(program.matches("Box::new(").count(), 2, "{program}");
+}
+
 /// Copy the files of a folder that differ, so Cargo doesn't rebuild the rest.
 fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

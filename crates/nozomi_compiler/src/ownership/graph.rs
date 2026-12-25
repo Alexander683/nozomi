@@ -755,7 +755,7 @@ impl Builder<'_> {
                 Some(&local) => Place::of(local),
                 None => Place::of(self.held(vec![], &e.span)),
             },
-            Kind::Field(b, name, _) => self.place(b).then(Step::Field(name.clone())),
+            Kind::Field(b, name) => self.place(b).then(Step::Field(name.clone())),
             Kind::Index(b, i) => {
                 self.lasts = false;
                 let place = self.place(b);

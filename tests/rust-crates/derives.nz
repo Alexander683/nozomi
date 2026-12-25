@@ -15,6 +15,11 @@ struct Tag deriving Clone, Rust.shapes.Part, Rust.shapes.Silent
   name: String
   next: Tag?
 
+enum Rule deriving Clone, Rust.shapes.Part
+  | Any
+  | Not Rule
+  | Both { first: Rule, count: u32, second: Rule }
+
 struct User deriving Clone, Rust.shapes.Part
   name: String
   ref: (i64, char)
@@ -62,3 +67,9 @@ let main () =
   let found: Result<Role, String> = read true
   let missing: Result<Tag, String> = read false
   print "#{found:?} #{missing:?}"
+
+  let mut rule: Rule = .Both { first: .Not .Any, count: 2, second: .Any }
+  print "#{rule.shown} #{rule.clone.both .Any}"
+  print "#{keep [rule.clone] (fun r -> r.shown != ""):?}"
+  blank_out (&mut rule)
+  print "#{rule:?}"

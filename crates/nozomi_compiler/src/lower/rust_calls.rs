@@ -674,7 +674,7 @@ impl<'a> Lowerer<'a> {
 
     pub(super) fn rust_field(&mut self, recv: Expr, name: &str, ty: Ty, span: &Span) -> Expr {
         let of = recv.ty.strip().clone();
-        let place = ex(Kind::Field(bx(deref_all(recv)), name.to_string(), false), ty, span);
+        let place = ex(Kind::Field(bx(deref_all(recv)), name.to_string()), ty, span);
         match self.rust_field_type(&of, name) {
             Some(t) if !t.is_same() || t.holds_borrow() => {
                 let t = RustTy::Ref(false, t.boxed());
@@ -792,11 +792,11 @@ impl<'a> Lowerer<'a> {
                 let item = ex(Kind::Index(bx(list), i.clone()), e.ty.clone(), &e.span);
                 Some((ex(Kind::RefMut(bx(item)), Ty::RefMut(bx(e.ty.clone())), &e.span), *t))
             }
-            Kind::Field(of, name, _) => {
+            Kind::Field(of, name) => {
                 let ty = of.ty.strip().clone();
                 let t = self.rust_field_type(&ty, name)?;
                 let of = ex(Kind::Deref(bx(self.rust_place(of)?.0)), ty, &of.span);
-                let part = ex(Kind::Field(bx(of), name.clone(), false), e.ty.clone(), &e.span);
+                let part = ex(Kind::Field(bx(of), name.clone()), e.ty.clone(), &e.span);
                 Some((ex(Kind::RefMut(bx(part)), Ty::RefMut(bx(e.ty.clone())), &e.span), t))
             }
             Kind::Deref(x) => self.rust_place(x),

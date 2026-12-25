@@ -170,7 +170,7 @@ impl Methods {
     fn read(&self, e: &mut Expr, own: &str, changes: bool, out: &mut Uses) {
         let span = e.span.clone();
         match &mut e.kind {
-            Kind::Field(x, name, _) if is_self(x, own) => {
+            Kind::Field(x, name) if is_self(x, own) => {
                 let field = out.fields.entry(name.clone()).or_insert((false, span));
                 field.0 |= changes;
             }
@@ -260,7 +260,7 @@ impl Methods {
         let Some(of) = receiver(&xs[0]).filter(|x| own.is_none_or(|own| is_self(x, own))) else { return };
         let span = xs.remove(0).span;
         for (field, is_changed) in borrows(uses, fields_of(types, &of.ty)) {
-            let place = Kind::Field(Box::new(of.clone()), field.name.clone(), field.boxed);
+            let place = Kind::Field(Box::new(of.clone()), field.name.clone());
             let place = Box::new(Expr { kind: place, ty: field.ty.clone(), span: span.clone() });
             let kind = if is_changed { Kind::RefMut(place) } else { Kind::Ref(place) };
             xs.push(Expr { kind, ty: lent(field, is_changed), span: span.clone() });
@@ -302,7 +302,7 @@ fn lent(field: &Field, is_changed: bool) -> Ty {
 /// `self.log` is what the parameter `log` points to.
 fn apart(e: &mut Expr, own: &str, params: &[(String, Ty)]) {
     match &e.kind {
-        Kind::Field(x, name, _) if is_self(x, own) => {
+        Kind::Field(x, name) if is_self(x, own) => {
             let number = own.trim_start_matches("self");
             let (param, ty) = params.iter().find(|p| p.0 == format!("{name}{number}")).expect("a field it uses");
             let param = Expr { kind: Kind::Local(param.clone()), ty: ty.clone(), span: e.span.clone() };

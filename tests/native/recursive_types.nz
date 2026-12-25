@@ -1,0 +1,175 @@
+/// Types that contain themselves, used in every way a value can be. The box
+/// that they are stored in never shows.
+use Nozomi.Set
+
+struct Node deriving Clone, Eq, Ord, Hash
+  key: u32
+  left: Node?
+  right: Node?
+
+let leaf (key: u32) : Node = Node { key, left: None, right: None }
+
+let sum (tree: &Node?) : u32 =
+  match tree with
+    | None -> 0
+    | Some node -> node.key + sum node.left + sum node.right
+
+let insert (tree: &mut (Node?)) (key: u32) : () =
+  match &mut *tree with
+    | None -> tree = Some (leaf key)
+    | Some node -> if key < node.key then insert (&mut node.left) key else insert (&mut node.right) key
+
+/// The borrow that comes out is one of a field.
+let leftmost (tree: &Node) : &Node =
+  match tree.left with
+    | Some rest -> leftmost rest
+    | None -> tree
+
+let swap (node: &mut Node) : () =
+  let left = node.left.clone
+  node.left = node.right.clone
+  node.right = left
+
+let rename (node: &mut Node) (key: u32) : () =
+  node.key = key
+
+/// Takes a tree apart, and the pattern looks two levels deep.
+let turned (node: Node) : Node =
+  match move node with
+    | Node { key, left: Some (Node { key: low, left: a, right: b }), right: c } ->
+      Node { key: low, left: a, right: Some (Node { key, left: b, right: c }) }
+    | same -> same
+
+struct Tree<T> deriving Clone
+  value: T
+  parts: (Tree<T>?, Result<Tree<T>, String>)
+
+let size<T> (tree: &Tree<T>) : u32 =
+  let first =
+    match tree.parts.0 with
+      | Some part -> size part
+      | None -> 0
+  match tree.parts.1 with
+    | Ok part -> 1 + first + size part
+    | Err _ -> 1 + first
+
+/// Recursion through several types.
+struct Folder deriving Clone, Eq
+  name: String
+  first: Entry?
+
+struct Entry deriving Clone, Eq
+  folder: Folder
+  rest: Entry?
+
+let names (folder: &Folder) : String =
+  let mut all = folder.name.clone
+  let mut inside = &folder.first
+  while true
+    let Some entry = inside else break
+    all = "#{all} #{names entry.folder}"
+    inside = &entry.rest
+  all
+
+enum Expr deriving Clone, Eq, Ord, Hash
+  | Zero
+  | Num u32
+  | Neg Expr
+  | Pair Sides
+  | If { test: Expr, yes: Expr, no: Expr? }
+
+struct Sides deriving Clone, Eq, Ord, Hash
+  sign: char
+  left: Expr
+  right: Expr
+
+let value (e: &Expr) : i64 =
+  match e with
+    | .Zero | .Neg .Zero -> 0
+    | .Num n -> i64.from n
+    | .Neg (.Neg x) -> value x
+    | .Neg x -> -(value x)
+    | .Pair (Sides { sign: '*', left, right }) -> value left * value right
+    | .Pair sides -> value sides.left + value sides.right
+    | .If { test: .Zero, no: None, .. } -> -1
+    | .If { test: .Zero, no: Some x, .. } -> value x
+    | .If { yes, .. } -> value yes
+
+let grow (e: &mut Expr) : () =
+  match &mut *e with
+    | .Zero -> e = .Num 1
+    | .Num n -> n += 1
+    | .Neg x -> grow (&mut *x)
+    | .Pair sides ->
+      grow (&mut sides.left)
+      grow (&mut sides.right)
+    | .If { yes, .. } -> grow (&mut *yes)
+
+let simple (e: Expr) : Expr =
+  match move e with
+    | .Neg (.Neg x) -> simple x
+    | .Pair (Sides { sign: '+', left: .Zero, right }) -> simple right
+    | .Pair (Sides { sign, left, right }) -> .Pair (Sides { sign, left: simple left, right: simple right })
+    | same -> same
+
+let main () =
+  let mut tree: Node? = None
+  for key in [5, 2, 8, 1, 3, 9]
+    insert (&mut tree) key
+  let mut root = tree.unwrap
+  print "#{sum root.left} #{sum root.right} #{(leftmost root).key}"
+  print "#{root:?}"
+
+  // Compared, copied and used as a key.
+  let old = root.clone
+  print "#{old == root} #{old < root} #{old.left < root.right} #{old.left == root.right}"
+  let mut seen: Set<Node> = Set.new
+  print "#{seen.insert old.clone} #{seen.insert root.clone} #{seen.len}"
+
+  // Changed in place, through a borrow of the value and of a field.
+  swap (&mut root)
+  print "#{old == root} #{sum root.left} #{sum root.right}"
+  if let Some node = &mut root.left then
+    rename (&mut *node) 80
+    node.left = Some (leaf 81)
+  let right = &mut root.right
+  right = None
+  print "#{root:?}"
+
+  // Taken out, and put back.
+  let left = move root.left
+  root.left = Some (leaf 4)
+  print "#{sum left} #{sum root.left}"
+  let changed = { root with key: 50, right: left }
+  print "#{changed:?}"
+  let Node { key, left: small, .. } = changed
+  print "#{key} #{small:?}"
+  let turn = turned old
+  print "#{turn.key} #{turn:?}"
+  let all = [turn, leaf 7]
+  print "#{all.map (fun n -> sum n.right):?} #{all.len}"
+
+  let end: Tree<String> = Tree { value: "c", parts: (None, Err "no") }
+  let tall = Tree { value: "a", parts: (Some end.clone, Ok (Tree { value: "b", parts: (Some end, Err "none") })) }
+  print "#{size tall} #{tall:?}"
+  if let (Some part, Ok other) = &tall.parts then
+    print "#{part.value} #{other.value}"
+
+  let c = Folder { name: "c", first: None }
+  let b = Folder { name: "b", first: Some (Entry { folder: c.clone, rest: None }) }
+  let a = Folder { name: "a", first: Some (Entry { folder: b, rest: Some (Entry { folder: c, rest: None }) }) }
+  print "#{names a} #{a.clone == a}"
+  print "#{a:?}"
+
+  let sides = Sides { sign: '+', left: .Zero, right: .Neg (.Neg (.Num 3)) }
+  let mut e: Expr = .If { test: .Num 1, yes: .Pair sides, no: None }
+  print "#{e:?} #{value e}"
+  let before = e.clone
+  grow (&mut e)
+  print "#{e:?} #{value e} #{before < e} #{before == e}"
+  if let .If { yes, no, .. } = move e then
+    print "#{simple yes:?} #{no:?}"
+  print "#{value (.If { test: .Zero, yes: .Zero, no: None })} #{value (.If { test: .Zero, yes: .Zero, no: Some (.Num 6) })}"
+  let times: Expr = .Pair (Sides { sign: '*', left: .Num 6, right: .Num 7 })
+  let mut kinds: Set<Expr> = Set.new
+  print "#{value times} #{value (.Neg times.clone)} #{kinds.insert times.clone} #{kinds.insert times}"

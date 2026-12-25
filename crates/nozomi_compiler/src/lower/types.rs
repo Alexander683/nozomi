@@ -209,6 +209,12 @@ impl<'a> Lowerer<'a> {
         } else {
             return vec![];
         }
+        // Each enum on the way already has a box of its own.
+        let broken: HashSet<String> = if self.structs.contains_key(n) {
+            self.enums.keys().map(|n| n.to_string()).collect()
+        } else {
+            HashSet::new()
+        };
         let map: HashMap<String, Ty> = generics.into_iter().zip(args.iter().cloned()).collect();
         raw.into_iter()
             .map(|(name, record, fields)| Variant {
@@ -218,7 +224,7 @@ impl<'a> Lowerer<'a> {
                     .into_iter()
                     .map(|(name, ft)| {
                         let ty = self.written(ft, &map);
-                        let boxed = self.contains(&ty, n, &mut HashSet::new());
+                        let boxed = self.contains(&ty, n, &mut broken.clone());
                         Field { name, ty, boxed }
                     })
                     .collect(),

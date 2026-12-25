@@ -782,7 +782,7 @@ impl<'a> Lowerer<'a> {
         }
         if let Ty::Tuple(ts) = &base {
             if let Some(t) = name.parse::<usize>().ok().and_then(|i| ts.get(i)) {
-                return ex(Kind::Field(bx(deref_all(recv)), name.to_string(), false), t.clone(), &f.span);
+                return ex(Kind::Field(bx(deref_all(recv)), name.to_string()), t.clone(), &f.span);
             }
         }
         if let Ty::Named(n, _) = &base {
@@ -793,7 +793,7 @@ impl<'a> Lowerer<'a> {
                     if is_rust(&base) {
                         return self.rust_field(recv, name, fd.ty, &f.span);
                     }
-                    let x = ex(Kind::Field(bx(deref_all(recv)), name.to_string(), fd.boxed), fd.ty, &f.span);
+                    let x = ex(Kind::Field(bx(deref_all(recv)), name.to_string()), fd.ty, &f.span);
                     return if args.is_empty() { x } else { self.call_value(x, args, span) };
                 }
             }

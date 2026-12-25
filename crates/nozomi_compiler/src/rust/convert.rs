@@ -588,14 +588,19 @@ impl Printer<'_> {
         let paths = derives.paths.iter().map(|p| p.as_str());
         let paths: Vec<&str> = paths.chain(t.cloneable.then_some("Clone")).collect();
         put!(self, "mod rust_{name} {{\n    #[derive({})]\n    pub ", paths.join(", "));
-        // The parts of a value, their names in Rust, and what is in them.
-        let part = |s: &Self, f: &Field, x: &str, way: fn(&Self, &str, &RustTy) -> String| {
-            let t = s.crates.inside(&f.ty);
+        // The parts of a value, their names in Rust, and what is in them. In
+        // Rust, each field that needs a box has its own.
+        let given = |s: &Self, f: &Field, x: &str| {
+            let x = s.give(x, &s.crates.inside(&f.ty));
             if f.boxed {
-                format!("Box::new({})", way(s, &format!("(*{x})"), &t))
+                format!("Box::new({x})")
             } else {
-                way(s, x, &t)
+                x
             }
+        };
+        let taken = |s: &Self, f: &Field, x: &str| {
+            let x = if f.boxed { format!("(*{x})") } else { x.to_string() };
+            s.take(&x, &s.crates.inside(&f.ty))
         };
         let ty = |s: &Self, f: &Field| {
             let ty = s.rust_ty(&s.crates.inside(&f.ty));
@@ -612,17 +617,24 @@ impl Printer<'_> {
                 for f in fields {
                     let (own, rust) = (&f.name, rust_word(&f.name));
                     put!(self, "pub {rust}: {}, ", ty(self, f));
-                    there += &format!("{rust}: {}, ", part(self, f, &format!("x.f_{own}"), Self::give));
-                    back += &format!("f_{own}: {}, ", part(self, f, &format!("x.{rust}"), Self::take));
+                    there += &format!("{rust}: {}, ", given(self, f, &format!("x.{}", self.field_path(&t.ty, own))));
+                    back += &format!("f_{own}: {}, ", taken(self, f, &format!("x.{rust}")));
                 }
-                (there, back) = (format!("{twin} {{ {there}}}"), format!("{name} {{ {back}}}"));
+                there = format!("{twin} {{ {there}}}");
+                back = match is_boxed(fields) {
+                    true => format!("{name} {{ parts: Box::new({name}_parts {{ {back}}}) }}"),
+                    false => format!("{name} {{ {back}}}"),
+                };
             }
             TypeKind::Enum(variants) => {
                 put!(self, "enum {short} {{ ");
                 for v in variants {
                     let names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
-                    let all = |way| v.fields.iter().zip(&names).map(|(f, x)| part(self, f, x, way)).collect::<Vec<_>>();
-                    let (given, taken) = (all(Self::give), all(Self::take));
+                    let boxed = is_boxed(&v.fields);
+                    let own_part = |x: &String| if boxed { format!("parts.{}", &x[1..]) } else { x.clone() };
+                    let all = || v.fields.iter().zip(&names);
+                    let given: Vec<String> = all().map(|(f, x)| given(self, f, &own_part(x))).collect();
+                    let taken: Vec<String> = all().map(|(f, x)| taken(self, f, x)).collect();
                     let types: Vec<String> = v.fields.iter().map(|f| ty(self, f)).collect();
                     // `A`, `A(x, y)` or `A { x: x, y: y }`
                     let made = |of: &str, values: &[String]| {
@@ -642,8 +654,14 @@ impl Printer<'_> {
                         format!("{name}::V_{}{payload}", v.name)
                     };
                     let of = format!("{twin}::");
-                    there += &format!("{} => {}, ", own(&names), made(&of, &given));
-                    back += &format!("{} => {}, ", made(&of, &names), own(&taken));
+                    let (from, to) = match boxed {
+                        true => {
+                            (vec!["parts".into()], vec![format!("Box::new({name}_{}({}))", v.name, taken.join(", "))])
+                        }
+                        false => (names.clone(), taken),
+                    };
+                    there += &format!("{} => {}, ", own(&from), made(&of, &given));
+                    back += &format!("{} => {}, ", made(&of, &names), own(&to));
                     let declared = made("", &types);
                     put!(self, "{declared}, ");
                 }

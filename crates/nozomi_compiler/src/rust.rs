@@ -243,14 +243,6 @@ impl<'a> Printer<'a> {
             t => self.ty(t),
         }
     }
-    fn field_ty(&self, f: &Field) -> String {
-        let ty = as_long(&self.ty(&f.ty));
-        if f.boxed {
-            format!("Box<{ty}>")
-        } else {
-            ty
-        }
-    }
     /// Can threads share this value? A program's own pointers and the values
     /// of Rust crates may not allow it.
     fn is_shareable(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
@@ -380,17 +372,26 @@ impl<'a> Printer<'a> {
                 }
             }
         }
-        put!(self, "#[derive({})]\n", derives.join(", "));
+        let derives = format!("#[derive({})]\n", derives.join(", "));
         match &t.kind {
             TypeKind::Struct(fields) => {
                 let is_map = matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_MAP);
-                put!(self, "struct {name}{args} {{\n");
+                let mut inside = "self.".to_string();
+                if is_boxed(fields) {
+                    // The type itself is the box: a `Node?` in it needs no more
+                    // memory than a pointer, and `&node.left` is a `&Option<Node>`.
+                    put!(self, "{derives}struct {name}{args} {{ parts: Box<{name}_parts{args}> }}\n");
+                    put!(self, "{derives}struct {name}_parts{args} {{\n");
+                    inside += "parts.";
+                } else {
+                    put!(self, "{derives}struct {name}{args} {{\n");
+                }
                 for f in fields {
                     let ty = match &f.ty {
                         Ty::Ptr(of, _) if is_start(&t.ty, &f.name) => {
                             format!("std::ptr::NonNull<{}>", as_long(&self.ty(of)))
                         }
-                        _ => self.field_ty(f),
+                        _ => as_long(&self.ty(&f.ty)),
                     };
                     put!(self, "    f_{}: {ty},\n", f.name);
                 }
@@ -409,20 +410,32 @@ impl<'a> Printer<'a> {
                 let bounds = bounded("nz::Show");
                 put!(self, "}}\nimpl{bounds} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
                 self.show_fields(fields, |f| {
-                    format!("self.f_{}{}", f.name, if is_start(&t.ty, &f.name) { ".as_ptr()" } else { "" })
+                    format!("{inside}f_{}{}", f.name, if is_start(&t.ty, &f.name) { ".as_ptr()" } else { "" })
                 });
                 put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
             }
             TypeKind::Enum(variants) => {
-                put!(self, "enum {name}{args} {{\n");
+                for v in variants.iter().filter(|v| is_boxed(&v.fields)) {
+                    let tys: Vec<String> = v.fields.iter().map(|f| as_long(&self.ty(&f.ty))).collect();
+                    put!(self, "{derives}struct {name}_{}{args}({});\n", v.name, tys.join(", "));
+                }
+                put!(self, "{derives}enum {name}{args} {{\n");
                 for v in variants {
-                    let tys: Vec<String> = v.fields.iter().map(|f| self.field_ty(f)).collect();
+                    let mut tys: Vec<String> = v.fields.iter().map(|f| as_long(&self.ty(&f.ty))).collect();
+                    if is_boxed(&v.fields) {
+                        tys = vec![format!("Box<{name}_{}{args}>", v.name)];
+                    }
                     let payload = if tys.is_empty() { String::new() } else { format!("({})", tys.join(", ")) };
                     put!(self, "    V_{}{payload},\n", v.name);
                 }
                 put!(self, "}}\nimpl{args} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        match self {{\n");
                 for v in variants {
-                    let names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
+                    let mut names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
+                    let mut parts = names.clone();
+                    if is_boxed(&v.fields) {
+                        parts = (0..v.fields.len()).map(|i| format!("(&parts.{i})")).collect();
+                        names = vec!["parts".into()];
+                    }
                     let payload = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
                     put!(self, "        {name}::V_{}{payload} => {{\n        out.push_str(\"{}\");\n", v.name, v.name);
                     if v.record {
@@ -430,11 +443,11 @@ impl<'a> Printer<'a> {
                         let mut i = 0;
                         self.show_fields(&v.fields, |_| {
                             i += 1;
-                            format!("p{}", i - 1)
+                            parts[i - 1].clone()
                         });
                         put!(self, "        out.push_str(\" }}\");\n");
                     } else {
-                        for n in names {
+                        for n in parts {
                             put!(self, "        nz::payload({n}, out);\n");
                         }
                     }
@@ -692,7 +705,7 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, ";\n");
                 self.place_mut(place);
                 match &place.kind {
-                    Kind::Field(of, n, _) if is_start(&of.ty, n) => put!(self, " = nz::start_of({v});\n"),
+                    Kind::Field(of, n) if is_start(&of.ty, n) => put!(self, " = nz::start_of({v});\n"),
                     _ => put!(self, " = {v};\n"),
                 }
             }
@@ -856,7 +869,6 @@ impl{args} nz::Show for {name}{args} {{
     /// fits only what the pattern fits. If not, `test` has the rest.
     fn rust_pat(&self, p: &Pat) -> (String, bool) {
         let rest = || ("_".to_string(), always_fits(p));
-        let part = |p: &Pat, boxed: bool| if boxed { ("_".to_string(), always_fits(p)) } else { self.rust_pat(p) };
         match p {
             Pat::Wild | Pat::Bind(..) | Pat::Str(_) | Pat::Rust(..) | Pat::Slice { .. } => rest(),
             Pat::Bool(b) => (b.to_string(), true),
@@ -864,16 +876,20 @@ impl{args} nz::Show for {name}{args} {{
             Pat::Char(c) => (format!("{c:?}"), true),
             Pat::Deref(_, p) | Pat::As(p, _) => self.rust_pat(p),
             Pat::Tuple(ps) => {
-                let (parts, says_all) = all_parts(ps.iter().map(|p| part(p, false)));
+                let (parts, says_all) = all_parts(ps.iter().map(|p| self.rust_pat(p)));
                 (format!("({},)", parts.join(", ")), says_all)
             }
+            Pat::Struct(ty, _) if self.has_box(ty) => rest(),
             Pat::Struct(ty, fs) => {
-                let (parts, says_all) = all_parts(fs.iter().map(|(f, p)| part(p, f.boxed)));
+                let (parts, says_all) = all_parts(fs.iter().map(|(_, p)| self.rust_pat(p)));
                 let fields = fs.iter().zip(parts).map(|((f, _), p)| format!("{}: {p}, ", field_name(ty, &f.name)));
                 (format!("{} {{ {}.. }}", self.type_path(ty), fields.collect::<String>()), says_all)
             }
+            Pat::Variant(ty, v, ps) if is_boxed(&v.fields) => {
+                (format!("{}(_)", self.variant_path(ty, &v.name)), ps.iter().all(always_fits))
+            }
             Pat::Variant(ty, v, ps) => {
-                let (parts, says_all) = all_parts(ps.iter().zip(&v.fields).map(|(p, f)| part(p, f.boxed)));
+                let (parts, says_all) = all_parts(ps.iter().map(|p| self.rust_pat(p)));
                 (format!("{}{}", self.variant_path(ty, &v.name), variant_parts(ty, v, &parts)), says_all)
             }
         }
@@ -899,23 +915,17 @@ impl{args} nz::Show for {name}{args} {{
                 format!("{{ let {v} = &{x}; {test} }}")
             }
             Pat::Tuple(ps) => self.all(ps.iter().enumerate().map(|(i, p)| (p, format!("&({r}).{i}"))).collect()),
-            Pat::Struct(ty, fs) => self.all(
-                fs.iter()
-                    .map(|(f, p)| {
-                        let unboxed = if f.boxed { "*" } else { "" };
-                        (p, format!("&{unboxed}({r}).{}", field_name(ty, &f.name)))
-                    })
-                    .collect(),
-            ),
+            Pat::Struct(ty, fs) => {
+                self.all(fs.iter().map(|(f, p)| (p, format!("&({r}).{}", self.field_path(ty, &f.name)))).collect())
+            }
             Pat::Variant(ty, v, ps) => {
-                let names: Vec<String> = ps.iter().map(|_| self.fresh("t")).collect();
-                let inner = self.all(
-                    ps.iter()
-                        .zip(&names)
-                        .zip(&v.fields)
-                        .map(|((p, n), f)| (p, if f.boxed { format!("&**{n}") } else { n.clone() }))
-                        .collect(),
-                );
+                let mut names: Vec<String> = ps.iter().map(|_| self.fresh("t")).collect();
+                let mut parts = names.clone();
+                if is_boxed(&v.fields) {
+                    names = vec![self.fresh("t")];
+                    parts = (0..ps.len()).map(|i| format!("&{}.{i}", names[0])).collect();
+                }
+                let inner = self.all(ps.iter().zip(parts).collect());
                 let path = self.variant_path(ty, &v.name);
                 let payload = variant_parts(ty, v, &names);
                 let guard = if inner == "true" { String::new() } else { format!(" if {inner}") };
@@ -987,37 +997,32 @@ impl{args} nz::Show for {name}{args} {{
             Pat::Tuple(ps) => {
                 let names: Vec<String> = ps.iter().map(|_| self.fresh("b")).collect();
                 put!(self, "let ({},) = {v};\n", names.join(", "));
-                for (p, n) in ps.iter().zip(names) {
-                    self.binds(p, held, &n);
-                }
+                self.binds_parts(ps.iter().zip(names).collect(), held);
             }
             Pat::Struct(ty, fs) => {
                 let name = self.type_path(ty);
                 let names: Vec<String> = fs.iter().map(|_| self.fresh("b")).collect();
                 let fields: Vec<String> =
                     fs.iter().zip(&names).map(|((f, _), n)| format!("{}: {n}", field_name(ty, &f.name))).collect();
-                put!(
-                    self,
-                    "let {name} {{ {} .. }} = {v};\n",
-                    fields.iter().map(|f| format!("{f},")).collect::<String>()
-                );
-                for ((f, p), n) in fs.iter().zip(names) {
-                    self.binds(p, held, &unbox(f, held, n));
+                let fields = fields.iter().map(|f| format!("{f},")).collect::<String>();
+                if self.has_box(ty) {
+                    let parts = unboxed(held, &format!("{v}.parts"));
+                    put!(self, "let {name}_parts {{ {fields} .. }} = {parts};\n");
+                } else {
+                    put!(self, "let {name} {{ {fields} .. }} = {v};\n");
                 }
+                self.binds_parts(fs.iter().map(|f| &f.1).zip(names).collect(), held);
+            }
+            Pat::Variant(_, _, ps) if !ps.iter().any(binds_any) => {}
+            Pat::Variant(_, var, _) if is_boxed(&var.fields) => {
+                let b = self.open(p, v);
+                self.binds_box(p, held, &b);
             }
             Pat::Variant(ty, var, ps) => {
-                if ps.iter().all(|p| !binds_any(p)) {
-                    return;
-                }
-                let names: Vec<String> =
-                    ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect();
+                let names = self.names_for(ps);
                 let path = self.variant_path(ty, &var.name);
                 put!(self, "let {path}{} = {v} else {{ unreachable!() }};\n", variant_parts(ty, var, &names));
-                for ((p, n), f) in ps.iter().zip(names).zip(&var.fields) {
-                    if n != "_" {
-                        self.binds(p, held, &unbox(f, held, n));
-                    }
-                }
+                self.binds_parts(ps.iter().zip(names).collect(), held);
             }
             Pat::Slice { before, rest, after, .. } => {
                 if held == Held::Own {
@@ -1048,6 +1053,48 @@ impl{args} nz::Show for {name}{args} {{
                 }
             }
         }
+    }
+
+    fn names_for(&mut self, ps: &[Pat]) -> Vec<String> {
+        ps.iter().map(|p| if binds_any(p) { self.fresh("b") } else { "_".into() }).collect()
+    }
+    /// `binds` for the parts of a value, which already have these names.
+    fn binds_parts(&mut self, mut parts: Vec<(&Pat, String)>, held: Held) {
+        let in_box = |p: &Pat| matches!(p, Pat::Variant(_, var, _) if is_boxed(&var.fields)) && binds_any(p);
+        parts.retain(|(_, n)| n != "_");
+        // What the pattern leaves is dropped where it is: in the box, or in the
+        // part. All of them are declared here, in order, before any name.
+        let opens = held == Held::Own && parts.iter().any(|(p, _)| in_box(p));
+        if opens {
+            for (p, n) in &mut parts {
+                if in_box(p) {
+                    *n = self.open(p, n);
+                } else {
+                    put!(self, "let {n} = {n};\n");
+                }
+            }
+        }
+        for (p, n) in parts {
+            if opens && in_box(p) {
+                self.binds_box(p, held, &n);
+            } else {
+                self.binds(p, held, &n);
+            }
+        }
+    }
+    /// The box of a variant that is known to match.
+    fn open(&mut self, p: &Pat, v: &str) -> String {
+        let Pat::Variant(ty, var, _) = p else { unreachable!("only a variant has a box") };
+        let b = self.fresh("b");
+        put!(self, "let {}({b}) = {v} else {{ unreachable!() }};\n", self.variant_path(ty, &var.name));
+        b
+    }
+    fn binds_box(&mut self, p: &Pat, held: Held, b: &str) {
+        let Pat::Variant(ty, var, ps) = p else { unreachable!("only a variant has a box") };
+        let names = self.names_for(ps);
+        let parts = if held == Held::Own { format!("*{b}") } else { unboxed(held, &format!("*{b}")) };
+        put!(self, "let {}_{}({}) = {parts};\n", self.type_path(ty), var.name, names.join(", "));
+        self.binds_parts(ps.iter().zip(names).collect(), held);
     }
 
     fn variant_path(&self, ty: &Ty, v: &str) -> String {
@@ -1147,9 +1194,9 @@ impl{args} nz::Show for {name}{args} {{
                 let at = self.at(&e.span);
                 put!(self, ", {n}, {at}) }})");
             }
-            Kind::Field(b, n, boxed) => {
-                let f = field_name(&b.ty, n);
-                put!(self, "({}", if *boxed { "*" } else { "" });
+            Kind::Field(b, n) => {
+                let f = self.field_path(&b.ty, n);
+                put!(self, "(");
                 self.place_mut(b);
                 put!(self, ".{f})");
             }
@@ -1269,9 +1316,9 @@ impl{args} nz::Show for {name}{args} {{
             Kind::Str(s) => put!(self, "nz::text({s:?})"),
             Kind::Local(n) if self.behind.contains(n) => put!(self, "(*{n})"),
             Kind::Local(n) => put!(self, "{n}"),
-            Kind::Field(b, n, boxed) => {
-                let f = field_name(&b.ty, n);
-                put!(self, "({}", if *boxed { "*" } else { "" });
+            Kind::Field(b, n) => {
+                let f = self.field_path(&b.ty, n);
+                put!(self, "(");
                 self.expr(b);
                 put!(self, ".{f}{})", if is_start(&b.ty, n) { ".as_ptr()" } else { "" });
             }
@@ -1400,23 +1447,27 @@ impl{args} nz::Show for {name}{args} {{
             }
             Kind::Struct(fields) => {
                 let name = self.names[&e.ty].clone();
-                put!(self, "{name} {{ ");
+                let boxed = self.has_box(&e.ty);
+                if boxed {
+                    put!(self, "{name} {{ parts: Box::new({name}_parts {{ ");
+                } else {
+                    put!(self, "{name} {{ ");
+                }
                 for (n, x) in fields {
                     put!(self, "f_{n}: ");
-                    let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
                     if is_start(&e.ty, n) {
                         put!(self, "nz::start_of(");
                         self.expr(x);
                         put!(self, ")");
                     } else {
-                        self.field(x, f);
+                        self.expr(x);
                     }
                     put!(self, ", ");
                 }
                 if !generics(&e.ty).is_empty() {
                     put!(self, "items: std::marker::PhantomData ");
                 }
-                put!(self, "}}");
+                put!(self, "}}{}", if boxed { ") }" } else { "" });
             }
             Kind::Variant(v, xs) => {
                 match &e.ty {
@@ -1431,13 +1482,13 @@ impl{args} nz::Show for {name}{args} {{
                     }
                 }
                 if !xs.is_empty() {
-                    put!(self, "(");
-                    for (i, x) in xs.iter().enumerate() {
-                        let f = self.fields_of(&e.ty, Some(v)).get(i);
-                        self.field(x, f);
-                        put!(self, ", ");
+                    let boxed = is_boxed(self.fields_of(&e.ty, Some(v)));
+                    if boxed {
+                        put!(self, "(Box::new({}_{v}", self.names[&e.ty]);
                     }
-                    put!(self, ")");
+                    put!(self, "(");
+                    self.list(xs);
+                    put!(self, "){}", if boxed { "))" } else { "" });
                 }
             }
             Kind::Update(base, fields) => {
@@ -1446,12 +1497,11 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, "; ");
                 for (n, x) in fields {
                     put!(self, "let u_{n} = ");
-                    let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
-                    self.field(x, f);
+                    self.expr(x);
                     put!(self, "; ");
                 }
                 for (n, _) in fields {
-                    put!(self, "base.f_{n} = u_{n}; ");
+                    put!(self, "base.{} = u_{n}; ", self.field_path(&e.ty, n));
                 }
                 put!(self, "base }}");
             }
@@ -1600,15 +1650,13 @@ impl{args} nz::Show for {name}{args} {{
         put!(self, "{{ nz::not_true({text:?}, Some([left, right]), {at}) }} }}");
     }
 
-    /// A field's new value, in a box if the type is recursive there.
-    fn field(&mut self, x: &Expr, f: Option<&Field>) {
-        if f.is_some_and(|f| f.boxed) {
-            put!(self, "Box::new(");
-            self.expr(x);
-            put!(self, ")");
-        } else {
-            self.expr(x);
-        }
+    /// Is it a struct that is a box with its fields?
+    fn has_box(&self, ty: &Ty) -> bool {
+        is_boxed(self.fields_of(ty.strip(), None))
+    }
+    /// The way to a field from a value of this type.
+    fn field_path(&self, of: &Ty, name: &str) -> String {
+        format!("{}{}", if self.has_box(of) { "parts." } else { "" }, field_name(of, name))
     }
     fn fields_of(&self, ty: &Ty, variant: Option<&str>) -> &'a [Field] {
         match self.types.get(ty).map(|t| &t.kind) {
@@ -1860,13 +1908,16 @@ fn held(ty: &Ty, v: &str) -> (Held, String) {
         _ => (Held::Own, format!("(&{v})")),
     }
 }
-/// A recursive field's value out of its box.
-fn unbox(f: &Field, held: Held, n: String) -> String {
+/// Are these the fields of a struct or a variant that stores them in a box?
+fn is_boxed(fields: &[Field]) -> bool {
+    fields.iter().any(|f| f.boxed)
+}
+/// What is in the box `b`, held as the value with that box is.
+fn unboxed(held: Held, b: &str) -> String {
     match held {
-        _ if !f.boxed => n,
-        Held::Own => format!("(*{n})"),
-        Held::Ref => format!("(&**{n})"),
-        Held::Mut => format!("(&mut **{n})"),
+        Held::Own => format!("*{b}"),
+        Held::Ref => format!("&*{b}"),
+        Held::Mut => format!("&mut *{b}"),
     }
 }
 /// What a pattern has after the name of a variant. Only one from Rust has

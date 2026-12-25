@@ -1,0 +1,6 @@
+two View { text: "one", rest: Some View { text: "two", rest: None } }
+3 Tagged "a" (Many [Null, Tagged "b" Null])
+A { n: 1, b: Some B { a: Some A { n: 2, b: None } } }
+changed own 1
+a 2
+other

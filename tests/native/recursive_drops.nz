@@ -1,0 +1,82 @@
+/// When the parts of types that contain themselves are dropped.
+struct Loud
+  name: String
+
+impl Drop for Loud
+  let drop &mut self = print "  bye #{self.name}"
+
+let loud (name: String) : Loud = Loud { name }
+
+struct Node
+  first: Loud
+  left: Node?
+  right: Node?
+  last: Loud
+
+let node (name: String) (left: Node?) (right: Node?) : Node =
+  Node { first: loud "#{name}1", left, right, last: loud "#{name}2" }
+
+enum Tree
+  | Leaf Loud
+  | Both Loud Tree Tree Loud
+
+/// Its own destructor, which still sees all of it.
+struct Chain
+  id: u32
+  rest: Chain?
+
+impl Drop for Chain
+  let drop &mut self = print "  chain #{self.id} #{self.rest.is_some}"
+
+let main () =
+  print "whole"
+  if true then
+    let _tree = node "a" (Some (node "b" None None)) (Some (node "c" None None))
+  print "one part moved out"
+  if true then
+    let tree = node "a" (Some (node "b" None None)) (Some (node "c" None None))
+    let left = move tree.left
+    print "  has #{left.is_some}"
+  print "replaced"
+  if true then
+    let mut tree = node "a" (Some (node "b" None None)) None
+    tree.left = Some (node "c" None None)
+    print "  now"
+    tree.left = None
+    print "  end"
+  print "taken apart"
+  if true then
+    let Node { left, last, .. } = node "a" (Some (node "b" None None)) (Some (node "c" None None))
+    print "  has #{left.is_some} #{last.name}"
+  print "updated"
+  if true then
+    let small = node "s" None None
+    let tree = { small with right: Some (node "r" None None) }
+    print "  has #{tree.right.is_some}"
+  print "an enum"
+  if true then
+    let tree: Tree = .Both (loud "1") (.Leaf (loud "2")) (.Leaf (loud "3")) (loud "4")
+    match move tree with
+      | .Both _ _left _ last -> print "  in it #{last.name}"
+      | .Leaf _ -> ()
+    print "  after"
+  print "two at once"
+  if true then
+    let pair: (Tree, Tree) =
+      (.Both (loud "a1") (.Leaf (loud "a2")) (.Leaf (loud "a3")) (loud "a4"), .Both (loud "b1") (.Leaf (loud "b2")) (.Leaf (loud "b3")) (loud "b4"))
+    match move pair with
+      | (.Both a _ _ _, .Both b _ _ _) -> print "  in it #{a.name} #{b.name}"
+      | _ -> ()
+  print "beside another value"
+  if true then
+    let pair: (Tree, (Loud, Loud), Tree) =
+      (.Both (loud "a1") (.Leaf (loud "a2")) (.Leaf (loud "a3")) (loud "a4"), (loud "m1", loud "m2"), .Both (loud "b1") (.Both (loud "c1") (.Leaf (loud "c2")) (.Leaf (loud "c3")) (loud "c4")) (.Leaf (loud "b3")) (loud "b4"))
+    match move pair with
+      | (.Both a _ _ _, (m, _), .Both _ (.Both _ (.Leaf c) _ _) (.Leaf b) _) -> print "  in it #{a.name} #{b.name} #{c.name} #{m.name}"
+      | _ -> ()
+  print "a chain"
+  if true then
+    let mut chain = Chain { id: 1, rest: Some (Chain { id: 2, rest: Some (Chain { id: 3, rest: None }) }) }
+    chain.id = 4
+    drop chain
+  print "end"
