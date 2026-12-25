@@ -1,7 +1,7 @@
 /// Methods of a `dyn` that lend, take functions and change the value.
 trait Shape: Display + Debug
   val area : &self -> u32
-  val parts : &self -> &Vector<String>
+  val pieces : &self -> &Vector<String>
   val find : &self -> &String -> &String?
   val rename : &mut self -> String -> ()
   val each : &self -> (u32 -> u32) -> u32
@@ -15,7 +15,7 @@ impl Display for Tile
 
 impl Shape for Tile
   let area &self = self.n
-  let parts &self : &Vector<String> = &self.parts
+  let pieces &self : &Vector<String> = &self.parts
   let find &self name : &String? =
     for part in self.parts
       return Some part if part == name
@@ -36,7 +36,7 @@ impl Canvas
 let main () =
   let canvas = Canvas { tiles: [Tile { n: 3, parts: ["a", "b"] }] }
   let s = canvas.first
-  print "#{s} #{s:?} #{s.area} #{s.parts.len}"
+  print "#{s} #{s:?} #{s.area} #{s.pieces.len}"
   print "#{s.find "b":?} #{s.find "z":?}"
   let k: u32 = 10
   print (s.each fun x -> x * k)
@@ -48,5 +48,5 @@ let main () =
   let m: &mut dyn Shape = dyn &mut tile
   m.rename "new"
   m.rename "newer"
-  print "#{m.parts:?}"
+  print "#{m.pieces:?}"
   print "#{tile.parts:?}"

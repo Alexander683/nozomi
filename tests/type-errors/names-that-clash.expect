@@ -1,0 +1,5 @@
+error[field-method-clash]: `Cat` has a field `name` and a method `name`
+error[field-method-clash]: `Dog` has a field `loud` and a method `loud` from `Named`
+error[field-method-clash]: `Version` has a field `cmp` and a method `cmp` from `Ord`
+error[field-method-clash]: `Version` has a field `clone` and a method `clone` from `Clone`
+error[field-method-clash]: `Walk` has a field `next` and a method `next`

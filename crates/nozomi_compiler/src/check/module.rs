@@ -237,6 +237,7 @@ impl<'a> Checker<'a> {
             self.node_ty.insert(n, Scheme::mono(t));
         }
         self.check_impls();
+        self.check_field_names(&file.items);
         self.check_endless(&file.items);
         for n in 0..self.free_fns.len() {
             let def = self.free_fns[n];

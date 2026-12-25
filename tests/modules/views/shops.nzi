@@ -2,7 +2,7 @@ struct Shop
 
 impl Shop
   val new : () -> Self
-  val orders : &self { orders } -> &Vector<u32>
+  val all : &self { orders } -> &Vector<u32>
   /// It borrows only the log, so a loop over the orders can use it.
   val note : &mut self { log, lines } -> String -> ()
   val send_all : &mut self -> ()

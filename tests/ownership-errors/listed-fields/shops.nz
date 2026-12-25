@@ -5,7 +5,7 @@ struct Shop
 impl Shop
   let new () = Self { orders: [1, 2], log: [] }
 
-  let orders &self = self.orders
+  let sent &self = self.orders
 
   let note &mut self line = self.log.push line
   let write &mut self line = self.note line
