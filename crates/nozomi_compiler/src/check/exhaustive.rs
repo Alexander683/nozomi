@@ -7,19 +7,46 @@ use super::*;
 pub(super) enum SPat {
     Wild,
     /// A constructor: a variant, `true`/`false`, a tuple, a list of a fixed
-    /// length, or a literal (`Lit`).
+    /// length.
     Ctor(String, Vec<SPat>),
-    Lit,
+    /// The fields of a struct that the pattern names.
+    Fields(Vec<(String, SPat)>),
+    /// A number, a character or a text.
+    Lit(String),
     /// `[a, .., b]`: at least `before + after` items.
     SliceRest(Vec<SPat>, Vec<SPat>),
     Or(Vec<SPat>),
 }
 
+/// The patterns without `|` that this one stands for.
 pub(super) fn expand_or(p: &SPat) -> Vec<SPat> {
+    let each = |parts: &[SPat]| {
+        parts.iter().fold(vec![vec![]], |rows: Vec<Vec<SPat>>, part| {
+            let sides = expand_or(part);
+            rows.iter().flat_map(|r| sides.iter().map(|s| [r.as_slice(), &[s.clone()]].concat())).collect()
+        })
+    };
     match p {
-        SPat::Or(alts) => alts.iter().flat_map(expand_or).collect(),
-        other => vec![other.clone()],
+        SPat::Or(sides) => sides.iter().flat_map(expand_or).collect(),
+        SPat::Ctor(name, parts) => each(parts).into_iter().map(|parts| SPat::Ctor(name.clone(), parts)).collect(),
+        SPat::Fields(fields) => {
+            let (names, parts): (Vec<String>, Vec<SPat>) = fields.iter().cloned().unzip();
+            each(&parts).into_iter().map(|parts| SPat::Fields(names.iter().cloned().zip(parts).collect())).collect()
+        }
+        SPat::SliceRest(before, after) => {
+            let rows = each(&[before.as_slice(), after].concat()).into_iter();
+            rows.map(|r| SPat::SliceRest(r[..before.len()].to_vec(), r[before.len()..].to_vec())).collect()
+        }
+        SPat::Wild | SPat::Lit(_) => vec![p.clone()],
     }
+}
+
+/// A struct has one constructor. Its name says in which order the fields are.
+fn struct_ctor(fields: &[(String, &Type)]) -> String {
+    format!("{{{}}}", fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(","))
+}
+fn struct_fields(ctor: &str) -> Option<Vec<&str>> {
+    Some(ctor.strip_prefix('{')?.strip_suffix('}')?.split(',').collect())
 }
 
 impl<'a> Checker<'a> {
@@ -31,13 +58,16 @@ impl<'a> Checker<'a> {
             PatKind::Or(alts) => SPat::Or(alts.iter().map(|a| self.simplify(a)).collect()),
             PatKind::Lit(e) => match &e.kind {
                 ExprKind::Bool(b) => SPat::Ctor(b.to_string(), vec![]),
-                _ => SPat::Lit,
+                _ => SPat::Lit(crate::print::expr(e)),
             },
             PatKind::Tuple(items) => {
                 SPat::Ctor(format!("({})", items.len()), items.iter().map(|i| self.simplify(i)).collect())
             }
             PatKind::Variant { name, args, record } => {
                 if let Some((fields, _)) = record {
+                    if self.structs.contains_key(name) {
+                        return self.simplify_fields(fields);
+                    }
                     // Record payloads: order the sub-patterns as declared.
                     let decl = self
                         .enums
@@ -59,7 +89,7 @@ impl<'a> Checker<'a> {
                 }
                 SPat::Ctor(name.clone(), args.iter().map(|a| self.simplify(a)).collect())
             }
-            PatKind::Struct { .. } => SPat::Wild,
+            PatKind::Struct { fields, .. } => self.simplify_fields(fields),
             PatKind::Slice { before, rest, after } => {
                 let b: Vec<SPat> = before.iter().map(|x| self.simplify(x)).collect();
                 let a: Vec<SPat> = after.iter().map(|x| self.simplify(x)).collect();
@@ -72,6 +102,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    fn simplify_fields(&self, fields: &[(String, Pat)]) -> SPat {
+        SPat::Fields(fields.iter().map(|(name, p)| (name.clone(), self.simplify(p))).collect())
     }
 
     /// The constructors of a type and their argument types, or None when
@@ -92,6 +126,13 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Some((0..=max + 1).map(|k| (format!("[{k}]"), vec![args[0].clone(); k])).collect())
+            }
+            Ty::Con(n, args) if self.structs.contains_key(n) => {
+                let info = &self.structs[n];
+                let map: HashMap<String, Ty> = info.params.iter().cloned().zip(args.iter().cloned()).collect();
+                let fields = info.fields.clone();
+                let types = fields.iter().map(|f| self.conv_type(f.1, &map, &(0..0))).collect();
+                Some(vec![(struct_ctor(&fields), types)])
             }
             Ty::Con(n, args) if self.enums.contains_key(n) => {
                 let info = &self.enums[n];
@@ -130,12 +171,8 @@ impl<'a> Checker<'a> {
                 // recursive type.)
                 let used = |name: &str| {
                     column.iter().any(|p| match p {
-                        SPat::Ctor(c, _) => c == name,
-                        SPat::SliceRest(b, a) => name
-                            .trim_matches(|c| c == '[' || c == ']')
-                            .parse::<usize>()
-                            .is_ok_and(|k| k >= b.len() + a.len()),
-                        _ => false,
+                        SPat::Wild => false,
+                        p => specialize(std::slice::from_ref(p), name, 0, 0).is_some(),
                     })
                 };
                 if !ctors.iter().all(|(n, _)| used(n)) {
@@ -174,6 +211,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is there a value that `row` matches and none of `rows` does?
+    pub(super) fn is_useful(&mut self, rows: &[Vec<SPat>], row: &[SPat], tys: &[Ty]) -> bool {
+        let Some(first) = row.first() else { return rows.is_empty() };
+        let t = self.zonk(&tys[0]);
+        let mut column: Vec<SPat> = rows.iter().map(|r| r[0].clone()).collect();
+        column.push(first.clone());
+        let is_wild = |p: &SPat| matches!(p, SPat::Wild);
+        // As in `missing`, a type is only taken apart where a pattern does it.
+        let ctors = self.ctors(&t, &column).filter(|_| !column.iter().all(is_wild));
+        let Some(ctors) = ctors else {
+            let same = rows.iter().filter(|r| match (&r[0], first) {
+                (SPat::Wild, _) => true,
+                (SPat::Lit(a), SPat::Lit(b)) => a == b,
+                _ => false,
+            });
+            let same: Vec<Vec<SPat>> = same.map(|r| r[1..].to_vec()).collect();
+            return self.is_useful(&same, &row[1..], &tys[1..]);
+        };
+        ctors.into_iter().any(|(name, parts)| {
+            let part_of = |r: &[SPat]| specialize(r, &name, parts.len(), 0);
+            let Some(row) = part_of(row) else { return false };
+            let rows: Vec<Vec<SPat>> = rows.iter().filter_map(|r| part_of(r)).collect();
+            self.is_useful(&rows, &row, &[parts.as_slice(), &tys[1..]].concat())
+        })
+    }
+
+    /// `{ x: 0, .. }`: the fields that matter.
+    fn show_fields<'n>(&self, names: impl Iterator<Item = &'n str>, args: &[String]) -> String {
+        let shown = names.zip(args).filter(|(_, a)| *a != "_").map(|(n, a)| format!("{n}: {a}"));
+        let mut shown: Vec<String> = shown.collect();
+        if shown.len() < args.len() {
+            shown.push("..".into());
+        }
+        format!("{{ {} }}", shown.join(", "))
+    }
+
     pub(super) fn show_ctor(&self, t: &Ty, name: &str, args: &[String], max_len: usize) -> String {
         let wrap = |a: &String| {
             if a.contains(' ') && !a.starts_with('(') && !a.starts_with('[') {
@@ -195,6 +268,10 @@ impl<'a> Checker<'a> {
                     format!("[{}]", args.join(", "))
                 }
             }
+            Ty::Con(n, _) if struct_fields(name).is_some() => {
+                let names = struct_fields(name).unwrap_or_default().into_iter();
+                format!("{} {}", written_name(n), self.show_fields(names, args))
+            }
             Ty::Con(n, _) if n == "Option" || n == "Result" => {
                 if args.is_empty() {
                     name.to_string()
@@ -203,6 +280,11 @@ impl<'a> Checker<'a> {
                 }
             }
             _ => {
+                let of = if let Ty::Con(n, _) = t { self.enums.get(n) } else { None };
+                let record = of.and_then(|e| e.variants.iter().find(|v| v.name == name)?.record.as_ref());
+                if let Some(names) = record {
+                    return format!(".{name} {}", self.show_fields(names.iter().map(String::as_str), args));
+                }
                 if args.is_empty() {
                     if name == "_" {
                         name.to_string()
@@ -223,7 +305,11 @@ pub(super) fn specialize(row: &[SPat], name: &str, arity: usize, max_len: usize)
     let mut out = match &row[0] {
         SPat::Wild => vec![SPat::Wild; arity],
         SPat::Ctor(c, subs) if c == name => subs.clone(),
-        SPat::Ctor(..) | SPat::Lit => return None,
+        SPat::Ctor(..) | SPat::Lit(_) => return None,
+        SPat::Fields(fields) => {
+            let of = |name: &&str| fields.iter().find(|f| f.0 == *name).map_or(SPat::Wild, |f| f.1.clone());
+            struct_fields(name)?.iter().map(of).collect()
+        }
         SPat::SliceRest(before, after) => {
             let k: usize = name.trim_matches(|c| c == '[' || c == ']').parse().ok()?;
             let _ = max_len;

@@ -1,0 +1,37 @@
+/// `|` inside a pattern, and structs that are taken apart by value.
+enum Color
+  | Red
+  | Green u32
+  | Blue
+
+struct Point
+  x: u32
+  color: Color?
+
+let kind (color: Color?) =
+  match color with
+    | Some (.Red | .Blue) -> "plain"
+    | Some (.Green 0) -> "dark"
+    | Some (.Green _) -> "green"
+    | None -> "none"
+
+let place (point: Point) =
+  match point with
+    | Point { x: 0, .. } -> "at the start"
+    | Point { x, color: Some (.Red | .Blue) } -> "plain at #{x}"
+    | Point { x, color: Some (.Green n) } -> "green #{n} at #{x}"
+    | Point { color: None, .. } -> "nothing"
+
+let both (pair: (bool, bool)) =
+  match pair with
+    | (true, false) | (false, true) -> "one"
+    | (true, true) -> "both"
+    | (false, false) -> "neither"
+
+let main () =
+  print "#{kind (Some .Red)} #{kind (Some (.Green 0))} #{kind (Some (.Green 3))} #{kind None}"
+  print (place (Point { x: 0, color: None }))
+  print (place (Point { x: 1, color: Some .Blue }))
+  print (place (Point { x: 2, color: Some (.Green 7) }))
+  print (place (Point { x: 3, color: None }))
+  print "#{both (true, false)} #{both (true, true)} #{both (false, false)}"

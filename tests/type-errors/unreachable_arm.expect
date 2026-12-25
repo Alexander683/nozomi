@@ -1,0 +1,9 @@
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[unreachable-arm]: this arm never matches
+error[non-exhaustive]: this `match` doesn't cover every `Point`
+error[non-exhaustive]: this `match` doesn't cover every `(Shape?, bool)`
