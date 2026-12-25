@@ -217,7 +217,8 @@ with its own ones in it. The derived trait's functions are there too, so a struc
 that derives `Rust.clap.Parser` can read the command line with `Args.parse`.
 
 Rust's own library is there too, without a `package.toml`. Nozomi reads it from
-its source, which `rustup component add rust-src` installs:
+its source, which `rustup component add rust-src` installs, and which the Rust that
+Nozomi downloads has:
 
 ```nozomi
 use Rust.std.thread.spawn
@@ -262,9 +263,19 @@ nozomi run examples/orders.nz
 That puts `nozomi` in `~/.cargo/bin`, which has to be on your `PATH`. `cargo
 uninstall nozomi` removes it.
 
-`nozomi build` (and `nozomi run` for `async`, `par for`, and Rust crates) always
-needs `rustc` on `PATH`, because it compiles Nozomi through Rust. Any version from
-1.85 on works, and SIMD types and Rust crates need 1.95 or newer.
+`nozomi build` (and `nozomi run` for `async`, `par for`, and Rust crates) compiles
+Nozomi through Rust. It uses the `rustc` on `PATH` from version 1.85 on, or 1.95 for
+SIMD types and Rust crates. If there is none, it offers to download one:
+
+```text
+Building needs the Rust compiler, which isn't installed.
+Download Rust 1.100.1 for Nozomi only? (97 MB, and 540 MB on the disk) [Y/n]
+```
+
+It goes in `~/.local/share/nozomi`, and a Rust that you have stays as it is. In a
+script, `nozomi toolchain install` does the same without a question, and `nozomi
+toolchain remove` removes it. A linker is needed too: `xcode-select --install` on
+macOS, or `gcc` from the package manager on Linux.
 
 ## First Steps
 
@@ -298,6 +309,7 @@ file next to `main.nz`, named with `mod`. A single file needs no project:
 | `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi interface file.nz` | Shows a draft of a module's `.nzi`, with `_` where the code doesn't say the type |
 | `nozomi fmt file.nz` | Formats a file |
+| `nozomi toolchain` | Shows which Rust `build` uses. `install` downloads one for Nozomi only, and `remove` removes it |
 | `nozomi lsp` | Runs the [language server](#editors) |
 | `nozomi test` | Runs the functions with `#[test]` above them, and the examples in doc comments |
 | `nozomi bench` | Times the programs in the folder `benches` against the last run, and shows their memory. Here it also has the best Rust and C++ libraries to compare with |

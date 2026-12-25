@@ -47,6 +47,9 @@ The rest:
   what `x.nz` offers. `std/core` has the Vector, String and Map of built programs.
 - **Rust crates**, `rust_crates/`: `rustdoc` says what is in a crate, and `rust_crates/import.rs`
   makes Nozomi declarations of the part that a program uses.
+- **Finding Rust**, `toolchain/`: every `rustc`, `cargo` and `rustdoc` comes from
+  `toolchain::find`, which takes the one on `PATH` or Nozomi's own. `install.rs` has
+  the files that it downloads, their sums, and how to take a newer Rust.
 - **The command**, `crates/nozomi/src`: `main.rs` has the commands, `report.rs`
   draws errors, `lsp/` is the language server, and `../explain` has the
   pages of `nozomi explain`. It calls `analyze` in `build.rs`, which runs the same steps and

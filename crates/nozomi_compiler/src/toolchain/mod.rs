@@ -1,0 +1,315 @@
+//! Which Rust to use. The one on `PATH`, if it is new enough for the program.
+//! Otherwise Nozomi's own, which `install.rs` downloads after a "yes".
+
+mod install;
+mod sha256;
+#[cfg(test)]
+mod tests;
+
+use crate::build::{rustc_number, OLDEST, OLDEST_WITH_UNSTABLE};
+use install::{Release, VERSION};
+use std::ffi::OsString;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// What a program needs of Rust.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Needs {
+    Rustc,
+    /// `rustc` with the unstable parts for SIMD types.
+    Simd,
+    /// `cargo` and `rustdoc` too.
+    Crates,
+}
+
+impl Needs {
+    fn oldest(self) -> u32 {
+        if self == Needs::Rustc {
+            OLDEST
+        } else {
+            OLDEST_WITH_UNSTABLE
+        }
+    }
+    fn who(self) -> &'static str {
+        match self {
+            Needs::Rustc => "building needs",
+            Needs::Simd => "SIMD types need",
+            Needs::Crates => "Rust crates need",
+        }
+    }
+}
+
+/// A Rust that can be used.
+#[derive(Debug, Clone)]
+pub struct Rust {
+    /// What `rustc -V` says.
+    pub version: String,
+    /// Its folder, if it is Nozomi's own.
+    own: Option<PathBuf>,
+}
+
+impl Rust {
+    pub fn rustc(&self) -> Command {
+        self.command("rustc")
+    }
+    pub fn rustdoc(&self) -> Command {
+        self.command("rustdoc")
+    }
+    pub fn cargo(&self) -> Command {
+        self.command("cargo")
+    }
+
+    /// Nozomi's own `cargo` gets the `rustc` next to it, and keeps the crates that
+    /// it downloads there too, not in `~/.cargo`.
+    fn command(&self, name: &str) -> Command {
+        let Some(folder) = &self.own else { return Command::new(name) };
+        let bin = folder.join("bin");
+        let mut command = Command::new(bin.join(name));
+        command.env("RUSTC", bin.join("rustc")).env("RUSTDOC", bin.join("rustdoc"));
+        command.env("CARGO_HOME", folder.join("home"));
+        // For the build scripts of crates.
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Ok(path) = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&path))) {
+            command.env("PATH", path);
+        }
+        command
+    }
+}
+
+static MAY_ASK: AtomicBool = AtomicBool::new(false);
+
+/// From now on, `find` asks whether to download Rust, if a person is there to
+/// answer. Without this, as in the language server, it never does.
+pub fn ask() {
+    let is_person = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    MAY_ASK.store(is_person && std::env::var_os("CI").is_none(), Ordering::Relaxed);
+}
+
+/// The Rust for a program, or why there is none and what to do.
+pub fn find(needs: Needs) -> Result<Rust, String> {
+    static FOUND: Mutex<Vec<(Needs, Rust)>> = Mutex::new(Vec::new());
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, rust)) = found.iter().find(|f| f.0 == needs) {
+        return Ok(rust.clone());
+    }
+    // Once is enough: after a "no", the next one gets the error.
+    let may_ask = MAY_ASK.load(Ordering::Relaxed);
+    // The language server reads its input on another thread, so it stays free here.
+    let mut input = may_ask.then(|| std::io::stdin().lock());
+    let answers = input.as_mut().map(|input| input as &mut dyn BufRead);
+    let rust = System::here().find(needs, answers, &mut std::io::stderr());
+    let rust = rust.inspect_err(|_| MAY_ASK.store(false, Ordering::Relaxed))?;
+    found.push((needs, rust.clone()));
+    Ok(rust)
+}
+
+/// `nozomi toolchain`: what Nozomi uses.
+pub fn status() -> String {
+    System::here().status()
+}
+
+/// `nozomi toolchain install`
+pub fn install() -> Result<String, String> {
+    System::here().install_now(&mut std::io::stderr())
+}
+
+/// `nozomi toolchain remove`: what it removed.
+pub fn remove() -> Result<Vec<PathBuf>, String> {
+    System::here().remove(&mut std::io::stderr())
+}
+
+/// What a build says when there is no linker, and how to get one.
+pub fn missing_linker() -> Option<String> {
+    System::here().missing_linker()
+}
+
+/// Where to look for Rust, and what to download.
+struct System {
+    path: OsString,
+    /// Where Nozomi keeps its own: `~/.local/share/nozomi`.
+    folder: Option<PathBuf>,
+    release: Option<Release>,
+    /// Is the error output one, for the progress?
+    has_terminal: bool,
+}
+
+/// The `rustc` on `PATH`.
+enum OnPath {
+    Missing,
+    Broken,
+    Works(Rust),
+}
+
+impl System {
+    fn here() -> System {
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let data = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")));
+        System {
+            path: std::env::var_os("PATH").unwrap_or_default(),
+            folder: data.map(|d| d.join("nozomi")),
+            release: Release::here(),
+            has_terminal: std::io::stderr().is_terminal(),
+        }
+    }
+
+    fn which(&self, program: &str) -> Option<PathBuf> {
+        std::env::split_paths(&self.path).map(|folder| folder.join(program)).find(|p| p.is_file())
+    }
+
+    /// A program that `which` has found.
+    fn command(&self, program: &str) -> Command {
+        Command::new(self.which(program).unwrap_or(program.into()))
+    }
+
+    fn on_path(&self) -> OnPath {
+        if self.which("rustc").is_none() {
+            return OnPath::Missing;
+        }
+        match self.command("rustc").arg("-V").output() {
+            // The one of `rustup` is there without a Rust too.
+            Ok(out) if out.status.success() => {
+                let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                OnPath::Works(Rust { version, own: None })
+            }
+            _ => OnPath::Broken,
+        }
+    }
+
+    fn own_folder(&self) -> Option<PathBuf> {
+        let folder = self.folder.as_ref()?.join(install::folder_name());
+        folder.join("bin/rustc").is_file().then_some(folder)
+    }
+
+    /// Nozomi's own is new enough for everything.
+    fn own(&self) -> Option<Rust> {
+        let folder = self.own_folder()?;
+        let out = Command::new(folder.join("bin/rustc")).arg("-V").output().ok()?;
+        let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Some(Rust { version, own: Some(folder) })
+    }
+
+    /// Why the Rust on `PATH` can't be used for this.
+    fn problem(&self, on_path: &OnPath, needs: Needs) -> Option<String> {
+        let who = needs.who();
+        let version = match on_path {
+            OnPath::Missing => return Some(format!("{who} the Rust compiler, which isn't installed")),
+            OnPath::Broken => return Some(format!("{who} the Rust compiler, and the `rustc` on `PATH` doesn't work")),
+            OnPath::Works(rust) => &rust.version,
+        };
+        match rustc_number(version) {
+            Some((_, minor)) if minor >= needs.oldest() => {}
+            Some((number, _)) => {
+                return Some(format!("{who} `rustc` 1.{} or newer, and this one is {number}", needs.oldest()))
+            }
+            None => return Some(format!("{who} `rustc` 1.{} or newer, and this one is `{version}`", needs.oldest())),
+        }
+        let missing = ["cargo", "rustdoc"].into_iter().find(|name| self.which(name).is_none());
+        let missing = missing.filter(|_| needs == Needs::Crates);
+        missing.map(|name| format!("{who} `{name}`, which isn't installed"))
+    }
+
+    /// With `answers`, a person can say yes to a download.
+    fn find(&self, needs: Needs, answers: Option<&mut dyn BufRead>, say: &mut dyn Write) -> Result<Rust, String> {
+        let on_path = self.on_path();
+        let problem = match (self.problem(&on_path, needs), on_path) {
+            (None, OnPath::Works(rust)) => return Ok(rust),
+            (problem, _) => problem.unwrap_or_default(),
+        };
+        if let Some(rust) = self.own() {
+            return Ok(rust);
+        }
+        let Some(release) = &self.release else { return Err(format!("{problem}: see https://rustup.rs")) };
+        let size = release.size();
+        let mut error = format!("{problem}: `nozomi toolchain install` downloads Rust for Nozomi only ({size})");
+        if let Some(linker) = self.missing_linker() {
+            error = format!("{error}\n{linker}");
+        } else if let Some(answers) = answers {
+            let question = format!(
+                "{}{}.\nDownload Rust {VERSION} for Nozomi only? ({size}, and {} MB on the disk) [Y/n] ",
+                problem[..1].to_uppercase(),
+                &problem[1..],
+                release.disk
+            );
+            if is_yes(&question, answers, say) {
+                self.install(say)?;
+                return self.own().ok_or("the downloaded `rustc` doesn't run here".into());
+            }
+        }
+        Err(error)
+    }
+
+    fn missing_linker(&self) -> Option<String> {
+        let cc = self.which("cc");
+        if !cfg!(target_os = "macos") {
+            let how = "install `gcc` with the package manager, as in `sudo apt install gcc`";
+            return cc.is_none().then(|| format!("building needs a linker too: {how}"));
+        }
+        // macOS has this one always, and without the tools it only says so.
+        let is_there = cc.is_some_and(|cc| {
+            let found = || Command::new("/usr/bin/xcode-select").arg("-p").output();
+            cc.as_os_str() != "/usr/bin/cc" || found().is_ok_and(|o| o.status.success())
+        });
+        (!is_there).then(|| "building needs a linker too: `xcode-select --install` installs one".into())
+    }
+
+    fn install_now(&self, say: &mut dyn Write) -> Result<String, String> {
+        let there = self.own_folder();
+        let folder = self.install(say)?;
+        let mut done = match there {
+            Some(_) => format!("Nozomi has its own Rust {VERSION} already, in {}", folder.display()),
+            None => format!("installed Rust {VERSION} in {}", folder.display()),
+        };
+        if self.problem(&self.on_path(), Needs::Crates).is_none() {
+            done += "\nNozomi still uses the `rustc` on `PATH`, which is new enough for everything";
+        }
+        if let Some(linker) = self.missing_linker() {
+            done = format!("{done}\n{linker}");
+        }
+        Ok(done)
+    }
+
+    fn status(&self) -> String {
+        let on_path = self.on_path();
+        let own = self.own_folder().map(|f| format!("Nozomi's own Rust {VERSION}, in {}", f.display()));
+        let place = self.which("rustc").unwrap_or_default();
+        let lines = match (self.problem(&on_path, Needs::Rustc), self.problem(&on_path, Needs::Crates), on_path, own) {
+            (None, None, OnPath::Works(rust), own) => {
+                let unused = own.map(|own| format!("not used: {own}"));
+                [Some(format!("{}, in {}", rust.version, place.display())), unused]
+            }
+            (None, Some(problem), OnPath::Works(rust), own) => {
+                let rest = own.map_or(problem, |own| format!("for SIMD types and Rust crates: {own}"));
+                [Some(format!("{}, in {}", rust.version, place.display())), Some(rest)]
+            }
+            (_, _, _, Some(own)) => [Some(own), None],
+            (problem, ..) => [problem, None],
+        };
+        let mut lines: Vec<String> = lines.into_iter().flatten().collect();
+        if let (None, Some(release)) = (self.own_folder(), &self.release) {
+            let size = release.size();
+            lines.push(format!("`nozomi toolchain install` downloads Rust {VERSION} for Nozomi only ({size})"));
+        }
+        lines.extend(self.missing_linker());
+        lines.join("\n")
+    }
+}
+
+/// Asks until the answer is clear. Enter means yes, and the end of the input no.
+fn is_yes(question: &str, answers: &mut dyn BufRead, say: &mut dyn Write) -> bool {
+    loop {
+        let _ = write!(say, "{question}").and_then(|_| say.flush());
+        let mut answer = Vec::new();
+        if !matches!(answers.read_until(b'\n', &mut answer), Ok(1..)) {
+            let _ = writeln!(say);
+            return false;
+        }
+        match String::from_utf8_lossy(&answer).trim().to_lowercase().as_str() {
+            "" | "y" | "yes" => return true,
+            "n" | "no" => return false,
+            _ => {}
+        }
+    }
+}

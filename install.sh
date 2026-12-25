@@ -65,15 +65,16 @@ lookup_checksum() {
 }
 
 print_rustc_help() {
-  printf 'SIMD types and Rust crates need 1.%d or newer. To install the newest one:\n' "$MIN_RUSTC_MINOR_FOR_ALL"
-  printf '  rustup toolchain install stable --component rust-src && rustup default stable\n'
+  printf 'Nozomi can download Rust by itself, into a folder of its own. It asks when a\n'
+  printf 'program needs it. To do it now:\n'
+  printf '  nozomi toolchain install\n'
 }
 
 check_rustc() {
   if ! command -v rustc >/dev/null 2>&1; then
     printf '\nNote: `rustc` was not found on PATH.\n'
     printf '`nozomi build` (and `nozomi run` for async, `par for`, and Rust crates)\n'
-    printf 'needs rustc 1.%d or newer, from https://rustup.rs.\n' "$MIN_RUSTC_MINOR"
+    printf 'needs rustc 1.%d or newer.\n' "$MIN_RUSTC_MINOR"
     print_rustc_help
     return
   fi
@@ -96,6 +97,7 @@ check_rustc() {
         print_rustc_help
       elif [ "$minor" -lt "$MIN_RUSTC_MINOR_FOR_ALL" ]; then
         printf '\nNote: found `rustc` %s, which `nozomi build` works with.\n' "$version"
+        printf 'SIMD types and Rust crates need 1.%d or newer.\n' "$MIN_RUSTC_MINOR_FOR_ALL"
         print_rustc_help
       fi
       ;;

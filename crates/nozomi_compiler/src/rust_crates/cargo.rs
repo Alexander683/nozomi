@@ -3,9 +3,10 @@
 
 use super::Libraries;
 use crate::json::{parse, Json};
+use crate::toolchain::{find, missing_linker, Needs, Rust};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// A program's crates, built.
 pub struct Package {
@@ -32,6 +33,7 @@ pub fn find_manifest(program: &Path) -> Option<PathBuf> {
 impl Package {
     /// Build the crates that `manifest` lists.
     pub fn build(manifest: PathBuf) -> Result<Package, String> {
+        let version = rust()?.version;
         let text =
             std::fs::read_to_string(&manifest).map_err(|e| format!("cannot read `{}`: {e}", manifest.display()))?;
         let root = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -55,7 +57,7 @@ impl Package {
              [profile.release]\npanic = \"abort\"\n\n[workspace]\n\n{table}"
         );
         let locked = std::fs::read_to_string(&lock).unwrap_or_default();
-        let stamp = format!("{}\n{cargo}\n{locked}", rustc_version());
+        let stamp = format!("{version}\n{cargo}\n{locked}");
         let done = package.dir.join("built.txt");
         let built = package.dir.join("build.json");
         let metadata = package.dir.join("metadata.json");
@@ -81,7 +83,7 @@ impl Package {
             if std::fs::read_to_string(&lock).ok().as_deref() != Some(&locked) {
                 std::fs::write(&lock, &locked).map_err(|e| format!("cannot write `{}`: {e}", lock.display()))?;
             }
-            write("built.txt", &format!("{}\n{cargo}\n{locked}", rustc_version()))?;
+            write("built.txt", &format!("{version}\n{cargo}\n{locked}"))?;
         }
         let read = |path: &Path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
         package.read_metadata(&read(&metadata)?).ok_or("cannot read what `cargo metadata` says")?;
@@ -90,8 +92,8 @@ impl Package {
     }
 
     fn cargo(&self, args: &[&str]) -> Result<String, String> {
-        let out = Command::new("cargo").args(args).current_dir(&self.dir).env_remove("CARGO_TARGET_DIR").output();
-        output(out)
+        let out = rust()?.cargo().args(args).current_dir(&self.dir).env_remove("CARGO_TARGET_DIR").output();
+        output(out).map_err(|e| missing_linker().unwrap_or(e))
     }
 
     /// The names the program's crates have in code, and their packages.
@@ -193,13 +195,15 @@ impl Package {
         let local = id.starts_with("path+");
         let kept = self.dir.join("docs").join(format!("{name}.json"));
         let stamp = self.dir.join("docs").join(format!("{name}.txt"));
-        let built = format!("{}\n{id}\n{}", rustc_version(), self.stamp());
+        let rust = rust()?;
+        let built = format!("{}\n{id}\n{}", rust.version, self.stamp());
         if !local && std::fs::read_to_string(&stamp).is_ok_and(|s| s == built) {
             if let Ok(text) = std::fs::read_to_string(&kept) {
                 return Ok(text);
             }
         }
-        let out = Command::new("cargo")
+        let out = rust
+            .cargo()
             .args(["rustdoc", "--quiet", "--lib", "--target-dir", "target/docs", "-p", id])
             .args(["--", "-Zunstable-options", "--output-format=json", "--cap-lints=allow"])
             // `rustdoc` can only write JSON when unstable options are allowed.
@@ -226,8 +230,8 @@ impl Package {
 /// and reading it takes `rustdoc` a few seconds, so all programs share the
 /// answer.
 pub fn std_docs(name: &str) -> Result<String, String> {
-    let version: String =
-        rustc_version().chars().map(|c| if c.is_alphanumeric() || c == '.' { c } else { '-' }).collect();
+    let rust = rust()?;
+    let version: String = rust.version.chars().map(|c| if c.is_alphanumeric() || c == '.' { c } else { '-' }).collect();
     let dir = cache().join(version);
     let kept = dir.join(format!("{name}.json"));
     if let Ok(text) = std::fs::read_to_string(&kept) {
@@ -240,18 +244,18 @@ pub fn std_docs(name: &str) -> Result<String, String> {
     if let Ok(text) = std::fs::read_to_string(&kept) {
         return Ok(text);
     }
-    let sysroot = PathBuf::from(output(Command::new("rustc").args(["--print", "sysroot"]).output())?.trim());
+    let sysroot = PathBuf::from(output(rust.rustc().args(["--print", "sysroot"]).output())?.trim());
     let source = sysroot.join("lib/rustlib/src/rust/library").join(name).join("src/lib.rs");
     if !source.is_file() {
         return Err("Rust's own library isn't here: add its source with `rustup component add rust-src`".into());
     }
-    let host = output(Command::new("rustc").args(["--print", "host-tuple"]).output())?;
+    let host = output(rust.rustc().args(["--print", "host-tuple"]).output())?;
     let libraries = sysroot.join("lib/rustlib").join(host.trim()).join("lib");
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let work =
         dir.join(format!("{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot make `{}`: {e}", work.display()))?;
-    let mut rustdoc = Command::new("rustdoc");
+    let mut rustdoc = rust.rustdoc();
     rustdoc
         .args(["--crate-name", name, "--edition", "2024", "--cap-lints", "allow", "-Zunstable-options"])
         .args(["--output-format", "json", "-Zforce-unstable-if-unmarked", "--cfg", "backtrace_in_libstd"])
@@ -299,7 +303,7 @@ pub fn cache() -> PathBuf {
 
 /// What a command printed, or why it failed.
 fn output(out: std::io::Result<Output>) -> Result<String, String> {
-    let out = out.map_err(|e| format!("cannot run `cargo`, which Rust crates need (https://rustup.rs): {e}"))?;
+    let out = out.map_err(|e| format!("cannot run `cargo`, which Rust crates need: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -308,9 +312,9 @@ fn output(out: std::io::Result<Output>) -> Result<String, String> {
     Err(text[start..].trim().to_string())
 }
 
-pub fn rustc_version() -> String {
-    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    VERSION.get_or_init(|| output(Command::new("rustc").arg("-V").output()).unwrap_or_default()).clone()
+/// The Rust that builds and describes crates.
+pub fn rust() -> Result<Rust, String> {
+    find(Needs::Crates)
 }
 
 /// The `[rust]` table of a `package.toml` as Cargo's `[dependencies]`, and

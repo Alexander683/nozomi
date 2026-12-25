@@ -11,6 +11,7 @@
 //! The old program runs again, in turns with the new one, because a time from
 //! an earlier day says little about today's computer.
 
+use nozomi_compiler::toolchain::{self, Needs, Rust};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -50,16 +51,17 @@ fn bench(args: &[String]) -> Result<bool, String> {
         }
     }
     let names = names(&wanted)?;
+    let rust = toolchain::find(Needs::Crates)?;
     let work = std::env::current_dir().map_err(text)?.join("target/bench");
     let (new, last) = (work.join("new"), work.join("last"));
     for folder in [&new, &last] {
         std::fs::create_dir_all(folder).map_err(text)?;
     }
     let this = std::env::current_exe().map_err(text)?;
-    let old = against.map(|revision| Old::at(revision, &work, &this)).transpose()?;
+    let old = against.map(|revision| Old::at(revision, &work, &this, &rust)).transpose()?;
 
     eprintln!("building {} programs…", names.len());
-    let libraries = Libraries::build(&work.join("rivals")).unwrap_or_else(|e| {
+    let libraries = Libraries::build(&work.join("rivals"), &rust).unwrap_or_else(|e| {
         eprintln!("cannot compare with the libraries in `benches/rivals`:\n{e}");
         Libraries::default()
     });
@@ -74,7 +76,7 @@ fn bench(args: &[String]) -> Result<bool, String> {
         let mut rivals = libraries.rivals(name);
         let rust = PathBuf::from(format!("benches/{name}.rs"));
         if rust.exists() {
-            let path = build_rust(&rust, &work.join(format!("{name}-rust")))?;
+            let path = build_rust(&toolchain::find(Needs::Rustc)?, &rust, &work.join(format!("{name}-rust")))?;
             rivals.insert(0, Rival { library: "Rust".into(), program: Program { path, args: Vec::new() } });
         }
         Ok(Programs { new: program, before, rivals })
@@ -178,12 +180,12 @@ struct Libraries {
 }
 
 impl Libraries {
-    fn build(target: &Path) -> Result<Libraries, String> {
+    fn build(target: &Path, rust: &Rust) -> Result<Libraries, String> {
         let manifest = Path::new("benches/rivals/Cargo.toml");
         if !manifest.exists() {
             return Ok(Libraries::default());
         }
-        let mut cargo = Command::new("cargo");
+        let mut cargo = rust.cargo();
         cargo.args(["build", "--release", "--quiet", "--manifest-path"]).arg(manifest);
         run(cargo.arg("--target-dir").arg(target))?;
         let program = target.join("release/rivals");
@@ -212,7 +214,7 @@ impl Old {
     /// In Nozomi's own repository, the compiler of that revision builds today's
     /// benchmarks. Anywhere else, this compiler builds the benchmarks of that
     /// revision.
-    fn at(revision: &str, work: &Path, this: &Path) -> Result<Old, String> {
+    fn at(revision: &str, work: &Path, this: &Path, rust: &Rust) -> Result<Old, String> {
         let git = |args: &[&str]| -> Result<Vec<u8>, String> {
             let out = Command::new("git").args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
             if !out.status.success() {
@@ -245,7 +247,7 @@ impl Old {
         }
         let target = folder.join("target");
         eprintln!("building the compiler of {revision}…");
-        let mut cargo = Command::new("cargo");
+        let mut cargo = rust.cargo();
         cargo.args(["build", "--release", "--quiet", "--manifest-path"]).arg(&manifest);
         run(cargo.arg("--target-dir").arg(&target))?;
         Ok(Old { compiler: target.join("release/nozomi"), benches: "benches".into(), programs })
@@ -269,8 +271,8 @@ fn build(compiler: &Path, source: &Path, out: &Path) -> Result<PathBuf, String> 
     Ok(out.to_path_buf())
 }
 
-fn build_rust(source: &Path, out: &Path) -> Result<PathBuf, String> {
-    run(Command::new("rustc").args(["--edition=2021", "-Copt-level=3", "-Cpanic=abort", "-o"]).arg(out).arg(source))
+fn build_rust(rust: &Rust, source: &Path, out: &Path) -> Result<PathBuf, String> {
+    run(rust.rustc().args(["--edition=2021", "-Copt-level=3", "-Cpanic=abort", "-o"]).arg(out).arg(source))
         .map_err(|e| format!("the Rust doesn't build:\n{e}"))?;
     Ok(out.to_path_buf())
 }

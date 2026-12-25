@@ -27,6 +27,7 @@ pub mod program;
 mod ranges;
 pub mod rust;
 pub mod rust_crates;
+pub mod toolchain;
 pub mod value;
 
 pub use nozomi_syntax::{ast, whole::Whole};

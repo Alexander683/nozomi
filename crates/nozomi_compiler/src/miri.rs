@@ -9,13 +9,15 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const INSTALL: &str = "`--check-unsafe` needs Miri, a tool of Rust. This installs it:
+const INSTALL: &str =
+    "`--check-unsafe` needs Miri, a tool of Rust. With `rustup`, from https://rustup.rs, this installs it:
 
   rustup toolchain install nightly --component miri,rust-src";
 
 /// The exit code of the program, or what it did wrong.
 pub fn run(path: &str, source: &str, args: &[String], work: &Path) -> Result<i32, BuildError> {
-    let program = Checked::new(build(path, source, work, &work.join("program"), false)?, work)?;
+    let toolchain = toolchain()?;
+    let program = Checked::new(build(path, source, work, &work.join("program"), false)?, toolchain, work)?;
     match program.run(args, Stdio::inherit(), &mut |line| eprintln!("{line}"))? {
         (_, Some(e)) => Err(BuildError::Program(vec![e], program.built.sources)),
         (code, None) => Ok(code),
@@ -24,7 +26,8 @@ pub fn run(path: &str, source: &str, args: &[String], work: &Path) -> Result<i32
 
 /// The tests of a program, to run in Miri.
 pub fn tests(path: &str, source: &str, work: &Path) -> Result<Checked, BuildError> {
-    Checked::new(build_tests_in(path, source, work)?, work)
+    let toolchain = toolchain()?;
+    Checked::new(build_tests_in(path, source, work)?, toolchain, work)
 }
 
 /// A program that Miri can run.
@@ -36,11 +39,10 @@ pub struct Checked {
 }
 
 impl Checked {
-    fn new(built: Built, work: &Path) -> Result<Checked, BuildError> {
+    fn new(built: Built, toolchain: String, work: &Path) -> Result<Checked, BuildError> {
         if built.uses_crates {
             return Err(BuildError::Tool("`--check-unsafe` can't check a program that uses Rust crates".into()));
         }
-        let toolchain = toolchain()?;
         Ok(Checked { built, library: library(&toolchain)?, toolchain, main: work.join("main.rs") })
     }
 
@@ -82,7 +84,8 @@ impl Checked {
     }
 }
 
-/// The Rust toolchain that has Miri.
+/// The Rust toolchain that has Miri. Only `rustup` has one: Nozomi's own Rust
+/// can't run it, so this comes before a download of that.
 fn toolchain() -> Result<String, BuildError> {
     let missing = || BuildError::Tool(INSTALL.into());
     let list = Command::new("rustup").args(["toolchain", "list"]).output().map_err(|_| missing())?;

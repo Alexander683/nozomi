@@ -3,11 +3,10 @@
 //! Only what a program can reach is read: the items it names, the types in
 //! their signatures, and the methods whose names appear in the program.
 
-use super::cargo::{find_manifest, rustc_version, std_docs, Package};
+use super::cargo::{find_manifest, rust, std_docs, Package};
 use super::docs::{id, ids, inner, name, Docs, Id};
 use super::*;
 use crate::ast::*;
-use crate::build::{rustc_number, OLDEST_WITH_UNSTABLE};
 use crate::json::Json;
 use std::collections::HashSet;
 use std::path::Path as File;
@@ -32,7 +31,7 @@ pub struct Importer {
     /// The file the program starts at.
     program: String,
     package: Option<Package>,
-    /// Cargo couldn't build the crates, and an error says so.
+    /// There is no Rust, or Cargo couldn't build the crates, and an error says so.
     pub failed: bool,
     docs: HashMap<String, Rc<Docs>>,
     /// A help line, once `rustdoc` wrote something newer than Nozomi knows.
@@ -199,6 +198,10 @@ impl Importer {
     fn listed(&mut self, krate: &str) -> Result<Rc<Docs>, Problem> {
         if matches!(krate, "core" | "alloc") {
             return Err((format!("`Rust.{krate}` is a part of `Rust.std`"), Some("write `Rust.std`".into())));
+        }
+        if let Err(problem) = rust() {
+            self.failed = true;
+            return Err((problem, None));
         }
         if krate != "std" && self.package.is_none() {
             self.build().inspect_err(|_| self.failed = true)?;
@@ -380,11 +383,6 @@ impl Importer {
     fn docs(&mut self, name: &str) -> Result<Rc<Docs>, String> {
         if let Some(d) = self.docs.get(name) {
             return Ok(d.clone());
-        }
-        if let Some((number, _)) = rustc_number(&rustc_version()).filter(|n| n.1 < OLDEST_WITH_UNSTABLE) {
-            return Err(format!(
-                "`rustc` {number} is too old: Rust crates need 1.{OLDEST_WITH_UNSTABLE} or newer (`rustup update`)"
-            ));
         }
         let text = match &self.package {
             _ if STD.contains(&name) => std_docs(name)?,

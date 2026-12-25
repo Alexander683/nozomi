@@ -39,6 +39,9 @@
 //! `nozomi bench [name…] [--against <git revision>]` — time the programs in
 //! `benches/` (`bench.rs`).
 //!
+//! `nozomi toolchain [install | remove]` — the Rust that `build` uses, and one of
+//! Nozomi's own (`nozomi_compiler::toolchain`).
+//!
 //! `nozomi lint <file.nz>` — like `check`, but a warning fails too, as CI wants
 //! it. `--pedantic` adds the ones that fire on good code (`lint/`).
 //!
@@ -93,6 +96,9 @@ nozomi interface <file.nz>      show a draft of its `.nzi`, with `_` for what
                                 the code doesn't say: --all, when it has one
 nozomi fmt <file.nz>            format the file
 nozomi lsp                      run the language server over stdio
+nozomi toolchain                show the Rust that `build` uses: `install`
+                                downloads one for Nozomi only, and `remove`
+                                removes it
 nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version
 
@@ -127,6 +133,13 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "--version") {
         println!("nozomi {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|a| a == "toolchain") {
+        return toolchain_command(&args[1..]);
+    }
+    // Those that need Rust may ask whether to download it.
+    if matches!(args.first().map(String::as_str), Some("run" | "build" | "test" | "bench")) {
+        nozomi_compiler::toolchain::ask();
     }
     if args.first().is_some_and(|a| a == "new") {
         return project::new_command(&args[1..]);
@@ -325,6 +338,34 @@ fn fmt(path: &str, source: &str) -> bool {
     }
     let written = std::fs::write(path, &formatted);
     written.inspect_err(|err| eprintln!("{path}: {err}")).is_ok()
+}
+
+/// `toolchain`, `toolchain install` and `toolchain remove`.
+fn toolchain_command(args: &[String]) -> ExitCode {
+    use nozomi_compiler::toolchain;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match args.as_slice() {
+        [] => Ok(toolchain::status()),
+        ["install"] => toolchain::install(),
+        ["remove"] => toolchain::remove().map(|folders| match folders.as_slice() {
+            [] => "there is nothing to remove: Nozomi has no Rust of its own".into(),
+            _ => folders.iter().map(|f| format!("removed {}", f.display())).collect::<Vec<_>>().join("\n"),
+        }),
+        _ => {
+            eprintln!("usage: nozomi toolchain [install | remove]");
+            return ExitCode::FAILURE;
+        }
+    };
+    match done {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Turn a byte offset into a 1-based line and 1-based column (by characters,

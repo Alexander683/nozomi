@@ -51,8 +51,8 @@ pub fn ids(list: Option<&Json>) -> Vec<Id> {
 
 /// Why Nozomi can't read what `rustdoc` wrote.
 pub fn unknown_format() -> String {
-    let version = super::cargo::rustc_version();
-    format!("Nozomi doesn't know the JSON that `rustdoc` writes in `{}`: try an older Rust", version.trim())
+    let version = super::cargo::rust().map(|r| r.version).unwrap_or_default();
+    format!("Nozomi doesn't know the JSON that `rustdoc` writes in `{version}`: try an older Rust")
 }
 
 /// `rustdoc`'s JSON without what the compiler never reads, such as the

@@ -8,9 +8,9 @@ use crate::link::{link_for_build, link_with_open, ModuleScope, Names, Sources, U
 use crate::program::{main_file_with, same_file};
 use crate::rust::{print, translate_error};
 use crate::rust_crates::{Crates, Libraries};
+use crate::toolchain::{self, Needs, Rust};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The name of the generated crate.
 pub(crate) const CRATE: &str = "nozomi_program";
@@ -106,14 +106,15 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     };
     let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
     let is_here = |file: &str| same_file(&Path::new(file).with_extension("nz").to_string_lossy(), path);
-    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all, false, Some((path, source))) {
-        Ok(mut t) => {
-            t.warnings.retain(|w| is_here(t.sources.locate(&w.span).0));
-            return Ok(t);
-        }
-        Err(BuildError::Program(errors, sources)) => (errors, sources),
-        Err(e) => return Err(e),
-    };
+    let (mut errors, sources) =
+        match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all, false, Some((path, source))) {
+            Ok(mut t) => {
+                t.warnings.retain(|w| is_here(t.sources.locate(&w.span).0));
+                return Ok(t);
+            }
+            Err(BuildError::Program(errors, sources)) => (errors, sources),
+            Err(e) => return Err(e),
+        };
     errors.retain(|e| is_here(sources.locate(&e.span).0));
     if errors.is_empty() {
         // An error in another file can hide one in this file.
@@ -147,6 +148,7 @@ struct Translated {
     program: Program,
     sources: Sources,
     crates: Libraries,
+    uses_rust: bool,
     file: File,
     names: Names,
     warnings: Vec<CheckError>,
@@ -215,7 +217,8 @@ fn translate_program(
     found.warnings.append(&mut program.warnings);
     found.warnings.extend(crate::ownership::warnings(&program, &file.library));
     let warnings = crate::lint::settle(found, &file.library, &sources);
-    Ok(Translated { program, sources, crates: crates.libraries, file, names, warnings })
+    let uses_rust = crates.is_used() || !crates.libraries.crates.is_empty();
+    Ok(Translated { program, sources, crates: crates.libraries, uses_rust, file, names, warnings })
 }
 
 /// Owned results of checking a program once, for editor features (`nozomi lsp`).
@@ -640,7 +643,8 @@ pub(crate) fn build_tests_in(path: &str, source: &str, work: &Path) -> Result<Bu
 }
 
 fn build_and_keep(t: Translated, work: &Path) -> Result<PathBuf, BuildError> {
-    let place = kept::place(&print(&t.program, &t.sources, &HashSet::new()).source, &t.crates);
+    let rust = print(&t.program, &t.sources, &HashSet::new());
+    let place = kept::place(&rust.source, &toolchain(&rust, t.uses_rust)?.version, &t.crates);
     if kept::is_there(&place) {
         return Ok(place);
     }
@@ -649,12 +653,22 @@ fn build_and_keep(t: Translated, work: &Path) -> Result<PathBuf, BuildError> {
     Ok(kept::keep(program, place))
 }
 
+/// The Rust that compiles this program.
+fn toolchain(rust: &crate::rust::Output, uses_rust: bool) -> Result<Rust, BuildError> {
+    let needs = match (uses_rust, rust.uses_simd) {
+        (true, _) => Needs::Crates,
+        (_, true) => Needs::Simd,
+        _ => Needs::Rustc,
+    };
+    toolchain::find(needs).map_err(BuildError::Tool)
+}
+
 fn build_translated(t: Translated, work: &Path, out: &Path, optimize: bool) -> Result<Built, BuildError> {
-    let Translated { program, sources, crates, file, warnings, .. } = t;
+    let Translated { program, sources, crates, uses_rust, file, warnings, .. } = t;
     let mut copied = HashSet::new();
     loop {
         let rust = print(&program, &sources, &copied);
-        let (mut errors, borrowed) = compile(&rust, &crates, work, out, optimize)?;
+        let (mut errors, borrowed) = compile(&rust, &toolchain(&rust, uses_rust)?, &crates, work, out, optimize)?;
         if errors.is_empty() {
             let uses_crates = !crates.crates.is_empty();
             return Ok(Built { tests: file.tests, rust, sources, library: file.library, uses_crates, warnings });
@@ -674,6 +688,7 @@ fn build_translated(t: Translated, work: &Path, out: &Path, optimize: bool) -> R
 /// source where something is borrowed for too long.
 fn compile(
     rust: &crate::rust::Output,
+    toolchain: &Rust,
     libraries: &Libraries,
     work: &Path,
     out: &Path,
@@ -690,7 +705,7 @@ fn compile(
     }
     found.extend(libraries.folders.iter().map(|f| format!("-Ldependency={}", f.display())));
     found.extend(libraries.native.iter().cloned());
-    let mut rustc = Command::new("rustc");
+    let mut rustc = toolchain.rustc();
     if rust.uses_simd {
         // Rust's own SIMD types are unstable. This allows them for this crate.
         rustc.env("RUSTC_BOOTSTRAP", CRATE);
@@ -702,7 +717,7 @@ fn compile(
         .arg(out)
         .arg(&main)
         .output()
-        .map_err(|e| tool("cannot run `rustc`, which `nozomi build` needs (https://rustup.rs)", e))?;
+        .map_err(|e| tool("cannot run `rustc`, which `nozomi build` needs", e))?;
     if result.status.success() {
         return Ok((vec![], vec![]));
     }
@@ -736,25 +751,25 @@ fn compile(
         }
     }
     if errors.is_empty() || errors.iter().any(|e| matches!(e.code, "backend" | "rust-crate")) {
-        let version = Command::new("rustc").arg("--version").output().map(|o| o.stdout).unwrap_or_default();
-        if let Some(problem) = unfit(&String::from_utf8_lossy(&version), rust.uses_simd) {
+        if let Some(problem) = unfit(&toolchain.version, rust.uses_simd) {
             let refused: Vec<_> = errors.iter().map(|e| format!("\n  {}", e.message)).collect();
             return Err(BuildError::Tool(problem + &refused.concat()));
         }
     }
     if errors.is_empty() {
-        return Err(BuildError::Tool(format!("`rustc` failed:\n{text}")));
+        let linker = toolchain::missing_linker();
+        return Err(BuildError::Tool(linker.unwrap_or_else(|| format!("`rustc` failed:\n{text}"))));
     }
     Ok((errors, borrowed))
 }
 
 /// The oldest `rustc` that compiles what Nozomi makes: 1.85.
-const OLDEST: u32 = 85;
+pub(crate) const OLDEST: u32 = 85;
 /// The oldest one for SIMD types and Rust crates. They need unstable parts of
 /// Rust, which are different in older versions.
 pub(crate) const OLDEST_WITH_UNSTABLE: u32 = 95;
 /// The newest one that the tests for SIMD types passed with.
-const NEWEST_WITH_SIMD: u32 = 102;
+pub(crate) const NEWEST_WITH_SIMD: u32 = 102;
 
 /// The `1.95.0` that `rustc --version` says, and the 95 in it.
 pub(crate) fn rustc_number(version: &str) -> Option<(&str, u32)> {
@@ -762,13 +777,11 @@ pub(crate) fn rustc_number(version: &str) -> Option<(&str, u32)> {
     Some((number, number.split('.').nth(1)?.parse().ok()?))
 }
 
-/// Why a build may fail with this `rustc`, when the program is fine.
+/// Why a build may fail with this `rustc`, when the program is fine. `toolchain`
+/// has refused the ones that are too old.
 fn unfit(version: &str, uses_simd: bool) -> Option<String> {
     let (number, minor) = rustc_number(version)?;
-    let (who, oldest) = if uses_simd { ("SIMD types need", OLDEST_WITH_UNSTABLE) } else { ("Nozomi needs", OLDEST) };
-    if minor < oldest {
-        Some(format!("`rustc` {number} is too old: {who} 1.{oldest} or newer (`rustup update`)"))
-    } else if uses_simd && minor > NEWEST_WITH_SIMD {
+    if uses_simd && minor > NEWEST_WITH_SIMD {
         Some(format!(
             "SIMD types use an unstable part of Rust, which may be different in `rustc` {number}: try 1.{NEWEST_WITH_SIMD}"
         ))
@@ -779,11 +792,6 @@ fn unfit(version: &str, uses_simd: bool) -> Option<String> {
 
 #[test]
 fn says_when_rustc_does_not_fit() {
-    let old = "rustc 1.84.1 (e71f9a9a9 2025-01-27)";
-    assert!(unfit(old, false).unwrap().contains("1.84.1 is too old: Nozomi needs 1.85"));
-    let between = "rustc 1.94.0-nightly (8d670b93d 2025-12-31)";
-    assert_eq!(unfit(between, false), None);
-    assert!(unfit(between, true).unwrap().contains("1.94.0 is too old: SIMD types need 1.95"));
     let new = "rustc 1.110.0 (aaaaaaaaa 2028-01-01)";
     assert_eq!(unfit(new, false), None);
     assert!(unfit(new, true).unwrap().contains("different in `rustc` 1.110.0"));
