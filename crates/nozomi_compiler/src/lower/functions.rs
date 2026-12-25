@@ -22,12 +22,13 @@ pub(crate) fn is_script(def: &FnDef) -> bool {
 }
 
 impl<'a> Lowerer<'a> {
-    pub(super) fn program(&mut self, main: Option<&'a FnDef>, roots: &[Root<'a>]) -> Program {
+    pub(super) fn program(&mut self, main: Option<&'a FnDef>, tests: &[&'a FnDef], roots: &[Root<'a>]) -> Program {
         let mut p = Program { crates: self.crates.clone(), ..Program::default() };
         self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
         if let Some(main) = main {
             (p.main, p.args) = self.main(main);
         }
+        p.tests = tests.iter().map(|test| self.instance(test, None, None, vec![], None).0).collect();
         // All of the core Vector and String, since the runtime uses them too.
         for (tn, def) in self.core_methods() {
             self.generic(tn, def);

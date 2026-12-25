@@ -191,6 +191,11 @@ impl<'a> Lowerer<'a> {
                         let x = self.take(x);
                         ex(Kind::Std("drop", vec![x]), Ty::Unit, span)
                     }
+                    "assert" if !args.is_empty() => {
+                        let x = self.arg(&args[0].1, Some(&Ty::Bool));
+                        let x = self.own_as(x, &Ty::Bool);
+                        ex(Kind::Std("assert", vec![x]), Ty::Unit, span)
+                    }
                     "within" | "join" | "join_all" | "try_join" | "race" if !args.is_empty() => {
                         let t = result(self);
                         self.together(n, args, t, span)

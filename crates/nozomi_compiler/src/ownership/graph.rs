@@ -758,7 +758,7 @@ impl Builder<'_> {
                 return None;
             }
         }
-        let is_statement = matches!(name, "print" | "eprint" | "log");
+        let is_statement = matches!(name, "print" | "eprint" | "log" | "assert");
         self.scope(is_statement, |b| {
             let first = b.nodes.len();
             let values = b.arguments(xs);

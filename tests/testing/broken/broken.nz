@@ -1,0 +1,2 @@
+#[test]
+let never_runs () = assert (missing 1)

@@ -1,0 +1,6 @@
+error[wrong-test]: nothing runs a test that is inside something
+error[unknown-name]: there is no attribute `tset`
+error[wrong-test]: a test is a function without arguments
+error[wrong-test]: a test is a function without arguments
+error[wrong-test]: `#[test]` takes nothing
+error[wrong-test]: nothing runs a test that is inside something

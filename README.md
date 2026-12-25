@@ -116,6 +116,28 @@ error[non-exhaustive]: this `match` doesn't cover every `Status`
   = help: add the missing arm, with a typed hole for its result: `| .Cancelled -> ???`
 ```
 
+### Tests live next to the code
+
+```nozomi
+#[test]
+let open_orders_only () =
+  let orders = [order 1 .Pending, order 2 .Cancelled]
+  assert (count_open orders == 2)
+```
+
+`nozomi test` finds and runs them, and a wrong `assert` shows both sides:
+
+```text
+`open_orders_only` failed, orders.nz:12:1
+error: this isn't true
+  left:  1
+  right: 2
+  --> orders.nz:15:10
+   |
+15 |   assert (count_open orders == 2)
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### Rust crates work
 
 List a crate in `package.toml`, next to your program:
@@ -198,6 +220,7 @@ target/release/nozomi run examples/orders.nz
 | `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi interface file.nz` | Shows a draft of a module's `.nzi`, with `_` where the code doesn't say the type |
 | `nozomi fmt file.nz` | Formats a file |
+| `nozomi test` | Runs the functions with `#[test]` above them, and the examples in doc comments |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
 
 More programs are in [`examples/`](examples).

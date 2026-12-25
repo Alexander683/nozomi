@@ -178,6 +178,11 @@ impl Prover<'_> {
                 let x = self.value(&mut xs[0], st);
                 x.filter(|x| *name == "int.from" || any.is_some_and(|any| within(*x, any)))
             }
+            Kind::Std("assert", xs) => {
+                self.value(&mut xs[0], st);
+                self.learn(&mut xs[0], true, st);
+                None
+            }
             Kind::Std(name @ ("int.min" | "int.max"), xs) => {
                 let (a, b) = (self.value(&mut xs[0], st), self.value(&mut xs[1], st));
                 let is_min = *name == "int.min";

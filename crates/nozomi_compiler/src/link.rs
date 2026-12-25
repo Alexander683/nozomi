@@ -16,16 +16,21 @@
 //! All the files' text is joined too: a `Span` is a range in the whole, and
 //! `Sources::locate` turns it back into a file and a place in it.
 
+mod examples;
 mod type_names;
 
 use crate::ast::*;
 use crate::check::CheckError;
 use crate::dyn_traits;
 use crate::fix::{Applies, Edit, Fix};
+pub use examples::has_examples;
+
 use crate::rust_crates::{is_number, Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use nozomi_syntax::lexer::{lex, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+const TEST: &str = "#[test]";
 
 /// The standard library. Modules marked `true` need no `use` (D271).
 const STD: &[(&str, bool, &str, &str)] = &[
@@ -63,6 +68,7 @@ pub fn library_types(module: &str) -> Option<&'static str> {
     STD.iter().find(|m| m.0.eq_ignore_ascii_case(module)).map(|m| m.3)
 }
 
+#[derive(Clone)]
 pub struct Source {
     pub path: String,
     start: usize,
@@ -70,7 +76,7 @@ pub struct Source {
 }
 
 /// The text of every file.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Sources {
     text: String,
     files: Vec<Source>,
@@ -162,16 +168,38 @@ pub fn core_files() -> impl Iterator<Item = &'static str> {
     CORE.iter().map(|c| c.0)
 }
 
+/// A function without parameters.
+fn function(name: &str, body: Expr) -> FnDef {
+    FnDef {
+        is_unsafe: false,
+        is_async: false,
+        name: name.into(),
+        generics: vec![],
+        receiver: None,
+        unit_param: true,
+        params: vec![],
+        ret: None,
+        span: body.span.clone(),
+        body,
+        bounds: vec![],
+        listed_self: None,
+    }
+}
+
 /// Read a program that starts at the file `path`.
 pub fn link(path: &str, source: &str) -> Linked {
-    link_with(path, source, &[])
+    link_with(path, source, &[], false)
+}
+/// The same, and the examples of its docs are tests.
+pub fn link_tests(path: &str, source: &str) -> Linked {
+    link_with(path, source, &[], true)
 }
 /// With the parts of the library that only a built program needs.
-pub fn link_for_build(path: &str, source: &str) -> Linked {
-    link_with(path, source, CORE)
+pub fn link_for_build(path: &str, source: &str, with_examples: bool) -> Linked {
+    link_with(path, source, CORE, with_examples)
 }
-fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
-    let mut l = Linker { program: path.to_string(), ..Linker::default() };
+fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_examples: bool) -> Linked {
+    let mut l = Linker { program: path.to_string(), with_examples, ..Linker::default() };
     let dir = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
     let main = l.add("", path.to_string(), source, dir, false, None);
     for (name, path, text) in core {
@@ -207,7 +235,10 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     }
     l.errors.sort_by_key(|e| e.span.start);
     let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
-    let file = File { items, interfaces, library, refused, unnamed, shapes };
+    let tests = l.modules.iter().flat_map(|m| m.tests.iter().map(|t| Test { name: m.full(&t.name), ..t.clone() }));
+    let mut tests: Vec<Test> = tests.collect();
+    tests.sort_by_key(|t| t.span.start);
+    let file = File { items, interfaces, library, refused, unnamed, shapes, tests };
     Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
 }
 
@@ -232,11 +263,14 @@ struct Module {
     /// Its `.nz` file, in the joined text.
     range: Span,
     interface: Option<Listing>,
+    /// By short name.
+    tests: Vec<Test>,
 }
 
 /// What a `.nzi` file lists, by short name.
 struct Listing {
     file: String,
+    range: Span,
     names: HashSet<String>,
     types: HashMap<String, Listed>,
 }
@@ -293,6 +327,7 @@ struct Linker {
     members: HashSet<String>,
     /// The file the program starts at.
     program: String,
+    with_examples: bool,
     rust: Option<Importer>,
     // The module being resolved:
     at: usize,
@@ -324,12 +359,19 @@ impl Linker {
         let range = start..start + text.len();
         let mut items = self.parse(range.clone());
         self.left_out(range.clone());
+        let mut tests = self.tests(&items);
         let interface = interface.map(|(nzi, text)| {
             let start = self.sources.add(nzi.clone(), &text);
-            let listed = self.parse(start..start + text.len());
-            self.left_out(start..start + text.len());
-            self.apply_interface(&nzi, listed, &mut items)
+            let range = start..start + text.len();
+            let listed = self.parse(range.clone());
+            self.left_out(range.clone());
+            Listing { range, ..self.apply_interface(&nzi, listed, &mut items) }
         });
+        if self.with_examples && !std {
+            for part in [Some(range.clone()), interface.as_ref().map(|i| i.range.clone())].into_iter().flatten() {
+                self.examples(part, &mut items, &mut tests);
+            }
+        }
         self.add_impls(&mut items);
         let mut declared = HashMap::new();
         for item in &items {
@@ -355,6 +397,7 @@ impl Linker {
             mods: HashMap::new(),
             range,
             interface,
+            tests,
         });
         self.add_aliases(self.modules.len() - 1);
         self.modules.len() - 1
@@ -362,12 +405,93 @@ impl Linker {
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
+        self.syntax_errors(errors);
+        type_names::wrappers_as_structs(file.items)
+    }
+
+    fn syntax_errors(&mut self, errors: Vec<nozomi_syntax::tree::ParseError>) {
         self.errors.extend(errors.into_iter().map(|e| {
             let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new }).collect();
             let fix = (!edits.is_empty()).then_some(Fix { applies: Applies::Machine, edits });
             CheckError { help: e.help, fix, ..CheckError::new("syntax", &e.range, e.message) }
         }));
-        type_names::wrappers_as_structs(file.items)
+    }
+
+    /// Make a test of each example in this file.
+    fn examples(&mut self, file: Span, items: &mut Vec<Stmt>, tests: &mut Vec<Test>) {
+        let text = self.sources.text[file.clone()].to_string();
+        for example in examples::find(&text) {
+            let whole = self.sources.text[..file.start].to_string() + &examples::alone(&text, &example.span);
+            let (body, errors) = nozomi_syntax::parser::parse_indented(&whole, file.start);
+            self.syntax_errors(errors);
+            let Some(body) = body else { continue };
+            let is_taken = |name: &String| {
+                items.iter().any(|i| matches!(i, Stmt::Fns { fns, .. } if fns.iter().any(|f| f.name == *name)))
+            };
+            let names = (1..).map(|n| match n {
+                1 => format!("example_{}", example.about),
+                _ => format!("example_{}_{n}", example.about),
+            });
+            let name = names.into_iter().find(|name| !is_taken(name)).expect("there is always another number");
+            let is_async = lex(&whole[file.start + example.span.start..]).tokens.iter().any(|t| {
+                let at = file.start + example.span.start;
+                whole[at + t.range.start..at + t.range.end] == *"await"
+            });
+            tests.push(Test { name: name.clone(), span: body.span.clone() });
+            items.push(Stmt::Fns { rec: false, fns: vec![FnDef { is_async, ..function(&name, body) }] });
+        }
+    }
+
+    /// The functions with `#[test]` above them.
+    fn tests(&mut self, items: &[Stmt]) -> Vec<Test> {
+        let mut tests = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let Stmt::Decl { kind: "attribute", span } = item else { continue };
+            self.attribute(span, true);
+            if self.sources.text(span).trim() != TEST {
+                continue;
+            }
+            let is_attribute = |s: &&Stmt| matches!(s, Stmt::Decl { kind: "attribute", .. });
+            match items[i + 1..].iter().find(|s| !is_attribute(s)) {
+                Some(Stmt::Fns { fns, .. }) if fns[0].params.is_empty() => {
+                    tests.push(Test { name: fns[0].name.clone(), span: fns[0].span.clone() });
+                }
+                other => {
+                    let at = match other {
+                        Some(Stmt::Fns { fns, .. }) => fns[0].span.clone(),
+                        _ => span.clone(),
+                    };
+                    let help = "write `let adds_tax () = …` under it".to_string();
+                    self.error("wrong-test", &at, "a test is a function without arguments".into(), Some(help));
+                }
+            }
+        }
+        tests
+    }
+
+    /// Is this one that means something here?
+    fn attribute(&mut self, span: &Span, is_outside: bool) {
+        let text = self.sources.text(span).trim().to_string();
+        let name = text.trim_start_matches("#[").split(['(', ']']).next().unwrap_or_default().trim().to_string();
+        match name.as_str() {
+            "expect" => {}
+            "test" if text != TEST => {
+                self.error("wrong-test", span, format!("`{TEST}` takes nothing"), None);
+            }
+            "test" if is_outside => {}
+            "test" => {
+                let help = "put the test in the `.nz` file, outside of everything else".to_string();
+                self.error("wrong-test", span, "nothing runs a test that is inside something".into(), Some(help));
+            }
+            "derive" => {
+                let help = "write `struct Order deriving Eq`, as `nozomi fmt` does".to_string();
+                self.error("syntax", span, "this does nothing here".into(), Some(help));
+            }
+            _ => {
+                let help = "there are two: `#[test]` and `#[expect(…)]`".to_string();
+                self.error("unknown-name", span, format!("there is no attribute `{name}`"), Some(help));
+            }
+        }
     }
 
     /// What the parser reads and leaves out: `'a`, which nothing in a program
@@ -392,7 +516,7 @@ impl Linker {
     fn apply_interface(&mut self, file: &str, listed: Vec<Stmt>, items: &mut Vec<Stmt>) -> Listing {
         let file = Path::new(file).file_name().unwrap_or_default().to_string_lossy().into_owned();
         let source = file.trim_end_matches('i').to_string();
-        let mut out = Listing { file: file.clone(), names: HashSet::new(), types: HashMap::new() };
+        let mut out = Listing { file: file.clone(), range: 0..0, names: HashSet::new(), types: HashMap::new() };
         let missing = |l: &mut Self, span: &Span, what: String| {
             l.error("interface-mismatch", span, format!("`{file}` lists {what}, but `{source}` doesn't have it"), None);
         };
@@ -563,6 +687,7 @@ impl Linker {
     fn not_in_interface(&mut self, item: &Stmt, source: &str) {
         match item {
             Stmt::Decl { kind: "val", span } => self.unread_val(span),
+            Stmt::Decl { kind: "attribute", span } => self.attribute(span, false),
             Stmt::Decl { span, kind } => {
                 self.error("unsupported", span, format!("`{kind}` isn't supported in an interface yet"), None)
             }
@@ -691,7 +816,7 @@ impl Linker {
         for (m, module) in self.modules.iter().enumerate() {
             let Some(l) = &module.interface else { continue };
             let own = (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone());
-            let inside = own.chain(self.written_for_types.clone()).collect();
+            let inside = own.chain(self.written_for_types.clone()).chain([l.range.clone()]).collect();
             let types = l.types.iter().map(|(n, t)| (module.full(n), t.clone())).collect();
             let functions = l.names.iter().map(|n| module.full(n)).collect();
             out.push(Interface { file: l.file.clone(), inside, types, functions });
@@ -823,20 +948,7 @@ impl Linker {
             return;
         }
         let span = first.start..last.end;
-        let main = FnDef {
-            is_unsafe: false,
-            is_async: false,
-            name: "main".into(),
-            generics: vec![],
-            receiver: None,
-            unit_param: true,
-            params: vec![],
-            ret: None,
-            body: Expr { kind: ExprKind::Block(statements), span: span.clone() },
-            span,
-            bounds: vec![],
-            listed_self: None,
-        };
+        let main = function("main", Expr { kind: ExprKind::Block(statements), span });
         items.push(Stmt::Fns { rec: false, fns: vec![main] });
     }
 
@@ -1247,6 +1359,7 @@ impl Linker {
                 }
             }
             Stmt::Decl { kind: "val", span } => self.unread_val(span),
+            Stmt::Decl { kind: "attribute", span } => self.attribute(span, false),
             _ => {}
         }
     }
@@ -1442,6 +1555,7 @@ impl Linker {
                 let help = Some("move it out of the function".into());
                 self.error("syntax", span, "a type or trait goes at the top level of the file".into(), help);
             }
+            Stmt::Decl { kind: "attribute", span } => self.attribute(span, false),
             Stmt::Decl { .. } | Stmt::Val(_) => {}
             Stmt::Use { span, .. } | Stmt::Mod { span, .. } => {
                 let span = span.clone();

@@ -31,6 +31,9 @@
 //! native binary, next to the file unless `-o` names a place. It goes through
 //! Rust, so it needs `rustc` (D341). `--rust` prints the Rust instead.
 //!
+//! `nozomi test [file or folder…] [name…]` — run the functions with `#[test]`
+//! (`testing.rs`).
+//!
 //! `nozomi bench [name…] [--against <git revision>]` — time the programs in
 //! `benches/` (`bench.rs`).
 //!
@@ -47,8 +50,12 @@ mod explain;
 mod fix;
 mod guide;
 mod report;
+mod testing;
 
+use nozomi_compiler::ast::File;
 use nozomi_compiler::build::BuildError;
+use nozomi_compiler::check::Facts;
+use nozomi_compiler::link::Sources;
 use nozomi_compiler::lint::PEDANTIC;
 use nozomi_compiler::small_blocks::{keep_blocks, SmallBlocks};
 use report::{build_failed, print_diagnostic, print_error};
@@ -58,6 +65,9 @@ const USAGE: &str = "\
 usage:
 nozomi run <file.nz> [args…]    run a program: --check-unsafe, before the
                                 file, stops at a wrong use of memory
+nozomi test                     run the tests in this folder: a file, a folder
+                                or a part of a name chooses some of them, and
+                                --check-unsafe is as for `run`
 nozomi build <file.nz>          make a program: -o <path> names it, --debug
                                 checks memory, --rust prints the Rust code
 nozomi check <file.nz>          look for errors: --canonical also shows what
@@ -98,6 +108,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "build") {
         return build_command(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "test") {
+        return testing::command(&args[1..]);
     }
     if args.first().is_some_and(|a| a == "bench") {
         return bench::command(&args[1..]);
@@ -280,34 +293,11 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::print::file(&file));
         return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
-    // Reading what a crate has takes a while, so not twice.
-    if source.lines().any(|line| line.starts_with("use Rust.")) {
-        return run_built(path, &source, &args[2..]);
-    }
-    let nozomi_compiler::link::Linked { file, sources, errors, crates, .. } =
-        nozomi_compiler::link::link(path, &source);
-    if !errors.is_empty() {
-        for e in &errors {
-            print_error(&sources, e);
-        }
-        return ExitCode::FAILURE;
-    }
-    let (type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
-    for e in &type_errors {
-        print_error(&sources, e);
-    }
-    if !type_errors.is_empty() {
-        report::count(type_errors.len());
-        return ExitCode::FAILURE;
-    }
-    if crates.is_used() || facts.is_parallel || facts.is_async || nozomi_compiler::must_build::must_build(&file) {
-        return run_built(path, &source, &args[2..]);
-    }
-    match nozomi_compiler::build::check_to_run(path, &source) {
-        Ok(true) => {}
-        Ok(false) => return run_built(path, &source, &args[2..]),
-        Err(e) => return build_failed(e),
-    }
+    let (file, sources, facts) = match ready(path, &source, false) {
+        Ok(Ready::Interpret(file, sources, facts)) => (file, sources, facts),
+        Ok(Ready::Build) => return run_built(path, &source, &args[2..]),
+        Err(failure) => return failure,
+    };
     let program_args: Vec<String> = args[2..].to_vec();
     // Deep recursion in the program is deep recursion in the interpreter:
     // run it on a thread with a large stack.
@@ -331,6 +321,40 @@ fn compiler_command(args: &[String]) -> ExitCode {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
         Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// How to run a program.
+enum Ready {
+    Interpret(Box<File>, Sources, Facts),
+    Build,
+}
+
+/// Check a program before it runs.
+fn ready(path: &str, source: &str, with_examples: bool) -> Result<Ready, ExitCode> {
+    // Reading what a crate has takes a while, so not twice.
+    if source.lines().any(|line| line.starts_with("use Rust.")) {
+        return Ok(Ready::Build);
+    }
+    let link = if with_examples { nozomi_compiler::link::link_tests } else { nozomi_compiler::link::link };
+    let nozomi_compiler::link::Linked { file, sources, errors, crates, .. } = link(path, source);
+    if !errors.is_empty() {
+        errors.iter().for_each(|e| print_error(&sources, e));
+        return Err(ExitCode::FAILURE);
+    }
+    let (type_errors, facts) = nozomi_compiler::check::check_file_facts(&file);
+    if !type_errors.is_empty() {
+        type_errors.iter().for_each(|e| print_error(&sources, e));
+        report::count(type_errors.len());
+        return Err(ExitCode::FAILURE);
+    }
+    if crates.is_used() || facts.is_parallel || facts.is_async || nozomi_compiler::must_build::must_build(&file) {
+        return Ok(Ready::Build);
+    }
+    match nozomi_compiler::build::check_to_run(path, source, with_examples) {
+        Ok(true) => Ok(Ready::Interpret(Box::new(file), sources, facts)),
+        Ok(false) => Ok(Ready::Build),
+        Err(e) => Err(build_failed(e)),
     }
 }
 

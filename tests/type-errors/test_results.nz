@@ -1,0 +1,19 @@
+let half (n: u32) = n / 2
+
+#[test]
+let forgets_assert () = half 7 == 3
+
+#[test]
+let async later () =
+  _ = await Time.sleep (millis 1)
+  half 2
+
+#[test]
+let good () = Ok ()
+
+#[test]
+let gives_text () =
+  assert (half 2 == 1)
+  if half 4 == 2 then Ok "yes" else Err "no"
+
+let main () = print (half 3)

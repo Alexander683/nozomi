@@ -40,6 +40,16 @@ pub fn parse_part(source: &str, start: usize) -> (File, Vec<ParseError>) {
     (File { items, ..File::default() }, p.errors)
 }
 
+/// Parse the indented statements that `source` has from `start` on.
+pub fn parse_indented(source: &str, start: usize) -> (Option<Expr>, Vec<ParseError>) {
+    let mut errors = Vec::new();
+    let toks = layout(&source[start..], start, &mut errors);
+    let mut p = Parser::new(source, toks, errors);
+    p.skip_newlines();
+    let block = p.block_expr().ok();
+    (block, p.errors)
+}
+
 /// Parse `source` into a tree that keeps every byte, for the formatter.
 pub(crate) fn build_tree(source: &str, lexed: &Lexed, builder: &mut Builder) {
     let mut errors = Vec::new();

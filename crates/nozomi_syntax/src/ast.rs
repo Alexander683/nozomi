@@ -22,6 +22,15 @@ pub struct File {
     /// The function that some type parameters of Rust functions can be, by the
     /// name of a bound on them.
     pub shapes: HashMap<String, Type>,
+    pub tests: Vec<Test>,
+}
+
+/// A function with `#[test]` above it.
+#[derive(Debug, Clone)]
+pub struct Test {
+    /// `Order.adds_tax`
+    pub name: String,
+    pub span: Span,
 }
 
 /// What a module's `.nzi` file leaves private about its types (D157). Names
@@ -362,6 +371,10 @@ pub enum BinOp {
 }
 
 impl BinOp {
+    pub fn is_comparison(self) -> bool {
+        use BinOp::*;
+        matches!(self, Eq | Ne | Lt | Le | Gt | Ge)
+    }
     pub fn text(self) -> &'static str {
         use BinOp::*;
         match self {

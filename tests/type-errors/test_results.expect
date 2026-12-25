@@ -1,0 +1,3 @@
+error[wrong-test]: nothing looks at this `bool`
+error[wrong-test]: nothing looks at this `u32`
+error[wrong-test]: nothing looks at this `String`

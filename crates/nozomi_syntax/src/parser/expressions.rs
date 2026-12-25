@@ -355,7 +355,16 @@ impl Parser<'_> {
 
     pub(super) fn args(&mut self) -> PResult<Vec<Arg>> {
         let mut args = Vec::new();
-        while self.starts_arg() {
+        while self.starts_arg() || self.at_not() {
+            if self.at_not() {
+                let value = self.node(NodeKind::Arg, |p| p.unary())?;
+                let Span { start, end } = value.span;
+                let edits = vec![(start..start, "(".to_string()), (end..end, ")".to_string())];
+                let help = "write `f (!x)`";
+                self.mistake(start..end, "an argument that starts with `!` needs parentheses", help, edits);
+                args.push(Arg { label: None, value });
+                break;
+            }
             // A closure without parentheses goes on to the end of the call.
             let last = matches!(self.kind(), K::Kw(Keyword::Fun | Keyword::Function))
                 || self.kind() == K::Kw(Keyword::Move) && self.peek_at(1).kind == K::Kw(Keyword::Fun);
@@ -379,6 +388,11 @@ impl Parser<'_> {
             }
         }
         Ok(args)
+    }
+
+    /// `f !x`
+    fn at_not(&self) -> bool {
+        self.at_p(Punct::Bang) && !self.peek().touches && self.peek_at(1).touches
     }
 
     pub(super) fn arg_atom(&mut self) -> PResult<Expr> {

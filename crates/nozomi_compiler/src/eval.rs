@@ -87,12 +87,28 @@ pub fn run_checked(
     out: Output,
     facts: crate::check::Facts,
 ) -> (Result<i32, RtError>, Output) {
+    run_from(file, "main", args, out, facts)
+}
+
+/// Run one test, and give what it prints.
+pub fn run_test(file: &File, test: &str, facts: crate::check::Facts) -> (Result<i32, RtError>, String) {
+    let (result, out) = run_from(file, test, vec![], Output::Capture(String::new()), facts);
+    (result, if let Output::Capture(text) = out { text } else { String::new() })
+}
+
+fn run_from(
+    file: &File,
+    start: &str,
+    args: Vec<String>,
+    out: Output,
+    facts: crate::check::Facts,
+) -> (Result<i32, RtError>, Output) {
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
     it.singles = facts.singles;
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
-    let result = it.run_file(file, args);
+    let result = it.run_file(file, start, args);
     it.flush();
     (result, it.out)
 }
@@ -151,7 +167,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn run_file(&mut self, file: &'a File, args: Vec<String>) -> Result<i32, RtError> {
+    fn run_file(&mut self, file: &'a File, start: &str, args: Vec<String>) -> Result<i32, RtError> {
         let globals = self.globals.clone();
         self.library = file.library.clone();
         self.register_items(&file.items, &globals);
@@ -166,7 +182,7 @@ impl<'a> Interp<'a> {
                 Err(_) => {}
             }
         }
-        let Some(main) = globals.lookup("main") else { return Ok(0) };
+        let Some(main) = globals.lookup(start) else { return Ok(0) };
         let Value::Func(f) = main.get() else { return Ok(0) };
         let Func::User { def, .. } = &*f else { return Ok(0) };
         let argv = match self.main_args(def, &args) {
@@ -891,6 +907,10 @@ impl<'a> Interp<'a> {
                     }
                 }
                 let callee = self.eval(f, env)?;
+                if let (true, [what]) = (is_builtin(&callee, "assert"), args.as_slice()) {
+                    self.assert(&what.value, env)?;
+                    return Ok(Value::Unit);
+                }
                 let takes_items = matches!(&callee, Value::Func(f)
                     if matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend")));
                 let mut argv = Vec::with_capacity(args.len());
@@ -1450,6 +1470,23 @@ impl<'a> Interp<'a> {
     }
 
     /// A type with its own `Display` as that text, and any other value as it is.
+    /// A comparison that isn't true shows both of its sides.
+    fn assert(&mut self, what: &'a Expr, env: &Env<'a>) -> R<'a, ()> {
+        let mut sides = String::new();
+        let result = match &what.kind {
+            ExprKind::Binary(op, a, b) if op.is_comparison() => {
+                let (a, b) = (self.eval(a, env)?, self.eval(b, env)?);
+                sides = format!("\n  left:  {}\n  right: {}", builtins::debug(&a), builtins::debug(&b));
+                self.apply(&Value::Func(Rc::new(Func::Op(*op))), vec![(None, a), (None, b)], &what.span)?
+            }
+            _ => self.eval(what, env)?,
+        };
+        match result {
+            Value::Bool(true) => Ok(()),
+            _ => err(&what.span, format!("this isn't true{sides}")),
+        }
+    }
+
     pub fn displayed(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
         if self.has_method(&v, "fmt") {
             self.member(&v, "fmt", span)
@@ -2013,6 +2050,10 @@ fn is_mut_ref(e: &Expr) -> bool {
 }
 
 /// `Intrinsics.replace`, which the interpreter has for `&mut self.items[i]`.
+fn is_builtin(callee: &Value, builtin: &str) -> bool {
+    matches!(callee, Value::Func(f) if matches!(&**f, Func::Builtin { name, .. } if name == builtin))
+}
+
 fn is_replace(f: &Expr) -> bool {
     matches!(&f.kind, ExprKind::Field(of, name)
         if name == "replace" && matches!(&of.kind, ExprKind::Name(n) if n == "Intrinsics"))
