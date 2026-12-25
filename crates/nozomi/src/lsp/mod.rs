@@ -1,0 +1,699 @@
+//! `nozomi lsp`: zero-dependency stdio JSON-RPC Language Server.
+
+mod actions;
+mod definition;
+mod diagnostics;
+mod hover;
+mod nav;
+mod position;
+mod protocol;
+mod std_cache;
+
+use crate::lsp::position::{uri_to_path, LineIndex, LspRange, Position, PositionEncoding};
+use crate::lsp::protocol::{notification, read_message, response_err, response_ok, write_message};
+use crate::lsp::std_cache::StdCache;
+use nozomi_compiler::build::{self, Analysis};
+use nozomi_compiler::json::{self, Json};
+use nozomi_compiler::program::same_file;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Condvar, Mutex};
+
+// Standard JSON-RPC / LSP error codes.
+const ERR_PARSE_ERROR: i64 = -32700;
+const ERR_INVALID_REQUEST: i64 = -32600;
+const ERR_METHOD_NOT_FOUND: i64 = -32601;
+const ERR_INVALID_PARAMS: i64 = -32602;
+const ERR_INTERNAL_ERROR: i64 = -32603;
+const ERR_SERVER_NOT_INITIALIZED: i64 = -32002;
+const ERR_REQUEST_CANCELLED: i64 = -32800;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum RequestId {
+    Int(i64),
+    Str(String),
+}
+
+impl RequestId {
+    fn from_json(v: &Json) -> Option<Self> {
+        match v {
+            Json::Int(n) => Some(RequestId::Int(*n)),
+            Json::Number(n) if n.fract() == 0.0 => Some(RequestId::Int(*n as i64)),
+            Json::Str(s) => Some(RequestId::Str(s.clone())),
+            _ => None,
+        }
+    }
+}
+
+enum Incoming {
+    Message(Json),
+    ParseError(String),
+    Eof,
+}
+
+#[derive(Default)]
+struct InboxState {
+    queue: VecDeque<Incoming>,
+    cancelled: HashSet<RequestId>,
+    doc_generation: u64,
+}
+
+struct Inbox {
+    state: Mutex<InboxState>,
+    ready: Condvar,
+}
+
+impl Inbox {
+    fn new() -> Arc<Self> {
+        Arc::new(Inbox { state: Mutex::new(InboxState::default()), ready: Condvar::new() })
+    }
+
+    fn push(&self, item: Incoming) {
+        let mut s = self.state.lock().unwrap();
+        if let Incoming::Message(ref msg) = item {
+            let method = msg.get("method").and_then(Json::str).unwrap_or("");
+            if method == "$/cancelRequest" {
+                if let Some(id) = msg.get("params").and_then(|p| p.get("id")).and_then(RequestId::from_json) {
+                    s.cancelled.insert(id);
+                }
+                self.ready.notify_one();
+                return;
+            }
+            if is_doc_sync_method(method) {
+                s.doc_generation = s.doc_generation.wrapping_add(1);
+            }
+        }
+        s.queue.push_back(item);
+        self.ready.notify_one();
+    }
+
+    fn pop_blocking(&self) -> Incoming {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            if let Some(item) = s.queue.pop_front() {
+                return item;
+            }
+            s = self.ready.wait(s).unwrap();
+        }
+    }
+
+    /// Pop the next message if it is also a document sync notification (to
+    /// coalesce bursts of edits before running the compiler).
+    fn pop_next_doc_sync(&self) -> Option<Json> {
+        let mut s = self.state.lock().unwrap();
+        let is_sync = matches!(
+            s.queue.front(),
+            Some(Incoming::Message(m))
+                if m.get("id").is_none() && m.get("method").and_then(Json::str).is_some_and(is_doc_sync_method)
+        );
+        if is_sync {
+            if let Some(Incoming::Message(m)) = s.queue.pop_front() {
+                return Some(m);
+            }
+        }
+        None
+    }
+
+    fn generation(&self) -> u64 {
+        self.state.lock().unwrap().doc_generation
+    }
+
+    fn take_cancelled(&self, id: &RequestId) -> bool {
+        self.state.lock().unwrap().cancelled.remove(id)
+    }
+}
+
+fn is_doc_sync_method(method: &str) -> bool {
+    matches!(
+        method,
+        "textDocument/didOpen" | "textDocument/didChange" | "textDocument/didSave" | "textDocument/didClose"
+    )
+}
+
+struct OpenDoc {
+    uri: String,
+    version: Option<i64>,
+    text: String,
+}
+
+struct CachedProgram {
+    analysis: Analysis,
+    /// URIs that belong to this program and were previously published.
+    uris: HashSet<String>,
+}
+
+struct Server<W: Write> {
+    out: W,
+    inbox: Arc<Inbox>,
+    initialized: bool,
+    shutting_down: bool,
+    encoding: PositionEncoding,
+    supports_document_changes: bool,
+    std_cache: StdCache,
+    open_docs: HashMap<PathBuf, OpenDoc>,
+    /// Keyed by program main file path.
+    programs: HashMap<PathBuf, CachedProgram>,
+    /// Any file path -> program main file path key in `programs`.
+    file_to_program: HashMap<PathBuf, PathBuf>,
+    /// URIs that currently have non-empty diagnostics published on the client.
+    published_non_empty: HashSet<String>,
+}
+
+/// Run the LSP server on stdin/stdout.
+pub fn command(_args: &[String]) -> ExitCode {
+    let inbox = Inbox::new();
+    let reader_inbox = Arc::clone(&inbox);
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut reader = BufReader::new(stdin.lock());
+        loop {
+            match read_message(&mut reader) {
+                Ok(Some(text)) => match json::parse(&text) {
+                    Some(msg) => reader_inbox.push(Incoming::Message(msg)),
+                    None => reader_inbox.push(Incoming::ParseError("invalid JSON".into())),
+                },
+                Ok(None) => {
+                    reader_inbox.push(Incoming::Eof);
+                    break;
+                }
+                Err(err) => {
+                    eprintln!("nozomi lsp: read error: {err}");
+                    reader_inbox.push(Incoming::Eof);
+                    break;
+                }
+            }
+        }
+    });
+
+    let stdout = io::stdout();
+    let writer = BufWriter::new(stdout.lock());
+    let mut server = Server {
+        out: writer,
+        inbox,
+        initialized: false,
+        shutting_down: false,
+        encoding: PositionEncoding::Utf16,
+        supports_document_changes: false,
+        std_cache: StdCache::init(),
+        open_docs: HashMap::new(),
+        programs: HashMap::new(),
+        file_to_program: HashMap::new(),
+        published_non_empty: HashSet::new(),
+    };
+    server.run()
+}
+
+impl<W: Write> Server<W> {
+    fn send(&mut self, msg: &Json) {
+        if let Err(err) = write_message(&mut self.out, msg) {
+            eprintln!("nozomi lsp: write error: {err}");
+        }
+    }
+
+    fn run(&mut self) -> ExitCode {
+        loop {
+            match self.inbox.pop_blocking() {
+                Incoming::Eof => {
+                    return if self.shutting_down { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+                }
+                Incoming::ParseError(msg) => {
+                    self.send(&response_err(Json::Null, ERR_PARSE_ERROR, &msg));
+                }
+                Incoming::Message(msg) => {
+                    if let Some(code) = self.handle_message(msg) {
+                        return code;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns `Some(ExitCode)` on `exit`.
+    fn handle_message(&mut self, msg: Json) -> Option<ExitCode> {
+        let Some(method) = msg.get("method").and_then(Json::str).map(String::from) else {
+            if let Some(id) = msg.get("id").cloned() {
+                self.send(&response_err(id, ERR_INVALID_REQUEST, "missing method"));
+            }
+            return None;
+        };
+        let id = msg.get("id").cloned();
+        let params = msg.get("params").cloned().unwrap_or(Json::Null);
+
+        if method == "exit" {
+            return Some(if self.shutting_down { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+        }
+
+        // Request vs Notification
+        if let Some(id_json) = id {
+            let req_id = RequestId::from_json(&id_json);
+            if let Some(ref rid) = req_id {
+                if self.inbox.take_cancelled(rid) {
+                    self.send(&response_err(id_json, ERR_REQUEST_CANCELLED, "request cancelled"));
+                    return None;
+                }
+            }
+            if !self.initialized && method != "initialize" {
+                self.send(&response_err(id_json, ERR_SERVER_NOT_INITIALIZED, "server not initialized"));
+                return None;
+            }
+            if self.shutting_down {
+                self.send(&response_err(id_json, ERR_INVALID_REQUEST, "server is shutting down"));
+                return None;
+            }
+            let reply = match catch_unwind(AssertUnwindSafe(|| self.handle_request(&method, &params))) {
+                Ok(Ok(result)) => response_ok(id_json.clone(), result),
+                Ok(Err((code, msg))) => response_err(id_json.clone(), code, &msg),
+                Err(panic_val) => {
+                    let detail = panic_message(panic_val);
+                    eprintln!("nozomi lsp: panic handling `{method}`: {detail}");
+                    response_err(id_json.clone(), ERR_INTERNAL_ERROR, &format!("internal compiler panic: {detail}"))
+                }
+            };
+            if let Some(ref rid) = req_id {
+                if self.inbox.take_cancelled(rid) {
+                    self.send(&response_err(id_json, ERR_REQUEST_CANCELLED, "request cancelled"));
+                    return None;
+                }
+            }
+            self.send(&reply);
+            return None;
+        }
+
+        // Notification
+        if !self.initialized || self.shutting_down {
+            return None;
+        }
+        if is_doc_sync_method(&method) {
+            let mut dirty = Vec::new();
+            self.apply_doc_sync(&method, &params, &mut dirty);
+            while let Some(next_msg) = self.inbox.pop_next_doc_sync() {
+                if let Some(next_method) = next_msg.get("method").and_then(Json::str).map(String::from) {
+                    let next_params = next_msg.get("params").cloned().unwrap_or(Json::Null);
+                    self.apply_doc_sync(&next_method, &next_params, &mut dirty);
+                }
+            }
+            self.reanalyze_dirty(dirty);
+            return None;
+        }
+        // `initialized` and any unknown notifications are silently ignored per LSP.
+        None
+    }
+
+    fn handle_request(&mut self, method: &str, params: &Json) -> Result<Json, (i64, String)> {
+        match method {
+            "initialize" => Ok(self.on_initialize(params)),
+            "shutdown" => {
+                self.shutting_down = true;
+                Ok(Json::Null)
+            }
+            "textDocument/hover" => self.on_hover(params),
+            "textDocument/definition" => self.on_definition(params),
+            "textDocument/formatting" => self.on_formatting(params),
+            "textDocument/codeAction" => self.on_code_action(params),
+            _ => Err((ERR_METHOD_NOT_FOUND, format!("method not found: {method}"))),
+        }
+    }
+
+    fn on_initialize(&mut self, params: &Json) -> Json {
+        self.initialized = true;
+        if let Some(encs) = params
+            .get("capabilities")
+            .and_then(|c| c.get("general"))
+            .and_then(|g| g.get("positionEncodings"))
+        {
+            if encs.items().iter().any(|e| e.str() == Some("utf-8")) {
+                self.encoding = PositionEncoding::Utf8;
+            }
+        }
+        self.supports_document_changes = params
+            .get("capabilities")
+            .and_then(|c| c.get("workspace"))
+            .and_then(|w| w.get("workspaceEdit"))
+            .and_then(|we| we.get("documentChanges"))
+            .is_some_and(Json::is_true);
+
+        let capabilities = Json::Object(vec![
+            ("positionEncoding".into(), Json::Str(self.encoding.as_str().into())),
+            (
+                "textDocumentSync".into(),
+                Json::Object(vec![
+                    ("openClose".into(), Json::Bool(true)),
+                    ("change".into(), Json::Int(2)), // Incremental (also accepts full text)
+                    ("save".into(), Json::Object(vec![("includeText".into(), Json::Bool(true))])),
+                ]),
+            ),
+            ("hoverProvider".into(), Json::Bool(true)),
+            ("definitionProvider".into(), Json::Bool(true)),
+            ("documentFormattingProvider".into(), Json::Bool(true)),
+            (
+                "codeActionProvider".into(),
+                Json::Object(vec![("codeActionKinds".into(), Json::Array(vec![Json::Str("quickfix".into())]))]),
+            ),
+        ]);
+        Json::Object(vec![
+            ("capabilities".into(), capabilities),
+            (
+                "serverInfo".into(),
+                Json::Object(vec![
+                    ("name".into(), Json::Str("nozomi".into())),
+                    ("version".into(), Json::Str(env!("CARGO_PKG_VERSION").into())),
+                ]),
+            ),
+        ])
+    }
+
+    fn apply_doc_sync(&mut self, method: &str, params: &Json, dirty: &mut Vec<PathBuf>) {
+        match method {
+            "textDocument/didOpen" => {
+                let Some(td) = params.get("textDocument") else { return };
+                let Some(uri) = td.get("uri").and_then(Json::str) else { return };
+                let Some(text) = td.get("text").and_then(Json::str) else { return };
+                let version = td.get("version").and_then(Json::i64);
+                let Some(path) = uri_to_path(uri) else { return };
+                self.open_docs.insert(path.clone(), OpenDoc { uri: uri.to_string(), version, text: text.to_string() });
+                push_unique(dirty, path);
+            }
+            "textDocument/didChange" => {
+                let Some(td) = params.get("textDocument") else { return };
+                let Some(uri) = td.get("uri").and_then(Json::str) else { return };
+                let Some(path) = uri_to_path(uri) else { return };
+                let version = td.get("version").and_then(Json::i64);
+                let changes = params.get("contentChanges").map(Json::items).unwrap_or_default();
+                let Some(doc) = self.open_docs.get_mut(&path) else { return };
+                for change in changes {
+                    let Some(new_text) = change.get("text").and_then(Json::str) else { continue };
+                    if let Some(range_json) = change.get("range") {
+                        if let Some(range) = LspRange::from_json(range_json) {
+                            let span = LineIndex::new(&doc.text).range_to_span(&range, self.encoding);
+                            if span.start <= span.end && span.end <= doc.text.len() {
+                                doc.text.replace_range(span, new_text);
+                            }
+                        }
+                    } else {
+                        doc.text = new_text.to_string();
+                    }
+                }
+                doc.version = version;
+                push_unique(dirty, path);
+            }
+            "textDocument/didSave" => {
+                let Some(td) = params.get("textDocument") else { return };
+                let Some(uri) = td.get("uri").and_then(Json::str) else { return };
+                let Some(path) = uri_to_path(uri) else { return };
+                if let Some(text) = params.get("text").and_then(Json::str) {
+                    if let Some(doc) = self.open_docs.get_mut(&path) {
+                        doc.text = text.to_string();
+                    }
+                }
+                push_unique(dirty, path);
+            }
+            "textDocument/didClose" => {
+                let Some(td) = params.get("textDocument") else { return };
+                let Some(uri) = td.get("uri").and_then(Json::str) else { return };
+                let Some(path) = uri_to_path(uri) else { return };
+                self.open_docs.remove(&path);
+                // If another open file belongs to the same program, re-check it
+                // (so disk state of the closed file takes effect); otherwise clear diagnostics.
+                let prog_key = self.find_program_key(&path);
+                let still_open = prog_key.as_ref().and_then(|pk| {
+                    self.open_docs.keys().find(|op| self.find_program_key(op).as_ref() == Some(pk)).cloned()
+                });
+                if let Some(other) = still_open {
+                    push_unique(dirty, other);
+                } else {
+                    if let Some(pk) = prog_key {
+                        if let Some(removed) = self.programs.remove(&pk) {
+                            for old_uri in removed.uris {
+                                self.clear_diagnostics(&old_uri);
+                            }
+                        }
+                        self.file_to_program.retain(|_, v| v != &pk);
+                    }
+                    self.clear_diagnostics(uri);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn reanalyze_dirty(&mut self, dirty: Vec<PathBuf>) {
+        if dirty.is_empty() {
+            return;
+        }
+        let open_map: HashMap<PathBuf, String> =
+            self.open_docs.iter().map(|(p, d)| (p.clone(), d.text.clone())).collect();
+        let mut checked_mains: Vec<PathBuf> = Vec::new();
+        for path in dirty {
+            if self.std_cache.std_key(&path).is_some() {
+                // Read-only std file opened by user: no diagnostics to publish.
+                continue;
+            }
+            let Some(source) = self
+                .open_docs
+                .get(&path)
+                .map(|d| d.text.clone())
+                .or_else(|| std::fs::read_to_string(&path).ok())
+            else {
+                continue;
+            };
+            let main_hint = nozomi_compiler::program::main_file_with(&path, &open_map).unwrap_or_else(|| path.clone());
+            if checked_mains.iter().any(|m| same_file(&m.to_string_lossy(), &main_hint.to_string_lossy())) {
+                continue;
+            }
+            checked_mains.push(main_hint);
+
+            let gen_before = self.inbox.generation();
+            let path_str = path.to_string_lossy().into_owned();
+            let result = catch_unwind(AssertUnwindSafe(|| build::analyze(&path_str, &source, &open_map)));
+            // If a newer document edit arrived while checking, discard stale results.
+            if self.inbox.generation() != gen_before {
+                return;
+            }
+            match result {
+                Ok(analysis) => self.store_and_publish(analysis),
+                Err(panic_val) => {
+                    eprintln!(
+                        "nozomi lsp: compiler panicked while checking `{}`: {}",
+                        path.display(),
+                        panic_message(panic_val)
+                    );
+                }
+            }
+        }
+    }
+
+    fn store_and_publish(&mut self, analysis: Analysis) {
+        let prog_key = PathBuf::from(&analysis.main_path);
+        let diags_by_uri = diagnostics::collect(&analysis, &self.std_cache, self.encoding);
+        let new_uris: HashSet<String> = diags_by_uri.keys().cloned().collect();
+
+        // Clear any URI that belonged to this program previously and disappeared.
+        if let Some(prev) = self.programs.get(&prog_key) {
+            let stale: Vec<String> = prev.uris.difference(&new_uris).cloned().collect();
+            for uri in stale {
+                self.clear_diagnostics(&uri);
+            }
+        }
+
+        // Publish diagnostics for every file in the program (empty list clears old ones).
+        let mut to_publish: Vec<(String, Vec<Json>)> = diags_by_uri.into_iter().collect();
+        to_publish.sort_by(|a, b| a.0.cmp(&b.0));
+        for (uri, diags) in to_publish {
+            let had_non_empty = self.published_non_empty.contains(&uri);
+            let is_non_empty = !diags.is_empty();
+            if is_non_empty || had_non_empty || self.is_open_uri(&uri) {
+                self.publish_diagnostics(&uri, diags);
+                if is_non_empty {
+                    self.published_non_empty.insert(uri);
+                } else {
+                    self.published_non_empty.remove(&uri);
+                }
+            }
+        }
+
+        for (src_path, _, _) in analysis.sources.files() {
+            if !StdCache::is_std_compiler_path(src_path) {
+                self.file_to_program.insert(PathBuf::from(src_path), prog_key.clone());
+            }
+        }
+        self.programs.insert(prog_key, CachedProgram { analysis, uris: new_uris });
+    }
+
+    fn is_open_uri(&self, uri: &str) -> bool {
+        self.open_docs.values().any(|d| d.uri == uri)
+    }
+
+    fn publish_diagnostics(&mut self, uri: &str, diags: Vec<Json>) {
+        let params = Json::Object(vec![
+            ("uri".into(), Json::Str(uri.to_string())),
+            ("diagnostics".into(), Json::Array(diags)),
+        ]);
+        self.send(&notification("textDocument/publishDiagnostics", params));
+    }
+
+    fn clear_diagnostics(&mut self, uri: &str) {
+        if self.published_non_empty.remove(uri) {
+            self.publish_diagnostics(uri, Vec::new());
+        }
+    }
+
+    fn find_program_key(&self, path: &Path) -> Option<PathBuf> {
+        if let Some(pk) = self.file_to_program.get(path) {
+            return Some(pk.clone());
+        }
+        let s = path.to_string_lossy();
+        self.file_to_program
+            .iter()
+            .find(|(k, _)| same_file(&k.to_string_lossy(), &s))
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Ensure a cached `Analysis` exists for `path` and return its program key.
+    fn ensure_program_for(&mut self, path: &Path) -> Option<PathBuf> {
+        // If user opened a read-only `std/` file, reuse any cached analysis (every
+        // analysis embeds `CORE` and loaded std modules).
+        if let Some(std_key) = self.std_cache.std_key(path) {
+            let found_key = self
+                .programs
+                .iter()
+                .find(|(_, cp)| cp.analysis.sources.files().any(|(p, _, _)| p == std_key))
+                .map(|(k, _)| k.clone());
+            if found_key.is_some() {
+                return found_key;
+            }
+        }
+
+        if let Some(pk) = self.find_program_key(path) {
+            if self.programs.contains_key(&pk) {
+                return Some(pk);
+            }
+        }
+
+        // Not cached yet (e.g., request arrived before `didOpen`, or first check panicked):
+        let source = self
+            .open_docs
+            .get(path)
+            .map(|d| d.text.clone())
+            .or_else(|| std::fs::read_to_string(path).ok())?;
+        let open_map: HashMap<PathBuf, String> =
+            self.open_docs.iter().map(|(p, d)| (p.clone(), d.text.clone())).collect();
+        let analysis = build::analyze(&path.to_string_lossy(), &source, &open_map);
+        let prog_key = PathBuf::from(&analysis.main_path);
+        for (src_path, _, _) in analysis.sources.files() {
+            if !StdCache::is_std_compiler_path(src_path) {
+                self.file_to_program.insert(PathBuf::from(src_path), prog_key.clone());
+            }
+        }
+        self.programs.insert(prog_key.clone(), CachedProgram { analysis, uris: HashSet::new() });
+        Some(prog_key)
+    }
+
+    fn on_hover(&mut self, params: &Json) -> Result<Json, (i64, String)> {
+        let (path, pos) = parse_text_doc_position(params)?;
+        let Some(prog_key) = self.ensure_program_for(&path) else {
+            return Ok(Json::Null);
+        };
+        let analysis = &self.programs[&prog_key].analysis;
+        Ok(hover::hover(analysis, &path, pos, &self.std_cache, self.encoding).unwrap_or(Json::Null))
+    }
+
+    fn on_definition(&mut self, params: &Json) -> Result<Json, (i64, String)> {
+        let (path, pos) = parse_text_doc_position(params)?;
+        let Some(prog_key) = self.ensure_program_for(&path) else {
+            return Ok(Json::Null);
+        };
+        let analysis = &self.programs[&prog_key].analysis;
+        Ok(definition::definition(analysis, &path, pos, &self.std_cache, self.encoding).unwrap_or(Json::Null))
+    }
+
+    fn on_formatting(&mut self, params: &Json) -> Result<Json, (i64, String)> {
+        let uri = params
+            .get("textDocument")
+            .and_then(|t| t.get("uri"))
+            .and_then(Json::str)
+            .ok_or_else(|| (ERR_INVALID_PARAMS, "missing textDocument.uri".into()))?;
+        let path = uri_to_path(uri).ok_or_else(|| (ERR_INVALID_PARAMS, "invalid file URI".into()))?;
+        let text = self
+            .open_docs
+            .get(&path)
+            .map(|d| d.text.clone())
+            .or_else(|| std::fs::read_to_string(&path).ok())
+            .ok_or_else(|| (ERR_INVALID_PARAMS, format!("cannot read `{}`", path.display())))?;
+        Ok(Json::Array(actions::format_document(&text, self.encoding)))
+    }
+
+    fn on_code_action(&mut self, params: &Json) -> Result<Json, (i64, String)> {
+        let uri = params
+            .get("textDocument")
+            .and_then(|t| t.get("uri"))
+            .and_then(Json::str)
+            .ok_or_else(|| (ERR_INVALID_PARAMS, "missing textDocument.uri".into()))?;
+        let path = uri_to_path(uri).ok_or_else(|| (ERR_INVALID_PARAMS, "invalid file URI".into()))?;
+        let range = params
+            .get("range")
+            .and_then(LspRange::from_json)
+            .ok_or_else(|| (ERR_INVALID_PARAMS, "missing range".into()))?;
+        let only: Option<Vec<String>> = params
+            .get("context")
+            .and_then(|c| c.get("only"))
+            .map(|arr| arr.items().iter().filter_map(Json::str).map(String::from).collect());
+
+        let (doc_text, doc_version) = match self.open_docs.get(&path) {
+            Some(d) => (d.text.clone(), d.version),
+            None => match std::fs::read_to_string(&path) {
+                Ok(t) => (t, None),
+                Err(_) => return Ok(Json::Array(Vec::new())),
+            },
+        };
+        let Some(prog_key) = self.ensure_program_for(&path) else {
+            return Ok(Json::Array(Vec::new()));
+        };
+        let analysis = &self.programs[&prog_key].analysis;
+        let items = actions::code_actions(
+            analysis,
+            &path,
+            &doc_text,
+            doc_version,
+            range,
+            only.as_deref(),
+            self.supports_document_changes,
+            &self.std_cache,
+            self.encoding,
+        );
+        Ok(Json::Array(items))
+    }
+}
+
+fn parse_text_doc_position(params: &Json) -> Result<(PathBuf, Position), (i64, String)> {
+    let uri = params
+        .get("textDocument")
+        .and_then(|t| t.get("uri"))
+        .and_then(Json::str)
+        .ok_or_else(|| (ERR_INVALID_PARAMS, "missing textDocument.uri".into()))?;
+    let path = uri_to_path(uri).ok_or_else(|| (ERR_INVALID_PARAMS, "invalid file URI".into()))?;
+    let pos = params
+        .get("position")
+        .and_then(Position::from_json)
+        .ok_or_else(|| (ERR_INVALID_PARAMS, "missing position".into()))?;
+    Ok((path, pos))
+}
+
+fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
+    let s = path.to_string_lossy();
+    if !list.iter().any(|p| same_file(&p.to_string_lossy(), &s)) {
+        list.push(path);
+    }
+}
+
+fn panic_message(val: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = val.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = val.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}

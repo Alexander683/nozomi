@@ -49,6 +49,7 @@ mod bench;
 mod explain;
 mod fix;
 mod guide;
+mod lsp;
 mod report;
 mod testing;
 
@@ -84,6 +85,7 @@ nozomi types <file.nz>          show the file with every type written out
 nozomi interface <file.nz>      show a draft of its `.nzi`, with `_` for what
                                 the code doesn't say: --all, when it has one
 nozomi fmt <file.nz>            format the file
+nozomi lsp                      run the language server over stdio
 nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version";
 
@@ -126,6 +128,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "fix") {
         return fix::command(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "lsp") {
+        return lsp::command(&args[1..]);
     }
     // These are flags on `check`; strip them before matching.
     let has = |flag: &str| args.iter().any(|arg| arg == flag);

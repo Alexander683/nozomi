@@ -263,10 +263,21 @@ needs `rustc` 1.99–1.102 on `PATH`, because it compiles Nozomi through Rust.
 | `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi interface file.nz` | Shows a draft of a module's `.nzi`, with `_` where the code doesn't say the type |
 | `nozomi fmt file.nz` | Formats a file |
+| `nozomi lsp` | Runs the language server over stdio (diagnostics, hover, go-to-definition, formatting, quick-fixes) |
 | `nozomi test` | Runs the functions with `#[test]` above them, and the examples in doc comments |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
 
 More programs are in [`examples/`](examples).
+
+### Editor Support
+
+`nozomi lsp` speaks the Language Server Protocol over stdin and stdout. Any
+editor with a generic LSP client can connect to it for `.nz` and `.nzi` files
+by launching `nozomi lsp`:
+
+- **Neovim (`nvim-lspconfig` / `vim.lsp.config`)**: set `cmd = { "nozomi", "lsp" }` and `filetypes = { "nozomi" }`.
+- **Helix (`languages.toml`)**: configure a language server with `command = "nozomi"` and `args = ["lsp"]`.
+- **VS Code / Zed**: point a generic LSP client (or the upcoming editor extension) at `nozomi lsp` over stdio.
 
 ## What Doesn't Work Yet
 

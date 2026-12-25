@@ -2,12 +2,18 @@
 
 use crate::ast::Stmt;
 use crate::link::snake;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The main file of the program that `file` is a module of: the one whose
 /// `mod` lines lead to it. `None` for a main file, and for a file on its own.
 pub fn main_file(file: &Path) -> Option<PathBuf> {
-    find(file, &mut Vec::new())
+    find(file, &HashMap::new(), &mut Vec::new())
+}
+
+/// The same, reading open unsaved files from `open` instead of disk.
+pub fn main_file_with(file: &Path, open: &HashMap<PathBuf, String>) -> Option<PathBuf> {
+    find(file, open, &mut Vec::new())
 }
 
 /// The files in a folder, and in those inside it, that have tests.
@@ -34,7 +40,7 @@ pub fn files_with_tests(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn find(file: &Path, seen: &mut Vec<PathBuf>) -> Option<PathBuf> {
+fn find(file: &Path, open: &HashMap<PathBuf, String>, seen: &mut Vec<PathBuf>) -> Option<PathBuf> {
     if seen.iter().any(|s| s == file) {
         return None;
     }
@@ -42,32 +48,70 @@ fn find(file: &Path, seen: &mut Vec<PathBuf>) -> Option<PathBuf> {
     let folder = file.parent()?;
     // `order/pricing.nz` is a module of `order.nz`.
     let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
-    let name = folder.canonicalize().ok()?.file_name()?.to_owned();
+    let name = folder.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_owned()))
+        .or_else(|| folder.file_name().map(|n| n.to_owned()))?;
     let around = if folder.file_name().is_some() { folder.with_file_name(name) } else { folder.join("..").join(name) };
     let parent = around.with_extension("nz");
-    if has_mod(&parent, file) {
-        return find(&parent, seen);
+    if has_mod(&parent, file, open) {
+        return find(&parent, open, seen);
     }
     // The files of a program's own modules are next to its main file.
-    let mut mains: Vec<PathBuf> =
-        std::fs::read_dir(folder).ok()?.filter_map(|e| Some(e.ok()?.file_name().into())).collect();
+    let mut mains: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(file.with_file_name(e.ok()?.file_name())))
+        .collect();
+    for path in open.keys() {
+        if let Some(p_folder) = path.parent() {
+            let p_folder = if p_folder.as_os_str().is_empty() { Path::new(".") } else { p_folder };
+            if same_dir(p_folder, folder) && !mains.iter().any(|m| same_file(&m.to_string_lossy(), &path.to_string_lossy())) {
+                mains.push(path.clone());
+            }
+        }
+    }
     mains.sort();
-    let mains = mains.into_iter().map(|name: PathBuf| file.with_file_name(name));
-    mains.filter(|m| m != file && has_mod(m, file)).find(|m| find(m, seen).is_none())
+    mains
+        .into_iter()
+        .filter(|m| !same_file(&m.to_string_lossy(), &file.to_string_lossy()) && has_mod(m, file, open))
+        .find(|m| find(m, open, seen).is_none())
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().ok().is_some_and(|ca| b.canonicalize().ok() == Some(ca))
+}
+
+fn read_text(file: &Path, open: &HashMap<PathBuf, String>) -> Option<String> {
+    if let Some(text) = open.get(file) {
+        return Some(text.clone());
+    }
+    let key = file.to_string_lossy();
+    if let Some((_, text)) = open.iter().find(|(p, _)| same_file(&p.to_string_lossy(), &key)) {
+        return Some(text.clone());
+    }
+    std::fs::read_to_string(file).ok()
 }
 
 /// Does this file have the `mod` line for `module`?
-fn has_mod(file: &Path, module: &Path) -> bool {
+fn has_mod(file: &Path, module: &Path, open: &HashMap<PathBuf, String>) -> bool {
     if file.extension().is_none_or(|e| e != "nz") {
         return false;
     }
-    let Ok(text) = std::fs::read_to_string(file) else { return false };
+    let Some(text) = read_text(file, open) else { return false };
     let is_it =
         |s: &Stmt| matches!(s, Stmt::Mod { name, .. } if module.file_stem().is_some_and(|m| *m == *snake(name)));
     text.contains("mod ") && nozomi_syntax::parser::parse_file(&text).0.items.iter().any(is_it)
 }
 
 pub fn same_file(a: &str, b: &str) -> bool {
-    let place = |path: &str| Path::new(path).canonicalize().ok();
-    a == b || place(a).is_some_and(|a| place(b) == Some(a))
+    if a == b {
+        return true;
+    }
+    let place = |path: &str| {
+        let p = Path::new(path);
+        p.canonicalize().ok().or_else(|| {
+            let parent = p.parent()?.canonicalize().ok()?;
+            Some(parent.join(p.file_name()?))
+        })
+    };
+    place(a).is_some_and(|a| place(b) == Some(a))
 }

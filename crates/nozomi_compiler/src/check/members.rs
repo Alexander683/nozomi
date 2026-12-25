@@ -560,6 +560,14 @@ impl<'a> Checker<'a> {
     }
 }
 
+pub fn builtin_signature(tn: &str, name: &str, is_static: bool) -> Option<&'static str> {
+    if is_static {
+        builtin_static(tn, name).or_else(|| builtin_method(builtin_key(tn), name))
+    } else {
+        builtin_method(builtin_key(tn), name)
+    }
+}
+
 pub(super) fn builtin_key(tn: &str) -> &str {
     match tn {
         t if INTS.contains(&t) => "int",

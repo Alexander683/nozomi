@@ -1,0 +1,869 @@
+//! End-to-end tests speaking LSP over stdin/stdout to the real `nozomi lsp` binary.
+
+use nozomi_compiler::json::{self, Json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+fn workspace(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("lsp-tests")
+        .join(format!("{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn path_to_uri(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file://");
+    if !s.starts_with('/') {
+        out.push('/');
+    }
+    for byte in s.bytes() {
+        let safe = byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':');
+        if safe {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn uri_to_path(uri: &str) -> PathBuf {
+    let rest = uri.strip_prefix("file://").unwrap();
+    let mut bytes = Vec::new();
+    let raw = rest.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let Ok(hex) = std::str::from_utf8(&raw[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    bytes.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        bytes.push(raw[i]);
+        i += 1;
+    }
+    PathBuf::from(String::from_utf8(bytes).unwrap())
+}
+
+fn frame(msg: &Json) -> Vec<u8> {
+    let body = msg.to_json_string();
+    format!("Content-Length: {}\r\n\r\n{}", body.len(), body).into_bytes()
+}
+
+fn read_msg(reader: &mut BufReader<ChildStdout>) -> Json {
+    let mut len: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).expect("read header");
+        assert!(n > 0, "unexpected EOF from nozomi lsp");
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            if len.is_some() {
+                break;
+            }
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                len = Some(v.trim().parse().unwrap());
+            }
+        }
+    }
+    let mut body = vec![0u8; len.expect("Content-Length")];
+    reader.read_exact(&mut body).expect("read body");
+    let text = String::from_utf8(body).expect("utf-8 body");
+    json::parse(&text).unwrap_or_else(|| panic!("invalid JSON from server: {text}"))
+}
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next_id: i64,
+    pending_diags: Vec<Json>,
+}
+
+impl Client {
+    fn start(std_cache: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+            .arg("lsp")
+            .env("NOZOMI_STD_CACHE", std_cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn nozomi lsp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Client { child, stdin, stdout, next_id: 1, pending_diags: Vec::new() }
+    }
+
+    fn send_raw(&mut self, bytes: &[u8]) {
+        self.stdin.write_all(bytes).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn send(&mut self, msg: &Json) {
+        let bytes = frame(msg);
+        self.send_raw(&bytes);
+    }
+
+    fn request(&mut self, method: &str, params: Json) -> i64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = Json::Object(vec![
+            ("jsonrpc".into(), Json::Str("2.0".into())),
+            ("id".into(), Json::Int(id)),
+            ("method".into(), Json::Str(method.into())),
+            ("params".into(), params),
+        ]);
+        self.send(&msg);
+        id
+    }
+
+    fn notify(&mut self, method: &str, params: Json) {
+        let msg = Json::Object(vec![
+            ("jsonrpc".into(), Json::Str("2.0".into())),
+            ("method".into(), Json::Str(method.into())),
+            ("params".into(), params),
+        ]);
+        self.send(&msg);
+    }
+
+    fn wait_response(&mut self, id: i64) -> Json {
+        loop {
+            let msg = read_msg(&mut self.stdout);
+            if msg.get("id").and_then(Json::i64) == Some(id) {
+                return msg;
+            }
+            if msg.get("method").and_then(Json::str) == Some("textDocument/publishDiagnostics") {
+                self.pending_diags.push(msg);
+            }
+        }
+    }
+
+    fn call(&mut self, method: &str, params: Json) -> Json {
+        let id = self.request(method, params);
+        self.wait_response(id)
+    }
+
+    fn next_diagnostics_for(&mut self, uri: &str) -> Vec<Json> {
+        if let Some(pos) = self
+            .pending_diags
+            .iter()
+            .position(|m| m.get("params").and_then(|p| p.get("uri")).and_then(Json::str) == Some(uri))
+        {
+            let m = self.pending_diags.remove(pos);
+            return m.get("params").unwrap().get("diagnostics").unwrap().items().to_vec();
+        }
+        loop {
+            let msg = read_msg(&mut self.stdout);
+            if msg.get("method").and_then(Json::str) == Some("textDocument/publishDiagnostics") {
+                let msg_uri = msg.get("params").and_then(|p| p.get("uri")).and_then(Json::str).unwrap_or("");
+                if msg_uri == uri {
+                    return msg.get("params").unwrap().get("diagnostics").unwrap().items().to_vec();
+                }
+                self.pending_diags.push(msg);
+            }
+        }
+    }
+
+    fn initialize(&mut self, utf8: bool, doc_changes: bool) -> Json {
+        let mut caps = Vec::new();
+        if utf8 {
+            caps.push((
+                "general".into(),
+                Json::Object(vec![(
+                    "positionEncodings".into(),
+                    Json::Array(vec![Json::Str("utf-8".into()), Json::Str("utf-16".into())]),
+                )]),
+            ));
+        }
+        if doc_changes {
+            caps.push((
+                "workspace".into(),
+                Json::Object(vec![(
+                    "workspaceEdit".into(),
+                    Json::Object(vec![("documentChanges".into(), Json::Bool(true))]),
+                )]),
+            ));
+        }
+        let resp = self.call("initialize", Json::Object(vec![("capabilities".into(), Json::Object(caps))]));
+        self.notify("initialized", Json::Object(vec![]));
+        resp
+    }
+
+    fn did_open(&mut self, uri: &str, version: i64, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            Json::Object(vec![(
+                "textDocument".into(),
+                Json::Object(vec![
+                    ("uri".into(), Json::Str(uri.into())),
+                    ("languageId".into(), Json::Str("nozomi".into())),
+                    ("version".into(), Json::Int(version)),
+                    ("text".into(), Json::Str(text.into())),
+                ]),
+            )]),
+        );
+    }
+
+    fn did_change_full(&mut self, uri: &str, version: i64, text: &str) {
+        self.notify(
+            "textDocument/didChange",
+            Json::Object(vec![
+                (
+                    "textDocument".into(),
+                    Json::Object(vec![("uri".into(), Json::Str(uri.into())), ("version".into(), Json::Int(version))]),
+                ),
+                (
+                    "contentChanges".into(),
+                    Json::Array(vec![Json::Object(vec![("text".into(), Json::Str(text.into()))])]),
+                ),
+            ]),
+        );
+    }
+
+    fn did_change_range(
+        &mut self,
+        uri: &str,
+        version: i64,
+        sl: i64,
+        sc: i64,
+        el: i64,
+        ec: i64,
+        text: &str,
+    ) {
+        let range = lsp_range(sl, sc, el, ec);
+        self.notify(
+            "textDocument/didChange",
+            Json::Object(vec![
+                (
+                    "textDocument".into(),
+                    Json::Object(vec![("uri".into(), Json::Str(uri.into())), ("version".into(), Json::Int(version))]),
+                ),
+                (
+                    "contentChanges".into(),
+                    Json::Array(vec![Json::Object(vec![
+                        ("range".into(), range),
+                        ("text".into(), Json::Str(text.into())),
+                    ])]),
+                ),
+            ]),
+        );
+    }
+
+    fn shutdown_and_exit(mut self) -> i32 {
+        let resp = self.call("shutdown", Json::Null);
+        assert_eq!(resp.get("result"), Some(&Json::Null), "{resp:?}");
+        self.notify("exit", Json::Null);
+        self.child.wait().unwrap().code().unwrap_or(-1)
+    }
+}
+
+fn lsp_pos(line: i64, character: i64) -> Json {
+    Json::Object(vec![("line".into(), Json::Int(line)), ("character".into(), Json::Int(character))])
+}
+
+fn lsp_range(sl: i64, sc: i64, el: i64, ec: i64) -> Json {
+    Json::Object(vec![("start".into(), lsp_pos(sl, sc)), ("end".into(), lsp_pos(el, ec))])
+}
+
+fn td_pos(uri: &str, line: i64, character: i64) -> Json {
+    Json::Object(vec![
+        ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.into()))])),
+        ("position".into(), lsp_pos(line, character)),
+    ])
+}
+
+#[test]
+fn help_lists_lsp_command() {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("nozomi lsp"), "{text}");
+}
+
+#[test]
+fn protocol_lifecycle_unknown_cancelled_and_chunked_framing() {
+    let dir = workspace("protocol");
+    let cache = dir.join("std-cache");
+
+    // 1. Exit without shutdown returns exit code 1.
+    {
+        let mut c = Client::start(&cache);
+        c.notify("exit", Json::Null);
+        let code = c.child.wait().unwrap().code().unwrap_or(-1);
+        assert_eq!(code, 1);
+    }
+
+    // 2. Normal lifecycle + pre-init error + unknown request/notification + cancel + split/batched framing.
+    let mut c = Client::start(&cache);
+
+    // Pre-initialize request gets -32002
+    let pre = c.call("textDocument/hover", Json::Object(vec![]));
+    assert_eq!(pre.get("error").and_then(|e| e.get("code")).and_then(Json::i64), Some(-32002));
+
+    let init = c.initialize(false, false);
+    let caps = init.get("result").unwrap().get("capabilities").unwrap();
+    assert_eq!(caps.get("positionEncoding").and_then(Json::str), Some("utf-16"));
+    assert_eq!(caps.get("hoverProvider"), Some(&Json::Bool(true)));
+    assert_eq!(caps.get("definitionProvider"), Some(&Json::Bool(true)));
+    assert_eq!(caps.get("documentFormattingProvider"), Some(&Json::Bool(true)));
+
+    // Unknown notification (ignored) + unknown request (method not found) in ONE write
+    let unknown_notif = frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("method".into(), Json::Str("custom/ignored".into())),
+        ("params".into(), Json::Object(vec![])),
+    ]));
+    let unknown_req_id = 50;
+    let unknown_req = frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("id".into(), Json::Int(unknown_req_id)),
+        ("method".into(), Json::Str("custom/unknown".into())),
+        ("params".into(), Json::Object(vec![])),
+    ]));
+    let mut batch = Vec::new();
+    batch.extend_from_slice(&unknown_notif);
+    batch.extend_from_slice(&unknown_req);
+    c.send_raw(&batch);
+
+    let err_resp = c.wait_response(unknown_req_id);
+    assert_eq!(err_resp.get("error").and_then(|e| e.get("code")).and_then(Json::i64), Some(-32601));
+
+    // Cancelled request: send cancel right before/with the request in one write, split into tiny chunks.
+    let cancel_id = 60;
+    let cancel_notif = frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("method".into(), Json::Str("$/cancelRequest".into())),
+        ("params".into(), Json::Object(vec![("id".into(), Json::Int(cancel_id))])),
+    ]));
+    let req_msg = frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("id".into(), Json::Int(cancel_id)),
+        ("method".into(), Json::Str("textDocument/hover".into())),
+        ("params".into(), Json::Object(vec![])),
+    ]));
+    let mut split = Vec::new();
+    split.extend_from_slice(&cancel_notif);
+    split.extend_from_slice(&req_msg);
+    for chunk in split.chunks(3) {
+        c.send_raw(chunk);
+    }
+    let cancelled = c.wait_response(cancel_id);
+    assert_eq!(cancelled.get("error").and_then(|e| e.get("code")).and_then(Json::i64), Some(-32800));
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+#[test]
+fn hover_definition_std_and_doc_comments() {
+    let dir = workspace("hover-def");
+    let cache = dir.join("std-cache");
+    let main_path = dir.join("main.nz");
+    let helper_path = dir.join("helper.nz");
+    let helper_nzi = dir.join("helper.nzi");
+
+    std::fs::write(
+        &helper_nzi,
+        "/// Doubles a number.\nval double : u32 -> u32\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &helper_path,
+        "let double n = n * 2\n",
+    )
+    .unwrap();
+    let main_src = "\
+mod Helper
+
+enum Status
+  | Pending
+  | Done
+
+struct Order
+  /// Total cents.
+  total: u32
+  status: Status
+
+/// Sums every order total.
+let sum_orders orders =
+  let mut acc: u32 = 0
+  for o in orders
+    acc += o.total
+  acc
+
+let main () =
+  let mut xs: Vector<Order> = Vector.new
+  xs.push (Order { total: Helper.double 5, status: .Pending })
+  let mut s: Set<u32> = Set.new
+  _ = s.insert 1
+  print \"#{sum_orders xs} #{s.len}\"
+";
+    std::fs::write(&main_path, main_src).unwrap();
+
+    let mut c = Client::start(&cache);
+    c.initialize(false, false);
+
+    let main_uri = path_to_uri(&main_path);
+    c.did_open(&main_uri, 1, main_src);
+    let diags = c.next_diagnostics_for(&main_uri);
+    assert!(diags.is_empty(), "expected clean program, got: {diags:?}");
+
+    // 1. Hover on `sum_orders` call (line 23, col 12) -> inferred `val` signature with `&` borrow + doc comment!
+    let hover_sum = c.call("textDocument/hover", td_pos(&main_uri, 23, 12));
+    let val = hover_sum.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+    assert!(val.contains("val sum_orders : &Vector<Order> -> u32"), "unexpected hover:\n{val}");
+    assert!(val.contains("Sums every order total."), "missing doc comment:\n{val}");
+
+    // 2. Hover on `Helper.double` (line 20, col 35) -> `val` signature + `.nzi` doc comment!
+    let hover_double = c.call("textDocument/hover", td_pos(&main_uri, 20, 35));
+    let val = hover_double.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+    assert!(val.contains("val double : u32 -> u32"), "unexpected hover:\n{val}");
+    assert!(val.contains("Doubles a number."), "missing .nzi doc comment:\n{val}");
+
+    // 3. Hover on `s.insert` (line 22, col 10) -> std/set.nzi doc comment + signature!
+    let hover_insert = c.call("textDocument/hover", td_pos(&main_uri, 22, 10));
+    let val = hover_insert.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+    assert!(val.contains("val insert : &mut self"), "unexpected hover:\n{val}");
+    assert!(val.contains("Adds a value."), "missing std .nzi doc comment:\n{val}");
+
+    // 4. Go-to-definition on `xs.push` (line 20, col 6) -> lands on `std/core/vector.nz` (read-only)!
+    let def_push = c.call("textDocument/definition", td_pos(&main_uri, 20, 6));
+    let push_loc = def_push.get("result").unwrap();
+    let push_uri = push_loc.get("uri").unwrap().str().unwrap();
+    assert!(push_uri.ends_with("/std/core/vector.nz"), "expected std/core/vector.nz, got {push_uri}");
+    let push_file = uri_to_path(push_uri);
+    assert!(push_file.exists(), "cached std file must exist");
+    assert!(std::fs::metadata(&push_file).unwrap().permissions().readonly(), "cached std file must be read-only");
+    let push_line = push_loc.get("range").unwrap().get("start").unwrap().get("line").unwrap().usize().unwrap();
+    let push_text = std::fs::read_to_string(&push_file).unwrap();
+    assert!(
+        push_text.lines().nth(push_line).unwrap().contains("let push"),
+        "expected `let push` at line {push_line}, got {:?}",
+        push_text.lines().nth(push_line)
+    );
+
+    // 5. Go-to-definition on `Helper.double` -> lands on `helper.nz`!
+    let def_double = c.call("textDocument/definition", td_pos(&main_uri, 20, 35));
+    let double_uri = def_double.get("result").unwrap().get("uri").unwrap().str().unwrap();
+    assert_eq!(double_uri, path_to_uri(&helper_path));
+
+    // 6. Go-to-definition on `o.total` (line 15, col 14) -> lands on `total: u32` in `struct Order` (line 8)!
+    let def_field = c.call("textDocument/definition", td_pos(&main_uri, 15, 14));
+    let field_line = def_field.get("result").unwrap().get("range").unwrap().get("start").unwrap().get("line").unwrap().usize().unwrap();
+    assert_eq!(field_line, 8);
+
+    // 7. Go-to-definition on `.Pending` (line 20, col 53) -> lands on `| Pending` (line 3)!
+    let def_var = c.call("textDocument/definition", td_pos(&main_uri, 20, 53));
+    let var_line = def_var.get("result").unwrap().get("range").unwrap().get("start").unwrap().get("line").unwrap().usize().unwrap();
+    assert_eq!(var_line, 3);
+
+    // 8. Go-to-definition on `mod Helper` (line 0, col 5) -> lands on `helper.nz`!
+    let def_mod = c.call("textDocument/definition", td_pos(&main_uri, 0, 5));
+    assert_eq!(def_mod.get("result").unwrap().get("uri").unwrap().str().unwrap(), path_to_uri(&helper_path));
+
+    // 9. Go-to-definition on `s.insert` -> lands on `std/set.nz`!
+    let def_set = c.call("textDocument/definition", td_pos(&main_uri, 22, 10));
+    let set_uri = def_set.get("result").unwrap().get("uri").unwrap().str().unwrap();
+    assert!(set_uri.ends_with("/std/set.nz"), "expected std/set.nz, got {set_uri}");
+
+    // 10. Go-to-definition on type annotation `Order` in `Vector<Order>` (line 19, col 21) -> `struct Order` (line 6)!
+    let def_ty = c.call("textDocument/definition", td_pos(&main_uri, 19, 21));
+    let ty_line = def_ty.get("result").unwrap().get("range").unwrap().get("start").unwrap().get("line").unwrap().usize().unwrap();
+    assert_eq!(ty_line, 6);
+
+    // 11. Go-to-definition on static `Vector.push` -> lands on `std/core/vector.nz`!
+    let static_src = "let main () =\n  let _ = Vector.push\n  print \"ok\"\n";
+    let static_path = dir.join("static_vec.nz");
+    std::fs::write(&static_path, static_src).unwrap();
+    let static_uri = path_to_uri(&static_path);
+    c.did_open(&static_uri, 1, static_src);
+    let _ = c.next_diagnostics_for(&static_uri);
+    let def_vpush = c.call("textDocument/definition", td_pos(&static_uri, 1, 18));
+    let vpush_uri = def_vpush.get("result").unwrap().get("uri").unwrap().str().unwrap();
+    assert!(vpush_uri.ends_with("/std/core/vector.nz"), "expected std/core/vector.nz, got {vpush_uri}");
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+#[test]
+fn unsaved_modules_diagnostics_lint_warnings_and_clearing() {
+    let dir = workspace("modules-unsaved");
+    let cache = dir.join("std-cache");
+    let main_path = dir.join("main.nz");
+    let math_path = dir.join("calc.nz");
+
+    // Disk versions are valid!
+    let main_disk = "mod Calc\n\nlet main () =\n  let n: u32 = Calc.value\n  print n\n";
+    let calc_disk = "let value () : u32 = 42\n";
+    std::fs::write(&main_path, main_disk).unwrap();
+    std::fs::write(&math_path, calc_disk).unwrap();
+
+    let mut c = Client::start(&cache);
+    c.initialize(false, false);
+
+    let main_uri = path_to_uri(&main_path);
+    let calc_uri = path_to_uri(&math_path);
+
+    c.did_open(&main_uri, 1, main_disk);
+    assert!(c.next_diagnostics_for(&main_uri).is_empty());
+
+    // Edit `calc.nz` IN MEMORY (do NOT write to disk!) to return String instead of u32.
+    c.did_open(&calc_uri, 1, "let value () : String = \"oops\"\n");
+    let main_diags = c.next_diagnostics_for(&main_uri);
+    assert_eq!(main_diags.len(), 1, "error in main.nz from unsaved calc.nz: {main_diags:?}");
+    assert_eq!(main_diags[0].get("code").and_then(Json::str), Some("type-mismatch"));
+    assert_eq!(main_diags[0].get("severity").and_then(Json::i64), Some(1));
+
+    // Now fix `calc.nz` in memory AND introduce an unused variable warning in `main.nz`.
+    c.did_change_full(&calc_uri, 2, "let value () : u32 = 99\n");
+    let cleared = c.next_diagnostics_for(&main_uri);
+    assert!(cleared.is_empty(), "old diagnostics in main.nz must be cleared: {cleared:?}");
+
+    // Lint warning (unused-variable) with severity 2 and help in relatedInformation.
+    let with_warn = "mod Calc\n\nlet main () =\n  let unused: u32 = 1\n  let n: u32 = Calc.value\n  print n\n";
+    c.did_change_full(&main_uri, 2, with_warn);
+    let warn_diags = c.next_diagnostics_for(&main_uri);
+    assert_eq!(warn_diags.len(), 1, "{warn_diags:?}");
+    assert_eq!(warn_diags[0].get("code").and_then(Json::str), Some("unused-variable"));
+    assert_eq!(warn_diags[0].get("severity").and_then(Json::i64), Some(2));
+    let rel = warn_diags[0].get("relatedInformation").unwrap().items();
+    assert!(rel.iter().any(|r| r.get("message").and_then(Json::str).is_some_and(|m| m.starts_with("help:"))), "{rel:?}");
+
+    // Unsaved `.nzi` edit in memory: make `value` private (empty interface) -> `main.nz` gets `private` error!
+    let calc_nzi_uri = path_to_uri(&dir.join("calc.nzi"));
+    c.did_open(&calc_nzi_uri, 1, "");
+    let priv_diags = c.next_diagnostics_for(&main_uri);
+    assert!(priv_diags.iter().any(|d| d.get("code").and_then(Json::str) == Some("private")), "{priv_diags:?}");
+
+    // Restore `.nzi` in memory -> error clears!
+    c.did_change_full(&calc_nzi_uri, 2, "val value : () -> u32\n");
+    let restored_diags = c.next_diagnostics_for(&main_uri);
+    assert!(restored_diags.iter().all(|d| d.get("severity").and_then(Json::i64) != Some(1)), "{restored_diags:?}");
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+#[test]
+fn formatting_and_code_actions_preferred_vs_maybe_and_stale_guard() {
+    let dir = workspace("fmt-actions");
+    let cache = dir.join("std-cache");
+    let main_path = dir.join("main.nz");
+
+    // 1. `Applies::Maybe`: `use-after-move` offering `.clone` with `isPreferred: false`
+    let maybe_src = "let main () =\n  let a = \"hi\"\n  let b = a\n  print \"#{a} #{b}\"\n";
+    std::fs::write(&main_path, maybe_src).unwrap();
+
+    let mut c = Client::start(&cache);
+    c.initialize(false, true);
+    let uri = path_to_uri(&main_path);
+
+    c.did_open(&uri, 1, maybe_src);
+    let diags = c.next_diagnostics_for(&uri);
+    let uam = diags
+        .iter()
+        .find(|d| d.get("code").and_then(Json::str) == Some("use-after-move"))
+        .unwrap_or_else(|| panic!("expected use-after-move, got {diags:?}"));
+    let rel = uam.get("relatedInformation").unwrap().items();
+    assert!(rel.iter().any(|r| r.get("message").and_then(Json::str).is_some_and(|m| m.contains("moved here"))), "{rel:?}");
+    assert!(rel.iter().any(|r| r.get("message").and_then(Json::str).is_some_and(|m| m.starts_with("help:"))), "{rel:?}");
+
+    let ca_maybe = c.call(
+        "textDocument/codeAction",
+        Json::Object(vec![
+            ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))])),
+            ("range".into(), lsp_range(3, 0, 3, 25)),
+            ("context".into(), Json::Object(vec![("diagnostics".into(), Json::Array(vec![]))])),
+        ]),
+    );
+    let maybe_actions = ca_maybe.get("result").unwrap().items();
+    assert!(!maybe_actions.is_empty(), "expected maybe quickfix");
+    assert_eq!(maybe_actions[0].get("isPreferred"), Some(&Json::Bool(false)), "{maybe_actions:?}");
+    // Uses versioned documentChanges since client advertised it
+    let doc_changes = maybe_actions[0].get("edit").unwrap().get("documentChanges").unwrap().items();
+    assert_eq!(
+        doc_changes[0].get("textDocument").unwrap().get("version").and_then(Json::i64),
+        Some(1)
+    );
+
+    // 2. `Applies::Machine`: `last-return` offered as preferred quickfix (`isPreferred: true`)
+    let machine_src = "let last (names: &Vector<String>) =\n  return names.len\n\nlet main () =\n  let xs = [\"x\"]\n  print (last xs)\n";
+    c.did_change_full(&uri, 2, machine_src);
+    let machine_diags = c.next_diagnostics_for(&uri);
+    assert!(
+        machine_diags.iter().any(|d| d.get("code").and_then(Json::str) == Some("last-return")),
+        "{machine_diags:?}"
+    );
+
+    let ca_machine = c.call(
+        "textDocument/codeAction",
+        Json::Object(vec![
+            ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))])),
+            ("range".into(), lsp_range(1, 0, 1, 20)),
+            ("context".into(), Json::Object(vec![("diagnostics".into(), Json::Array(vec![]))])),
+        ]),
+    );
+    let machine_actions = ca_machine.get("result").unwrap().items();
+    assert!(!machine_actions.is_empty(), "expected preferred quickfix");
+    assert_eq!(machine_actions[0].get("isPreferred"), Some(&Json::Bool(true)), "{machine_actions:?}");
+
+    // 3. Stale check: once document is edited to a clean version, no code actions are offered.
+    let fixed_src = "let last (names: &Vector<String>) = names.len\n\nlet main () =\n  let xs = [\"x\"]\n  print (last xs)\n";
+    c.did_change_full(&uri, 3, fixed_src);
+    assert!(c.next_diagnostics_for(&uri).is_empty());
+    let ca_clean = c.call(
+        "textDocument/codeAction",
+        Json::Object(vec![
+            ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))])),
+            ("range".into(), lsp_range(0, 0, 4, 20)),
+            ("context".into(), Json::Object(vec![("diagnostics".into(), Json::Array(vec![]))])),
+        ]),
+    );
+    assert!(ca_clean.get("result").unwrap().items().is_empty());
+
+    // 4. Formatting via `nozomi_syntax::format` (including tabs, accents, emoji, and `\r\n`)
+    let unformatted = "let main () =\r\n  let label = \"\té😀\"\r\n  let n = 1_u32\r\n  for x in [n].iter()\r\n    print \"#{label} #{x}\"\r\n";
+    c.did_change_full(&uri, 4, unformatted);
+    let _ = c.next_diagnostics_for(&uri);
+    let fmt_resp = c.call(
+        "textDocument/formatting",
+        Json::Object(vec![
+            ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))])),
+            ("options".into(), Json::Object(vec![("tabSize".into(), Json::Int(2)), ("insertSpaces".into(), Json::Bool(true))])),
+        ]),
+    );
+    let edits = fmt_resp.get("result").unwrap().items();
+    assert!(!edits.is_empty(), "expected formatting edit");
+    let expected_fmt = nozomi_syntax::format::format(unformatted);
+    assert!(expected_fmt.contains("let n: u32 = 1"), "{expected_fmt}");
+    assert!(!expected_fmt.contains(".iter()"), "{expected_fmt}");
+    let applied = apply_utf16_edits(unformatted, edits);
+    assert_eq!(applied, expected_fmt, "applying LSP formatting edits must match `nozomi fmt`");
+
+    // Formatting already-canonical text returns empty edits
+    c.did_change_full(&uri, 5, &expected_fmt);
+    let _ = c.next_diagnostics_for(&uri);
+    let fmt_clean = c.call(
+        "textDocument/formatting",
+        Json::Object(vec![
+            ("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))])),
+            ("options".into(), Json::Object(vec![("tabSize".into(), Json::Int(2)), ("insertSpaces".into(), Json::Bool(true))])),
+        ]),
+    );
+    assert!(fmt_clean.get("result").unwrap().items().is_empty());
+
+    // Closing a file with diagnostics clears them.
+    c.did_change_full(&uri, 6, maybe_src);
+    assert!(!c.next_diagnostics_for(&uri).is_empty());
+    c.notify(
+        "textDocument/didClose",
+        Json::Object(vec![("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.clone()))]))]),
+    );
+    assert!(c.next_diagnostics_for(&uri).is_empty());
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+fn apply_utf16_edits(source: &str, edits: &[Json]) -> String {
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let bytes = source.as_bytes();
+    let (mut start, mut i) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            lines.push((start, i));
+            i += if bytes.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
+            start = i;
+        } else if bytes[i] == b'\n' {
+            lines.push((start, i));
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    lines.push((start, bytes.len()));
+    let to_offset = |pos: &Json| -> usize {
+        let line = pos.get("line").unwrap().usize().unwrap();
+        let ch = pos.get("character").unwrap().usize().unwrap();
+        let (ls, le) = lines[line];
+        let mut units = 0;
+        for (bi, c) in source[ls..le].char_indices() {
+            if units >= ch {
+                return ls + bi;
+            }
+            units += c.len_utf16();
+        }
+        le
+    };
+    let mut spans: Vec<(usize, usize, String)> = edits
+        .iter()
+        .map(|e| {
+            let r = e.get("range").unwrap();
+            (to_offset(r.get("start").unwrap()), to_offset(r.get("end").unwrap()), e.get("newText").unwrap().str().unwrap().to_string())
+        })
+        .collect();
+    spans.sort_by_key(|(s, e, _)| (*s, *e));
+    let mut out = source.to_string();
+    for (s, e, new) in spans.into_iter().rev() {
+        out.replace_range(s..e, &new);
+    }
+    out
+}
+
+#[test]
+fn utf16_and_utf8_encodings_with_accents_emoji_tabs_and_crlf() {
+    let dir = workspace("encodings");
+    let cache = dir.join("std-cache");
+    let path = dir.join("unicode.nz");
+    // Line 0: `let greet () = "café 😀"` + \r\n
+    // Line 1: `\tlet x = "é😀" + 1` (error on `1` or `+`) + \r\n
+    // Line 2: `let main () = print greet` + \r\n
+    let src = "let greet () = \"café 😀\"\r\nlet main () =\r\n  let s = \"é😀\"\r\n  let n: u32 = s\r\n  print \"#{greet} #{n}\"\r\n";
+    std::fs::write(&path, src).unwrap();
+    let uri = path_to_uri(&path);
+
+    // 1. UTF-16 mode
+    {
+        let mut c = Client::start(&cache);
+        let init = c.initialize(false, false);
+        assert_eq!(init.get("result").unwrap().get("capabilities").unwrap().get("positionEncoding").and_then(Json::str), Some("utf-16"));
+        c.did_open(&uri, 1, src);
+        let diags = c.next_diagnostics_for(&uri);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        // Error on `s` on line 3 (0-based), col 15
+        assert_eq!(diags[0].get("range").unwrap().get("start").unwrap().get("line").and_then(Json::i64), Some(3));
+        assert_eq!(diags[0].get("range").unwrap().get("start").unwrap().get("character").and_then(Json::i64), Some(15));
+
+        // Incremental edit on line 0 with UTF-16 positions after `é😀` (replace `😀` with `🎉`):
+        // Line 0: `let greet () = "café 😀"` -> bytes: `let greet () = "caf` (19), `é` (2), ` ` (1), `😀` (4), `"` (1)
+        // UTF-16 cols: `let greet () = "caf` = 19, `é` = 20, ` ` = 21, `😀` = 21..23
+        c.did_change_range(&uri, 2, 0, 21, 0, 23, "🎉");
+        let _ = c.next_diagnostics_for(&uri);
+        // Hover on `greet` at line 4, col 12
+        let h = c.call("textDocument/hover", td_pos(&uri, 4, 12));
+        let v = h.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+        assert!(v.contains("val greet : () -> String"), "{v}");
+        assert_eq!(c.shutdown_and_exit(), 0);
+    }
+
+    // 2. UTF-8 mode with tabs, `é`, emoji and `\r\n`
+    {
+        let tab_src = "let main () =\r\n  let s = \"\té😀\"\r\n  let _ = \"é😀\" + s\r\n";
+        let mut c = Client::start(&cache);
+        let init = c.initialize(true, false);
+        assert_eq!(init.get("result").unwrap().get("capabilities").unwrap().get("positionEncoding").and_then(Json::str), Some("utf-8"));
+        c.did_open(&uri, 1, tab_src);
+        let diags = c.next_diagnostics_for(&uri);
+        assert!(!diags.is_empty(), "expected error on string addition");
+        // On line 2: `  let _ = "é😀" + s`:
+        // `  let _ = "` = 11 bytes, `é` = 2 bytes, `😀` = 4 bytes, `"` = 1 byte -> end of `"é😀"` is byte 18, ` + ` starts at 18
+        // Check that UTF-8 character offset for `s` is byte offset (21), not UTF-16 (18)!
+        let h = c.call("textDocument/hover", td_pos(&uri, 2, 21));
+        let v = h.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+        assert!(v.contains("let s: String"), "{v}");
+        assert_eq!(c.shutdown_and_exit(), 0);
+    }
+}
+
+#[test]
+fn broken_file_still_gives_diagnostics_hover_and_definition() {
+    let dir = workspace("broken");
+    let cache = dir.join("std-cache");
+    let path = dir.join("broken.nz");
+    let broken = "\
+/// Greets someone.
+let greet (name: &String) = \"hi #{name}\"
+
+let main () =
+  let msg = greet \"world\"
+  let broken = (1 +
+  print msg
+";
+    std::fs::write(&path, broken).unwrap();
+    let uri = path_to_uri(&path);
+
+    let mut c = Client::start(&cache);
+    c.initialize(false, false);
+    c.did_open(&uri, 1, broken);
+    let diags = c.next_diagnostics_for(&uri);
+    assert!(diags.iter().any(|d| d.get("code").and_then(Json::str) == Some("syntax")), "{diags:?}");
+
+    // Hover on `greet` on line 1 still works despite syntax error on line 5!
+    let h = c.call("textDocument/hover", td_pos(&uri, 1, 6));
+    let v = h.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+    assert!(v.contains("val greet"), "{v}");
+    assert!(v.contains("Greets someone."), "{v}");
+
+    // Definition on `greet` call on line 4 still jumps to line 1!
+    let d = c.call("textDocument/definition", td_pos(&uri, 4, 14));
+    let line = d.get("result").unwrap().get("range").unwrap().get("start").unwrap().get("line").unwrap().usize().unwrap();
+    assert_eq!(line, 1);
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+#[test]
+fn coalesces_burst_of_changes_without_publishing_stale_diagnostics() {
+    let dir = workspace("burst");
+    let cache = dir.join("std-cache");
+    let path = dir.join("burst.nz");
+    let good = "let main () = print \"ok\"\n";
+    let bad = "let main () = print (1 + \"bad\")\n";
+    std::fs::write(&path, good).unwrap();
+    let uri = path_to_uri(&path);
+
+    let mut c = Client::start(&cache);
+    c.initialize(false, false);
+
+    // Send didOpen(bad) + didChange(bad2) + didChange(good) in ONE single write!
+    let mut burst = Vec::new();
+    burst.extend_from_slice(&frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("method".into(), Json::Str("textDocument/didOpen".into())),
+        (
+            "params".into(),
+            Json::Object(vec![(
+                "textDocument".into(),
+                Json::Object(vec![
+                    ("uri".into(), Json::Str(uri.clone())),
+                    ("languageId".into(), Json::Str("nozomi".into())),
+                    ("version".into(), Json::Int(1)),
+                    ("text".into(), Json::Str(bad.into())),
+                ]),
+            )]),
+        ),
+    ])));
+    burst.extend_from_slice(&frame(&Json::Object(vec![
+        ("jsonrpc".into(), Json::Str("2.0".into())),
+        ("method".into(), Json::Str("textDocument/didChange".into())),
+        (
+            "params".into(),
+            Json::Object(vec![
+                (
+                    "textDocument".into(),
+                    Json::Object(vec![("uri".into(), Json::Str(uri.clone())), ("version".into(), Json::Int(2))]),
+                ),
+                (
+                    "contentChanges".into(),
+                    Json::Array(vec![Json::Object(vec![("text".into(), Json::Str(good.into()))])]),
+                ),
+            ]),
+        ),
+    ])));
+    c.send_raw(&burst);
+
+    // The very first diagnostics published should be for v2 (clean), NOT stale v1 (bad)!
+    let diags = c.next_diagnostics_for(&uri);
+    assert!(diags.is_empty(), "stale diagnostics from v1 must not be published: {diags:?}");
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}

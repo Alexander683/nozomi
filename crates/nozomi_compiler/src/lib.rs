@@ -12,7 +12,7 @@ mod dyn_traits;
 pub mod eval;
 pub mod fix;
 mod interface;
-mod json;
+pub mod json;
 mod kept;
 pub mod lanes;
 pub mod link;

@@ -40,6 +40,7 @@ use expressions::*;
 use hints::{nearest, own_word};
 use module::*;
 use names::*;
+pub use members::builtin_signature;
 pub use names::{names_in, names_in_fn};
 pub(crate) use names::{refs_expr, refs_stmt};
 use nozomi_syntax::parser::parse_type;

@@ -71,6 +71,23 @@ pub fn library_types(module: &str) -> Option<&'static str> {
     STD.iter().find(|m| m.0.eq_ignore_ascii_case(module)).map(|m| m.3)
 }
 
+/// Every embedded standard library source file as `(relative_path, content)`.
+pub fn embedded_std_files() -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for (name, _, nz, nzi) in STD {
+        let base = snake(name);
+        out.push((format!("std/{base}.nz"), *nz));
+        out.push((format!("std/{base}.nzi"), *nzi));
+    }
+    for (name, nz) in STD_METHODS {
+        out.push((format!("std/{}.nz", snake(name)), *nz));
+    }
+    for (_, path, nz) in CORE {
+        out.push(((*path).to_string(), *nz));
+    }
+    out
+}
+
 #[derive(Clone)]
 pub struct Source {
     pub path: String,
@@ -121,6 +138,10 @@ impl Sources {
     pub fn whole(&self) -> &str {
         &self.text
     }
+    /// Every file in `Sources` with its path, text and range in `whole()`.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &str, Span)> {
+        self.files.iter().map(|f| (f.path.as_str(), &self.text[f.start..f.end], f.start..f.end))
+    }
     /// With the end of its line, if there is nothing else on it.
     fn line_of(&self, span: &Span) -> Span {
         let is_alone = self.text[..span.start].ends_with('\n') && self.text[span.end..].starts_with('\n');
@@ -134,6 +155,23 @@ impl Sources {
     }
 }
 
+/// What a `use` line resolved to.
+#[derive(Clone, Debug)]
+pub enum UseTarget {
+    Module(Span),
+    Item(String),
+}
+
+/// Names imported or declared as submodules in one module.
+#[derive(Clone, Debug)]
+pub struct ModuleScope {
+    pub name: String,
+    pub range: Span,
+    pub interface_range: Option<Span>,
+    pub uses: HashMap<String, UseTarget>,
+    pub mods: HashMap<String, Span>,
+}
+
 /// A program: its items, and the text they came from.
 pub struct Linked {
     pub file: File,
@@ -143,6 +181,14 @@ pub struct Linked {
     /// The Rust crates it uses.
     pub crates: Crates,
     pub warnings: Vec<CheckError>,
+    /// Implementation span (`.nz`) -> interface declaration span (`.nzi`).
+    pub interface_spans: HashMap<Span, Span>,
+    /// `mod Foo` span -> target module start span.
+    pub mod_targets: Vec<(Span, Span)>,
+    /// `use ...` span -> target module or full item name.
+    pub use_targets: Vec<(Span, UseTarget)>,
+    /// Per-module imports and submodules.
+    pub module_scopes: Vec<ModuleScope>,
 }
 
 /// The type `nozomi build` uses for `Map`. `nozomi run` has its own.
@@ -191,25 +237,31 @@ fn function(name: &str, body: Expr) -> FnDef {
 
 /// Read a program that starts at the file `path`.
 pub fn link(path: &str, source: &str) -> Linked {
-    link_with(path, source, &[], false, None)
+    link_with(path, source, &[], false, &[])
 }
 /// The same, and the examples of its docs are tests.
 pub fn link_tests(path: &str, source: &str) -> Linked {
-    link_with(path, source, &[], true, None)
+    link_with(path, source, &[], true, &[])
 }
 /// With the parts of the library that only a built program needs.
 /// `edited` is the path and text of a module that isn't as the disk has it.
 pub fn link_for_build(path: &str, source: &str, with_examples: bool, edited: Option<(&str, &str)>) -> Linked {
-    link_with(path, source, CORE, with_examples, edited)
+    let edited: Vec<(String, String)> = edited.into_iter().map(|(p, t)| (p.to_string(), t.to_string())).collect();
+    link_with(path, source, CORE, with_examples, &edited)
+}
+/// Like `link_for_build`, reading any number of unsaved `.nz` and `.nzi` files
+/// from memory (`open`) instead of disk.
+pub fn link_with_open(path: &str, source: &str, open: &[(String, String)]) -> Linked {
+    link_with(path, source, CORE, false, open)
 }
 fn link_with(
     path: &str,
     source: &str,
     core: &[(&str, &str, &str)],
     with_examples: bool,
-    edited: Option<(&str, &str)>,
+    edited: &[(String, String)],
 ) -> Linked {
-    let edited = edited.map(|(path, text)| (path.to_string(), text.to_string()));
+    let edited = edited.to_vec();
     let mut l = Linker { program: path.to_string(), with_examples, edited, ..Linker::default() };
     let dir = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
     let main = l.add("", path.to_string(), source, dir, false, None);
@@ -259,7 +311,18 @@ fn link_with(
     let families = &imported.crates.families;
     let families = families.iter().map(|(name, all)| (name.clone(), all.iter().map(written).collect())).collect();
     let file = File { items, interfaces, library, refused, unnamed, aliased, shapes, families, tests };
-    Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
+    Linked {
+        file,
+        sources: l.sources,
+        errors: l.errors,
+        names: l.names,
+        crates: imported.crates,
+        warnings: l.warnings,
+        interface_spans: l.interface_spans,
+        mod_targets: l.mod_targets,
+        use_targets: l.use_targets,
+        module_scopes: l.module_scopes,
+    }
 }
 
 /// The functions that the program's types have: `User.parse`.
@@ -348,9 +411,13 @@ struct Linker {
     modules: Vec<Module>,
     errors: Vec<CheckError>,
     loaded_std: HashMap<&'static str, usize>,
-    edited: Option<(String, String)>,
+    edited: Vec<(String, String)>,
     loaded_methods: HashSet<&'static str>,
     names: Names,
+    interface_spans: HashMap<Span, Span>,
+    mod_targets: Vec<(Span, Span)>,
+    use_targets: Vec<(Span, UseTarget)>,
+    module_scopes: Vec<ModuleScope>,
     /// The traits after a `dyn`, and where one of those is.
     dyns: Vec<(String, Span)>,
     /// `type Row = Vector<u32>`, by the full name.
@@ -585,6 +652,7 @@ impl Linker {
                     }
                     out.names.insert(s.name.clone());
                     out.types.insert(s.name, Listed::default());
+                    self.interface_spans.insert(own.span.clone(), s.span.clone());
                 }
                 Stmt::Struct(StructDef { ref name, ref span, .. }) | Stmt::Enum(EnumDef { ref name, ref span, .. }) => {
                     let twice = items.iter().any(|i| match i {
@@ -634,14 +702,15 @@ impl Linker {
                 Stmt::Val(v) => {
                     out.names.insert(v.name.clone());
                     let constant = items.iter_mut().find_map(|i| {
-                        if let Stmt::Const { name, ty, .. } = i {
-                            (*name == v.name).then_some(ty)
+                        if let Stmt::Const { name, ty, span, .. } = i {
+                            (*name == v.name).then_some((ty, span.clone()))
                         } else {
                             None
                         }
                     });
-                    if let Some(ty) = constant {
+                    if let Some((ty, const_span)) = constant {
                         ty.get_or_insert(v.ret);
+                        self.interface_spans.insert(const_span, v.span.clone());
                         continue;
                     }
                     let def = items.iter_mut().find_map(|i| {
@@ -652,7 +721,10 @@ impl Linker {
                         }
                     });
                     match def {
-                        Some(def) => self.apply_val(&file, v, def, "Self"),
+                        Some(def) => {
+                            self.interface_spans.insert(def.span.clone(), v.span.clone());
+                            self.apply_val(&file, v, def, "Self");
+                        }
                         None => missing(self, &v.span, format!("`{}`", v.name)),
                     }
                 }
@@ -697,7 +769,10 @@ impl Linker {
                             }
                         });
                         match def {
-                            Some(def) => self.apply_val(&file, v, def, &of),
+                            Some(def) => {
+                                self.interface_spans.insert(def.span.clone(), v.span.clone());
+                                self.apply_val(&file, v, def, &of);
+                            }
                             None => missing(self, &v.span, format!("the method `{}` of `{of}`", v.name)),
                         }
                     }
@@ -877,7 +952,7 @@ impl Linker {
                 self.error("duplicate-name", &span, format!("`{name}` is declared twice in this file"), None);
                 continue;
             }
-            let edited = self.edited.as_ref().filter(|(file, _)| same_file(file, &path.to_string_lossy()));
+            let edited = self.edited.iter().find(|(file, _)| same_file(file, &path.to_string_lossy()));
             let text = match edited.map_or_else(|| std::fs::read_to_string(&path), |(_, text)| Ok(text.clone())) {
                 Ok(t) => t,
                 Err(e) => {
@@ -892,7 +967,9 @@ impl Linker {
                 }
             };
             let nzi = path.with_extension("nzi");
-            let interface = match std::fs::read_to_string(&nzi) {
+            let edited_nzi = self.edited.iter().find(|(file, _)| same_file(file, &nzi.to_string_lossy()));
+            let interface = match edited_nzi.map_or_else(|| std::fs::read_to_string(&nzi), |(_, text)| Ok(text.clone()))
+            {
                 Ok(text) => Some((nzi.to_string_lossy().into_owned(), text)),
                 Err(e) => {
                     if e.kind() != std::io::ErrorKind::NotFound {
@@ -904,6 +981,8 @@ impl Linker {
             let full = self.modules[at].full(&name);
             let dir = self.modules[at].dir.join(&file);
             let m = self.add(&full, path.to_string_lossy().into_owned(), &text, dir, false, interface);
+            let target_start = self.modules[m].range.start;
+            self.mod_targets.push((span, target_start..target_start));
             self.modules[at].mods.insert(name, m);
             self.load_mods(m);
         }
@@ -1263,6 +1342,14 @@ impl Linker {
         if path[0] != "Rust" {
             self.unused.insert(last.clone(), span.clone());
         }
+        let use_target = match &target {
+            Target::Module(m) => {
+                let start = self.modules[*m].range.start;
+                UseTarget::Module(start..start)
+            }
+            Target::Item(full, _) => UseTarget::Item(full.clone()),
+        };
+        self.use_targets.push((span.clone(), use_target));
         self.uses.insert(last.clone(), target);
     }
 
@@ -1274,6 +1361,35 @@ impl Linker {
         self.locals.clear();
         let mut items = std::mem::take(&mut self.modules[at].items);
         self.use_lines(at);
+        let scope_uses = self
+            .uses
+            .iter()
+            .map(|(k, t)| {
+                let target = match t {
+                    Target::Module(m) => {
+                        let start = self.modules[*m].range.start;
+                        UseTarget::Module(start..start)
+                    }
+                    Target::Item(full, _) => UseTarget::Item(full.clone()),
+                };
+                (k.clone(), target)
+            })
+            .collect();
+        let scope_mods = self.modules[at]
+            .mods
+            .iter()
+            .map(|(k, m)| {
+                let start = self.modules[*m].range.start;
+                (k.clone(), start..start)
+            })
+            .collect();
+        self.module_scopes.push(ModuleScope {
+            name: self.modules[at].name.clone(),
+            range: self.modules[at].range.clone(),
+            interface_range: self.modules[at].interface.as_ref().map(|i| i.range.clone()),
+            uses: scope_uses,
+            mods: scope_mods,
+        });
         let module = &self.modules[at];
         let own = module.declared.iter().map(|(name, item)| (name, module.full(name), *item));
         let used = self.uses.iter().filter_map(|(name, target)| match target {

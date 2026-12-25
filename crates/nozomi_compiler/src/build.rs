@@ -1,14 +1,14 @@
 //! `nozomi build`: Nozomi source to a native program, through Rust.
 
-use crate::ast::{File, Span, Test};
-use crate::check::{check_file_typed, CheckError, Typed};
+use crate::ast::{Expr, ExprKind, File, FnDef, Pat, PatKind, Span, Stmt, StrPart, Test, TryLabel, Type};
+use crate::check::{check_file_typed, CheckError, Ty, Typed};
 use crate::core::{MethodFields, Program};
 use crate::kept;
-use crate::link::{link_for_build, Names, Sources};
-use crate::program::same_file;
+use crate::link::{link_for_build, link_with_open, ModuleScope, Names, Sources, UseTarget};
+use crate::program::{main_file_with, same_file};
 use crate::rust::{print, translate_error};
 use crate::rust_crates::{Crates, Libraries};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -181,7 +181,7 @@ fn translate_program(
     with_examples: bool,
     edited: Option<(&str, &str)>,
 ) -> Result<Translated, BuildError> {
-    let crate::link::Linked { file, sources, errors, names, crates, warnings } =
+    let crate::link::Linked { file, sources, errors, names, crates, warnings, .. } =
         link_for_build(path, source, with_examples, edited);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
@@ -215,6 +215,386 @@ fn translate_program(
     found.warnings.extend(crate::ownership::warnings(&program, &file.library));
     let warnings = crate::lint::settle(found, &file.library, &sources);
     Ok(Translated { program, sources, crates: crates.libraries, file, names, warnings })
+}
+
+/// Owned results of checking a program once, for editor features (`nozomi lsp`).
+pub struct Analysis {
+    pub main_path: String,
+    pub file: File,
+    pub sources: Sources,
+    pub names: Names,
+    pub errors: Vec<CheckError>,
+    pub warnings: Vec<CheckError>,
+    pub expr_types: HashMap<(usize, usize, u8), Ty>,
+    pub fn_types: HashMap<Span, Ty>,
+    pub self_types: HashMap<Span, Ty>,
+    pub params: Vec<(String, Vec<String>)>,
+    pub borrows: HashMap<usize, Type>,
+    pub own_fields: MethodFields,
+    pub variants: HashMap<Span, String>,
+    pub interface_spans: HashMap<Span, Span>,
+    pub mod_targets: Vec<(Span, Span)>,
+    pub use_targets: Vec<(Span, UseTarget)>,
+    pub module_scopes: Vec<ModuleScope>,
+}
+
+/// Distinguishes AST expressions that share the same source span (for example a
+/// shorthand `.field` closure and its inner field access).
+pub fn expr_kind_tag(kind: &ExprKind) -> u8 {
+    match kind {
+        ExprKind::Closure { .. } => 1,
+        ExprKind::Field(..) => 2,
+        ExprKind::Name(_) => 3,
+        ExprKind::Call(..) => 4,
+        ExprKind::Variant(_) => 5,
+        _ => 0,
+    }
+}
+
+/// Check the program that `path` belongs to, reading any unsaved files from
+/// `open`. Runs type checking even after syntax/link errors (catching panics) so
+/// hover and go-to-definition still work on the valid parts of a broken file.
+pub fn analyze(path: &str, source: &str, open: &HashMap<PathBuf, String>) -> Analysis {
+    let (main_path, main_source) = match main_file_with(Path::new(path), open) {
+        Some(main) => {
+            let main_str = main.to_string_lossy().into_owned();
+            let text = open
+                .iter()
+                .find(|(p, _)| same_file(&p.to_string_lossy(), &main_str))
+                .map(|(_, t)| t.clone())
+                .or_else(|| std::fs::read_to_string(&main).ok());
+            match text {
+                Some(t) => (main_str, t),
+                None => (path.to_string(), source.to_string()),
+            }
+        }
+        None => (path.to_string(), source.to_string()),
+    };
+    let mut edited: Vec<(String, String)> =
+        open.iter().map(|(p, t)| (p.to_string_lossy().into_owned(), t.clone())).collect();
+    if !edited.iter().any(|(p, _)| same_file(p, path)) {
+        edited.push((path.to_string(), source.to_string()));
+    }
+    let crate::link::Linked {
+        file,
+        sources,
+        errors: mut link_errors,
+        names,
+        crates,
+        warnings: link_warnings,
+        interface_spans,
+        mod_targets,
+        use_targets,
+        module_scopes,
+    } = link_with_open(&main_path, &main_source, &edited);
+
+    let mut expr_types = HashMap::new();
+    let mut fn_types = HashMap::new();
+    let mut self_types = HashMap::new();
+    let mut params = Vec::new();
+    let mut borrows = HashMap::new();
+    let mut own_fields = HashMap::new();
+    let mut variants = HashMap::new();
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+
+    if !link_errors.is_empty() {
+        // Still try to gather types for the valid parts of the file.
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (_, facts, typed, _) = check_file_typed(&file);
+            let mut et = HashMap::new();
+            let mut ft = HashMap::new();
+            let mut st = HashMap::new();
+            collect_typed_stmts(&file.items, &typed, &mut et, &mut ft, &mut st);
+            (et, ft, st, typed.params, facts.variants)
+        }));
+        match checked {
+            Ok((et, ft, st, ps, vs)) => {
+                expr_types = et;
+                fn_types = ft;
+                self_types = st;
+                params = ps;
+                variants = vs;
+            }
+            Err(_) => {
+                eprintln!("nozomi lsp: compiler panicked while recovering types for broken file `{path}`");
+            }
+        }
+        errors.append(&mut link_errors);
+    } else {
+        let (type_errors, facts, typed, mut found) = check_file_typed(&file);
+        collect_typed_stmts(&file.items, &typed, &mut expr_types, &mut fn_types, &mut self_types);
+        params = typed.params.clone();
+        variants = facts.variants;
+        if !type_errors.is_empty() {
+            errors = type_errors;
+        } else {
+            match crate::lower::lower_all(&file, typed, &crates) {
+                Err(mut lower_errors) => {
+                    for e in &mut lower_errors {
+                        e.fix = e.fix.take().map(|f| f.keep_parens(|span| sources.text(span).to_string()));
+                        e.fix = e.fix.take().map(|f| f.name_fields(sources.whole()));
+                    }
+                    errors = lower_errors;
+                }
+                Ok(mut program) => {
+                    crate::ownership::find_lending(&mut program, &file.library);
+                    let mut own_errors = crate::ownership::check(&mut program, &file.library);
+                    borrows = std::mem::take(&mut program.borrows);
+                    own_fields = std::mem::take(&mut program.own_fields);
+                    if !own_errors.is_empty() {
+                        for e in &mut own_errors {
+                            let text = |span: &Span| sources.text(span).to_string();
+                            e.fix = e.fix.take().filter(|f| f.fits(text)).map(|f| f.name_fields(sources.whole()));
+                        }
+                        errors = own_errors;
+                    } else {
+                        found.warnings.extend(link_warnings);
+                        found.warnings.append(&mut program.warnings);
+                        found.warnings.extend(crate::ownership::warnings(&program, &file.library));
+                        warnings = crate::lint::settle(found, &file.library, &sources);
+                        warnings.retain(|w| !crate::lint::PEDANTIC.contains(&w.code));
+                    }
+                }
+            }
+        }
+    }
+
+    errors.iter_mut().for_each(CheckError::with_written_names);
+    warnings.iter_mut().for_each(CheckError::with_written_names);
+
+    Analysis {
+        main_path,
+        file,
+        sources,
+        names,
+        errors,
+        warnings,
+        expr_types,
+        fn_types,
+        self_types,
+        params,
+        borrows,
+        own_fields,
+        variants,
+        interface_spans,
+        mod_targets,
+        use_targets,
+        module_scopes,
+    }
+}
+
+fn collect_typed_stmts(
+    stmts: &[Stmt],
+    typed: &Typed<'_>,
+    exprs: &mut HashMap<(usize, usize, u8), Ty>,
+    fns: &mut HashMap<Span, Ty>,
+    self_types: &mut HashMap<Span, Ty>,
+) {
+    for s in stmts {
+        match s {
+            Stmt::Let { pat, value, else_, .. } => {
+                collect_typed_pat(pat, typed, exprs, fns, self_types);
+                collect_typed_expr(value, typed, exprs, fns, self_types);
+                if let Some(e) = else_ {
+                    collect_typed_expr(e, typed, exprs, fns, self_types);
+                }
+            }
+            Stmt::Fns { fns: defs, .. } => {
+                for f in defs {
+                    collect_typed_fn(f, typed, exprs, fns, self_types);
+                }
+            }
+            Stmt::Impl(imp) => collect_typed_stmts(&imp.items, typed, exprs, fns, self_types),
+            Stmt::Trait(tr) => collect_typed_stmts(&tr.items, typed, exprs, fns, self_types),
+            Stmt::Const { value, .. } => collect_typed_expr(value, typed, exprs, fns, self_types),
+            Stmt::Assign { target, value, .. } => {
+                collect_typed_expr(target, typed, exprs, fns, self_types);
+                collect_typed_expr(value, typed, exprs, fns, self_types);
+            }
+            Stmt::For { pat, iter, body, .. } => {
+                collect_typed_pat(pat, typed, exprs, fns, self_types);
+                collect_typed_expr(iter, typed, exprs, fns, self_types);
+                collect_typed_expr(body, typed, exprs, fns, self_types);
+            }
+            Stmt::While { cond, body, .. } => {
+                collect_typed_expr(cond, typed, exprs, fns, self_types);
+                collect_typed_expr(body, typed, exprs, fns, self_types);
+            }
+            Stmt::Return { value, guard, .. } => {
+                if let Some(v) = value {
+                    collect_typed_expr(v, typed, exprs, fns, self_types);
+                }
+                if let Some(g) = guard {
+                    collect_typed_expr(g, typed, exprs, fns, self_types);
+                }
+            }
+            Stmt::Continue { guard, .. } | Stmt::Break { guard, .. } => {
+                if let Some(g) = guard {
+                    collect_typed_expr(g, typed, exprs, fns, self_types);
+                }
+            }
+            Stmt::Fail { value, guard, .. } => {
+                collect_typed_expr(value, typed, exprs, fns, self_types);
+                if let Some(g) = guard {
+                    collect_typed_expr(g, typed, exprs, fns, self_types);
+                }
+            }
+            Stmt::Expr(e) => collect_typed_expr(e, typed, exprs, fns, self_types),
+            _ => {}
+        }
+    }
+}
+
+fn collect_typed_fn(
+    f: &FnDef,
+    typed: &Typed<'_>,
+    exprs: &mut HashMap<(usize, usize, u8), Ty>,
+    fns: &mut HashMap<Span, Ty>,
+    self_types: &mut HashMap<Span, Ty>,
+) {
+    if let Some(ty) = typed.fns.get(&(f as *const FnDef)) {
+        fns.insert(f.span.clone(), ty.clone());
+    }
+    if let Some(ty) = typed.self_types.get(&(f as *const FnDef)) {
+        self_types.insert(f.span.clone(), ty.clone());
+    }
+    for p in &f.params {
+        collect_typed_pat(&p.pat, typed, exprs, fns, self_types);
+        if let Some(d) = &p.default {
+            collect_typed_expr(d, typed, exprs, fns, self_types);
+        }
+    }
+    collect_typed_expr(&f.body, typed, exprs, fns, self_types);
+}
+
+fn collect_typed_pat(
+    p: &Pat,
+    typed: &Typed<'_>,
+    exprs: &mut HashMap<(usize, usize, u8), Ty>,
+    fns: &mut HashMap<Span, Ty>,
+    self_types: &mut HashMap<Span, Ty>,
+) {
+    match &p.kind {
+        PatKind::Lit(e) => collect_typed_expr(e, typed, exprs, fns, self_types),
+        PatKind::Tuple(ps) | PatKind::Or(ps) => {
+            ps.iter().for_each(|p| collect_typed_pat(p, typed, exprs, fns, self_types))
+        }
+        PatKind::Variant { args, record, .. } => {
+            args.iter().for_each(|p| collect_typed_pat(p, typed, exprs, fns, self_types));
+            if let Some((fs, _)) = record {
+                fs.iter().for_each(|(_, p)| collect_typed_pat(p, typed, exprs, fns, self_types));
+            }
+        }
+        PatKind::Struct { fields, .. } => {
+            fields.iter().for_each(|(_, p)| collect_typed_pat(p, typed, exprs, fns, self_types))
+        }
+        PatKind::Slice { before, after, .. } => {
+            before.iter().chain(after).for_each(|p| collect_typed_pat(p, typed, exprs, fns, self_types))
+        }
+        PatKind::As(inner, _) => collect_typed_pat(inner, typed, exprs, fns, self_types),
+        _ => {}
+    }
+}
+
+fn collect_typed_expr(
+    e: &Expr,
+    typed: &Typed<'_>,
+    exprs: &mut HashMap<(usize, usize, u8), Ty>,
+    fns: &mut HashMap<Span, Ty>,
+    self_types: &mut HashMap<Span, Ty>,
+) {
+    if let Some(ty) = typed.exprs.get(&(e as *const Expr)) {
+        exprs.insert((e.span.start, e.span.end, expr_kind_tag(&e.kind)), ty.clone());
+    }
+    match &e.kind {
+        ExprKind::Str(parts) | ExprKind::Tagged { parts, .. } => {
+            for p in parts {
+                if let StrPart::Hole { expr, .. } = p {
+                    collect_typed_expr(expr, typed, exprs, fns, self_types);
+                }
+            }
+        }
+        ExprKind::Field(base, _) => collect_typed_expr(base, typed, exprs, fns, self_types),
+        ExprKind::Call(f, args) => {
+            collect_typed_expr(f, typed, exprs, fns, self_types);
+            args.iter().for_each(|a| collect_typed_expr(&a.value, typed, exprs, fns, self_types));
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            collect_typed_expr(a, typed, exprs, fns, self_types);
+            collect_typed_expr(b, typed, exprs, fns, self_types);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_typed_expr(start, typed, exprs, fns, self_types);
+            collect_typed_expr(end, typed, exprs, fns, self_types);
+        }
+        ExprKind::Unary(_, a)
+        | ExprKind::Ref { expr: a, .. }
+        | ExprKind::Move(a)
+        | ExprKind::Dyn(a)
+        | ExprKind::Unsafe(a)
+        | ExprKind::Await(a) => collect_typed_expr(a, typed, exprs, fns, self_types),
+        ExprKind::Tuple(xs) | ExprKind::Array(xs) => {
+            xs.iter().for_each(|x| collect_typed_expr(x, typed, exprs, fns, self_types))
+        }
+        ExprKind::Struct { fields, .. } => {
+            fields.iter().for_each(|(_, v)| collect_typed_expr(v, typed, exprs, fns, self_types))
+        }
+        ExprKind::RecordUpdate { base, fields } => {
+            collect_typed_expr(base, typed, exprs, fns, self_types);
+            fields.iter().for_each(|(_, v)| collect_typed_expr(v, typed, exprs, fns, self_types));
+        }
+        ExprKind::Closure { params, body, .. } => {
+            params.iter().for_each(|p| collect_typed_pat(p, typed, exprs, fns, self_types));
+            collect_typed_expr(body, typed, exprs, fns, self_types);
+        }
+        ExprKind::Function(arms) => {
+            for a in arms {
+                collect_typed_pat(&a.pat, typed, exprs, fns, self_types);
+                if let Some(g) = &a.guard {
+                    collect_typed_expr(g, typed, exprs, fns, self_types);
+                }
+                collect_typed_expr(&a.body, typed, exprs, fns, self_types);
+            }
+        }
+        ExprKind::If { cond, then, else_ } => {
+            collect_typed_expr(cond, typed, exprs, fns, self_types);
+            collect_typed_expr(then, typed, exprs, fns, self_types);
+            if let Some(el) = else_ {
+                collect_typed_expr(el, typed, exprs, fns, self_types);
+            }
+        }
+        ExprKind::IfLet { pat, value, then, else_ } => {
+            collect_typed_pat(pat, typed, exprs, fns, self_types);
+            collect_typed_expr(value, typed, exprs, fns, self_types);
+            collect_typed_expr(then, typed, exprs, fns, self_types);
+            if let Some(el) = else_ {
+                collect_typed_expr(el, typed, exprs, fns, self_types);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            collect_typed_expr(scrutinee, typed, exprs, fns, self_types);
+            for a in arms {
+                collect_typed_pat(&a.pat, typed, exprs, fns, self_types);
+                if let Some(g) = &a.guard {
+                    collect_typed_expr(g, typed, exprs, fns, self_types);
+                }
+                collect_typed_expr(&a.body, typed, exprs, fns, self_types);
+            }
+        }
+        ExprKind::Block(stmts) => collect_typed_stmts(stmts, typed, exprs, fns, self_types),
+        ExprKind::Try { expr, label } => {
+            collect_typed_expr(expr, typed, exprs, fns, self_types);
+            match label {
+                Some(TryLabel::Context(c)) => collect_typed_expr(c, typed, exprs, fns, self_types),
+                Some(TryLabel::Variant { payload: Some(p), .. }) => {
+                    collect_typed_expr(p, typed, exprs, fns, self_types)
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What `rustc` says when something is still borrowed.
