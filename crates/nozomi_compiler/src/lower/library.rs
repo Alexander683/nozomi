@@ -349,7 +349,7 @@ impl<'a> Lowerer<'a> {
                 let (start, end) = (self.arg_as(&a(1), &usize_), self.arg_as(&a(2), &usize_));
                 return std("vector.append", vec![v, from, start, end], Ty::Unit);
             }
-            "push" | "insert" | "remove" | "split_off" | "pop" | "reverse" | "sort" | "extend" | "sort_by"
+            "push" | "insert" | "remove" | "swap" | "split_off" | "pop" | "reverse" | "sort" | "extend" | "sort_by"
             | "sort_with" => {
                 let v = self.borrow_mut(recv);
                 return match name {
@@ -364,6 +364,10 @@ impl<'a> Lowerer<'a> {
                     "remove" => {
                         let i = self.arg_as(&a(0), &usize_);
                         std("vector.remove", vec![v, i], t)
+                    }
+                    "swap" => {
+                        let (i, j) = (self.arg_as(&a(0), &usize_), self.arg_as(&a(1), &usize_));
+                        std("vector.swap", vec![v, i, j], Ty::Unit)
                     }
                     "split_off" => {
                         let i = self.arg_as(&a(0), &usize_);

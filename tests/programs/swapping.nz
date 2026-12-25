@@ -1,0 +1,32 @@
+/// What moves the items of a Vector around, without copying them.
+struct Task
+  name: String
+  is_done: bool
+
+let task name is_done = Task { name, is_done }
+
+let names (tasks: &Vector<Task>) = tasks.map (fun t -> t.name.clone) |> .join " "
+
+let main () =
+  let mut tasks = [task "wash" true, task "cook" false, task "sleep" true, task "read" false]
+  tasks.swap 0 3
+  print (names tasks)
+  tasks.swap 1 1
+  print (names tasks)
+  tasks.retain fun t -> !t.is_done
+  print (names tasks)
+  tasks.retain fun _ -> false
+  print tasks.len
+
+  let mut words = ["a", "a", "b", "a", "c", "c", "c"]
+  words.dedup
+  print "#{words:?}"
+  let mut none: Vector<String> = []
+  none.dedup
+  print "#{none:?}"
+
+  let mut numbers: Vector<u32> = [1, 2, 3, 4, 5]
+  numbers.reverse
+  numbers.swap 0 2
+  numbers.retain (_ != 4)
+  print "#{numbers:?}"

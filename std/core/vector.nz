@@ -59,13 +59,17 @@ impl Vector<T>
 
   let reverse &mut self =
     for i in 0..self.count / 2
-      let j = self.count - 1 - i
-      // SAFETY: `i` is less than `j`, both slots are filled, and both are
-      // filled again.
-      unsafe
-        let item = self.block.take i
-        self.block.write i (self.block.take j)
-        self.block.write j item
+      // SAFETY: both places are less than `count`.
+      unsafe self.swap i (self.count - 1 - i)
+
+  /// The caller checks that both places are inside the Vector.
+  unsafe let swap &mut self (i: usize) (j: usize) =
+    // SAFETY: both slots are filled, and both are filled again. When they are
+    // the same one, both names hold the same item, and one of them stays.
+    unsafe
+      let (a, b) = (self.block.take i, self.block.take j)
+      self.block.write i b
+      self.block.write j a
 
   let extend &mut self (more: &mut Self) = more.move_end 0 (&mut self)
 

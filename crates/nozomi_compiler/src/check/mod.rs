@@ -811,6 +811,7 @@ pub fn changes_builtin(ty: &str, name: &str) -> bool {
                 | "pop"
                 | "insert"
                 | "remove"
+                | "swap"
                 | "split_off"
                 | "reverse"
                 | "sort"

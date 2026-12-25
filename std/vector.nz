@@ -9,11 +9,12 @@ impl Vector<T>
       drop self.pop
 
   let retain &mut self (test: &T -> bool) =
-    let mut kept = []
-    for item in self
-      if test item then
-        kept.push item.clone
-    self = kept
+    let mut kept: usize = 0
+    for i in 0..self.len
+      if test self[i] then
+        self.swap i kept
+        kept += 1
+    self.truncate kept
 
   let position &self (test: &T -> bool) =
     for i in 0..self.len
@@ -155,11 +156,12 @@ impl<T: Ord> Vector<T>
 impl<T: Eq> Vector<T>
   /// Removes items equal to the one before them.
   let dedup &mut self =
-    let mut kept: Vector<T> = []
-    for item in self
-      if kept.is_empty || kept[kept.len - 1] != item then
-        kept.push item.clone
-    self = kept
+    let mut kept: usize = 0
+    for i in 0..self.len
+      if kept == 0 || self[kept - 1] != self[i] then
+        self.swap i kept
+        kept += 1
+    self.truncate kept
 
 impl<T: Eq + Hash> Vector<T>
   let tally &self =

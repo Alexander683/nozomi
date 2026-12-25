@@ -1563,6 +1563,7 @@ impl{args} nz::Show for {name}{args} {{
                         | "vector.insert"
                         | "vector.remove"
                         | "vector.split_off"
+                        | "vector.swap"
                         | "vector.slice"
                         | "vector.slice_from"
                         | "vector.cut"
