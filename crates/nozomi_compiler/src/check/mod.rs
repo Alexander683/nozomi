@@ -904,7 +904,7 @@ impl<'a> Checker<'a> {
         // Exhaustiveness.
         for m in std::mem::take(&mut self.matches) {
             let ty = self.zonk(&m.ty);
-            if matches!(ty, Ty::Var(_) | Ty::Error) {
+            if matches!(ty, Ty::Var(_) | Ty::Error) || m.arms.iter().any(|(p, _)| self.is_broken(p)) {
                 continue;
             }
             let mut rows: Vec<Vec<SPat>> = Vec::new();
@@ -933,7 +933,7 @@ impl<'a> Checker<'a> {
         }
         for only in std::mem::take(&mut self.only_patterns) {
             let ty = self.zonk(&only.ty);
-            if matches!(ty, Ty::Var(_) | Ty::Error) {
+            if matches!(ty, Ty::Var(_) | Ty::Error) || self.is_broken(only.pat) {
                 continue;
             }
             let rows: Vec<Vec<SPat>> = expand_or(&self.simplify(only.pat)).into_iter().map(|s| vec![s]).collect();

@@ -518,6 +518,19 @@ impl Parser<'_> {
         Ok(e)
     }
 
+    /// `then.Some`: no value is before the `.`, so it has no field.
+    fn dot_after_word(&mut self) {
+        let dot = self.peek().clone();
+        let Some(before) = self.pos.checked_sub(1).map(|i| self.toks[i].clone()) else { return };
+        if !dot.touches || !matches!(before.kind, K::Kw(_)) {
+            return;
+        }
+        let word = self.text_of(&before);
+        let help = format!("remove the `.`, or, before a variant, put a space in front of it: `{word} .Name`");
+        let message = format!("this `.` can't touch `{word}`");
+        self.mistake(dot.span, &message, &help, Vec::new());
+    }
+
     /// An atom and its touching suffixes: `.field`, `[index]`, `<T>`.
     pub(super) fn chain(&mut self) -> PResult<Expr> {
         self.node(NodeKind::Path, |p| p.chain_inner())
@@ -642,6 +655,7 @@ impl Parser<'_> {
                 ExprKind::Todo
             }
             K::P(Punct::Dot) => {
+                self.dot_after_word();
                 let name = self.node(NodeKind::Variant, |p| {
                     p.bump();
                     p.ident()
@@ -883,10 +897,11 @@ impl Parser<'_> {
                 Err(()) => return Err(()),
             }
         }
-        if is_too_far_left {
-            let lines =
-                (start + 1..self.pos).filter(|&i| is_layout(self.toks[i - 1].kind) && !is_layout(self.toks[i].kind));
-            let places: Vec<usize> = lines.map(|i| self.toks[i].span.start).collect();
+        let lines =
+            (start + 1..self.pos).filter(|&i| is_layout(self.toks[i - 1].kind) && !is_layout(self.toks[i].kind));
+        let places: Vec<usize> = lines.map(|i| self.toks[i].span.start).collect();
+        // There are none if no arm could be read.
+        if is_too_far_left && !places.is_empty() {
             let edits = places.iter().map(|&at| (at..at, "  ".to_string())).collect();
             let word = match self.toks[start - 1].kind {
                 K::Kw(Keyword::Function) => "function",

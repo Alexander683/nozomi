@@ -69,13 +69,8 @@ impl<'a> Checker<'a> {
                         return self.simplify_fields(fields);
                     }
                     // Record payloads: order the sub-patterns as declared.
-                    let decl = self
-                        .enums
-                        .values()
-                        .flat_map(|e| e.variants.iter())
-                        .filter(|v| &v.name == name)
-                        .filter_map(|v| v.record.clone())
-                        .find(|names| fields.iter().all(|(f, _)| names.contains(f)));
+                    let of = self.variant_enums.get(&p.span).and_then(|e| self.enums.get(e));
+                    let decl = of.and_then(|e| e.variants.iter().find(|v| &v.name == name)?.record.clone());
                     if let Some(decl) = decl {
                         let subs = decl
                             .iter()

@@ -8,11 +8,7 @@ impl Parser<'_> {
     pub(super) fn literal(&mut self, t: Tok) -> PResult<ExprKind> {
         let text = &self.src[t.span.clone()];
         let first = text.as_bytes()[0];
-        let quotes = text.bytes().filter(|b| matches!(b, b'"' | b'\'')).count();
-        if quotes == 1 {
-            return Err(()); // the lexer has said that it isn't closed
-        }
-        if text.starts_with("\"\"\"") {
+        if self.errors.iter().any(|e| e.range.start == t.span.start) {
             return Err(()); // the lexer has said what is wrong
         }
         if first == b'"' {

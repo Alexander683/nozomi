@@ -37,7 +37,7 @@ impl<'a> Checker<'a> {
                         } else if let Some(s) = self.structs.get(&name) {
                             s.params.len()
                         } else {
-                            if !self.known_type(&name, span) {
+                            if !self.known_type(&name, span) || !self.holds_enough(&name, args.len(), span) {
                                 return Ty::Error;
                             }
                             args.len()
@@ -105,6 +105,20 @@ impl<'a> Checker<'a> {
             self.error("unknown-type", span, message).help = elsewhere(name).map(|t| format!("here it is `{t}`"));
         }
         known
+    }
+
+    /// Has a built-in type been told what it holds?
+    fn holds_enough(&mut self, name: &str, given: usize, span: &Span) -> bool {
+        let needed = builtin_arity(name);
+        if given >= needed {
+            return true;
+        }
+        let (what, example) = if needed == 1 { ("type", "T") } else { ("types", "K, V") };
+        let message = format!("`{name}` needs the {what} of what it holds");
+        if !self.errors.iter().any(|e| e.message == message) {
+            self.error("type-mismatch", span, message).help = Some(format!("write `{name}<{example}>`"));
+        }
+        false
     }
 
     /// Do the types that structs and enums hold exist?
@@ -772,11 +786,7 @@ impl<'a> Checker<'a> {
                     .get(&tname)
                     .map(|s| s.params.len())
                     .or_else(|| self.enums.get(&tname).map(|e| e.params.len()))
-                    .unwrap_or(match tname.as_str() {
-                        "Vector" | "Option" => 1,
-                        "Map" | "Result" => 2,
-                        _ => 0,
-                    });
+                    .unwrap_or_else(|| builtin_arity(&tname));
                 let names = self.impl_params(i);
                 let imp = self.method_impls[i];
                 let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
@@ -1040,6 +1050,15 @@ pub(super) fn tarjan(n: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
         }
     }
     s.out
+}
+
+/// How many types a built-in type holds.
+fn builtin_arity(name: &str) -> usize {
+    match name {
+        "Vector" | "Option" | "Range" | "MutPtr" | "ConstPtr" => 1,
+        "Map" | "Result" => 2,
+        _ => 0,
+    }
 }
 
 /// What a type of another language is called here.

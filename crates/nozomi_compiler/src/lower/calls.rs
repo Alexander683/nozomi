@@ -162,7 +162,7 @@ impl<'a> Lowerer<'a> {
                         return if args.is_empty() { x } else { self.call_value(x, args, span) };
                     }
                     Some(Entry::Fn(lf)) => {
-                        if args.is_empty() && !lf.def.unit_param {
+                        if args.is_empty() && !lf.def.params.is_empty() {
                             return self.function_value(f, want);
                         }
                         let t = result(self);
@@ -171,7 +171,7 @@ impl<'a> Lowerer<'a> {
                     None => {}
                 }
                 if let Some(def) = self.t.free_fns.get(n).copied() {
-                    if args.is_empty() && !def.unit_param && !def.params.is_empty() {
+                    if args.is_empty() && !def.params.is_empty() {
                         return self.function_value(f, want);
                     }
                     let t = result(self);
@@ -352,6 +352,25 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Variant(name.to_string(), xs), ty, span)
     }
 
+    /// A function type has no place for labels, so a function with labels
+    /// can only be called by its name.
+    fn labelled_value(&mut self, def: &FnDef, is_free: bool, span: &Span) {
+        let message = format!("`{}` has labelled parameters, so it can't be passed as a value", def.name);
+        let names: Vec<String> = def.params.iter().map(|p| crate::print::pat(&p.pat)).collect();
+        let passed = def.params.iter().zip(&names).map(|(p, name)| match &p.label {
+            Some(l) => format!("~{l}"),
+            None => name.clone(),
+        });
+        let passed: Vec<String> = passed.collect();
+        let help = if is_free {
+            let (names, passed) = (names.join(" "), passed.join(" "));
+            format!("pass a closure that calls it, as in `fun {names} -> {} {passed}`", def.name)
+        } else {
+            "pass a closure that calls it and names the labels".to_string()
+        };
+        self.error("type-mismatch", span, message).help = Some(help);
+    }
+
     /// Call a function written in Nozomi.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn call_fn(
@@ -366,6 +385,11 @@ impl<'a> Lowerer<'a> {
     ) -> Expr {
         if crate::rust_crates::is_foreign(def) {
             return self.call_rust(def, of, recv, args, hint, span);
+        }
+        let is_value = self.value_of.is_some_and(|v| v.span == *span);
+        if is_value && def.params.iter().any(|p| p.label.is_some()) {
+            self.labelled_value(def, of.is_none() && recv.is_none(), span);
+            return unit(span);
         }
         // Match arguments to parameters.
         let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);
@@ -850,7 +874,7 @@ impl<'a> Lowerer<'a> {
             }
             // One without `self` is only on the type: `a.x` isn't `Matrix.x`.
             if let Some(def) = self.method_of(n, name).filter(|d| d.receiver.is_some()) {
-                if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
+                if args.is_empty() && def.params.iter().any(|p| p.default.is_none()) {
                     return self.function_value(f, want);
                 }
                 let t = hint.unwrap_or_else(|| self.type_of(site));
@@ -886,7 +910,7 @@ impl<'a> Lowerer<'a> {
         // Methods that the program or the library adds to a built-in type.
         let builtin = builtin_name(&base);
         if let Some(def) = builtin.and_then(|n| self.method_of(n, name)) {
-            if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
+            if args.is_empty() && def.params.iter().any(|p| p.default.is_none()) {
                 return self.function_value(f, want);
             }
             return self.call_fn(def, builtin.map(Owner::from), None, Some(recv), args, Some(t), span);

@@ -290,17 +290,21 @@ impl<'a> Lowerer<'a> {
                 _ => self.expr(e, None).ty,
             },
             ExprKind::Call(f, args) => match (&f.kind, args.as_slice(), &plain) {
-                (ExprKind::Name(n), [x], Ty::Option(_)) if n == "Some" => Ty::Option(bx(self.held(&x.value)?)),
-                (ExprKind::Name(n), [x], Ty::Result(..)) if n == "Ok" => {
+                (ExprKind::Name(n) | ExprKind::Variant(n), [x], Ty::Option(_)) if n == "Some" => {
+                    Ty::Option(bx(self.held(&x.value)?))
+                }
+                (ExprKind::Name(n) | ExprKind::Variant(n), [x], Ty::Result(..)) if n == "Ok" => {
                     Ty::Result(bx(self.held(&x.value)?), bx(Ty::Error))
                 }
-                (ExprKind::Name(n), [x], Ty::Result(..)) if n == "Err" => {
+                (ExprKind::Name(n) | ExprKind::Variant(n), [x], Ty::Result(..)) if n == "Err" => {
                     Ty::Result(bx(Ty::Error), bx(self.held(&x.value)?))
                 }
                 (ExprKind::Variant(n) | ExprKind::Field(_, n), xs, Ty::Named(of, _)) if self.has_variant(of, n) => {
                     let given = xs.iter().enumerate().map(|(i, x)| (i.to_string(), &x.value)).collect();
                     self.held_named(plain.clone(), n, given)?
                 }
+                // Lowering a variant asks for this type again.
+                (ExprKind::Variant(_), ..) => plain,
                 _ => self.expr(e, None).ty,
             },
             ExprKind::Struct { name, fields } => {

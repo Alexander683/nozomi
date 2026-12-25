@@ -33,10 +33,7 @@ impl<'a> Checker<'a> {
                     return;
                 }
                 let Some((payload, names)) = self.variant_payload(name, t, &p.span) else {
-                    for a in args {
-                        let e = Ty::Error;
-                        self.pat(a, &e, binds);
-                    }
+                    self.broken_pats(args, binds);
                     return;
                 };
                 if let Some((fields, _)) = record {
@@ -46,17 +43,23 @@ impl<'a> Checker<'a> {
                             Some(i) => self.pat(fp, &payload[i].clone(), binds),
                             None => {
                                 self.error("type-mismatch", &fp.span, format!("`.{name}` has no field `{f}`"));
+                                self.broken_pats(std::slice::from_ref(fp), binds);
                             }
                         }
                     }
                     return;
                 }
                 if args.len() != payload.len() {
-                    self.error(
-                        "type-mismatch",
-                        &p.span,
-                        format!("`.{name}` holds {} value(s), but the pattern names {}", payload.len(), args.len()),
-                    );
+                    let holds = match payload.len() {
+                        0 => "nothing".to_string(),
+                        n => format!("{n} value(s)"),
+                    };
+                    let message = format!("`.{name}` holds {holds}, but the pattern names {}", args.len());
+                    let e = self.error("type-mismatch", &p.span, message);
+                    if payload.is_empty() {
+                        e.help = Some(format!("write `.{name}` alone"));
+                    }
+                    self.broken_pats(args, binds);
                     return;
                 }
                 for (a, at) in args.iter().zip(payload) {
@@ -123,6 +126,17 @@ impl<'a> Checker<'a> {
                 binds.push((name.clone(), t.clone()));
             }
         }
+    }
+
+    /// Patterns for values that aren't there: their names are still bound, so
+    /// that using them isn't a second error.
+    fn broken_pats(&mut self, pats: &'a [Pat], binds: &mut Vec<(String, Ty)>) {
+        pats.iter().for_each(|p| self.pat(p, &Ty::Error, binds));
+    }
+
+    /// Has an error been found in `p`? Then what it matches isn't known.
+    pub(super) fn is_broken(&self, p: &Pat) -> bool {
+        self.errors.iter().any(|e| p.span.contains(&e.span.start))
     }
 
     /// The names of one pattern, or of the parameters of one closure.

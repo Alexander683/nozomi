@@ -1,0 +1,130 @@
+//! Mistakes that once made the compiler crash give ordinary errors, and only
+//! those that don't follow from another one.
+
+use nozomi_compiler::build::{check, BuildError};
+
+/// Each error of a program as `line:column code: message`.
+fn errors(source: &str) -> Vec<String> {
+    match check("broken.nz", source) {
+        Err(BuildError::Program(errors, sources)) => errors
+            .iter()
+            .map(|e| {
+                let (_, text, at) = sources.locate(&e.span);
+                let (line, column) = nozomi_compiler::line_col(text, at.start);
+                format!("{line}:{column} {}: {}", e.code, e.message)
+            })
+            .collect(),
+        Err(_) => panic!("the tools failed"),
+        Ok(_) => Vec::new(),
+    }
+}
+
+#[test]
+fn a_dot_after_a_word() {
+    let source = r##"let main () =
+  let a: u32? = None
+  print "#{a.and_then (fun n -> if n > 3 then. Some "b" else None):?}"
+"##;
+    assert_eq!(errors(source), ["3:46 syntax: this `.` can't touch `then`"]);
+}
+
+#[test]
+fn a_text_that_is_not_closed() {
+    for start in ["\"#{\"é", "\"#{\"🙂", "r\"é", "b\"é", "\"é"] {
+        let source = format!("let main () =\n  print {start}");
+        assert_eq!(errors(&source), ["2:9 syntax: unterminated string"], "{source}");
+    }
+}
+
+#[test]
+fn a_name_behind_a_variant_that_holds_nothing() {
+    let source = r##"enum Shape
+  | Box u32
+  | Dot
+
+let f (s: Shape) : u32 =
+  match s with
+    | .Dot b -> b
+    | .Box n -> n
+    | _ -> 1
+
+let main () = ()
+"##;
+    assert_eq!(errors(source), ["7:7 type-mismatch: `.Dot` holds nothing, but the pattern names 1"]);
+    let in_let = source.replace("match s with", "let .Dot b = s\n  match s with");
+    assert_eq!(errors(&in_let).len(), 2);
+}
+
+#[test]
+fn a_field_that_a_variant_does_not_have() {
+    let source = r##"enum Shape
+  | Box { side: u32 }
+
+let f (s: Shape) : u32 =
+  match s with
+    | .Box { size } -> size
+
+let main () = ()
+"##;
+    assert_eq!(errors(source), ["6:14 type-mismatch: `.Box` has no field `size`"]);
+}
+
+#[test]
+fn a_function_with_labels_as_a_value() {
+    let source = r##"let f ~(x: String) ~(y: String) = print "#{x} #{y}"
+
+let use_it g = g ~x:"a" ~y:"b"
+
+let main () = use_it f
+"##;
+    let expected = "5:22 type-mismatch: `f` has labelled parameters, so it can't be passed as a value";
+    assert_eq!(errors(source), [expected]);
+    // A default doesn't help: a label given to the value would be lost.
+    let source = "let f a ~(b: u32 = 2) = a + b\n\nlet main () =\n  let g = f\n  print \"#{g 1_u32}\"\n";
+    let expected = "4:11 type-mismatch: `f` has labelled parameters, so it can't be passed as a value";
+    assert_eq!(errors(source), [expected]);
+}
+
+#[test]
+fn arms_that_start_with_two_bars() {
+    let source = r##"let f (n: u32?) =
+  let g = function
+  || Some n -> n
+  | None -> 0
+  g n
+
+let main () = ()
+"##;
+    assert!(!errors(source).is_empty());
+}
+
+#[test]
+fn a_vector_without_the_type_of_its_items() {
+    let source = "struct Shelf\n  books: Vector\n\nlet first (s: Shelf) = s.books[0]\n\nlet main () = ()\n";
+    assert_eq!(errors(source), ["1:1 type-mismatch: `Vector` needs the type of what it holds"]);
+}
+
+#[test]
+fn a_record_variant_that_two_enums_have() {
+    let source = r##"enum Flat
+  | Box { side: u32 }
+
+enum Solid
+  | Box { side: u32, height: u32 }
+
+let size (s: Solid) =
+  match s with
+    | .Box { side: 0, .. } -> 0
+    | .Box { side, .. } -> side
+
+let main () = ()
+"##;
+    assert_eq!(errors(source), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_with_a_unit_parameter_as_main() {
+    // `nozomi run` interprets it; only the build can't.
+    let source = "let f () a = a\n\nlet main () = f\n";
+    assert_eq!(errors(source), ["3:15 unsupported: `nozomi build` can't compile a function whose type isn't known yet"]);
+}
