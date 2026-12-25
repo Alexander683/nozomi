@@ -101,6 +101,10 @@ impl Sources {
     pub fn text(&self, span: &Span) -> &str {
         &self.text[span.clone()]
     }
+    /// All files, one after another, as spans count.
+    pub fn whole(&self) -> &str {
+        &self.text
+    }
     /// With the end of its line, if there is nothing else on it.
     fn line_of(&self, span: &Span) -> Span {
         let is_alone = self.text[..span.start].ends_with('\n') && self.text[span.end..].starts_with('\n');

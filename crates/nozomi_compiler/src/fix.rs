@@ -43,9 +43,39 @@ impl Fix {
     pub fn fits(&self, text: impl Fn(&Span) -> String) -> bool {
         self.edits.iter().all(|e| e.new.strip_suffix(".clone").is_none_or(|name| text(&e.span) == name))
     }
+
+    /// `Both { a }` can't become `Both { a.clone }`, but `Both { a: a.clone }`.
+    pub fn name_fields(mut self, text: &str) -> Fix {
+        for edit in self.edits.iter_mut().filter(|e| e.new.ends_with(".clone")) {
+            let (before, after) = (&text[..edit.span.end], &text[edit.span.end..]);
+            let start = before.rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(0, |i| i + 1);
+            if is_short_field(&before[..start], after) {
+                let kept = if edit.span.is_empty() { "" } else { &before[start..] };
+                edit.new = format!("{kept}: {}.clone", &before[start..]);
+            }
+        }
+        self
+    }
+
     pub fn insert(applies: Applies, at: usize, new: impl Into<String>) -> Option<Fix> {
         Fix::replace(applies, at..at, new)
     }
+}
+
+/// Is there only a name between these, where a struct takes its fields?
+fn is_short_field(before: &str, after: &str) -> bool {
+    let is_alone = before.trim_end().ends_with(['{', ',']) && after.trim_start().starts_with(['}', ',']);
+    let mut closed = 0;
+    let around = before.char_indices().rev().find(|(_, c)| {
+        match c {
+            '}' | ')' | ']' => closed += 1,
+            '{' | '(' | '[' if closed == 0 => return true,
+            '{' | '(' | '[' => closed -= 1,
+            _ => {}
+        }
+        false
+    });
+    is_alone && around.is_some_and(|(i, c)| c == '{' && !before[..i].ends_with('#'))
 }
 
 impl Applies {
