@@ -208,6 +208,25 @@ fn overflow(op: &str, ty: &str, at: &str) -> ! {
 macro_rules! checked { ($a:expr, $f:ident, $b:expr, $op:literal, $t:ty, $at:expr) => {
     match $a.$f($b) { Some(x) => x, None => overflow($op, stringify!($t), $at) }
 } }
+/// Arithmetic that can't overflow, which `ranges.rs` finds. A build with
+/// `--debug` checks that. LLVM learns from it that the result is in range,
+/// which plain wrapping doesn't tell it.
+pub trait Fits: Sized {
+    fn add(self, o: Self, at: &str) -> Self;
+    fn sub(self, o: Self, at: &str) -> Self;
+    fn mul(self, o: Self, at: &str) -> Self;
+}
+macro_rules! fits { ($a:expr, $checked:ident, $unchecked:ident, $b:expr, $at:expr) => {
+    if cfg!(debug_assertions) {
+        match $a.$checked($b) {
+            Some(x) => x,
+            None => trap("a bug in the compiler: this overflows", $at),
+        }
+    } else {
+        // SAFETY: no two numbers that come here overflow.
+        unsafe { $a.$unchecked($b) }
+    }
+} }
 macro_rules! ints { ($($t:ident)*) => { $(
     impl Num for $t {
         #[inline(always)] fn add(self, o: Self, at: &str) -> Self { checked!(self, checked_add, o, "+", $t, at) }
@@ -225,6 +244,11 @@ macro_rules! ints { ($($t:ident)*) => { $(
             match self.checked_neg() { Some(x) => x, None => overflow("-", stringify!($t), at) }
         }
         #[inline(always)] fn zero() -> Self { 0 }
+    }
+    impl Fits for $t {
+        #[inline(always)] fn add(self, o: Self, at: &str) -> Self { fits!(self, checked_add, unchecked_add, o, at) }
+        #[inline(always)] fn sub(self, o: Self, at: &str) -> Self { fits!(self, checked_sub, unchecked_sub, o, at) }
+        #[inline(always)] fn mul(self, o: Self, at: &str) -> Self { fits!(self, checked_mul, unchecked_mul, o, at) }
     }
     impl Int for $t {
         #[inline(always)] fn wrap_add(self, o: Self, _: &str) -> Self { self.wrapping_add(o) }

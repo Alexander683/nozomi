@@ -173,7 +173,7 @@ impl<'a> Lowerer<'a> {
             let done = self.in_rust(place, |l, place| {
                 let new = l.take(new);
                 let change = match op {
-                    Some(op) => Stmt::Update(place, op, new, span.clone()),
+                    Some(op) => Stmt::Update(place, op, new, span.clone(), false),
                     None => Stmt::Assign(place, new),
                 };
                 ex(Kind::Block(vec![change], None), Ty::Unit, span)
@@ -202,7 +202,7 @@ impl<'a> Lowerer<'a> {
         }
         let x = self.tail(value, &place.ty.clone());
         out.push(match op {
-            Some(op) => Stmt::Update(place, op, x, span.clone()),
+            Some(op) => Stmt::Update(place, op, x, span.clone(), false),
             None => Stmt::Assign(place, x),
         });
     }
@@ -217,7 +217,7 @@ impl<'a> Lowerer<'a> {
             Some(op) => {
                 let (m, key) = (self.borrow_mut(m), self.borrow(key));
                 let entry = self.map_entry(m, key, &v, span);
-                out.push(Stmt::Update(entry, op, x, span.clone()));
+                out.push(Stmt::Update(entry, op, x, span.clone(), false));
             }
             None => {
                 let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));

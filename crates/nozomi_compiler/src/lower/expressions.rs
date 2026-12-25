@@ -399,7 +399,7 @@ impl<'a> Lowerer<'a> {
                 match op {
                     And if t == Ty::Bool => ex(Kind::And(bx(a), bx(b)), t, span),
                     Or if t == Ty::Bool => ex(Kind::Or(bx(a), bx(b)), t, span),
-                    _ => ex(Kind::Arith(op, bx(a), bx(b)), t, span),
+                    _ => ex(Kind::Arith(op, bx(a), bx(b), false), t, span),
                 }
             }
         }
