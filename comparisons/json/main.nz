@@ -13,7 +13,7 @@ struct Total deriving Rust.serde.Serialize
   cents: u32
 
 let main path =
-  let text = try Fs.read path else "reading #{path}"
+  let text = try Fs.read path
   let orders: Vector<Order> = try from_str text
   let mut totals: SortedMap<String, u32> = SortedMap.new
   for order in orders.filter .paid

@@ -5,9 +5,6 @@
 /// what the link points to.
 
 /// The whole text of a file. It is an error if that isn't UTF-8.
-///
-/// The errors of `read` and `write` don't name the path. This does:
-/// `try Fs.read path else "reading #{path}"`.
 val read : &String -> Result<String, Io.Error>
 /// Writes anything that can be printed. The old contents of the file are gone,
 /// and a file that isn't there is made, but not its folder.

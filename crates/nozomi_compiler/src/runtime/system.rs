@@ -28,10 +28,10 @@ fn as_text(name: OsString) -> Answer<String> {
 // ---- files
 
 pub fn read(path: &str) -> Answer<String> {
-    fs::read_to_string(path).map_err(|e| e.to_string())
+    about(path, fs::read_to_string(path))
 }
 pub fn write(path: &str, text: &str) -> Answer<()> {
-    fs::write(path, text).map_err(|e| e.to_string())
+    about(path, fs::write(path, text))
 }
 pub fn read_bytes(path: &str) -> Answer<Vec<u8>> {
     about(path, fs::read(path))

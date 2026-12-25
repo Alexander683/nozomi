@@ -438,6 +438,7 @@ does a `(x: T)` that gets `&a`. A function that returns a borrow says so with
 - `try x` gives what is in an `Ok` or `Some`, or returns the `Err` or `None`.
 - `try x else error` returns `error` instead.
 - `fail error` returns `Err error`.
+- A `main` without a `val` line, and a script, can `try` errors of different types.
 - `.unwrap` and `.expect "why"` stop the program.
 - Ignoring a `Result`, or any other value, is an error. `_ = x` ignores it, as in
   `_ = seen.insert word` and `_ = ages.remove name`.

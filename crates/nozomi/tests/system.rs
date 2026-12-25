@@ -157,8 +157,8 @@ fn errors_name_the_path() {
     // The rest of each line is what the system says, and Linux and macOS have
     // other words for some of it.
     let starts = [
-        "read: No such file or directory",
-        "write: No such file or directory",
+        "read: gone: No such file or directory",
+        "write: gone/file: No such file or directory",
         "read_bytes: gone: No such file or directory",
         "read_bytes of a folder: folder: Is a directory",
         "write_bytes: folder: Is a directory",
@@ -178,6 +178,22 @@ fn errors_name_the_path() {
     assert_eq!(shown.lines().count(), starts.len(), "{shown}");
     for (line, start) in shown.lines().zip(starts) {
         assert!(line.starts_with(start), "{line:?} should start with {start:?}");
+    }
+}
+
+/// The second `try` has another kind of error than the first.
+#[test]
+fn main_passes_on_any_error() {
+    let start = |command: &mut Command| command.output().unwrap();
+    for (name, source) in [
+        ("main", "let main () =\n  let n: u32 = try \"12\".parse\n  print n\n  print (try Fs.read \"gone\")\n"),
+        ("script", "let n: u32 = try \"12\".parse\nprint n\nprint (try Fs.read \"gone\")\n"),
+        ("async", "let async main () =\n  let n: u32 = try \"12\".parse\n  print n\n  print (try Fs.read \"gone\")\n"),
+    ] {
+        let out = both(&format!("any-error-{name}"), source, |_| (), start);
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert!(said(&out).contains("12\n"), "{name}: {}", said(&out));
+        assert!(said(&out).contains("error: gone: No such file"), "{name}: {}", said(&out));
     }
 }
 

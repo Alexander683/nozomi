@@ -949,6 +949,12 @@ impl<'a> Checker<'a> {
                 self.unused_future(&span, "run it with `await`: the function gives its result, not another future");
             }
         }
+        // `main` can pass on errors of any kind.
+        if let Ty::Con(name, args) = self.resolve(ret) {
+            if fallible && def.name == "main" && name == "Result" && matches!(self.resolve(&args[1]), Ty::Var(_)) {
+                self.expect(&args[1], &con("Error"), &def.span);
+            }
+        }
         self.jumps = jumps;
         self.generics.pop();
         self.ret.pop();

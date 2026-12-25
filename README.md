@@ -7,7 +7,7 @@ runs, and makes native programs.
 ```nozomi
 /// Prints the most common words in a file.
 let main path ~(top = 3) =
-  let text = try Fs.read path else "reading #{path}"
+  let text = try Fs.read path
   let mut counts: Map<String, u32> = Map.new
   for word in text.lower.words
     counts[word] += 1
