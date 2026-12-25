@@ -43,6 +43,7 @@ const PAGES: &[(&str, &str)] = &[
     ("unknown-name", include_str!("../explain/unknown-name.md")),
     ("unknown-type", include_str!("../explain/unknown-type.md")),
     ("unsupported", include_str!("../explain/unsupported.md")),
+    ("unused-result", include_str!("../explain/unused-result.md")),
     ("use-after-move", include_str!("../explain/use-after-move.md")),
 ];
 

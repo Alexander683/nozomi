@@ -89,7 +89,7 @@ Put `par` in front of a loop and it runs on every core.
 ```nozomi
 let found: Atomic<u32> = Atomic.new 0
 par for n in 0..limit
-  if is_prime n then found.fetch_add 1 .Relaxed
+  if is_prime n then _ = found.fetch_add 1 .Relaxed
 ```
 
 Forget the `Atomic`, and the program doesn't compile:

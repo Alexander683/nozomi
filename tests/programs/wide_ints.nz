@@ -41,8 +41,8 @@ let main () =
   let reading = Reading { nanos: big, change: -1 }
   print "#{reading:?} #{reading == Reading { nanos: big, change: -1 }}"
   let mut seen = Map.new
-  seen.insert big "big"
-  seen.insert 1 "one"
+  _ = seen.insert big "big"
+  _ = seen.insert 1 "one"
   print "#{seen.get big:?} #{seen.get 1:?} #{seen.get 2:?}"
   let xs: Vector<u128> = [big, 1, 2]
   print "#{xs.sum} #{xs.max:?} #{name xs[0]} #{name 0} #{name u128.MAX}"
@@ -52,7 +52,7 @@ let main () =
   for n in from..=8
     total += n
   par for n in from..8
-    let _ = n
+    _ = n
   print total
 
   // The largest `u64` was too large for `nozomi run`.

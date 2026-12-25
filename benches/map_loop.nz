@@ -5,7 +5,7 @@ let main () =
   let mut map: Map<u64, u64> = Map.new
   for i in 0..size
     state = (state *% 6364136223846793005) +% 1442695040888963407
-    map.insert (state >> 20) (u64.from i)
+    _ = map.insert (state >> 20) (u64.from i)
   let mut sum: u64 = 0
   for _ in 0..rounds
     for (key, value) in map

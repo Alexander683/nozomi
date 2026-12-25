@@ -70,7 +70,7 @@ let main () =
   let mut c = Countdown.new 3
   print "#{c.left} #{c.label}"
   c.left += 1
-  c.skip_to 3 |> .skip_to 4
+  _ = c.skip_to 3 |> .skip_to 4
   for n in move c
     print "#{n}"
   print "#{Countdown.new 4 |> .map (fun n -> n * n) |> .collect:?}"
@@ -86,8 +86,8 @@ let main () =
     | .None -> print "no words"
 
   let mut table: Table<String, u32> = Table.new
-  table.put "one" 1
-  table.put "two" 2
+  _ = table.put "one" 1
+  _ = table.put "two" 2
   print "#{table.put "one" 10:?} #{table.find "one":?} #{table.find "six":?}"
   for (k, v) in table.rows
     print "#{k}=#{v}"

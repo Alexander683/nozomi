@@ -273,6 +273,14 @@ fn literal_suffix_moves_to_the_binding() {
 
 /// `unless c` becomes `if !c` (D38: `unless` is removed).
 #[test]
+fn a_discarded_result_has_no_let() {
+    let bad = "let main () =\n  let _ = names.pop\n  let _ = 1 in print 2\n  let _x = 3\n";
+    let good = "let main () =\n  _ = names.pop\n  let _ = 1 in print 2\n  let _x = 3\n";
+    assert_eq!(format(bad), good);
+    assert_eq!(format(good), good);
+}
+
+#[test]
 fn unless_becomes_if_not() {
     // Inline form.
     let bad = "unless open then greet \"x\" else greet \"y\"\n";

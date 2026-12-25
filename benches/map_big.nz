@@ -6,7 +6,7 @@ let main () =
   let mut state = first
   for i in 0..size
     state = (state *% factor) +% 1442695040888963407
-    map.insert (state >> 20) (u64.from i)
+    _ = map.insert (state >> 20) (u64.from i)
   let mut sum: u64 = 0
   state = first
   for _ in 0..size

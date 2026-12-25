@@ -193,6 +193,11 @@ impl Parser<'_> {
                 let target = self.expr()?;
                 if let Some(op) = self.assign_op() {
                     let value = self.assignment()?;
+                    if op.is_none() && matches!(&target.kind, ExprKind::Name(n) if n == "_") {
+                        // `_ = queue.pop` throws a result away (D121).
+                        let pat = Pat { kind: PatKind::Wild, span: target.span };
+                        return Ok(Stmt::Let { pat, ty: None, value, else_: None, span: self.span_from(start) });
+                    }
                     return Ok(Stmt::Assign { target, op, value, span: self.span_from(start) });
                 }
                 Ok(Stmt::Expr(target))

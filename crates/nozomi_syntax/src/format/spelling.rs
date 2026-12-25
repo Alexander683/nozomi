@@ -36,6 +36,22 @@ pub(super) fn unless_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
+/// `let _ = queue.pop` → `_ = queue.pop` (D121). A `let … in` stays.
+pub(super) fn discard_spelling(source: &str) -> String {
+    let lexed = lex(source);
+    let mut edits = Vec::new();
+    for (i, three) in lexed.tokens.windows(3).enumerate() {
+        let is_discard = three[0].kind == TokenKind::Keyword(Keyword::Let)
+            && source[three[1].range.clone()] == *"_"
+            && three[2].kind == TokenKind::Punct(Punct::Assign);
+        let mut line = lexed.tokens[i..].iter().take_while(|t| t.line == three[0].line);
+        if is_discard && !line.any(|t| t.kind == TokenKind::Keyword(Keyword::In)) {
+            edits.push((three[0].range.start, three[1].range.start, ""));
+        }
+    }
+    apply_edits(source, dedupe_by_range(edits))
+}
+
 /// The closure rewrites (D183 and D185).
 ///
 /// D183: a closure whose whole body matches on its one parameter is

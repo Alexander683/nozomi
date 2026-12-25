@@ -5,7 +5,7 @@ let main () =
   for round in 0..rounds
     let mut map: Map<u64, u64> = Map.new
     for i in 0..size
-      map.insert (round + i * 977) i
+      _ = map.insert (round + i * 977) i
     for i in 0..size
       sum += (map.get (round + i * 977)).unwrap_or 0
   print sum

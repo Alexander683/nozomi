@@ -55,10 +55,10 @@ let main () =
   par for mut text in texts
     text.push '!'
   par for text in move texts
-    letters.fetch_add text.len .Relaxed
+    _ = letters.fetch_add text.len .Relaxed
   let nobody: Vector<String> = []
   par for text in nobody
-    letters.fetch_add text.len .Relaxed
+    _ = letters.fetch_add text.len .Relaxed
   print "#{letters.load .Relaxed}"
 
 let names_up_to (n: u32) =

@@ -24,7 +24,7 @@ let main () =
   for word in "a b a c a".words
     counts[word] += 1
   for word in "a b z".words
-    counts.insert word 9
+    _ = counts.insert word 9
   print "#{counts:?}"
   // These change the text they go through.
   for word in text.words

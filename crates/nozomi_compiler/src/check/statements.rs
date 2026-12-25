@@ -5,13 +5,16 @@ use super::*;
 impl<'a> Checker<'a> {
     pub(super) fn stmt(&mut self, s: &'a Stmt) {
         match s {
-            Stmt::Let { pat, ty, value, else_, .. } => {
+            Stmt::Let { pat, ty, value, else_, span } => {
                 let vt = self.infer(value);
                 if let Some(t) = ty {
                     let at = self.conv_type(t, &HashMap::new(), &pat.span);
                     self.expect(&at, &vt, &value.span);
                 }
-                self.note_open(Place::Name, &pat.span, &vt);
+                // `_ = f x` has no place for a type.
+                if span.start < pat.span.start {
+                    self.note_open(Place::Name, &pat.span, &vt);
+                }
                 let mut binds = Vec::new();
                 self.pat(pat, &vt, &mut binds);
                 if let Some(e) = else_ {
@@ -91,7 +94,8 @@ impl<'a> Checker<'a> {
                 let mut binds = Vec::new();
                 self.pat(pat, &elem, &mut binds);
                 self.bind_all(binds, &pat.span);
-                self.infer(body);
+                let t = self.infer(body);
+                self.ignore(body, t);
                 self.scopes.pop();
                 (self.par_depth, self.jumps) = outside;
             }
@@ -100,7 +104,8 @@ impl<'a> Checker<'a> {
                 self.expect(&con("bool"), &c, &cond.span);
                 let jumps = self.jumps;
                 self.jumps = jumps.in_loop();
-                self.infer(body);
+                let t = self.infer(body);
+                self.ignore(body, t);
                 self.jumps = jumps;
             }
             Stmt::Return { value, guard, span } => {
@@ -132,9 +137,15 @@ impl<'a> Checker<'a> {
                 self.expect(&r, &res, &value.span);
             }
             Stmt::Expr(e) => {
-                self.infer(e);
+                let t = self.infer(e);
+                self.ignore(e, t);
             }
         }
+    }
+
+    /// Nothing takes this value, so there shouldn't be one (D121).
+    pub(super) fn ignore(&mut self, e: &Expr, t: Ty) {
+        self.ignored.push((last_expr_span(e), t));
     }
 
     pub(super) fn guard(&mut self, g: &'a Option<Expr>) {

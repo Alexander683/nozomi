@@ -1,0 +1,22 @@
+let twice (n: u32) = n * 2
+
+let main () =
+  let mut last: Map<String, u32> = Map.new
+  let mut names = ["a", "b"]
+  twice 4
+  _ = twice 5
+  last.insert "a" 1
+  if names.len > 1 then names.pop
+  for name in &names
+    name.len
+  while names.len > 5
+    names.push "c"
+    names.pop
+  match names.len with
+    | 0 -> twice 1
+    | _ -> twice 2
+  print "#{names.len}"
+  let show = fun () -> print "shown"
+  show
+  let add = fun (a: u32) (b: u32) -> a + b
+  add

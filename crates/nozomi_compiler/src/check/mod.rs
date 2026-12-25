@@ -338,6 +338,8 @@ pub struct Checker<'a> {
     int_ops: Vec<(Span, Ty)>,
     variant_enums: HashMap<Span, String>,
     int_lits: Vec<(Span, Whole, Ty)>,
+    /// The values that nothing takes: a statement, or the end of a loop's body.
+    ignored: Vec<(Span, Ty)>,
     /// What the call around the next closure passes it.
     closure_params: Vec<Ty>,
     /// `u32.from x`: where, `u32`, `from`, and the type of `x`.
@@ -487,6 +489,7 @@ impl<'a> Checker<'a> {
             variant_args: 0,
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
+            ignored: Vec::new(),
             closure_params: Vec::new(),
             conversions: Vec::new(),
             vars: Vec::new(),
@@ -614,6 +617,23 @@ impl<'a> Checker<'a> {
 
     fn finish(&mut self) {
         // Literals that don't fit their type (D44).
+        for (span, t) in std::mem::take(&mut self.ignored) {
+            let t = self.resolve(&t);
+            if t == unit() || matches!(t, Ty::Var(_) | Ty::Error) {
+                continue;
+            }
+            if let Ty::Fn(params, _) = &t {
+                let is_called_alone = params.iter().all(|p| p.ty == unit());
+                let e = self.error("unused-result", &span, "this is a function, and nothing calls it");
+                e.fix = Fix::insert(Applies::Maybe, span.end, " ()").filter(|_| is_called_alone);
+                e.help = e.fix.is_none().then(|| "give it its arguments".into());
+                continue;
+            }
+            let shown = self.show(&t);
+            let e = self.error("unused-result", &span, format!("this gives a `{shown}` that nothing uses"));
+            e.help = Some("use it, or throw it away with `_ = …`".into());
+            e.fix = Fix::insert(Applies::Maybe, span.start, "_ = ");
+        }
         for (span, n, t) in std::mem::take(&mut self.int_lits) {
             if let Ty::Con(name, _) = self.resolve(&t) {
                 if INTS.contains(&name.as_str()) {

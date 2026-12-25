@@ -6,7 +6,7 @@ let main () =
   let mut count: u32 = 0
   let add = move fun () ->
     count += 1
-  add
+  add ()
   print "#{count}"
 ```
 

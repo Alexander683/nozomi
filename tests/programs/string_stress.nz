@@ -26,15 +26,15 @@ let main () =
       | 4 ->
         text = text.trim
         while !chars.is_empty && chars[chars.len - 1].is_whitespace
-          chars.pop
+          _ = chars.pop
         while !chars.is_empty && chars[0].is_whitespace
-          chars.remove 0
+          _ = chars.remove 0
       | 5 ->
         text = text.replace "ab" "b語"
         let mut changed: Vector<char> = []
         for c in &chars
           if c == 'b' && !changed.is_empty && changed[changed.len - 1] == 'a' then
-            changed.pop
+            _ = changed.pop
             changed.extend ['b', '語']
           else
             changed.push c

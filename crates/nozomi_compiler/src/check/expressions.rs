@@ -272,7 +272,10 @@ impl<'a> Checker<'a> {
                         self.expect(&tt, &et, &last_expr_span(el));
                         tt
                     }
-                    None => unit(),
+                    None => {
+                        self.ignore(then, tt);
+                        unit()
+                    }
                 }
             }
             ExprKind::IfLet { pat, value, then, else_ } => {
@@ -289,7 +292,10 @@ impl<'a> Checker<'a> {
                         self.expect(&tt, &et, &last_expr_span(el));
                         tt
                     }
-                    None => unit(),
+                    None => {
+                        self.ignore(then, tt);
+                        unit()
+                    }
                 }
             }
             ExprKind::Match { scrutinee, arms } => {

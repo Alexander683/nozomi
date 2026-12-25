@@ -36,7 +36,7 @@ let main () =
       held[name.clone] += 1
       held.insert "last" 7)
   for t in move threads
-    t.join |> .unwrap
+    _ = t.join |> .unwrap
   let held = counts.lock |> .unwrap
   print "#{held.len} #{held.get "a":?} #{held.get "last":?}"
 

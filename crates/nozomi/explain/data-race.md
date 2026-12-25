@@ -15,7 +15,7 @@ Write this instead:
 let main () =
   let sum: Atomic<u64> = Atomic.new 0
   par for n in 0..100
-    sum.fetch_add n .Relaxed
+    _ = sum.fetch_add n .Relaxed
   print "#{sum.load .Relaxed}"
 ```
 

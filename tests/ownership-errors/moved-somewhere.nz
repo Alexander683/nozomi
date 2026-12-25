@@ -23,7 +23,7 @@ let a_field () =
 let in_a_closure () =
   let names = ["a"]
   let show = move fun () -> print "#{names.len}"
-  show
+  show ()
   print "#{names.len}"
 
 let in_a_match (found: String?) =

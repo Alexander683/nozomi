@@ -66,7 +66,7 @@ impl<K: Eq + Hash, V> Map<K, V>
     let hash = self.hash key
     if let Some slot = self.find key hash then
       return Some (Intrinsics.replace (self.value_of slot) value)
-    self.add hash key value
+    _ = self.add hash key value
     None
 
   /// The value under the key, which is `start` if the key is new.
@@ -116,4 +116,4 @@ impl<K: Eq + Hash, V> Map<K, V>
     for place in 0..u32.truncate_from self.entries.end
       // SAFETY: there are no gaps now.
       let hash = self.hash (unsafe self.entries.at (usize.from place)).key
-      self.put hash place
+      _ = self.put hash place
