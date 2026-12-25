@@ -15,6 +15,7 @@ mod json;
 pub mod lanes;
 pub mod link;
 pub mod lower;
+pub mod miri;
 pub mod must_build;
 pub mod ownership;
 pub mod print;

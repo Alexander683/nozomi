@@ -73,17 +73,19 @@ fn fix_leaves_a_file_with_uncommitted_changes() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), BROKEN);
 }
 
-/// The codes that need several files, a Rust crate or a mistake in the
+/// The codes that need several files, a Rust crate, Miri or a mistake in the
 /// compiler, so their pages have no program that `check` can try.
-const WITHOUT_EXAMPLE: [&str; 9] = [
+const WITHOUT_EXAMPLE: [&str; 11] = [
     "backend",
     "interface-mismatch",
+    "memory-leak",
     "missing-module",
     "no-main",
     "non-canonical",
     "private",
     "rust-crate",
     "statement-in-module",
+    "undefined-behaviour",
     "unsupported",
 ];
 
@@ -118,7 +120,7 @@ fn the_examples_on_the_pages_are_true() {
 fn every_error_has_a_page() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let (_, pages, _) = nozomi(&["explain"]);
-    for folder in ["type-errors", "ownership-errors", "module-errors", "rust-crates"] {
+    for folder in ["type-errors", "ownership-errors", "module-errors", "rust-crates", "unsafe-errors"] {
         let mut left = vec![tests.join(folder)];
         while let Some(path) = left.pop() {
             if path.is_dir() {

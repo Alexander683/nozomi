@@ -36,7 +36,7 @@ pub fn print(mut text: String) {
     text.push('\n');
     let o = &mut *OUT.lock().unwrap();
     o.text.push_str(&text);
-    if o.text.len() > 1 << 16 || *o.terminal.get_or_insert_with(|| std::io::stdout().is_terminal()) {
+    if o.text.len() > 1 << 16 || *o.terminal.get_or_insert_with(|| cfg!(miri) || std::io::stdout().is_terminal()) {
         flush_out(o);
     }
 }
@@ -882,6 +882,7 @@ pub fn ptr_is_null<P: Pointer>(p: P) -> bool { p.at().is_null() }
 pub fn ptr_add<P: Pointer>(p: P, n: usize) -> P { p.add(n) }
 pub fn ptr_read<P: Pointer>(p: P) -> P::To { unsafe { p.at().read() } }
 pub fn ptr_write<T>(p: *mut T, x: T) { unsafe { p.write(x) } }
+pub fn ptr_drop_in_place<T>(p: *mut T) { unsafe { p.drop_in_place() } }
 pub fn ptr_copy_from<T>(to: *mut T, from: *mut T, count: usize) { unsafe { std::ptr::copy(from, to, count) } }
 pub fn ptr_place<'a, T>(p: *const T) -> &'a T { unsafe { &*p } }
 pub fn ptr_place_mut<'a, T>(p: *mut T) -> &'a mut T { unsafe { &mut *p } }

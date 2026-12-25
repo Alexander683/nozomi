@@ -143,7 +143,7 @@ impl Drop for Vector<T>
   let drop &mut self =
     for i in 0..self.count
       // SAFETY: every slot below `count` is filled, and none is used again.
-      drop (unsafe self.block.take i)
+      unsafe self.block.drop_at i
 
 /// What is left of a Vector that a loop takes apart: the slots from `start` up
 /// to `end`.
@@ -169,4 +169,4 @@ impl Drop for Items<T>
   let drop &mut self =
     for i in self.start..self.end
       // SAFETY: every slot that is left is filled, and none is used again.
-      drop (unsafe self.block.take i)
+      unsafe self.block.drop_at i

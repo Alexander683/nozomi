@@ -1,0 +1,5 @@
+let main () =
+  // SAFETY: the slot is inside the memory.
+  unsafe
+    let start: *mut u32 = Intrinsics.alloc 1
+    start.write 5

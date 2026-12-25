@@ -51,6 +51,7 @@ impl<'a> Lowerer<'a> {
                 let n = match name {
                     "read" => "ptr.read",
                     "write" => "ptr.write",
+                    "drop_in_place" => "ptr.drop_in_place",
                     "add" => "ptr.add",
                     "copy_from" => "ptr.copy_from",
                     "as_const" => "ptr.as_const",

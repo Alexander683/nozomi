@@ -394,6 +394,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
         ("MutPtr", "read") => "MutPtr<T> -> T",
         ("MutPtr", "write") => "MutPtr<T> -> T -> ()",
+        ("MutPtr", "drop_in_place") => "MutPtr<T> -> ()",
         ("MutPtr", "add") => "MutPtr<T> -> usize -> MutPtr<T>",
         ("MutPtr", "copy_from") => "MutPtr<T> -> MutPtr<T> -> usize -> ()",
         ("MutPtr", "as_const") => "MutPtr<T> -> ConstPtr<T>",

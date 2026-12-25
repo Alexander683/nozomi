@@ -1,0 +1,5 @@
+let main () =
+  let start: *mut u32 = unsafe Intrinsics.alloc 2
+  unsafe
+    Intrinsics.free start 2
+    Intrinsics.free start 2

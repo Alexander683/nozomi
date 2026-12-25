@@ -1,0 +1,2 @@
+error[memory-leak]: this memory is never freed
+--> leak.nz:4:27

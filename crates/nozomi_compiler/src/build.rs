@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The name of the generated crate.
-const CRATE: &str = "nozomi_program";
+pub(crate) const CRATE: &str = "nozomi_program";
 
 pub enum BuildError {
     /// Errors in the program.
@@ -123,13 +123,33 @@ const BORROWED: [&str; 7] = ["E0499", "E0502", "E0505", "E0506", "E0515", "E0597
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<(), BuildError> {
-    let Translated { program, sources, crates, .. } = translate(path, source)?;
+    translate_and_build(path, source, work, out, optimize).map(|_| ())
+}
+
+/// A program that was compiled, and the Rust it became.
+pub(crate) struct Built {
+    pub rust: crate::rust::Output,
+    pub sources: Sources,
+    /// Where the standard library is in `sources`.
+    pub library: Vec<Span>,
+    pub uses_crates: bool,
+}
+
+pub(crate) fn translate_and_build(
+    path: &str,
+    source: &str,
+    work: &Path,
+    out: &Path,
+    optimize: bool,
+) -> Result<Built, BuildError> {
+    let Translated { program, sources, crates, file, .. } = translate(path, source)?;
     let mut copied = HashSet::new();
     loop {
         let rust = print(&program, &sources, &copied);
         let (mut errors, borrowed) = compile(&rust, &crates, work, out, optimize)?;
         if errors.is_empty() {
-            return Ok(());
+            let uses_crates = !crates.crates.is_empty();
+            return Ok(Built { rust, sources, library: file.library, uses_crates });
         }
         // Something that Rust lends is in the way: try again with a copy of it.
         let is_in_way = |s: &Span| borrowed.iter().any(|b| b.start < s.end && s.start < b.end);

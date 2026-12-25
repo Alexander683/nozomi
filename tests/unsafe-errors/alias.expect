@@ -1,0 +1,2 @@
+error[undefined-behaviour]: this pointer isn't valid any more: something else borrowed or changed the same place
+--> alias.nz:5:10

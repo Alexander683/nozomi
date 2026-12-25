@@ -17,6 +17,11 @@ impl Block<T>
     // SAFETY: the caller has filled this slot.
     unsafe (self.start.add i).read
 
+  unsafe let drop_at &mut self i =
+    Intrinsics.debug_check (i < self.size)
+    // SAFETY: as in `take`.
+    unsafe (self.start.add i).drop_in_place
+
   unsafe let at &self i =
     Intrinsics.debug_check (i < self.size)
     // SAFETY: as in `take`, and the borrow can't outlive the Block.

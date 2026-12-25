@@ -1605,7 +1605,7 @@ pub fn translate_error(
 
 impl Output {
     /// The Nozomi code the smallest piece around `span` came from.
-    fn nozomi_span(&self, span: &Span) -> Option<Span> {
+    pub(crate) fn nozomi_span(&self, span: &Span) -> Option<Span> {
         self.map
             .iter()
             .filter(|(o, s)| o.start <= span.start && o.end >= span.end && !s.is_empty())

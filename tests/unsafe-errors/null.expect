@@ -1,0 +1,2 @@
+error[undefined-behaviour]: this pointer is null
+--> null.nz:3:19

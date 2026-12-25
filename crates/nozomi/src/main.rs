@@ -18,6 +18,9 @@
 //! program with type errors. A program that uses Rust crates is built and
 //! run instead: the interpreter can't call Rust.
 //!
+//! `nozomi run --check-unsafe <file.nz>` — run it in Miri, which finds wrong
+//! `unsafe` code (`nozomi_compiler::miri`).
+//!
 //! `nozomi types <file.nz>` — print the file with the type of everything that
 //! has none in it (`nozomi_compiler::annotate`).
 //!
@@ -43,7 +46,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage:
-nozomi run <file.nz> [args…]    run a program
+nozomi run <file.nz> [args…]    run a program: --check-unsafe, before the
+                                file, stops at a wrong use of memory
 nozomi build <file.nz>          make a program: -o <path> names it, --debug
                                 checks memory, --rust prints the Rust code
 nozomi check <file.nz>          look for errors: --canonical also shows what
@@ -59,7 +63,11 @@ nozomi bench [name…]            time the benchmarks: --against <commit>
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // What follows the file of `nozomi run` is for the program.
-    let own = if args.first().is_some_and(|a| a == "run") { 2 } else { args.len() };
+    let is_run = args.first().is_some_and(|a| a == "run");
+    if is_run && args.get(1).is_some_and(|a| a == "--check-unsafe") {
+        return check_unsafe(&args[2..]);
+    }
+    let own = if is_run { 2 } else { args.len() };
     if args.iter().take(own).any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -268,6 +276,28 @@ fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
     };
     let _ = std::fs::remove_dir_all(&work);
     code
+}
+
+/// `run --check-unsafe`: slow, and it needs Miri.
+fn check_unsafe(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else {
+        eprintln!("usage: nozomi run --check-unsafe <file.nz> [args…]");
+        return ExitCode::FAILURE;
+    };
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("{path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let work = std::env::temp_dir().join(format!("nozomi-check-{}", std::process::id()));
+    let result = nozomi_compiler::miri::run(path, &source, &args[1..], &work);
+    let _ = std::fs::remove_dir_all(&work);
+    match result {
+        Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+        Err(e) => build_failed(e),
+    }
 }
 
 fn build_command(args: &[String]) -> ExitCode {
