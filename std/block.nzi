@@ -25,5 +25,6 @@ impl Block<T>
   /// Copies `count` items from outside the Block into the slots from `target`
   /// on: `block.copy_from items target count`.
   unsafe val copy_from : &mut self -> *mut T -> usize -> usize -> ()
-  /// Moves everything to new memory of this size.
+  /// Gives it another size, which may move everything. The slots that no longer
+  /// fit are lost, and what was in them isn't dropped.
   val resize : &mut self -> usize -> ()

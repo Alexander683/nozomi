@@ -1,0 +1,50 @@
+/// A Block of another size keeps the items that fit.
+use Nozomi.Block
+
+struct Noisy
+  name: String
+
+impl Drop for Noisy
+  let drop &mut self = print "  bye #{self.name}"
+
+let main () =
+  print "items with a drop"
+  let mut names: Block<Noisy> = Block.new 0
+  names.resize 1
+  // SAFETY: every slot is written before it is used, and emptied once.
+  unsafe
+    names.write 0 Noisy { name: "a" }
+    for size in [2, 40, 900]
+      names.resize size
+    print "#{names.len} #{(names.at 0).name}"
+    names.write 899 Noisy { name: "z" }
+    names.drop_at 899
+    names.resize 1
+    print "#{names.len} #{(names.at 0).name}"
+    names.drop_at 0
+    names.resize 0
+    print "#{names.len}"
+    names.resize 3
+    names.write 2 Noisy { name: "b" }
+    names.drop_at 2
+
+  print "items without a size"
+  let mut nothing: Block<()> = Block.new 0
+  nothing.resize 5
+  // SAFETY: as above.
+  unsafe
+    nothing.write 4 ()
+    nothing.resize 1000000
+    print "#{nothing.len} #{nothing.take 4:?}"
+  nothing.resize 0
+  let mut many: Vector<()> = []
+  for _ in 0..100
+    many.push ()
+  print "#{many.len}"
+
+  print "items that need 32 bytes of alignment"
+  let mut lanes: Vector<f32x8> = []
+  let count: u16 = 100
+  for i in 0..count
+    lanes.push (f32x8.all (f32.from i))
+  print "#{lanes.len} #{lanes[0].sum} #{lanes[99].sum}"

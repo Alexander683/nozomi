@@ -353,8 +353,10 @@ impl<'a> Checker<'a> {
             return t;
         }
         if let Some(sig) = builtin_static(&tn, name) {
-            if (tn.as_str(), name) == ("Intrinsics", "free") {
-                self.need_unsafe(span, "freeing memory");
+            match (tn.as_str(), name) {
+                ("Intrinsics", "free") => self.need_unsafe(span, "freeing memory"),
+                ("Intrinsics", "resize") => self.need_unsafe(span, "resizing memory"),
+                _ => {}
             }
             let s = sig.replace("Self", &tn);
             let t = self.sig(&s, span);
@@ -700,6 +702,7 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "alloc") => "usize -> MutPtr<T>",
         ("Intrinsics", "debug_check") => "bool -> ()",
         ("Intrinsics", "free") => "MutPtr<T> -> usize -> ()",
+        ("Intrinsics", "resize") => "MutPtr<T> -> usize -> usize -> MutPtr<T>",
         ("Intrinsics", "entropy") => "u32",
         ("Intrinsics", "now") => "u64",
         ("Intrinsics", "sleep") => "u64 -> async u8",

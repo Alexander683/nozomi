@@ -22,6 +22,11 @@ const FULL: usize = 256;
 /// How much to ask the system for at a time.
 const CHUNK: usize = 1 << 18;
 
+/// From this size on, `realloc` looks at what was freed before.
+const HUGE: usize = 1 << 22;
+/// The largest block of `HUGE` or more that was ever freed.
+static LARGEST_FREED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// What a free block holds: the next one on its list and, in the first block
 /// of a list in `SHARED`, the next list.
 struct Free { next: *mut Free, next_list: *mut Free }
@@ -155,7 +160,10 @@ unsafe impl GlobalAlloc for SmallBlocks {
     }
     #[inline]
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        if !is_small(layout) { return unsafe { System.dealloc(block, layout) } }
+        if !is_small(layout) {
+            if layout.size() >= HUGE { LARGEST_FREED.fetch_max(layout.size(), Order::Relaxed); }
+            return unsafe { System.dealloc(block, layout) };
+        }
         MINE.with(|mine| unsafe { (*mine.get()).put(block.cast(), size_of_block(layout)) })
     }
     #[inline]
@@ -165,10 +173,17 @@ unsafe impl GlobalAlloc for SmallBlocks {
         if !block.is_null() { unsafe { block.write_bytes(0, layout.size()) } }
         block
     }
+    /// The system can make a block larger without a second one next to it, so a
+    /// growing Vector takes no more memory than it has room for. But macOS
+    /// never uses such a block again for one that starts small and grows. A
+    /// program that grows a large Vector many times would get new memory each
+    /// time, which is slow and adds up. So when it has freed a block this large
+    /// before, it asks for one like that, and copies.
     unsafe fn realloc(&self, block: *mut u8, old: Layout, size: usize) -> *mut u8 {
         // SAFETY: the caller vouches for the size.
         let new = unsafe { Layout::from_size_align_unchecked(size, old.align()) };
-        if !is_small(old) && !is_small(new) { return unsafe { System.realloc(block, old, size) } }
+        let is_ready = size >= HUGE && size <= LARGEST_FREED.load(Order::Relaxed);
+        if !is_small(old) && !is_small(new) && !is_ready { return unsafe { System.realloc(block, old, size) } }
         if is_small(old) && is_small(new) && size_of_block(old) == size_of_block(new) { return block }
         unsafe {
             let moved = self.alloc(new);

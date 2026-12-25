@@ -1,0 +1,20 @@
+/// Grows a Vector past every size where memory is handled in another way, and
+/// then again, when there is freed memory to use.
+let grow (count: u32) : Vector<String> =
+  let mut words = []
+  for i in 0..count
+    words.push "#{i}"
+  words
+
+let main () =
+  let count: u32 = 300_000
+  let mut kept: Vector<Vector<String>> = []
+  let rounds: u32 = 3
+  for round in 0..rounds
+    let words = grow count
+    let mut wrong: u32 = 0
+    for i in 0..count
+      if words[usize.from i] != "#{i}" then wrong += 1
+    print "#{round}: #{words.len}, #{wrong} wrong"
+    if round == 1 then kept.push words
+  print "#{kept[0][usize.from (count - 1)]}"

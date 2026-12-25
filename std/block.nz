@@ -49,14 +49,9 @@ impl Block<T>
     unsafe (self.start.add target).copy_from items count
 
   let resize &mut self size =
-    let start = Intrinsics.alloc size
-    let kept = if size < self.size then size else self.size
-    // SAFETY: both have room for `kept` items, and the old memory isn't used
-    // again.
-    unsafe
-      start.copy_from self.start kept
-      Intrinsics.free self.start self.size
-    self.start = start
+    // SAFETY: the memory came from `alloc` with this size, and the old address
+    // isn't used again.
+    self.start = unsafe Intrinsics.resize self.start self.size size
     self.size = size
 
 impl Drop for Block<T>

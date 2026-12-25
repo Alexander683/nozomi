@@ -265,7 +265,7 @@ needs `rustc` 1.99–1.102 on `PATH`, because it compiles Nozomi through Rust.
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi lsp` | Runs the language server over stdio (diagnostics, hover, go-to-definition, formatting, quick-fixes) |
 | `nozomi test` | Runs the functions with `#[test]` above them, and the examples in doc comments |
-| `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
+| `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries, and shows their memory |
 
 More programs are in [`examples/`](examples).
 

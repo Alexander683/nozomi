@@ -1,0 +1,12 @@
+items with a drop
+900 a
+  bye z
+1 a
+  bye a
+0
+  bye b
+items without a size
+1000000 ()
+100
+items that need 32 bytes of alignment
+100 0.0 792.0

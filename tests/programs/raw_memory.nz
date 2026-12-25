@@ -40,4 +40,9 @@ let main () =
     words.write 0 "three"
     words.drop_at 0
     words.write 0 "four"
-    print "#{words.take 0}"
+    words.resize 1
+    print "#{words.take 0} #{words.len}"
+    words.resize 0
+    words.resize 2
+    words.write 1 "five"
+    print "#{words.take 1} #{words.len}"

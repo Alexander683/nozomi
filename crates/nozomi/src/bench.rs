@@ -81,7 +81,10 @@ fn bench(args: &[String]) -> Result<bool, String> {
     });
 
     let before = against.map_or("last run".to_string(), |r| r.to_string());
-    println!("{:<16} {:>9}  {:>6}  {:<18} {:<24} {:>8}", "", "time", "noise", before, "the best rival", "memory");
+    println!(
+        "{:<16} {:>9}  {:>6}  {:<18} {:<24} {:>8}  {}",
+        "", "time", "noise", before, "the best rival", "memory", "the rival's"
+    );
     let (mut fine, mut compared, mut reached) = (true, 0, 0);
     for (name, programs) in names.iter().zip(built) {
         let row = programs.and_then(|p| measure(&p));
@@ -352,15 +355,29 @@ fn painted(code: u8, text: String) -> String {
     }
 }
 
+fn megabytes(memory: u64) -> String {
+    format!("{:>5.1} MB", memory as f64 / 1e6)
+}
+
 impl Times {
     fn best_rival(&self) -> Option<&(String, Runs)> {
         self.rivals.iter().min_by(|a, b| a.1.best().total_cmp(&b.1.best()))
     }
 
-    /// A rival's time, and how many times longer Nozomi takes.
+    /// A rival's time and memory, and how many times more Nozomi takes of each.
     fn against(&self, rival: &Runs) -> String {
         let ratio = self.new.best() / rival.best();
-        format!("{:>7.1} ms  {:>5.1}%  {ratio:.2}x", rival.best() * 1000.0, rival.noise() * 100.0)
+        let (time, noise) = (rival.best() * 1000.0, rival.noise() * 100.0);
+        format!("{time:>7.1} ms  {noise:>5.1}%  {ratio:.2}x  {}", self.memory_against(rival))
+    }
+
+    /// A rival's memory, and how many times more Nozomi has. It is empty where
+    /// memory isn't measured.
+    fn memory_against(&self, rival: &Runs) -> String {
+        if rival.memory == 0 {
+            return String::new();
+        }
+        format!("{}  {:.2}x", megabytes(rival.memory), self.new.memory as f64 / rival.memory as f64)
     }
 
     fn row(&self) -> String {
@@ -379,12 +396,9 @@ impl Times {
             let color = if ratio > GOAL { 31 } else { 0 };
             self::painted(color, format!("{:<24}", format!("{ratio:.2}x {library}")))
         });
-        format!(
-            "{:>6.1} ms  {:>5.1}%  {before} {rival} {:>5.1} MB",
-            self.new.best() * 1000.0,
-            self.new.noise() * 100.0,
-            self.new.memory as f64 / 1e6
-        )
+        let (time, noise) = (self.new.best() * 1000.0, self.new.noise() * 100.0);
+        let rival_memory = self.best_rival().map_or("-".into(), |(_, runs)| self.memory_against(runs));
+        format!("{time:>6.1} ms  {noise:>5.1}%  {before} {rival} {}  {rival_memory}", megabytes(self.new.memory))
     }
 }
 
@@ -488,5 +502,18 @@ mod tests {
         assert!(matches!(change(&runs(&[50.0, 50.0, 51.0]), &steady), Change::Faster(x) if x > 1.99 && x < 2.01));
         // The typical run is 30% from the fastest, so 20% says nothing.
         assert_eq!(change(&runs(&[120.0, 156.0, 160.0]), &steady), Change::Same);
+    }
+
+    #[test]
+    fn a_row_shows_the_memory_of_the_fastest_rival() {
+        let with = |ms, memory| Runs { memory, ..runs(&[ms]) };
+        let rivals = vec![("small".into(), with(200.0, 10_000_000)), ("fast".into(), with(50.0, 53_000_000))];
+        let times = Times { new: with(100.0, 106_000_000), before: None, unchanged: false, rivals };
+        let row = times.row();
+        assert!(row.contains("2.00x fast") && row.ends_with("106.0 MB   53.0 MB  2.00x"), "{row}");
+        assert!(times.against(&times.rivals[0].1).ends_with(" 10.0 MB  10.60x"));
+
+        let alone = Times { new: with(100.0, 106_000_000), before: None, unchanged: false, rivals: vec![] };
+        assert!(alone.row().ends_with("106.0 MB  -"), "{}", alone.row());
     }
 }

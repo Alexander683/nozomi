@@ -728,7 +728,10 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("String", "new" | "default") => return Ok(Value::str("")),
         ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
         ("Ptr", "from_mut" | "from_ref") => format!("Ptr.{name}"),
-        ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check" | "eight_bytes" | "trailing_zeros") => {
+        (
+            "Intrinsics",
+            "alloc" | "free" | "resize" | "replace" | "hash" | "debug_check" | "eight_bytes" | "trailing_zeros",
+        ) => {
             format!("Intrinsics.{name}")
         }
         ("Intrinsics", "now") => return Ok(Value::Int(nanos_since_start())),
@@ -984,6 +987,12 @@ pub fn call<'a>(
             let (slots, _) = pointer(&a(0)?, span)?;
             slots.borrow_mut().clear();
             Ok(Value::Unit)
+        }
+        "Intrinsics.resize" => {
+            let (slots, _) = pointer(&a(0)?, span)?;
+            let mut moved = std::mem::take(&mut *slots.borrow_mut());
+            moved.resize(as_int(&a(2)?, span)?.max(0) as usize, None);
+            Ok(Value::Ptr(Some(Rc::new(RefCell::new(moved))), 0))
         }
         "Ptr.from_mut"
         | "Ptr.from_ref"

@@ -1043,6 +1043,21 @@ pub fn free<T>(p: *mut T, count: usize) {
     let Ok(layout) = std::alloc::Layout::array::<T>(count) else { return };
     if layout.size() > 0 { unsafe { std::alloc::dealloc(p.cast(), layout) } }
 }
+/// Moves the first items to memory for `count` of them, or gives the same memory
+/// another size.
+pub fn resize<T>(p: *mut T, old: usize, count: usize) -> *mut T {
+    let layout = |n| std::alloc::Layout::array::<T>(n).unwrap_or_else(|_| trap("this is too much memory", "resize"));
+    let (before, after) = (layout(old), layout(count));
+    if before.size() == 0 { return alloc(count) }
+    if after.size() == 0 {
+        free(p, old);
+        return std::ptr::dangling_mut();
+    }
+    // SAFETY: the caller got `p` from `alloc` with `old`, and neither size is 0.
+    let p = unsafe { std::alloc::realloc(p.cast(), before, after.size()) };
+    if p.is_null() { std::alloc::handle_alloc_error(after) }
+    p.cast()
+}
 pub trait Pointer: Copy { type To; fn at(self) -> *const Self::To; fn add(self, n: usize) -> Self; }
 impl<T> Pointer for *mut T { type To = T; fn at(self) -> *const T { self } fn add(self, n: usize) -> Self { unsafe { self.add(n) } } }
 impl<T> Pointer for *const T { type To = T; fn at(self) -> *const T { self } fn add(self, n: usize) -> Self { unsafe { self.add(n) } } }

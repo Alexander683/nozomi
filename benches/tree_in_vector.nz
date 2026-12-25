@@ -1,0 +1,22 @@
+/// Builds one large tree in a Vector, with indices instead of pointers.
+struct Node
+  key: u32
+  left: u32
+  right: u32
+
+let grow (nodes: &mut Vector<Node>) (depth: u32) : u32 =
+  if depth == 0 then u32.MAX else
+    let left = grow (&mut nodes) (depth - 1)
+    let right = grow (&mut nodes) (depth - 1)
+    nodes.push (Node { key: depth, left, right })
+    u32.truncate_from (nodes.len - 1)
+
+let sum (nodes: &Vector<Node>) (at: u32) : u64 =
+  return 0 if at == u32.MAX
+  let node = &nodes[usize.from at]
+  (u64.from node.key) + sum nodes node.left + sum nodes node.right
+
+let main () =
+  let mut nodes: Vector<Node> = []
+  let root = grow (&mut nodes) 22
+  print "#{sum nodes root}"

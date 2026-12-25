@@ -583,6 +583,13 @@ impl<'a> Lowerer<'a> {
                 let (p, n) = (self.own_as(p, &t), self.arg_as(&args[1].1, &usize_));
                 std(Kind::Std("free", vec![p, n]))
             }
+            ("Intrinsics", "resize") => {
+                let p = self.arg(&args[0].1, None);
+                let t = p.ty.strip().clone();
+                let p = self.own_as(p, &t);
+                let (old, new) = (self.arg_as(&args[1].1, &usize_), self.arg_as(&args[2].1, &usize_));
+                std(Kind::Std("resize", vec![p, old, new]))
+            }
             ("Intrinsics", "replace") => {
                 let place = self.arg(&args[0].1, None);
                 let (place, x) = (self.borrow_mut(place), self.arg_as(&args[1].1, &ty));

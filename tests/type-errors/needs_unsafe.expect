@@ -3,4 +3,5 @@ error[needs-unsafe]: `read` on a raw pointer needs `unsafe`
 error[needs-unsafe]: following a raw pointer needs `unsafe`
 error[needs-unsafe]: calling `first` needs `unsafe`
 error[needs-unsafe]: calling `write` needs `unsafe`
+error[needs-unsafe]: resizing memory needs `unsafe`
 error[needs-unsafe]: freeing memory needs `unsafe`

@@ -115,3 +115,30 @@ fn zeroed_blocks_are_zero() {
         unsafe { SmallBlocks.dealloc(block, layout) }
     }
 }
+
+/// Grows and shrinks across the sizes where another way is used, with nothing
+/// freed before and then with a block that is as large. A `realloc` of the
+/// system knows no large alignment, so those take their own way.
+#[test]
+fn large_blocks_keep_what_is_in_them() {
+    let sizes = [200, 256, 257, 5000, (1 << 22) - 1, 1 << 22, 9 << 20, 20 << 20, 5 << 20, 1 << 22, 300, 256, 10];
+    for round in 0..3 {
+        for align in [1, 16, 64, 1 << 15] {
+            let mut layout = Layout::from_size_align(100, align).unwrap();
+            let mut block = unsafe { SmallBlocks.alloc(layout) };
+            unsafe { block.write_bytes(9, 100) }
+            for (i, size) in sizes.into_iter().enumerate() {
+                let kept = size.min(layout.size());
+                block = unsafe { SmallBlocks.realloc(block, layout, size) };
+                assert!(!block.is_null() && block.addr() % align == 0);
+                layout = Layout::from_size_align(size, align).unwrap();
+                let all = unsafe {
+                    block.add(kept).write_bytes(9, size - kept);
+                    std::slice::from_raw_parts(block, size)
+                };
+                assert!(all.iter().all(|&b| b == 9), "round {round}, align {align}, size {i}: {size}");
+            }
+            unsafe { SmallBlocks.dealloc(block, layout) }
+        }
+    }
+}

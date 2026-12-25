@@ -8,4 +8,5 @@ let main () =
   print "#{p.read} #{*p} #{first p.as_const}"
   let mut b: Block<u32> = Block.new 1
   b.write 0 5
-  Intrinsics.free p 1
+  let q = Intrinsics.resize p 1 2
+  Intrinsics.free q 2
