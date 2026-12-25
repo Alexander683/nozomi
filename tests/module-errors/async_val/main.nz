@@ -1,0 +1,5 @@
+mod Pages
+
+let async main () =
+  print (Pages.load "a")
+  print (await Pages.later 1)

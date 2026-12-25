@@ -1,0 +1,26 @@
+/// What can't `await`, and what has nothing to await.
+let async show x = print x
+
+let plain () = await show "a"
+
+let main () = print "sync"
+
+let async tasks () =
+  show "b"
+  let x = await 5
+  let n = await "text".len
+  let f = fun () -> await show "c"
+  f ()
+  par for i in 0..10
+    await show "x"
+
+let async calm () =
+  await Task.scope fun tasks ->
+    tasks.spawn (Time.sleep (secs 1))
+
+let async two () : Result<(), Stopped> =
+  try Time.sleep (secs 1)
+  within (millis 5) (show "a")
+
+let async chained () = (show "a").len
+let async forgotten () = show "a"

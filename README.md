@@ -187,7 +187,7 @@ target/release/nozomi run examples/orders.nz
 
 | Command | What it does |
 | --- | --- |
-| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates and `par for` |
+| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates, `async` and `par for` |
 | `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory |
 | `nozomi build file.nz` | Makes a native program |
 | `nozomi check file.nz` | Reports every error and warning, without running anything |
@@ -207,7 +207,8 @@ More programs are in [`examples/`](examples).
 - **Rust crates**: macros, derives, async functions, and crates that lean on
   associated types, such as `nalgebra`.
 - **Nozomi libraries.** There is no package manager for them.
-- **Async, networking and C interop** are designed, but not built.
+- **Networking and C interop** are designed, but not built. `async` functions
+  and tasks work on one core, without channels.
 - **Editors** have no Nozomi plugin yet.
 
 ## Inside the Repo

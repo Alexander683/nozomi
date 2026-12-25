@@ -457,6 +457,65 @@ let main () =
 332833500 [2, 4, 6]
 ```
 
+## Waiting
+
+`let async` makes a function that can wait. Calling it gives a future, which
+does nothing until something awaits it: forgetting that is an error. `await`
+comes first, before `try` has a look at the result. A script can `await` too.
+
+```nozomi
+let async load (name: String) : Result<String, Stopped> =
+  try await Time.sleep (millis 5)
+  Ok "page #{name}"
+
+let async count (total: &mut u32) (time: Duration) =
+  _ = await Time.sleep time
+  total += 1
+
+let async main () =
+  let (a, b) = await join (load "a") (load "b")
+  print "#{a:?} #{b:?}"
+  let pages = await join_all (["x", "y", "z"].map load)
+  print pages.len
+  match await within (millis 5) (Time.sleep (secs 60)) with
+    | Ok () -> print "slept"
+    | Err e -> print "stopped: #{e}"
+  let mut total: u32 = 0
+  await Task.scope fun tasks ->
+    for i in 0..3
+      let text = "task #{i}"
+      tasks.spawn (say text i)
+    tasks.spawn (count &mut total (millis 1))
+  print total
+
+let async say (text: &String) i =
+  _ = await Time.sleep (millis (10 * i))
+  print text
+```
+
+```text
+Ok "page a" Ok "page b"
+3
+stopped: timed out
+task 0
+task 1
+task 2
+1
+```
+
+- `Task.scope` ends when all its tasks have ended. A task may borrow what is
+  outside the scope, and takes along what the scope made.
+- `tasks.spawn` in a scope that ends with a Result (`Ok ()`): the first task that
+  fails stops the others, and the scope gives its error.
+  `tasks.spawn_isolated` only writes the error to the log.
+- Being stopped is an ordinary `Err Stopped.Cancelled` or `Err Stopped.TimedOut` of
+  what is waiting, such as `Time.sleep`, so `try` cleans up.
+- `join a b` runs two at once, `try_join a b` stops at the first error,
+  `join_all xs` takes a Vector, and `race a b` gives the first result and stops the
+  other. The type of a future is `async T`.
+- All tasks share one thread: use `par for` for long calculations. A `fun` can't
+  `await`, and an `async` method can't be called through a `dyn`.
+
 ## Files, Modules and Crates
 
 A file is either a script, with statements at the top level, or it has a `main`.
@@ -520,7 +579,7 @@ types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 write a type for each `_`. A listed method borrows all of `self`, unless its line
 names the fields: `val note : &mut self { log } -> String -> ()`.
 
-`Set`, `List`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`,
+`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
 `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
@@ -545,10 +604,11 @@ value is marked with `!`, which isn't part of its name.
 | Whole numbers | `abs`, `pow n`, `min n`, `max n`, `u32.from x` (always fits), `u8.try_from x` (a Result), `u8.truncate_from x`, `u32.MAX`, `+%` wraps around |
 | Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `total_cmp x`, `f64.from n`, `f64.PI`. They have no `Ord`: `xs.sort_with f64.total_cmp` |
 | `char` | `is_digit`, `is_alphabetic`, `is_alphanumeric`, `is_whitespace`, `is_uppercase`, `is_lowercase`, `to_digit`, `lower`, `upper` |
+| `Time` | `secs n` and `millis n` make a Duration (`as_secs`, `as_millis`), `Time.now` an Instant (`elapsed`), `await Time.sleep d` |
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Deque`, `Heap`, `Json`, `List`, `Math`, `Random`, `Set` or `SortedMap`.
+`Deque`, `Heap`, `Json`, `List`, `Math`, `Random`, `Set`, `SortedMap` or `Time`.
 
 ## Habits That Give Errors
 
@@ -579,6 +639,7 @@ value is marked with `!`, which isn't part of its name.
 | `a & b`, `a \| b` on numbers | `a && b`, `a \|\| b` |
 | `a <> b`, `not x` | `a != b`, `!x` |
 | `loop { … }` | `while true` |
+| `load(x).await?` | `try await load x` |
 | `x.iter().map(f).collect()` | `x.map f` |
 
-There is no `panic`, `assert`, macro, `unsafe impl`, async or garbage collection.
+There is no `panic`, `assert`, macro, `unsafe impl` or garbage collection.

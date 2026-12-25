@@ -32,6 +32,11 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>),
     Range(Box<Ty>),
     Atomic(Box<Ty>),
+    /// `async T`: work that gives a `T` once it is awaited.
+    Future(Box<Ty>),
+    /// The tasks of a `Task.scope`, which fail with this type. It is `Unit` if
+    /// they can't.
+    Tasks(Box<Ty>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Tuple(Vec<Ty>),
@@ -63,6 +68,7 @@ impl Ty {
         match self {
             Ty::Param(p) if !out.contains(p) => out.push(p.clone()),
             Ty::Vector(t) | Ty::Range(t) | Ty::Atomic(t) | Ty::Option(t) => t.params(out),
+            Ty::Future(t) | Ty::Tasks(t) => t.params(out),
             Ty::Ref(t) | Ty::RefMut(t) | Ty::Ptr(t, _) => t.params(out),
             Ty::Map(a, b) | Ty::Result(a, b) => [a, b].iter().for_each(|t| t.params(out)),
             Ty::Tuple(ts) | Ty::Named(_, ts) => ts.iter().for_each(|t| t.params(out)),
@@ -91,6 +97,8 @@ impl std::fmt::Display for Ty {
             Ty::Map(k, v) => write!(f, "Map<{k}, {v}>"),
             Ty::Range(t) => write!(f, "Range<{t}>"),
             Ty::Atomic(t) => write!(f, "Atomic<{t}>"),
+            Ty::Future(t) => write!(f, "async {t}"),
+            Ty::Tasks(t) => write!(f, "Tasks<{t}>"),
             // `&T?` is an option with a borrow inside (D140).
             Ty::Option(t) if matches!(**t, Ty::RefMut(_) | Ty::Fn(..)) => write!(f, "({t})?"),
             Ty::Option(t) => write!(f, "{t}?"),
@@ -145,7 +153,7 @@ impl Program {
     }
     fn holds_in(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
         match t {
-            Ty::Ref(_) | Ty::RefMut(_) => true,
+            Ty::Ref(_) | Ty::RefMut(_) | Ty::Future(_) | Ty::Tasks(_) => true,
             Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => self.holds_in(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
@@ -234,6 +242,8 @@ pub struct Function {
     /// Its type parameters, with the traits they must have.
     pub generics: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Ty)>,
+    /// A call gives a future of `ret`.
+    pub is_async: bool,
     pub ret: Ty,
     pub body: Expr,
     pub span: Span,
@@ -293,7 +303,11 @@ impl Expr {
             Kind::Not(x) | Kind::Neg(x) | Kind::Dyn(x) | Kind::Return(x) | Kind::FromRust(_, x) | Kind::Each(_, x) => {
                 f(x)
             }
-            Kind::Closure { body, .. } => f(body),
+            Kind::Closure { body, .. } | Kind::Scope(_, body) | Kind::Await(body) => f(body),
+            Kind::Keeping(values, x) => {
+                values.iter_mut().for_each(|v| f(&mut v.1));
+                f(x);
+            }
             Kind::Index(a, b) | Kind::Arith(_, a, b, _) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
                 f(a);
                 f(b);
@@ -423,6 +437,14 @@ pub enum Kind {
         body: Box<Expr>,
         moves: bool,
     },
+
+    Await(Box<Expr>),
+    /// `Task.scope`: a future that runs this, where the name is its `Tasks`,
+    /// and then waits for those. A `return` in it leaves only this.
+    Scope(String, Box<Expr>),
+    /// A future, and the values that it borrows by these names. It takes them
+    /// along.
+    Keeping(Vec<(String, Expr)>, Box<Expr>),
 
     Tuple(Vec<Expr>),
     Vector(Vec<Expr>),

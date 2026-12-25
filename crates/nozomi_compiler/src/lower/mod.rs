@@ -12,7 +12,9 @@
 //! What this can't compile yet is an `unsupported` error, never wrong code.
 
 mod borrows;
+mod futures;
 pub(crate) use borrows::has_borrow;
+pub(crate) use functions::is_script;
 mod calls;
 pub(crate) use calls::section;
 mod dyn_values;
@@ -37,6 +39,7 @@ use crate::dyn_traits::{dyn_type, is_dyn};
 use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
+use futures::number;
 use parts::copied;
 use patterns::{alternatives, is_looked_at};
 use rust_calls::{is_rust, lent_items, starts_in_rust};

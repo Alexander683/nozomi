@@ -1,0 +1,92 @@
+enum LoadError
+  | Missing String
+  | Stop Stopped from
+
+struct User
+  name: String
+  age: u32
+
+let async load (name: &String) (time: u64) : Result<User, LoadError> =
+  try await Time.sleep (millis time)
+  fail .Missing name.clone if name.is_empty
+  Ok User { name: name.clone, age: 30 }
+
+let async both_names a b : Result<String, LoadError> =
+  let (x, y) = try await try_join (load a 10) (load b 5)
+  Ok "#{x.name} and #{y.name}"
+
+let async countdown (n: u32) : u32 =
+  if n == 0 then return 0
+  _ = await Time.sleep (millis 1)
+  1 + await countdown (n - 1)
+
+let async is_even (n: u32) : bool = if n == 0 then true else await is_odd (n - 1)
+let async is_odd (n: u32) : bool = if n == 0 then false else await is_even (n - 1)
+
+let async longest (a: &String) (b: &String) : &String =
+  _ = await Time.sleep (millis 1)
+  if a.len > b.len then a else b
+
+let async fill (out: &mut Vector<u32>) count =
+  for i in 0..count
+    _ = await Time.sleep (millis 1)
+    out.push i
+
+let async stubborn () : Result<(), Stopped> =
+  match await Time.sleep (secs 5) with
+    | Ok () -> print "slept"
+    | Err e -> print "stopped: #{e}"
+  Ok ()
+
+let async failing () : Result<(), Stopped> =
+  _ = await Time.sleep (millis 3)
+  Err Stopped.TimedOut
+
+let async main () =
+  match await load "Ana" 1 with
+    | Ok u -> print "#{u.name} #{u.age}"
+    | Err _ -> print "no"
+  match await both_names "Ana" "Bo" with
+    | Ok s -> print s
+    | Err _ -> print "no"
+  match await both_names "Ana" "" with
+    | Ok s -> print s
+    | Err (.Missing n) -> print "missing [#{n}]"
+    | Err (.Stop e) -> print "stopped #{e}"
+  match await within (millis 5) (load "Cy" 1000) with
+    | Ok u -> print u.name
+    | Err (.Missing n) -> print "missing #{n}"
+    | Err (.Stop e) -> print "stopped #{e}"
+  match await race (load "slow" 500) (load "fast" 2) with
+    | Ok u -> print u.name
+    | Err _ -> print "no"
+  print (await countdown 20)
+  print (await is_even 11)
+  let (a, b) = ("pear".clone, "banana".clone)
+  print (await longest a b)
+  let mut numbers = []
+  await fill &mut numbers 4
+  print "#{numbers:?}"
+  let later = longest a b
+  print (await later)
+  let all: Vector<async u32> = [countdown 3, countdown 1, countdown 2]
+  print "#{await join_all all:?}"
+  let r = await Task.scope fun tasks ->
+    tasks.spawn stubborn
+    tasks.spawn failing
+    Ok ()
+  match r with
+    | Ok () -> print "fine"
+    | Err e -> print "scope: #{e}"
+  await Task.scope fun tasks ->
+    tasks.spawn_isolated failing
+    for name in ["p", "q"]
+      let shout = name.upper
+      tasks.spawn (say shout)
+  let start = Time.now
+  let nested = await within (millis 10) (within (secs 10) (Time.sleep (secs 20)))
+  print "#{nested:?} #{start.elapsed.as_secs < 15.0}"
+  print (secs 90)
+  print (millis 1500)
+
+let async say text = print text

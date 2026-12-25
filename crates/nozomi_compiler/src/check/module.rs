@@ -94,7 +94,7 @@ impl<'a> Checker<'a> {
         let known = crate::builtins::is_builtin_type(name)
             || name.contains('.')
             || is_dyn(name)
-            || matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering");
+            || matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering" | "Tasks" | ASYNC);
         let message = format!("there is no type `{name}`");
         if !known && !self.errors.iter().any(|e| e.message == message) {
             self.error("unknown-type", span, message).help = elsewhere(name).map(|t| format!("here it is `{t}`"));
@@ -275,7 +275,7 @@ impl<'a> Checker<'a> {
                 | Stmt::Val(_)
                 | Stmt::Const { .. } => {}
                 other => {
-                    self.ret.push(RetCtx { ret: Ty::Error });
+                    self.ret.push(RetCtx { ret: Ty::Error, awaits: Awaits::Yes });
                     self.stmt(other);
                     self.ret.pop();
                 }
@@ -780,6 +780,7 @@ impl<'a> Checker<'a> {
             Some(t) => self.conv_type(t, &generics, &def.span),
             None => self.fresh(Kind::Any, &def.span),
         };
+        let ret = if def.is_async { future(ret) } else { ret };
         self.fn_generics.insert(def, generics);
         Ty::Fn(params, Box::new(ret))
     }
@@ -816,6 +817,11 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_fn_body(&mut self, def: &'a FnDef, params: &[FnParam], ret: &Ty) {
+        // What a `return` gives.
+        let ret = match ret {
+            Ty::Con(n, awaited) if def.is_async && n == ASYNC => &awaited[0],
+            ret => ret,
+        };
         self.scopes.push(HashMap::new());
         let jumps = std::mem::replace(&mut self.jumps, Jumps::OutsideLoops);
         self.generics.push(self.fn_generics.get(&(def as *const _)).cloned().unwrap_or_default());
@@ -846,7 +852,14 @@ impl<'a> Checker<'a> {
         }
         self.note_result(def, ret);
         let fallible = crate::eval::fn_is_fallible(def);
-        self.ret.push(RetCtx { ret: ret.clone() });
+        let is_script = crate::lower::is_script(def);
+        self.is_async |= def.is_async;
+        let awaits = match def.is_async {
+            true => Awaits::Yes,
+            false if is_script => Awaits::AtTop,
+            false => Awaits::No,
+        };
+        self.ret.push(RetCtx { ret: ret.clone(), awaits });
         let body = self.infer(&def.body);
         self.no_last_return(&def.body);
         // D318: a fallible body that ends in a statement ends with `Ok ()`.
@@ -857,6 +870,10 @@ impl<'a> Checker<'a> {
         } else {
             let span = last_expr_span(&def.body);
             self.expect(ret, &body, &span);
+            let is_main = def.name == "main";
+            if def.ret.is_none() && (def.is_async || is_main) && self.is_future(&body) {
+                self.unused_future(&span, "run it with `await`: the function gives its result, not another future");
+            }
         }
         self.jumps = jumps;
         self.generics.pop();

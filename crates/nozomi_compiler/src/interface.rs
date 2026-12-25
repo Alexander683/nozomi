@@ -234,7 +234,8 @@ impl Draft<'_> {
         if parts.is_empty() {
             parts.push("()".into());
         }
-        parts.push(self.ty(f.ret.as_ref(), of));
+        let is_async = if f.is_async { "async " } else { "" };
+        parts.push(format!("{is_async}{}", self.ty(f.ret.as_ref(), of)));
         let is_unsafe = if f.is_unsafe { "unsafe " } else { "" };
         format!("{is_unsafe}val {}{} : {}", f.name, self.generics(f), parts.join(" -> "))
     }

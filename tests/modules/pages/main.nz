@@ -1,0 +1,6 @@
+mod Pages
+
+let async main () =
+  let page = await Pages.load "home"
+  print (Pages.title page)
+  print (await Pages.later 4)

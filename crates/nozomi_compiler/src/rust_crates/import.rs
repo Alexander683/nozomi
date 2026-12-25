@@ -767,6 +767,7 @@ impl Importer {
     fn declaration(&self, name: &str, params: &[RustTy], ret: &RustTy) -> FnDef {
         FnDef {
             is_unsafe: false,
+            is_async: false,
             name: name.into(),
             generics: vec![],
             receiver: None,
@@ -972,6 +973,7 @@ impl Importer {
             .collect::<Vec<_>>();
         let def = FnDef {
             is_unsafe: header("is_unsafe"),
+            is_async: false,
             name: name.into(),
             generics: generics.iter().map(|g| g.name.clone()).collect(),
             receiver,

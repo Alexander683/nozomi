@@ -107,6 +107,9 @@ pub struct TraitDef {
 pub struct FnDef {
     /// `unsafe let`: a call must be inside `unsafe`.
     pub is_unsafe: bool,
+    /// `let async`: a call gives a future, and `ret` is what awaiting that
+    /// gives.
+    pub is_async: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub receiver: Option<Receiver>,
@@ -224,6 +227,16 @@ pub enum Type {
         ret: Box<Type>,
     },
     Infer,
+}
+
+/// The name of the type `async T`: a path with one argument. As a word of the
+/// language it can't be the name of another type.
+pub const ASYNC: &str = "async";
+
+impl Type {
+    pub fn is_async(&self) -> bool {
+        matches!(self, Type::Path { segments, .. } if *segments == [ASYNC])
+    }
 }
 
 // ------------------------------------------------------------- statements

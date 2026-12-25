@@ -1,0 +1,2 @@
+let async load name = "#{name}!"
+let later (n: u32) : u32 = n

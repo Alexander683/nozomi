@@ -1,0 +1,38 @@
+struct Duration deriving Copy, Eq, Ord
+  nanos: u64
+
+impl Display for Duration
+  let fmt &self =
+    let units: Vector<(u64, String)> = [(1000000000, "s"), (1000000, "ms"), (1000, "us")]
+    for (size, unit) in &units
+      next if self.nanos < size
+      return "#{self.nanos / size}#{unit}" if self.nanos % size == 0
+      return "#{(f64.from self.nanos) / (f64.from size):.2}#{unit}"
+    "#{self.nanos}ns"
+
+impl Duration
+  let as_secs &self = f64.from self.nanos / 1000000000.0
+  let as_millis &self = self.nanos / 1000000
+
+let secs count = Duration { nanos: count * 1000000000 }
+let millis count = Duration { nanos: count * 1000000 }
+
+struct Instant deriving Copy, Eq, Ord
+  nanos: u64
+
+impl Instant
+  let elapsed &self = Duration { nanos: Intrinsics.now - self.nanos }
+
+let now () = Instant { nanos: Intrinsics.now }
+
+impl Display for Stopped
+  let fmt &self =
+    match self with
+      | .Cancelled -> "cancelled"
+      | .TimedOut -> "timed out"
+
+let async sleep (time: Duration) =
+  match await Intrinsics.sleep time.nanos with
+    | 0 -> Ok ()
+    | 1 -> Err Stopped.Cancelled
+    | _ -> Err Stopped.TimedOut

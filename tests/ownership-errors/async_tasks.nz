@@ -1,0 +1,101 @@
+/// A task goes on until its scope ends, so what it borrows must too.
+let async show (x: &String) = print x
+let async add (x: &mut Vector<u32>) = x.push 1
+
+let made_here () =
+  let text = "text".clone
+  show text
+
+let spawn_own (tasks: &mut Tasks<()>) (flag: bool) =
+  if flag then
+    let own = "own".clone
+    let r = &own
+    tasks.spawn (show r)
+    return
+  print "x"
+
+let spawn_one (tasks: &mut Tasks<()>) (extra: &String) = tasks.spawn (show extra)
+
+struct Held
+  tasks: &mut Tasks<()>
+
+let async in_a_loop () =
+  await Task.scope fun tasks ->
+    let mut i: u32 = 0
+    while i < 2
+      let name = "n#{i}"
+      tasks.spawn (show name)
+      print name
+      i += 1
+
+let async in_an_if () =
+  await Task.scope fun tasks ->
+    if true then
+      let name = "abc".clone
+      let r = &name
+      tasks.spawn (show r)
+    for _ in 0..3
+      _ = await Time.sleep (millis 1)
+
+let async twice_mut () =
+  let mut all = []
+  await Task.scope fun tasks ->
+    tasks.spawn (add &mut all)
+    tasks.spawn (add &mut all)
+  print "#{all:?}"
+
+let async in_a_function () =
+  await Task.scope fun tasks ->
+    let text = "text".clone
+    spawn_one &mut tasks text
+
+let async return_early (flag: bool) : Result<(), Stopped> =
+  await Task.scope fun tasks ->
+    let text = "text".clone
+    let r = &text
+    tasks.spawn (show r)
+    return Ok () if flag
+    Ok ()
+
+let async in_a_field () =
+  await Task.scope fun tasks ->
+    let held = Held { tasks: &mut tasks }
+    if true then
+      let own = "own".clone
+      let r = &own
+      held.tasks.spawn (show r)
+    for _ in 0..3
+      _ = await Time.sleep (millis 1)
+
+let async changed () =
+  let mut n: u32 = 0
+  await Task.scope fun tasks ->
+    tasks.spawn (Task.scope fun inner -> print n)
+    n += 1
+
+let async moved () =
+  await Task.scope fun tasks ->
+    let name = "abc".clone
+    tasks.spawn (Task.scope fun inner -> print name)
+    print name
+
+let async outer_tasks () =
+  await Task.scope fun tasks ->
+    let each = fun (name: String) -> tasks.spawn (print_later name)
+    each "x".clone
+    await Task.scope fun inner -> tasks.spawn (print_later "y")
+
+let async print_later name = print name
+
+let async main () =
+  await made_here
+  await Task.scope fun tasks -> spawn_own &mut tasks true
+  await in_a_loop
+  await in_an_if
+  await twice_mut
+  await in_a_function
+  _ = await return_early true
+  await in_a_field
+  await changed
+  await moved
+  await outer_tasks

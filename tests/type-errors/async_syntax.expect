@@ -1,0 +1,4 @@
+error[no-dyn]: there can't be a `dyn Loaded`: `load` is `async`
+error[syntax]: `async fun` isn't supported yet
+error[statement-beside-main]: this file has a `main`, so nothing runs outside its functions
+error[syntax]: only a function can be `async`

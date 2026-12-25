@@ -1,0 +1,32 @@
+/// Waiting, deadlines and measuring time.
+///
+/// A length of time.
+struct Duration
+
+impl Duration
+  val as_secs : &self -> f64
+  /// Whole milliseconds. What is left over is dropped.
+  val as_millis : &self -> u64
+
+/// Known everywhere, without the `Time`.
+val secs : u64 -> Duration
+/// Known everywhere, without the `Time`.
+val millis : u64 -> Duration
+
+/// A moment, only good for measuring how long something takes.
+struct Instant
+
+impl Instant
+  val elapsed : &self -> Duration
+
+val now : () -> Instant
+
+/// Why an operation that waits gave up. Known everywhere.
+enum Stopped deriving Copy, Eq
+  /// Its `race` is won by the other one, or a task next to it failed.
+  | Cancelled
+  /// It is in a `within`, and that time is over.
+  | TimedOut
+
+/// Gives the other tasks a turn for this long.
+val sleep : Duration -> async Result<(), Stopped>

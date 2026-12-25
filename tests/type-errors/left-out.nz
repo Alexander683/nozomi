@@ -1,14 +1,7 @@
-/// Nothing in Nozomi has a lifetime, and `async` is not there yet.
+/// Nothing in Nozomi has a lifetime.
 struct Part<'a>
   text: &'a String
 
 let longer<'a> (a: &'a String) (b: &'a String) : &'a String = if a.len > b.len then a else b
 
-async let load () = 1
-
 let main () = print (longer "a" "bc")
-
-let async save (name: String) = name
-
-trait Loaded
-  val load : &self -> async String

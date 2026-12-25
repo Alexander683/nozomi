@@ -1,0 +1,9 @@
+struct Page
+  name: String
+
+let async load name = Page { name }
+
+let title page = page.name.upper
+
+let later n = twice n
+let async twice (n: u32) = n * 2

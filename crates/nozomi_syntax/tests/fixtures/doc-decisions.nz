@@ -64,7 +64,7 @@ let async echo (mut socket) wait =
   Ok ()
 
 let async serve listener wait =
-  await Task.scope (async fun scope ->
+  await Task.scope (fun scope ->
     while !wait.is_cancelled
       let (socket, peer) = try await listener.accept wait else .Io
       Log.info "connection from #{peer}"

@@ -1,0 +1,2 @@
+error[interface-mismatch]: `load` doesn't match its interface
+error[interface-mismatch]: `later` doesn't match its interface

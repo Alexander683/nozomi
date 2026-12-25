@@ -1,0 +1,21 @@
+home/1 home/2
+1
+4
+again: try 0
+again: try 1
+200
+again: try 1
+200
+[3, 5, 7]
+["ONE+end", "THREE+end", "FIFTEEN+end"]
+["one!", "three!", "fifteen!"]
+made!
+["x!", "y!"]
+42
+one 0
+three 0
+fifteen 0
+one 1
+three 1
+fifteen 1
+end

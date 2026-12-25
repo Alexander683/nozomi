@@ -103,6 +103,7 @@ impl<'a> Lowerer<'a> {
                 }
                 std(n, xs, ty)
             }
+            Ty::Tasks(_) => self.spawn(recv, name, &a(0), span),
             Ty::Atomic(t) => {
                 let n = match name {
                     "load" => "atomic.load",

@@ -72,6 +72,10 @@ pub struct FnParam {
 fn con(name: &str) -> Ty {
     Ty::Con(name.to_string(), vec![])
 }
+/// `async T`
+fn future(awaited: Ty) -> Ty {
+    Ty::Con(ASYNC.into(), vec![awaited])
+}
 fn unit() -> Ty {
     Ty::Tuple(vec![])
 }
@@ -254,6 +258,19 @@ enum Deferred {
         to: Ty,
         span: Span,
     },
+    /// `tasks.spawn child`: it gives `()`, or a `Result` with the error of the
+    /// scope.
+    Spawn {
+        child: Ty,
+        error: Ty,
+        span: Span,
+    },
+    /// `Task.scope`: its `result` has the errors of its tasks.
+    Scope {
+        result: Ty,
+        error: Ty,
+        span: Span,
+    },
     /// `result` is the `T.Item` of `T`, once that is known.
     Item {
         of: Ty,
@@ -300,6 +317,18 @@ impl Jumps {
 
 struct RetCtx {
     ret: Ty,
+    /// Can it `await`?
+    awaits: Awaits,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Awaits {
+    No,
+    /// A `fun`.
+    Closure,
+    Yes,
+    /// The statements of a script, which become `async` when one does.
+    AtTop,
 }
 
 /// What the checker learned that the interpreter uses: the integer type of
@@ -316,6 +345,8 @@ pub struct Facts {
     pub map_entries: HashMap<Span, String>,
     /// The program has a `par for`, which the interpreter runs on one core.
     pub is_parallel: bool,
+    /// Has it an `async` function or an `await`?
+    pub is_async: bool,
 }
 
 /// Every type the checker found, for the backends (`lower/`). Nodes are
@@ -350,6 +381,8 @@ pub struct Typed<'a> {
     pub asked: HashMap<Span, Ty>,
     /// The type of each function in an `impl` that has no `self`.
     pub self_types: HashMap<*const FnDef, Ty>,
+    /// Does the script `await` outside its functions?
+    pub awaits_at_top: bool,
 }
 
 /// `type Item = u32` in an `impl`, by the type's name and its own.
@@ -435,6 +468,12 @@ pub struct Checker<'a> {
     /// `m[k].push x`: the type an entry starts as (D267).
     map_entries: Vec<(Span, Ty)>,
     is_parallel: bool,
+    is_async: bool,
+    awaits_at_top: bool,
+    /// The next closure is the one that `Task.scope` takes.
+    is_scope: bool,
+    /// The error type of each task scope whose result has none.
+    calm_scopes: Vec<(Ty, Span)>,
     /// How many values the variant about to be checked is given.
     variant_args: usize,
     jumps: Jumps,
@@ -477,6 +516,7 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
         }
     }
     facts.is_parallel = c.is_parallel;
+    facts.is_async = c.is_async;
     for (span, t) in std::mem::take(&mut c.map_entries) {
         match c.resolve(&t) {
             Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => {
@@ -555,6 +595,10 @@ impl<'a> Checker<'a> {
             generics: Vec::new(),
             map_entries: Vec::new(),
             is_parallel: false,
+            is_async: false,
+            is_scope: false,
+            awaits_at_top: false,
+            calm_scopes: Vec::new(),
             variant_args: 0,
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
@@ -616,6 +660,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        t.awaits_at_top = self.awaits_at_top;
         t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
         t.asked = std::mem::take(&mut self.asked);
@@ -712,10 +757,22 @@ impl<'a> Checker<'a> {
                 e.help = e.fix.is_none().then(|| "give it its arguments".into());
                 continue;
             }
+            if self.is_future(&t) {
+                self.unused_future(&span, "run it here with `await`, or next to other tasks with `tasks.spawn`");
+                continue;
+            }
             let shown = self.show(&t);
             let e = self.error("unused-result", &span, format!("this gives a `{shown}` that nothing uses"));
             e.help = Some("use it, or throw it away with `_ = …`".into());
             e.fix = Fix::insert(Applies::Maybe, span.start, "_ = ");
+        }
+        for (error, span) in std::mem::take(&mut self.calm_scopes) {
+            let error = self.resolve(&error);
+            if !matches!(error, Ty::Var(_) | Ty::Error) && error != unit() {
+                let error = self.show(&error);
+                let message = format!("a task in this scope can fail with a `{error}`, and the scope doesn't say so");
+                self.error("type-mismatch", &span, message).help = Some("end the scope with `Ok ()`".into());
+            }
         }
         for (span, n, t) in std::mem::take(&mut self.int_lits) {
             if let Ty::Con(name, _) = self.resolve(&t) {

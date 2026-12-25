@@ -16,6 +16,11 @@ fn is_concrete(t: &check::Ty) -> bool {
     }
 }
 
+/// Is it the `main` that `link.rs` made of a script's statements?
+pub(crate) fn is_script(def: &FnDef) -> bool {
+    def.name == "main" && def.span == def.body.span
+}
+
 impl<'a> Lowerer<'a> {
     pub(super) fn program(&mut self, main: Option<&'a FnDef>, roots: &[Root<'a>]) -> Program {
         let mut p = Program { crates: self.crates.clone(), ..Program::default() };
@@ -183,6 +188,13 @@ impl<'a> Lowerer<'a> {
     ) -> (String, Vec<Ty>, Ty) {
         let sig = self.t.fns[&(def as *const _)].clone();
         let check::Ty::Fn(ps, r) = &sig else { unreachable!() };
+        let awaited = |r: &'_ check::Ty| match r {
+            check::Ty::Con(_, args) if def.is_async => args[0].clone(),
+            r => r.clone(),
+        };
+        let r = &awaited(r);
+        // What a call gives.
+        let given = |ret: Ty| if def.is_async { Ty::Future(bx(ret)) } else { ret };
         // A local function shares the type arguments of the function around it.
         let mut subst = if local.is_some() { self.cx.subst.clone() } else { Subst::default() };
         let mut actual: Vec<Ty> = actual.iter().map(|t| t.strip().clone()).collect();
@@ -212,8 +224,10 @@ impl<'a> Lowerer<'a> {
         for (p, a) in ps.iter().zip(&actual) {
             self.learn(&p.ty, a, &mut subst);
         }
-        if let Some(h) = hint {
-            self.learn(r, h, &mut subst);
+        match hint {
+            Some(Ty::Future(h)) if def.is_async => self.learn(r, h, &mut subst),
+            Some(h) => self.learn(r, h, &mut subst),
+            None => {}
         }
         // In a `Map<K, &V>` the value to insert is a borrow.
         for (p, a) in ps.iter().zip(&mut actual) {
@@ -270,7 +284,7 @@ impl<'a> Lowerer<'a> {
             })
             .collect();
         if let Some(name) = self.names.get(&key) {
-            return (name.clone(), params, ret);
+            return (name.clone(), params, given(ret));
         }
         if matches!(&ret, Ty::Ref(_) | Ty::RefMut(_)) && !params.iter().any(|t| self.holds(t)) {
             let message = format!("`{}` returns a borrow, but none of its parameters is one", def.name);
@@ -297,7 +311,7 @@ impl<'a> Lowerer<'a> {
             self_name,
             local: local.cloned(),
         });
-        (name, params, ret)
+        (name, params, given(ret))
     }
 
     pub(super) fn function(&mut self, job: Job<'a>) -> Function {
@@ -396,6 +410,7 @@ impl<'a> Lowerer<'a> {
             name: job.name,
             generics: job.generics,
             params,
+            is_async: def.is_async || is_script(def) && self.t.awaits_at_top,
             ret,
             body,
             span: def.span.clone(),

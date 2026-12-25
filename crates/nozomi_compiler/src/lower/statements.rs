@@ -58,6 +58,7 @@ impl<'a> Lowerer<'a> {
                     }
                     None => self.expr(value, None),
                 };
+                let x = if matches!(x.ty, Ty::Future(_)) { self.kept(x, None) } else { x };
                 let simple = matches!(pat.kind, PatKind::Bind { .. });
                 let value = if simple {
                     self.take(x)
