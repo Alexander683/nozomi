@@ -1,0 +1,49 @@
+/// A trait that builds on others: its methods and bounds bring theirs.
+trait Named
+  val name : &self -> String
+
+trait Shape: Named + Clone
+  val area : &self -> u32
+  default val describe : &self -> String
+  let describe &self = "#{self.name} of #{self.area}"
+
+trait Solid: Shape + Eq
+  val height : &self -> u32
+  default val volume : &self -> u32
+  let volume &self = self.area * self.height
+
+struct Square deriving Clone, Eq
+  side: u32
+
+impl Named for Square
+  let name &self = "square"
+
+impl Shape for Square
+  let area &self = self.side * self.side
+
+struct Box deriving Clone, Eq
+  base: Square
+  high: u32
+
+impl Named for Box
+  let name &self = "box"
+
+impl Shape for Box
+  let area &self = self.base.area
+  let describe &self = "a #{self.name}, #{self.volume} inside"
+
+impl Solid for Box
+  let height &self = self.high
+
+let show<T: Shape> (shape: &T) =
+  let copy = shape.clone
+  "#{copy.name}: #{shape.describe}"
+
+let same<T: Solid> (a: &T) (b: &T) = "#{a.name} #{a == b} #{a.area + b.volume}"
+
+let main () =
+  let square = Square { side: 2 }
+  let box = Box { base: square.clone, high: 3 }
+  print (show square)
+  print (show box)
+  print (same box (Box { base: square, high: 3 }))

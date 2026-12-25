@@ -1,0 +1,14 @@
+mod Shapes
+
+struct Square
+  side: f64
+
+impl Shapes.Named for Square
+  let name &self = "square"
+
+impl Shapes.Shape for Square
+  let area &self = self.side * self.side
+
+let describe<T: Shapes.Shape> (shape: &T) = "#{shape.name} #{shape.area}"
+
+let main () = print (describe (Square { side: 2.0 }))

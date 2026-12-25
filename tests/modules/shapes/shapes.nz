@@ -1,0 +1,5 @@
+trait Named
+  val name : &self -> String
+
+trait Shape: Named
+  val area : &self -> f64
