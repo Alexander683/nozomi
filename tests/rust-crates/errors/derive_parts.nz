@@ -1,0 +1,22 @@
+use Nozomi.Set
+use Rust.shapes.pack
+
+struct Plain
+  x: u32
+
+struct Bad deriving Rust.shapes.Part
+  inside: Vector<Plain>
+  known: Set<u32>
+  lent: &String
+  fine: Map<String, (u32, char?)>
+
+struct Loud deriving Rust.shapes.Part
+  x: u32
+
+impl Drop for Loud
+  let drop &mut self = print "bye"
+
+struct Short deriving Part
+  x: u32
+
+let main () = print (pack true).count

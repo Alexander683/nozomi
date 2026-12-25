@@ -694,6 +694,15 @@ crate, list it under `[rust]` in `package.toml`, and write `use Rust.regex.Regex
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
 a number in it: `Matrix<f64, 2, 3>`.
 
+A Rust derive is written by its path, with no `use`:
+`struct User deriving Rust.serde.Serialize, Rust.serde.Deserialize`. Then
+`Rust.serde_json.to_string` and `from_str` work with a `User`. Its fields can be numbers, text, Vectors, Maps,
+Options, tuples, and types with the same derive, but no borrows. Rust gets a copy
+of the value with its own types in it, and a `HashMap` for a Map, so the order of
+a Map is lost there. The functions of the derived trait are there too: `Args.parse`
+for `deriving Rust.clap.Parser`. Rust macros, and attributes such as
+`#[serde(rename)]`, can't be used.
+
 ## Tests
 
 A test is a function with `#[test]` above it, next to the code it is about. It

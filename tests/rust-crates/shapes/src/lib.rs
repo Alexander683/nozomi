@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+pub use shapes_base::*;
+
 mod hidden;
 pub use hidden::{Hidden, twice as double};
 
@@ -871,4 +873,99 @@ impl Matrix<f64, 2, 2> {
     pub fn determinant(&self) -> f64 {
         self.rows[0][0] * self.rows[1][1] - self.rows[0][1] * self.rows[1][0]
     }
+}
+
+/// A trait with a derive of the same name.
+pub trait Part: Sized {
+    fn shown(&self) -> String;
+    fn blank() -> Self;
+    /// Changes `self` and gives back what it was.
+    fn clear(&mut self) -> Self {
+        std::mem::replace(self, Self::blank())
+    }
+    fn both(self, other: &Self) -> String {
+        format!("{} and {}", self.shown(), other.shown())
+    }
+}
+pub use shapes_derive::Part;
+#[doc(hidden)]
+pub use shapes_derive::Silent;
+
+macro_rules! part {
+    ($($t:ty),*) => {$(
+        impl Part for $t {
+            fn shown(&self) -> String { format!("{self:?}") }
+            fn blank() -> Self { Default::default() }
+        }
+    )*};
+}
+part!(u32, i64, f64, bool, char, String);
+impl<T: Part> Part for Vec<T> {
+    fn shown(&self) -> String {
+        format!("[{}]", self.iter().map(Part::shown).collect::<Vec<_>>().join("; "))
+    }
+    fn blank() -> Self {
+        vec![T::blank()]
+    }
+}
+impl<T: Part> Part for Option<T> {
+    fn shown(&self) -> String {
+        self.as_ref().map_or("-".into(), Part::shown)
+    }
+    fn blank() -> Self {
+        None
+    }
+}
+impl<T: Part> Part for Box<T> {
+    fn shown(&self) -> String {
+        T::shown(self)
+    }
+    fn blank() -> Self {
+        Box::new(T::blank())
+    }
+}
+impl<A: Part, B: Part> Part for (A, B) {
+    fn shown(&self) -> String {
+        format!("({}, {})", self.0.shown(), self.1.shown())
+    }
+    fn blank() -> Self {
+        (A::blank(), B::blank())
+    }
+}
+impl<V: Part> Part for HashMap<String, V> {
+    fn shown(&self) -> String {
+        let mut all: Vec<_> = self.iter().map(|(k, v)| format!("{k}={}", v.shown())).collect();
+        all.sort();
+        format!("{{{}}}", all.join(" "))
+    }
+    fn blank() -> Self {
+        HashMap::new()
+    }
+}
+
+/// A generic type that holds one.
+#[derive(Clone)]
+pub struct Packed<T: Part> {
+    pub part: T,
+    pub count: u32,
+}
+pub fn pack<T: Part>(part: T) -> Packed<T> {
+    Packed { part, count: 1 }
+}
+impl<T: Part> Packed<T> {
+    pub fn show(&self) -> String {
+        self.part.shown()
+    }
+    pub fn open(self) -> T {
+        self.part
+    }
+}
+pub fn blank_out<T: Part>(part: &mut T) {
+    part.clear();
+}
+pub fn keep<T: Part>(parts: Vec<T>, test: impl Fn(&T) -> bool) -> Vec<T> {
+    parts.into_iter().filter(|p| test(p)).collect()
+}
+pub fn read<T: Part>(is_there: bool) -> std::result::Result<T, String> {
+    if is_there { Ok(T::blank()) } else { Err("nothing".into()) }
 }

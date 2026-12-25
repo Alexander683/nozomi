@@ -1,0 +1,10 @@
+/// `shapes` shows what is in another crate as its own.
+use Rust.shapes.Deepen
+use Rust.shapes.Depth
+use Rust.shapes.deepest
+use Rust.shapes.units.FATHOM
+
+let main () =
+  let start: f64 = 2.0
+  let all: Vector<Depth> = [start.deepen 1.5, Depth { meters: FATHOM }]
+  print "#{deepest all:?}"

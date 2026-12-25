@@ -11,7 +11,7 @@ use crate::rust_crates::{Path, RustFn, Text};
 /// Text, a list or anything else that has to be put back after a call that
 /// changes it.
 fn is_swapped(t: &RustTy) -> bool {
-    matches!(t, RustTy::Ref(true, t) if matches!(**t, RustTy::Text(Text::String) | RustTy::Vec(_)))
+    matches!(t, RustTy::Ref(true, t) if matches!(**t, RustTy::Text(Text::String) | RustTy::Vec(_) | RustTy::Twin(_)))
 }
 /// The Nozomi type of a Rust value that is taken whole.
 fn owned(t: &RustTy) -> Ty {
@@ -37,7 +37,7 @@ fn owned(t: &RustTy) -> Ty {
         RustTy::Fn(ps, r) => Ty::Fn(ps.iter().map(owned).collect(), one(r)),
         RustTy::Error => Ty::Error,
         RustTy::Named(n, args) => Ty::Named(n.clone(), args.iter().map(owned).collect()),
-        RustTy::Core(t) => t.clone(),
+        RustTy::Core(t) | RustTy::Twin(t) => t.clone(),
     }
 }
 /// An error's message. That of a thread that stopped has none.
@@ -46,6 +46,20 @@ fn error_from(x: &str) -> String {
         "{{ use nz::{{RustDisplay, RustName}}; let mut text = nz::text(\"\"); \
          (&nz::Rusty(&{x})).displayed(\"a Rust error\", &mut text); nz::error_new(text) }}"
     )
+}
+/// A name that Rust has another use for is written `r#ref`.
+fn rust_word(name: &str) -> String {
+    const WORDS: &[&str] = &[
+        "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do", "dyn", "else", "enum",
+        "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod",
+        "move", "mut", "override", "priv", "pub", "ref", "return", "static", "struct", "trait", "true", "try", "type",
+        "typeof", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+    ];
+    if WORDS.contains(&name) {
+        format!("r#{name}")
+    } else {
+        name.to_string()
+    }
 }
 const LIST: &str = "collect::<Vector<_>>()";
 const RUST_LIST: &str = "collect::<::std::vec::Vec<_>>()";
@@ -89,6 +103,7 @@ impl Printer<'_> {
                 format!("{}{}", t.path, angled(&inside))
             }
             RustTy::Core(t) => self.ty(t),
+            RustTy::Twin(t) => self.twin_path(t),
             RustTy::Iter(_) | RustTy::Impl(_) | RustTy::Fn(..) | RustTy::Error | RustTy::Param(_) => "_".into(),
         }
     }
@@ -219,7 +234,11 @@ impl Printer<'_> {
             let v = self.fresh("own");
             put!(self, "{}let {v}_at = ", if names.is_empty() { "{ " } else { "" });
             self.expr(&xs[*i]);
-            let given = self.give(&format!("::std::mem::take({v}_at)"), inside);
+            let own = match &**inside {
+                RustTy::Twin(_) => format!("(*{v}_at).clone()"),
+                _ => format!("::std::mem::take({v}_at)"),
+            };
+            let given = self.give(&own, inside);
             put!(self, "; let mut {v} = {given}; ");
             names.insert(*i, v);
         }
@@ -375,6 +394,7 @@ impl Printer<'_> {
             RustTy::Box(t) => format!("Box::new({})", self.give(x, t)),
             RustTy::Range(_) | RustTy::AnyRange(_) => format!("nz::rust_range({x})"),
             RustTy::Error => format!("nz::rust_error({x})"),
+            RustTy::Twin(t) => format!("to_rust_{}({x})", self.names[t]),
             _ => x.to_string(),
         }
     }
@@ -475,6 +495,7 @@ impl Printer<'_> {
                     self.take(&inside, &RustTy::Ref(m, t.clone()))
                 }
                 (RustTy::Ref(..), RustTy::Error) => error_from(x),
+                (RustTy::Ref(..), t @ RustTy::Twin(_)) => self.take(&format!("(*{x}).clone()"), t),
                 (RustTy::Ref(..), RustTy::Range(_)) => format!("nz::range_from({x}.clone())"),
                 (RustTy::Ref(..), _) => x.to_string(),
                 // `&Option<T>` is taken as an `Option<&T>`.
@@ -515,8 +536,91 @@ impl Printer<'_> {
             RustTy::Impl(t) => format!("(Box::new({x}) as {})", self.rust_ty(t)),
             RustTy::Range(_) => format!("nz::range_from({x})"),
             RustTy::Error => error_from(x),
+            RustTy::Twin(t) => format!("from_rust_{}({x})", self.names[t]),
             _ => x.to_string(),
         }
+    }
+
+    // ------------------------------------------------------------- twins
+
+    fn twin_path(&self, t: &Ty) -> String {
+        let Ty::Named(n, _) = t else { unreachable!("only a type with a name has a derive") };
+        format!("crate::rust_{}::{}", self.names[t], crate::link::short_name(n))
+    }
+    /// The Rust type that has the derives of `t`, and the way there and back.
+    pub(super) fn twin(&mut self, t: &TypeDef) {
+        let Ty::Named(n, _) = &t.ty else { return };
+        let Some(derives) = self.crates.derives.get(n).filter(|_| self.program.twins.contains(&t.ty)) else { return };
+        let start = self.out.len();
+        let (name, twin, short) = (self.names[&t.ty].clone(), self.twin_path(&t.ty), crate::link::short_name(n));
+        let paths = derives.paths.iter().map(|p| p.as_str());
+        let paths: Vec<&str> = paths.chain(t.cloneable.then_some("Clone")).collect();
+        put!(self, "mod rust_{name} {{\n    #[derive({})]\n    pub ", paths.join(", "));
+        // The parts of a value, their names in Rust, and what is in them.
+        let part = |s: &Self, f: &Field, x: &str, way: fn(&Self, &str, &RustTy) -> String| {
+            let t = s.crates.inside(&f.ty);
+            if f.boxed {
+                format!("Box::new({})", way(s, &format!("(*{x})"), &t))
+            } else {
+                way(s, x, &t)
+            }
+        };
+        let ty = |s: &Self, f: &Field| {
+            let ty = s.rust_ty(&s.crates.inside(&f.ty));
+            if f.boxed {
+                format!("Box<{ty}>")
+            } else {
+                ty
+            }
+        };
+        let (mut there, mut back) = (String::new(), String::new());
+        match &t.kind {
+            TypeKind::Struct(fields) => {
+                put!(self, "struct {short} {{ ");
+                for f in fields {
+                    let (own, rust) = (&f.name, rust_word(&f.name));
+                    put!(self, "pub {rust}: {}, ", ty(self, f));
+                    there += &format!("{rust}: {}, ", part(self, f, &format!("x.f_{own}"), Self::give));
+                    back += &format!("f_{own}: {}, ", part(self, f, &format!("x.{rust}"), Self::take));
+                }
+                (there, back) = (format!("{twin} {{ {there}}}"), format!("{name} {{ {back}}}"));
+            }
+            TypeKind::Enum(variants) => {
+                put!(self, "enum {short} {{ ");
+                for v in variants {
+                    let names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
+                    let all = |way| v.fields.iter().zip(&names).map(|(f, x)| part(self, f, x, way)).collect::<Vec<_>>();
+                    let (given, taken) = (all(Self::give), all(Self::take));
+                    let types: Vec<String> = v.fields.iter().map(|f| ty(self, f)).collect();
+                    // `A`, `A(x, y)` or `A { x: x, y: y }`
+                    let made = |of: &str, values: &[String]| {
+                        let label = |(f, x): (&Field, &String)| format!("{}: {x}", rust_word(&f.name));
+                        match (values.is_empty(), v.record) {
+                            (true, _) => format!("{of}{}", rust_word(&v.name)),
+                            (_, true) => {
+                                let parts: Vec<String> = v.fields.iter().zip(values).map(label).collect();
+                                format!("{of}{} {{ {} }}", rust_word(&v.name), parts.join(", "))
+                            }
+                            _ => format!("{of}{}({})", rust_word(&v.name), values.join(", ")),
+                        }
+                    };
+                    let own = |values: &[String]| {
+                        let payload =
+                            if values.is_empty() { String::new() } else { format!("({})", values.join(", ")) };
+                        format!("{name}::V_{}{payload}", v.name)
+                    };
+                    let of = format!("{twin}::");
+                    there += &format!("{} => {}, ", own(&names), made(&of, &given));
+                    back += &format!("{} => {}, ", made(&of, &names), own(&taken));
+                    let declared = made("", &types);
+                    put!(self, "{declared}, ");
+                }
+                (there, back) = (format!("match x {{ {there}}}"), format!("match x {{ {back}}}"));
+            }
+        }
+        put!(self, "}}\n}}\nfn to_rust_{name}(x: {name}) -> {twin} {{ {there} }}\n");
+        put!(self, "fn from_rust_{name}(x: {twin}) -> {name} {{ {back} }}\n\n");
+        self.map.push((start..self.out.len(), derives.span.clone()));
     }
     /// The name of the Map that a `HashMap` turns into.
     fn map_name(&self, k: &RustTy, v: &RustTy) -> String {

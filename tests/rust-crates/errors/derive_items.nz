@@ -1,0 +1,11 @@
+use Rust.shapes.pack
+
+struct Plain
+  x: u32
+
+struct Page<T> deriving Rust.shapes.Part
+  items: Vector<T>
+
+let main () =
+  let packed = pack (Page { items: [Plain { x: 1 }] })
+  print packed.count

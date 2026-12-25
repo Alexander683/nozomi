@@ -1,0 +1,1 @@
+6: error[missing-impl]: `Page<Plain>` has a Rust derive, but `Plain` in its field `items` has none

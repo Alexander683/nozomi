@@ -1,0 +1,8 @@
+User name:"ann" ref:(-4, 'q') roles:[Role::Guest; Role::Member 3 "x"; Role::Admin since:2020 loop:true] scores:{chess=2.0 go=1.5} tag:Tag name:"a" next:Tag name:"b" next:-
+User { name: "", ref: (0, '\0'), roles: [Guest], scores: {}, tag: None } Guest
+ann + , Role::Member 1 "y" and Role::Guest
+[] [] 1 ann
+1 ann
+User name:"ann" ref:(-4, 'q') roles:[Role::Guest; Role::Member 3 "x"; Role::Admin since:2020 loop:true] scores:{chess=2.0 go=1.5} tag:Tag name:"a" next:Tag name:"b" next:- 1 ann
+true [Guest, Member 3 "x", Admin { since: 2020, loop: true }]
+Ok Guest Err "nothing"

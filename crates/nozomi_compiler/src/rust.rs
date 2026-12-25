@@ -121,6 +121,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     );
     for t in &p.types {
         w.type_def(t);
+        w.twin(t);
     }
     for d in &p.dyns {
         w.dyn_type(d);
@@ -216,7 +217,7 @@ impl<'a> Printer<'a> {
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
-            Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&RustTy::inside(t)),
+            Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&self.crates.inside(t)),
             Ty::Named(n, _) if is_dyn(n) => format!("dyn {}", rust_name(n)),
             Ty::Named(..) => match self.names.get(t) {
                 Some(name) if self.program.holds(t) => format!("{name}<'_>"),

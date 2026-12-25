@@ -19,6 +19,8 @@ pub struct Package {
     ids: Vec<(String, String)>,
     /// The name each package gives itself.
     own_names: HashMap<String, String>,
+    /// The crates of macros that each package uses.
+    macros: HashMap<String, Vec<String>>,
 }
 
 /// The `package.toml` that lists a program's crates: the nearest one above it.
@@ -38,8 +40,14 @@ impl Package {
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make `{}`: {e}", dir.display()))?;
         let held = std::fs::File::create(dir.join("lock")).and_then(|f| f.lock().map(|_| f));
         let _lock = held.map_err(|e| format!("cannot lock `{}`: {e}", dir.display()))?;
-        let mut package =
-            Package { _lock, dir, libraries: Libraries::default(), ids: Vec::new(), own_names: HashMap::new() };
+        let mut package = Package {
+            _lock,
+            dir,
+            libraries: Libraries::default(),
+            ids: vec![],
+            own_names: HashMap::new(),
+            macros: HashMap::new(),
+        };
         // DESIGN-Q: the docs name no lock file for Rust crates; this keeps
         // Cargo's, as `package.lock` next to `package.toml`.
         let lock = root.join("package.lock");
@@ -98,16 +106,27 @@ impl Package {
             self.ids.push((dep.get("name")?.str()?.to_string(), dep.get("pkg")?.str()?.to_string()));
         }
         // The crates those use, for the docs of a trait that comes from one.
+        let mut with_macros = Vec::new();
         for p in data.get("packages")?.items() {
-            let library = p.get("targets")?.items().iter().find(|t| {
-                t.get("kind").is_some_and(|k| k.items().iter().any(|k| k.str().is_some_and(|k| k.contains("lib"))))
-            });
+            let is = |t: &Json, kind: &str| {
+                t.get("kind").is_some_and(|k| k.items().iter().any(|k| k.str().is_some_and(|k| k.contains(kind))))
+            };
+            let library = p.get("targets")?.items().iter().find(|t| is(t, "lib") || is(t, "proc-macro"));
             let Some(name) = library.and_then(|t| t.get("name")).and_then(Json::str) else { continue };
             let name = name.replace('-', "_");
+            if library.is_some_and(|t| is(t, "proc-macro")) {
+                with_macros.push(p.get("id")?.str()?.to_string());
+            }
             self.own_names.insert(p.get("id")?.str()?.to_string(), name.clone());
             if !self.ids.iter().any(|(n, _)| *n == name) {
                 self.ids.push((name, p.get("id")?.str()?.to_string()));
             }
+        }
+        for n in nodes {
+            let used = n.get("deps")?.items().iter().filter_map(|d| d.get("pkg")?.str());
+            let used = used.filter(|id| with_macros.iter().any(|m| m == id));
+            let used = used.filter_map(|id| self.own_names.get(id).cloned()).collect();
+            self.macros.insert(n.get("id")?.str()?.to_string(), used);
         }
         self.libraries.crates = node
             .get("deps")?
@@ -160,6 +179,12 @@ impl Package {
     /// The crates `package.toml` lists, by their names in code.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.libraries.crates.iter().map(|c| c.0.as_str())
+    }
+
+    /// The crates of macros that a crate uses: `clap_derive` for `clap`.
+    pub fn macros_of(&self, name: &str) -> Vec<String> {
+        let id = self.ids.iter().find(|(n, _)| n == name).map(|(_, id)| id);
+        id.and_then(|id| self.macros.get(id)).cloned().unwrap_or_default()
     }
 
     /// What `rustdoc` says about a crate, as JSON.

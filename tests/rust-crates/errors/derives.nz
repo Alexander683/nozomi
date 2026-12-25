@@ -1,0 +1,13 @@
+struct Unknown deriving Rust.shapes.Nothing
+  x: u32
+
+struct NoDerive deriving Rust.shapes.Area
+  x: u32
+
+struct NoCrate deriving Rust.nowhere.Part
+  x: u32
+
+struct Own deriving Rust.std.clone.Clone
+  x: u32
+
+let main () = print (Unknown { x: 1 }).x

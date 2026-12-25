@@ -1,0 +1,86 @@
+//! The derives of `shapes`, without the crates that others use for them.
+
+use proc_macro::{Delimiter, TokenStream, TokenTree};
+
+/// One without a trait, which the docs of `shapes` don't list.
+#[proc_macro_derive(Silent)]
+pub fn silent(_: TokenStream) -> TokenStream {
+    TokenStream::new()
+}
+
+#[proc_macro_derive(Part)]
+pub fn part(input: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let word = |t: &TokenTree, w: &str| matches!(t, TokenTree::Ident(i) if i.to_string() == w);
+    let at = tokens.iter().position(|t| word(t, "struct") || word(t, "enum")).expect("a type");
+    let name = tokens[at + 1].to_string();
+    let Some(TokenTree::Group(body)) = tokens.last() else { panic!("a type with fields") };
+    let parts = split(body.stream());
+    let (shown, blank) = if word(&tokens[at], "struct") {
+        let fields: Vec<String> = parts.iter().map(|p| field(p)).collect();
+        let (made, seen) = made(&name, &fields, true);
+        (format!("let {made} = self; {seen}"), blank(&name, &fields, true))
+    } else {
+        let mut arms = String::new();
+        let mut blanks = Vec::new();
+        for v in &parts {
+            let of = format!("{name}::{}", v[0]);
+            let (fields, is_record) = match v.get(1) {
+                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
+                    (split(g.stream()).iter().map(|p| field(p)).collect(), true)
+                }
+                Some(TokenTree::Group(g)) => ((0..split(g.stream()).len()).map(|i| format!("p{i}")).collect(), false),
+                _ => (vec![], true),
+            };
+            let (made, seen) = made(&of, &fields, is_record);
+            arms += &format!("{made} => {seen},");
+            blanks.push(self::blank(&of, &fields, is_record));
+        }
+        (format!("match self {{ {arms} }}"), blanks.remove(0))
+    };
+    format!(
+        "impl ::shapes::Part for {name} {{
+            fn shown(&self) -> String {{ {shown} }}
+            fn blank() -> Self {{ {blank} }}
+        }}"
+    )
+    .parse()
+    .unwrap()
+}
+
+/// What stands between the commas.
+fn split(tokens: TokenStream) -> Vec<Vec<TokenTree>> {
+    let (mut out, mut depth) = (vec![vec![]], 0);
+    for t in tokens {
+        match &t {
+            TokenTree::Punct(p) if p.as_char() == '<' => depth += 1,
+            TokenTree::Punct(p) if p.as_char() == '>' => depth -= 1,
+            TokenTree::Punct(p) if p.as_char() == ',' && depth == 0 => {
+                out.push(vec![]);
+                continue;
+            }
+            _ => {}
+        }
+        out.last_mut().unwrap().push(t);
+    }
+    out.retain(|part| !part.is_empty());
+    out
+}
+/// The name before the first `:`.
+fn field(tokens: &[TokenTree]) -> String {
+    let colon = tokens.iter().position(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == ':')).unwrap();
+    tokens[colon - 1].to_string()
+}
+fn made(of: &str, fields: &[String], is_record: bool) -> (String, String) {
+    let all = fields.join(", ");
+    let pattern = if is_record { format!("{of} {{ {all} }}") } else { format!("{of}({all})") };
+    let label = |f: &String| if is_record { format!("{}:", f.trim_start_matches("r#")) } else { String::new() };
+    let shown: Vec<String> = fields.iter().map(|f| format!("\"{}\".to_string() + &::shapes::Part::shown({f})", label(f))).collect();
+    (pattern, format!("[\"{of}\".to_string(), {}].join(\" \")", shown.join(", ")))
+}
+fn blank(of: &str, fields: &[String], is_record: bool) -> String {
+    let blank = "::shapes::Part::blank()";
+    let parts: Vec<String> =
+        fields.iter().map(|f| if is_record { format!("{f}: {blank}") } else { blank.to_string() }).collect();
+    if is_record { format!("{of} {{ {} }}", parts.join(", ")) } else { format!("{of}({})", parts.join(", ")) }
+}

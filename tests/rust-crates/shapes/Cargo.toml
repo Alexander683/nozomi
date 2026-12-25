@@ -2,3 +2,7 @@
 name = "shapes"
 version = "0.1.0"
 edition = "2024"
+
+[dependencies]
+shapes_derive = { path = "derive" }
+shapes_base = { path = "base" }
