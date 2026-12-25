@@ -72,6 +72,7 @@ impl<'a> Lowerer<'a> {
     /// checker recorded for the result; `hint` overrides it.
     pub(super) fn apply(&mut self, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
         let span = &site.span;
+        let hint = hint.or_else(|| self.wanted(site, want));
         let result = |l: &mut Self| hint.clone().unwrap_or_else(|| l.type_of(site));
         match &f.kind {
             ExprKind::Name(n) => {

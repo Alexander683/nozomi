@@ -1,0 +1,100 @@
+/// What a function returns or keeps can borrow from some of its parameters.
+struct Doc
+  title: String
+  words: Vector<String>
+
+struct Index<T>
+  doc: &Doc
+  found: Vector<&T>
+  notes: Vector<String>
+
+struct Pair
+  left: Index<String>
+  right: Index<String>
+
+trait Lookup
+  val word : &self -> usize -> &String
+
+impl Lookup for Index<String>
+  let word &self i = self.found[i]
+
+impl Index<String>
+  let of (doc: &Doc) = Self { doc, found: [], notes: [] }
+  /// Keeps words of the document, and lends its own notes.
+  let find &mut self (size: usize) : usize =
+    for word in self.doc.words
+      if word.len == size then self.found.push word
+    self.found.len
+  let title &self : &String = &self.doc.title
+  let note &mut self (text: &String) : &String =
+    self.notes.push text.clone
+    &self.notes[self.notes.len - 1]
+  let best &self (other: &String) : &String =
+    if self.found.is_empty then other else self.found[0]
+  let take self : Vector<&String> = self.found
+  let swap &mut self (other: &mut Index<String>) =
+    let mine = self.found.clone
+    self.found = other.found.clone
+    other.found = mine
+
+let first_long (docs: &Vector<Doc>) (size: usize) : (&Doc, &String)? =
+  for doc in docs
+    for word in doc.words
+      return Some (doc, word) if word.len >= size
+  None
+
+let split (words: &Vector<String>) (size: usize) : (Vector<&String>, Vector<&String>) =
+  let mut short: Vector<&String> = []
+  let mut long: Vector<&String> = []
+  for word in words
+    if word.len < size then short.push word else long.push word
+  (short, long)
+
+let link (all: &mut Vector<(&String, &String)>) (a: &String) (b: &String) (seen: &Vector<usize>) : usize =
+  all.push (a, b)
+  seen.len
+
+let by_first (words: &Vector<String>) : Map<char, Vector<&String>> =
+  let mut groups: Map<char, Vector<&String>> = Map.new
+  for word in words
+    let c = word.chars.first.unwrap
+    if !(groups.contains_key c) then groups[c] = []
+    groups[c].push word
+  groups
+
+let make (n: usize) : Doc = Doc { title: "d#{n}", words: [] }
+
+let both (all: &mut Vector<String>) (name: &String) : usize =
+  all.push name.clone
+  all.len
+
+let main () =
+  let doc = Doc { title: "one", words: ["a", "bee", "sea", "deed"] }
+  let mut index = Index.of doc
+  print (index.find 3)
+  let title = index.title
+  print (index.note "hm")
+  let other = "other"
+  print "#{title} #{index.best &other} #{index.word 1}"
+  let mut second = Index.of doc
+  print (second.find 4)
+  index.swap (&mut second)
+  print "#{index.found:?} #{second.found:?}"
+  let words = second.take
+  print "#{words:?} #{index.notes:?}"
+  print (both (&mut index.notes) (make 4).title)
+  let pair = Pair { left: index, right: Index.of doc }
+  print "#{pair.left.found:?} #{pair.right.found.len} #{pair.left.doc.title}"
+  let docs = [Doc { title: "x", words: ["y"] }]
+  if let Some (d, w) = first_long docs 1 then print "#{d.title} #{w}"
+  let (short, long) = split doc.words 3
+  print "#{short:?} #{long:?}"
+  let mut links: Vector<(&String, &String)> = []
+  for (a, b) in short.zip long
+    print (link (&mut links) a b [1, 2])
+  print "#{links:?} #{by_first &doc.words:?}"
+  // A value without a name lives until the end of the block it is borrowed in.
+  let name = &(make 3).title
+  print name
+  let groups = by_first doc.words
+  print "#{groups.contains_key name.chars.first.unwrap} #{doc.words.contains name}"

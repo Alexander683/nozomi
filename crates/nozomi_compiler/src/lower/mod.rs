@@ -11,6 +11,7 @@
 //!
 //! What this can't compile yet is an `unsupported` error, never wrong code.
 
+mod borrows;
 mod calls;
 mod dyn_values;
 mod expressions;
@@ -140,7 +141,7 @@ struct Lowerer<'a> {
     /// Where each variable gets its name.
     bound: HashMap<String, usize>,
     /// See `Program::borrows`.
-    borrows: HashMap<usize, bool>,
+    borrows: HashMap<usize, Type>,
     /// Where each `mut` is, with its pattern and name, and which of those
     /// something changes.
     mutable: HashMap<usize, (Span, String)>,
@@ -426,13 +427,4 @@ pub fn parse_spec(spec: &str) -> Option<Spec> {
     };
     let width = if width.is_empty() { 0 } else { width.parse().ok()? };
     Some(Spec { align, width, precision, kind })
-}
-
-/// `&T`, `&mut T` and `&T?`
-fn holds_borrow(t: &Ty) -> bool {
-    match t {
-        Ty::Ref(_) | Ty::RefMut(_) => true,
-        Ty::Option(t) => holds_borrow(t),
-        _ => false,
-    }
 }

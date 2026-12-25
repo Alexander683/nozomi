@@ -17,3 +17,8 @@ let main () =
   let mut n = 1
   add_one &mut n
   print "#{light:?} #{n}"
+  // A `&usize` is the number itself, also where a key is looked for.
+  let word = "abc"
+  let mut words: Map<usize, String> = Map.new
+  words[3] = word.clone
+  print "#{words.contains_key word.len} #{words.get word.len:?}"

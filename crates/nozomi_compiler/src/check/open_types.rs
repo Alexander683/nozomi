@@ -26,13 +26,18 @@ pub struct Open {
     is_main: bool,
     /// `T: Ord`: the type parameters that a function has already.
     pub generics: String,
-    /// What a result has in front of its type.
-    borrow: &'static str,
+    /// What says where the borrows in a result are. `ty` has none.
+    written: Option<Type>,
 }
 
 /// Each place of a program without errors, in order, with its type. `names`
-/// gives the name that a type has where it is used.
-pub fn open_types(file: &File, name: impl Fn(&Span, &str) -> Option<String>) -> Vec<(Open, String)> {
+/// gives the name that a type has where it is used, and `borrows` the borrows
+/// in the types of names, by where those are written.
+pub fn open_types(
+    file: &File,
+    borrows: &HashMap<usize, Type>,
+    name: impl Fn(&Span, &str) -> Option<String>,
+) -> Vec<(Open, String)> {
     let mut c = Checker::new();
     c.open = Some(Vec::new());
     c.check(file);
@@ -54,7 +59,9 @@ pub fn open_types(file: &File, name: impl Fn(&Span, &str) -> Option<String>) -> 
         let text = if o.place == Place::Generics {
             new.join(", ")
         } else {
-            o.borrow.to_string() + &c.show(&renamed(&c.subst_vars(&o.ty, &names), &|n| name(&o.span, n)))
+            let ty = renamed(&c.subst_vars(&o.ty, &names), &|n| name(&o.span, n));
+            let written = o.written.as_ref().or_else(|| borrows.get(&o.span.start));
+            c.show(&written.into_iter().fold(ty, |ty, written| c.with_borrows(ty, written)))
         };
         all.push((o, text));
     }
@@ -90,16 +97,41 @@ impl Checker<'_> {
                 ty: ty.clone(),
                 is_main: false,
                 generics: String::new(),
-                borrow: "",
+                written: None,
             });
         }
     }
 
     pub(super) fn note_result(&mut self, def: &FnDef, ty: &Ty) {
         self.note_open(Place::Result(def.body.span.start), &def.span, ty);
-        // Types have no borrows here; one in a result comes from an interface.
-        let (Some(open), Some(Type::Ref { mutable, .. })) = (&mut self.open, &def.ret) else { return };
-        open.last_mut().unwrap().borrow = if *mutable { "&mut " } else { "&" };
+        let item = || match self.self_ty.last()? {
+            Ty::Con(of, _) if def.name == "next" => self.items.get(&(of.clone(), "Item".into())),
+            _ => None,
+        };
+        let promised = || self.promised.get(&(def as *const _)).copied();
+        let next = || Some(Type::Option(Box::new(item()?.1.clone())));
+        let written = def.ret.clone().or_else(next).or_else(|| promised().cloned());
+        if let Some(open) = self.open.as_mut().and_then(|all| all.last_mut()) {
+            open.written = written;
+        }
+    }
+
+    /// The type with the borrows that the written one has. The rest of it can
+    /// differ: `Self`, or another name for a type.
+    fn with_borrows(&self, ty: Ty, written: &Type) -> Ty {
+        let all = |types: Vec<Ty>, written: &[Type]| {
+            types.into_iter().zip(written).map(|(t, w)| self.with_borrows(t, w)).collect()
+        };
+        match (ty, written) {
+            (ty, Type::Ref { mutable, inner }) => {
+                let borrow = if *mutable { "&mut " } else { "&" };
+                con(&format!("{borrow}{}", self.show(&self.with_borrows(ty, inner))))
+            }
+            (Ty::Con(n, items), Type::Path { args, .. }) if items.len() == args.len() => Ty::Con(n, all(items, args)),
+            (Ty::Con(n, items), Type::Option(t)) if n == "Option" => Ty::Con(n, all(items, std::slice::from_ref(t))),
+            (Ty::Tuple(items), Type::Tuple(written)) => Ty::Tuple(all(items, written)),
+            (ty, _) => ty,
+        }
     }
 
     pub(super) fn note_generics(&mut self, def: &FnDef, params: &[FnParam], result: &Ty) {
@@ -112,7 +144,7 @@ impl Checker<'_> {
             };
             let generics = def.generics.iter().map(generic).collect::<Vec<_>>().join(", ");
             let is_main = def.name == "main";
-            open.push(Open { place: Place::Generics, span: def.span.clone(), ty, is_main, generics, borrow: "" });
+            open.push(Open { place: Place::Generics, span: def.span.clone(), ty, is_main, generics, written: None });
         }
     }
 

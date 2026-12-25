@@ -116,7 +116,7 @@ impl<'a> Lowerer<'a> {
         }
     }
     /// What the `impl` for the type `of` says its `Item` is.
-    fn item_of(&mut self, of: &Ty, name: &str) -> Ty {
+    pub(super) fn item_of(&mut self, of: &Ty, name: &str) -> Ty {
         let (tn, args) = match of {
             Ty::Named(n, args) => (n.as_str(), args.clone()),
             _ => (builtin_name(of).unwrap_or_default(), builtin_args(of)),
@@ -142,9 +142,13 @@ impl<'a> Lowerer<'a> {
                 }
                 self.named(&n, args)
             }
-            Type::Ref { .. } => {
-                self.unsupported(&(0..0), "a borrow stored in a struct or an enum");
+            Type::Ref { mutable: true, .. } => {
+                self.unsupported(&(0..0), "a `&mut` stored in a struct or an enum");
                 Ty::Unit
+            }
+            Type::Ref { inner, .. } => {
+                let t = self.written(inner, generics);
+                self.lent_or_none(t, inner)
             }
             Type::Dyn(name) => self.named(&dyn_type(name), vec![]),
             Type::Ptr { mutable, inner } => Ty::Ptr(bx(self.written(inner, generics)), *mutable),
@@ -269,12 +273,16 @@ impl<'a> Lowerer<'a> {
 
     /// Learn type arguments by comparing a function's type with an actual one.
     pub(super) fn learn(&self, scheme: &check::Ty, actual: &Ty, s: &mut Subst) {
+        self.learn_inside(scheme, actual.strip(), s);
+    }
+    /// A borrow inside another value is a part of its type.
+    fn learn_inside(&self, scheme: &check::Ty, actual: &Ty, s: &mut Subst) {
         match (scheme, actual) {
             (check::Ty::Var(v), a) => {
-                s.vars.entry(*v).or_insert_with(|| a.strip().clone());
+                s.vars.entry(*v).or_insert_with(|| a.clone());
             }
             (check::Ty::Param(p), a) => {
-                s.params.entry(*p).or_insert_with(|| a.strip().clone());
+                s.params.entry(*p).or_insert_with(|| a.clone());
             }
             (_, Ty::Ref(a) | Ty::RefMut(a)) => self.learn(scheme, a, s),
             (check::Ty::Con(_, args), a) => {
@@ -285,10 +293,10 @@ impl<'a> Lowerer<'a> {
                     _ => vec![],
                 };
                 for (x, y) in args.iter().zip(actual) {
-                    self.learn(x, y, s);
+                    self.learn_inside(x, y, s);
                 }
             }
-            (check::Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).for_each(|(x, y)| self.learn(x, y, s)),
+            (check::Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).for_each(|(x, y)| self.learn_inside(x, y, s)),
             (check::Ty::Fn(ps, r), Ty::Fn(qs, q)) => {
                 ps.iter().zip(qs).for_each(|(p, q)| self.learn(&p.ty, q, s));
                 self.learn(r, q, s);

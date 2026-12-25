@@ -185,7 +185,7 @@ impl<'a> Lowerer<'a> {
                 self.rust_record(name[0].strip_prefix('.'), fields, ty, span)
             }
             ExprKind::Struct { name, fields } => {
-                let ty = self.type_of(e);
+                let ty = self.wanted(e, want).unwrap_or_else(|| self.type_of(e));
                 let vs = self.variants(&ty);
                 let variant = name[0].strip_prefix('.');
                 let Some(def) = vs.into_iter().find(|v| variant.is_none_or(|n| v.name == n)) else { return unit(span) };

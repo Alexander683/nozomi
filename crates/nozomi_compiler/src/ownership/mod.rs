@@ -6,12 +6,17 @@
 //! arrows until it knows, for each step, what was moved before it and which
 //! borrows are used after it, and reports each step that doesn't fit.
 //!
-//! It finds what `rustc` finds in the generated code, with two exceptions
+//! `lending.rs` finds out what each function does with the borrows it is given.
+//!
+//! The checker finds what `rustc` finds in the generated code, with two exceptions
 //! that `nozomi build` leaves to `rustc`: what a Rust crate lends, and a
 //! borrow that comes out of a closure.
 
 mod flow;
 mod graph;
+mod lending;
+
+pub use lending::find as find_lending;
 
 use crate::ast::Span;
 use crate::check::CheckError;
@@ -19,7 +24,7 @@ use crate::core::Program;
 
 fn graphs<'a>(p: &'a Program, library: &'a [Span]) -> impl Iterator<Item = graph::Graph> + 'a {
     let own = p.fns.iter().filter(|f| !library.iter().any(|l| l.contains(&f.span.start)));
-    own.map(|f| graph::build(p, f, library))
+    own.map(|f| graph::build(p, f))
 }
 
 /// Does the program keep a `&mut` in a variable?

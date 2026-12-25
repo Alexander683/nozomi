@@ -10,7 +10,7 @@ use crate::core::*;
 use crate::dyn_traits::is_dyn;
 use crate::lower::{parse_spec, source_name};
 use crate::rust_crates::RustTy;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
@@ -41,6 +41,7 @@ enum Held {
 struct Printer<'a> {
     out: String,
     map: Vec<(Span, Span)>,
+    program: &'a Program,
     sources: &'a crate::link::Sources,
     /// Rust names of the program's types.
     names: HashMap<Ty, String>,
@@ -70,6 +71,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     let mut w = Printer {
         out: String::new(),
         map: Vec::new(),
+        program: p,
         sources,
         names: HashMap::new(),
         types: HashMap::new(),
@@ -172,6 +174,7 @@ impl<'a> Printer<'a> {
             Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&RustTy::inside(t)),
             Ty::Named(n, _) if is_dyn(n) => format!("dyn {}", rust_name(n)),
             Ty::Named(..) => match self.names.get(t) {
+                Some(name) if self.program.holds(t) => format!("{name}<'_>"),
                 Some(name) => format!("{name}{}", angled(&generics(t))),
                 None => "()".into(),
             },
@@ -187,13 +190,13 @@ impl<'a> Printer<'a> {
         }
     }
     fn field_ty(&self, f: &Field) -> String {
+        let ty = as_long(&self.ty(&f.ty));
         if f.boxed {
-            format!("Box<{}>", self.ty(&f.ty))
+            format!("Box<{ty}>")
         } else {
-            self.ty(&f.ty)
+            ty
         }
     }
-
     /// Can threads share this value? A program's own pointers and the values
     /// of Rust crates may not allow it.
     fn is_shareable(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
@@ -255,12 +258,19 @@ impl<'a> Printer<'a> {
         let name = self.names[&t.ty].clone();
         let Ty::Named(source, _) = &t.ty else { return };
         if crate::link::BLOCK.contains(&source.as_str()) && self.is_shareable(&t.ty, &mut Vec::new()) {
-            put!(self, "unsafe impl Send for {name} {{}}\nunsafe impl Sync for {name} {{}}\n");
+            let here = self.ty(&t.ty);
+            put!(self, "unsafe impl Send for {here} {{}}\nunsafe impl Sync for {here} {{}}\n");
         }
         let source = crate::link::short_name(source);
         let params = generics(&t.ty);
-        let args = angled(&params);
-        let bounded = |bound: &str| angled(&params.iter().map(|p| format!("{p}: {bound}")).collect::<Vec<_>>());
+        let holds = self.program.holds(&t.ty);
+        let args = if holds { "<'a>".into() } else { angled(&params) };
+        let bounded = |bound: &str| {
+            if holds {
+                return "<'a>".to_string();
+            }
+            angled(&params.iter().map(|p| format!("{p}: {bound}")).collect::<Vec<_>>())
+        };
         // A type with a destructor is never copied field by field: that would
         // run it twice.
         let mut derives = vec![];
@@ -283,7 +293,7 @@ impl<'a> Printer<'a> {
             // As for Rust's own `Vec`, dropping a Vector of borrows doesn't use
             // them, so what they borrow from may already be gone.
             let (safety, args_here) = match params.as_slice() {
-                [] => ("", String::new()),
+                [] => ("", args.clone()),
                 ps => ("unsafe ", angled(&ps.iter().map(|p| format!("#[may_dangle] {p}")).collect::<Vec<_>>())),
             };
             put!(self, "{safety}impl{args_here} Drop for {name}{args} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
@@ -309,7 +319,9 @@ impl<'a> Printer<'a> {
                 put!(self, "struct {name}{args} {{\n");
                 for f in fields {
                     let ty = match &f.ty {
-                        Ty::Ptr(of, _) if is_start(&t.ty, &f.name) => format!("std::ptr::NonNull<{}>", self.ty(of)),
+                        Ty::Ptr(of, _) if is_start(&t.ty, &f.name) => {
+                            format!("std::ptr::NonNull<{}>", as_long(&self.ty(of)))
+                        }
                         _ => self.field_ty(f),
                     };
                     put!(self, "    f_{}: {ty},\n", f.name);
@@ -334,13 +346,13 @@ impl<'a> Printer<'a> {
                 put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
             }
             TypeKind::Enum(variants) => {
-                put!(self, "enum {name} {{\n");
+                put!(self, "enum {name}{args} {{\n");
                 for v in variants {
                     let tys: Vec<String> = v.fields.iter().map(|f| self.field_ty(f)).collect();
                     let payload = if tys.is_empty() { String::new() } else { format!("({})", tys.join(", ")) };
                     put!(self, "    V_{}{payload},\n", v.name);
                 }
-                put!(self, "}}\nimpl nz::Show for {name} {{\n    fn debug(&self, out: &mut String) {{\n        match self {{\n");
+                put!(self, "}}\nimpl{args} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        match self {{\n");
                 for v in variants {
                     let names: Vec<String> = (0..v.fields.len()).map(|i| format!("p{i}")).collect();
                     let payload = if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) };
@@ -378,15 +390,16 @@ impl<'a> Printer<'a> {
     /// `std/core/map.nz`.
     fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
         let of = Ty::Named(crate::link::CORE_MAP.into(), vec![k.clone(), v.clone()]);
-        let (map, k, v) = (self.types[&of], self.ty(k), self.ty(v));
+        let (map, k, v) = (self.types[&of], as_long(&self.ty(k)), as_long(&self.ty(v)));
         // Its entries, and their memory.
         let entries = field(map, "entries");
         let block = field(self.types[&entries], "block");
-        let (entries, block) = (self.ty(&entries), self.ty(&block));
+        let (entries, block) = (self.names[&entries].clone(), self.names[&block].clone());
+        let args = if self.program.holds(&of) { "<'a>" } else { "" };
         put!(
             self,
             "}}
-impl {name} {{
+impl{args} {name}{args} {{
     fn iter(&self) -> impl Iterator<Item = (&{k}, &{v})> {{
         let e = &self.f_entries;
         // SAFETY: these are the entries that are there, and `self` is borrowed as long.
@@ -404,14 +417,14 @@ impl {name} {{
         unsafe {{ nz::together(e.f_block.f_start, e.f_block.f_size, e.f_end, e.f_gaps, gone) }}.map(|e| (e.f_key, e.f_value))
     }}
 }}
-impl Default for {name} {{
+impl{args} Default for {name}{args} {{
     fn default() -> Self {{
         let f_block = {block} {{ f_start: std::ptr::dangling_mut(), f_size: 0 }};
         let f_entries = {entries} {{ f_block, f_end: 0, f_gaps: 0, f_gone: nz::vector([]) }};
         {name} {{ f_seed: nz::entropy() as u64, f_entries, f_tags: nz::vector([]), f_places: nz::vector([]) }}
     }}
 }}
-impl nz::Show for {name} {{
+impl{args} nz::Show for {name}{args} {{
     fn debug(&self, out: &mut String) {{ nz::show_map(self.iter(), out) }}
 }}
 
@@ -420,7 +433,7 @@ impl nz::Show for {name} {{
         if let Some(insert) = self.filled_maps.get(&of) {
             put!(
                 self,
-                "impl FromIterator<({k}, {v})> for {name} {{
+                "impl{args} FromIterator<({k}, {v})> for {name}{args} {{
     fn from_iter<I: IntoIterator<Item = ({k}, {v})>>(items: I) -> Self {{
         let mut map = Self::default();
         for (k, v) in items {{ {insert}(&mut map, k, v); }}
@@ -460,19 +473,8 @@ impl nz::Show for {name} {{
     fn function(&mut self, f: &Function) {
         let start = self.out.len();
         // A Rust value that borrows may borrow from any parameter.
-        let borrows = f.lends.is_none() && self.borrows(&f.ret);
-        let lent = |t: &Ty, ty: String| {
-            let held = borrows && !matches!(t.strip(), Ty::Fn(..));
-            if held {
-                ty.replace('&', "&'a ").replace("'_", "'a")
-            } else {
-                ty
-            }
-        };
-        let mut generics: Vec<String> = f.lends.iter().map(|_| "'a".to_string()).collect();
-        if borrows {
-            generics.push("'a".into());
-        }
+        let of_rust = self.borrows(&f.ret);
+        let mut generics = if of_rust { vec!["'a".into()] } else { self.lifetimes(f) };
         for (p, bounds) in &f.generics {
             let bounds: Vec<&str> = bounds.iter().map(|b| rust_trait(b)).collect();
             generics.push(if bounds.is_empty() { p.clone() } else { format!("{p}: {}", bounds.join(" + ")) });
@@ -484,16 +486,14 @@ impl nz::Show for {name} {{
         }
         put!(self, "fn {}{}(", f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
-            let mut ty = lent(t, self.ty(t));
-            if f.lends == Some(i) {
-                ty = ty.replacen('&', "&'a ", 1);
-            }
+            let ty = match t {
+                _ if matches!(t.strip(), Ty::Fn(..)) => self.ty(t),
+                _ if of_rust => as_long(&self.ty(t)),
+                _ => self.param(&f.lending, i, t),
+            };
             put!(self, "mut {n}: {ty}, ");
         }
-        let mut ret = lent(&f.ret, self.ty(&f.ret));
-        if f.lends.is_some() {
-            ret = ret.replacen('&', "&'a ", 1);
-        }
+        let ret = if of_rust { as_long(&self.ty(&f.ret)) } else { self.returned(f) };
         put!(self, ") -> {ret} {{\n");
         for (n, t) in &f.params {
             self.items_of(n, t);
@@ -501,6 +501,52 @@ impl nz::Show for {name} {{
         self.expr(&f.body);
         put!(self, "\n}}\n\n");
         self.map.push((start..self.out.len(), f.span.clone()));
+    }
+
+    /// `'r` for what a function returns, and what lasts at least as long as what.
+    fn lifetimes(&self, f: &Function) -> Vec<String> {
+        let lending = &f.lending;
+        let mut all: Vec<String> = Vec::new();
+        let params = lending.returned.iter().map(|r| r.0).chain(lending.kept.iter().flat_map(|k| [k.0, k.1]));
+        for i in params.collect::<BTreeSet<_>>() {
+            for inside in [false, true].into_iter().filter(|&inside| is_named(lending, i, inside)) {
+                let kept = lending.kept.iter().filter(|k| (k.1, k.2) == (i, inside)).map(|k| lifetime(k.0, true));
+                let returned =
+                    lending.returned.contains(&(i, inside)) || inside && lending.returned.contains(&(i, false));
+                let longer: Vec<String> = kept.chain(returned.then(|| "'r".into())).collect();
+                all.push([lifetime(i, inside), longer.join(" + ")].join(": "));
+            }
+        }
+        if self.program.holds(&f.ret) {
+            all.push("'r".into());
+        }
+        all
+    }
+    /// The type of a parameter, with names for the lifetimes that matter.
+    fn param(&self, lending: &Lending, i: usize, t: &Ty) -> String {
+        let named = |inside| if is_named(lending, i, inside) { lifetime(i, inside) } else { "'_".into() };
+        self.lasting(t, &named(false), &named(true))
+    }
+    fn returned(&self, f: &Function) -> String {
+        if !self.program.holds(&f.ret) {
+            return self.ty(&f.ret);
+        }
+        // `&Entry<K, &V>`: the borrows inside are the ones of the parameter.
+        let from: BTreeSet<usize> = f.lending.returned.iter().map(|r| r.0).collect();
+        let inside = from.iter().find(|&&i| is_named(&f.lending, i, true)).map(|&i| lifetime(i, true));
+        let inside = inside.filter(|_| from.len() == 1 || has_mut_borrow(&f.ret));
+        self.lasting(&f.ret, "'r", &inside.unwrap_or("'r".into()))
+    }
+    /// A type whose first borrow lasts `outer`, and the ones in that `inner`.
+    fn lasting(&self, t: &Ty, outer: &str, inner: &str) -> String {
+        match t {
+            Ty::Option(t) if matches!(**t, Ty::Ref(_) | Ty::RefMut(_)) => {
+                format!("Option<{}>", self.lasting(t, outer, inner))
+            }
+            Ty::Ref(t) => format!("&{outer} {}", all_last(&self.ty(t), inner)),
+            Ty::RefMut(t) => format!("&{outer} mut {}", all_last(&self.ty(t), inner)),
+            t => all_last(&self.ty(t), if outer == "'r" { outer } else { inner }),
+        }
     }
 
     fn main(&mut self, p: &Program) {
@@ -1531,6 +1577,29 @@ fn field_name(of: &Ty, name: &str) -> String {
     }
 }
 /// The type parameters of a generic type.
+/// A type whose borrows all last as long as `'a`.
+fn as_long(ty: &str) -> String {
+    all_last(ty, "'a")
+}
+fn all_last(ty: &str, lifetime: &str) -> String {
+    ty.replace('&', &format!("&{lifetime} ")).replace("'_", lifetime)
+}
+/// Does the type of a function say how long this borrow of a parameter lasts?
+fn is_named(lending: &Lending, i: usize, inside: bool) -> bool {
+    let is_kept = lending.kept.iter().any(|&(into, from, of)| (from, of) == (i, inside) || (into, true) == (i, inside));
+    // Then the borrows inside may be a part of the returned type.
+    is_kept || lending.returned.contains(&(i, inside)) || inside && lending.returned.contains(&(i, false))
+}
+fn lifetime(i: usize, inside: bool) -> String {
+    format!("'{}{i}", if inside { "in" } else { "p" })
+}
+fn has_mut_borrow(t: &Ty) -> bool {
+    match t {
+        Ty::RefMut(_) => true,
+        Ty::Option(t) => has_mut_borrow(t),
+        _ => false,
+    }
+}
 fn generics(t: &Ty) -> Vec<String> {
     let mut out = Vec::new();
     t.params(&mut out);

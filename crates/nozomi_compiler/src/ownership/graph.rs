@@ -107,6 +107,9 @@ pub struct Graph {
     /// Is there a `let count = &mut …`?
     pub keeps_mut_borrow: bool,
     pub bodies: Vec<Vec<Node>>,
+    /// Stand-ins for what the parameters borrow, with the parameter's number
+    /// and whether it is about the borrows inside its value.
+    pub origins: Vec<(usize, usize, bool)>,
 }
 
 struct Scope {
@@ -122,7 +125,6 @@ struct Loop {
 }
 
 struct Builder<'a> {
-    library: &'a [Span],
     fns: HashMap<&'a str, &'a Function>,
     types: HashMap<&'a Ty, &'a TypeDef>,
     locals: Vec<Local>,
@@ -137,11 +139,20 @@ struct Builder<'a> {
     /// Does a value without a name, made here, live as long as the variable
     /// it is for? As in `let r = &make x`.
     lasts: bool,
+    /// Does it matter where borrows come from that the caller has?
+    is_open: bool,
+    origins: Vec<(usize, usize, bool)>,
 }
 
-pub fn build<'a>(p: &'a Program, f: &'a Function, library: &'a [Span]) -> Graph {
+pub fn build(p: &Program, f: &Function) -> Graph {
+    build_as(p, f, false)
+}
+/// With a stand-in for everything that the parameters borrow.
+pub fn build_open(p: &Program, f: &Function) -> Graph {
+    build_as(p, f, true)
+}
+fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
     let mut b = Builder {
-        library,
         fns: p.fns.iter().map(|f| (f.name.as_str(), f)).collect(),
         types: p.types.iter().map(|t| (&t.ty, t)).collect(),
         locals: Vec::new(),
@@ -153,11 +164,13 @@ pub fn build<'a>(p: &'a Program, f: &'a Function, library: &'a [Span]) -> Graph 
         scopes: Vec::new(),
         loops: Vec::new(),
         lasts: false,
+        is_open,
+        origins: Vec::new(),
     };
     b.body(&f.params, &f.body);
     let nodes = std::mem::take(&mut b.nodes);
     b.bodies.push(nodes);
-    Graph { locals: b.locals, keeps_mut_borrow: b.keeps_mut_borrow, bodies: b.bodies }
+    Graph { locals: b.locals, keeps_mut_borrow: b.keeps_mut_borrow, bodies: b.bodies, origins: b.origins }
 }
 
 /// Everything else in a call can be worked out after `&mut xs`.
@@ -167,10 +180,6 @@ fn is_simple(x: &Expr) -> bool {
         Kind::Copy(p) | Kind::Move(p) => matches!(p.kind, Kind::Local(_)),
         _ => false,
     }
-}
-
-fn is_place(e: &Expr) -> bool {
-    matches!(e.kind, Kind::Local(_) | Kind::Field(..) | Kind::Index(..) | Kind::Deref(_))
 }
 
 impl Builder<'_> {
@@ -300,12 +309,37 @@ impl Builder<'_> {
     fn body(&mut self, params: &[(String, Ty)], body: &Expr) {
         self.at = self.add(Act::Nothing, &body.span);
         self.scopes.push(Scope { locals: Vec::new(), is_statement: false });
-        for (name, ty) in params {
-            self.declare(name, ty, &body.span);
+        let is_open = std::mem::take(&mut self.is_open);
+        for (i, (name, ty)) in params.iter().enumerate() {
+            let local = self.declare(name, ty, &body.span);
+            if is_open && self.holds(ty) {
+                self.origin(i, local, ty, &body.span);
+            }
         }
         let result = self.tail(body);
         self.give_back(result, &last(body).span);
+        self.then(Act::Nothing, &body.span);
         self.scopes.pop();
+    }
+    /// Lets a parameter start with a borrow of something outside.
+    fn origin(&mut self, i: usize, param: usize, ty: &Ty, span: &Span) {
+        let mut outside = |inside| {
+            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
+            self.origins.push((self.locals.len() - 1, i, inside));
+            self.locals.len() - 1
+        };
+        let (value, inside) = (outside(false), outside(true));
+        let mut borrow = |to, of, mutable| {
+            self.then(Act::Borrow { to, place: Place::of(of), mutable, carries: true }, span);
+        };
+        borrow(inside, inside, false);
+        match ty {
+            Ty::Ref(_) | Ty::RefMut(_) => {
+                borrow(value, inside, false);
+                borrow(param, value, matches!(ty, Ty::RefMut(_)));
+            }
+            _ => borrow(param, inside, false),
+        }
     }
     fn give_back(&mut self, result: Option<usize>, span: &Span) {
         if let Some(result) = result {
@@ -478,27 +512,24 @@ impl Builder<'_> {
             },
             Kind::Field(b, name, _) => self.place(b).then(Step::Field(name.clone())),
             Kind::Index(b, i) => {
+                self.lasts = false;
                 let place = self.place(b);
                 self.value(i);
                 place.then(Step::Item)
             }
             Kind::Deref(b) => self.place(b).then(Step::Deref(matches!(b.ty, Ty::RefMut(_)))),
             _ => {
+                let lasts = self.lasts;
                 let value = self.value(e);
-                Place::of(self.temporary(value, &e.ty, &e.span, false))
+                Place::of(self.temporary(value, &e.ty, &e.span, lasts))
             }
         }
     }
 
     fn borrow(&mut self, p: &Expr, mutable: bool, lasts: bool, span: &Span) -> usize {
-        let place = if is_place(p) {
-            self.place(p)
-        } else {
-            self.lasts = lasts;
-            let value = self.value(p);
-            self.lasts = false;
-            Place::of(self.temporary(value, &p.ty, &p.span, lasts))
-        };
+        self.lasts = lasts;
+        let place = self.place(p);
+        self.lasts = false;
         let to = self.held(vec![], span);
         let carries = self.holds(&p.ty);
         self.then(Act::Borrow { to, place, mutable, carries }, span);
@@ -566,22 +597,27 @@ impl Builder<'_> {
             b.use_all(&values, &e.span);
             let given = b.not_functions(xs, &values);
             let is_generic = f.is_some_and(|f| !f.generics.is_empty());
-            if let Some(f) = f.filter(|f| b.library.iter().any(|l| l.contains(&f.span.start))) {
-                // `entry &key start` and `extend &mut more` keep what is inside.
-                let is_lent = |i: usize| match f.params[i].1 {
-                    Ty::RefMut(_) => true,
-                    Ty::Ref(_) => is_generic || i == 1 && f.name.starts_with("entry_"),
-                    _ => false,
-                };
+            let lent = |&(i, inside): &(usize, bool)| {
+                let is_borrow = matches!(f?.params[i].1, Ty::Ref(_) | Ty::RefMut(_));
+                Some(if inside && is_borrow { From::Inside(values[i]?) } else { From::Same(values[i]?) })
+            };
+            if let Some(f) = f.filter(|_| is_generic) {
+                // `extend &mut more` keeps what is inside.
+                let is_lent = |i: usize| matches!(f.params[i].1, Ty::RefMut(_) | Ty::Ref(_));
                 b.store(xs, &values, is_lent, &e.span);
+            }
+            for &(into, from, inside) in f.iter().flat_map(|f| &f.lending.kept) {
+                if let (Some(into), Some(from)) = (values[into], lent(&(from, inside))) {
+                    b.then(Act::Store { into, from: vec![from] }, &e.span);
+                }
             }
             if !b.holds(&e.ty) {
                 return None;
             }
-            let from = match f.and_then(|f| f.lends) {
-                Some(i) => values.get(i).copied().flatten().map(From::Same).into_iter().collect(),
-                None if is_generic => given.iter().map(|(x, v)| inside(x, *v)).collect(),
-                None => given.iter().map(|(_, v)| From::Same(*v)).collect(),
+            let from = match f.map(|f| &f.lending.returned) {
+                Some(returned) if !returned.is_empty() => returned.iter().filter_map(lent).collect(),
+                _ if is_generic => given.iter().map(|(x, v)| inside(x, *v)).collect(),
+                _ => given.iter().map(|(_, v)| From::Same(*v)).collect(),
             };
             Some(b.held(from, &e.span))
         })
@@ -874,9 +910,13 @@ impl Builder<'_> {
                 };
                 (self.value(x), item)
             }
-            Iter::User(x, _) => {
+            Iter::User(x, next) => {
                 let value = self.value(x);
-                (value, Ty::Unit)
+                let item = match self.fns.get(next.as_str()).map(|f| &f.ret) {
+                    Some(Ty::Option(item)) => (**item).clone(),
+                    _ => Ty::Unit,
+                };
+                (value, item)
             }
             Iter::Rust(x, _) | Iter::Parts(x) => {
                 self.value(x);

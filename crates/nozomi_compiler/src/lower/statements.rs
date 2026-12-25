@@ -1,5 +1,6 @@
 //! Statements, loops and local functions.
 
+use super::borrows::has_borrow;
 use super::*;
 
 impl<'a> Lowerer<'a> {
@@ -49,8 +50,15 @@ impl<'a> Lowerer<'a> {
 
     pub(super) fn stmt(&mut self, s: &'a ast::Stmt, out: &mut Vec<Stmt>) {
         match s {
-            ast::Stmt::Let { pat, value, else_, .. } => {
-                let x = self.expr(value, None);
+            ast::Stmt::Let { pat, ty, value, else_, .. } => {
+                let x = match ty {
+                    Some(ty) if has_borrow(ty) => {
+                        let found = self.type_of(value);
+                        let want = self.with_borrows(ty, found);
+                        self.tail(value, &want)
+                    }
+                    _ => self.expr(value, None),
+                };
                 let simple = matches!(pat.kind, PatKind::Bind { .. });
                 let value = if simple {
                     self.take(x)
@@ -286,7 +294,13 @@ impl<'a> Lowerer<'a> {
                 else {
                     return self.unsupported(&iter.span, "this loop");
                 };
-                let x = self.own_as(x, t);
+                // `for mut item in walk` goes on where the last loop stopped.
+                let x = if matches!(x.ty, Ty::RefMut(_)) {
+                    self.changed_names.insert(pat.span.start);
+                    x
+                } else {
+                    self.own_as(x, t)
+                };
                 let (name, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.clone()], None);
                 let Ty::Option(item) = ret else { return };
                 (Iter::User(x, name), *item)

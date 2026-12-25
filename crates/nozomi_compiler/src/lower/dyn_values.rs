@@ -62,7 +62,7 @@ impl<'a> Lowerer<'a> {
                     format!("copy it, as in `{name}.clone`, or write the type without `&` in the `val` line"),
                 ))
             } else if ret != method.ret {
-                let (is, needed) = if holds_borrow(&ret) { ("borrow", "value") } else { ("value", "borrow") };
+                let (is, needed) = if self.holds(&ret) { ("borrow", "value") } else { ("value", "borrow") };
                 Some((
                     format!("`{}` returns a {is}, but its `val` line says a {needed}", own.name),
                     "write the same type in both".into(),

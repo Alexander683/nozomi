@@ -295,6 +295,33 @@ let main () =
 `map[key] += 1` starts at 0, and `map[key]` stops the program when nothing is
 there.
 
+A borrow can be stored in a struct, an enum, a tuple, a Vector or a Map, and
+returned in one. The compiler works out what it borrows from, and refuses the
+program when that ends or changes too early. A field can't be a `&mut`.
+
+```nozomi
+struct Search
+  words: &Vector<String>
+  found: Vector<&String>
+
+let search (words: &Vector<String>) (size: usize) : Search =
+  let mut found: Vector<&String> = []
+  for word in words
+    if word.len >= size then found.push word
+  Search { words, found }
+
+let main () =
+  let words = ["to", "become", "or", "not"]
+  let long = search words 3
+  print "#{long.found:?} of #{long.words.len}"
+```
+
+```text
+["become", "not"] of 4
+```
+
+`let mut found = []` needs its type written when it gets borrows.
+
 ## Errors
 
 - `try x` gives what is in an `Ok` or `Some`, or returns the `Err` or `None`.
