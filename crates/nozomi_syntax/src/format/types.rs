@@ -16,7 +16,7 @@ use super::*;
 ///   path (`let y = Option<User>`, `use Option<User>`) keep their spelling —
 ///   D140's rewrite is "Option<User> in a type".
 /// - `::` before `Option` makes it a path segment (`std::Option<User>`):
-///   the segment keeps its path (DESIGN-Q below).
+///   the segment keeps its path (see below).
 /// - the list must hold one argument: a top-level comma (`Option<A, B>`) is
 ///   not the `Option<T>` shape.
 /// - a line or doc comment inside the span keeps the author's spelling (the
@@ -34,7 +34,7 @@ use super::*;
 /// result until no edit applies. Every round that edits shortens the source
 /// by at least five bytes, so the loop stops.
 ///
-/// DESIGN-Q: `std::Option<User>` keeps its path — the rewrite replaces the
+/// `std::Option<User>` keeps its path — the rewrite replaces the
 /// `Option` ident with a suffix on its argument, which does not compose with
 /// a path segment (`std::User?` would read as the optional `std::User`, a
 /// different type). The docs spell only the bare `Option<User>`.

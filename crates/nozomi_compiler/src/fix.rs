@@ -27,6 +27,17 @@ impl Fix {
     pub fn replace(applies: Applies, span: Span, new: impl Into<String>) -> Option<Fix> {
         Some(Fix { applies, edits: vec![Edit { span, new: new.into() }] })
     }
+    /// `(move f)` without its `move` keeps both parentheses.
+    pub fn keep_parens(mut self, text: impl Fn(&Span) -> String) -> Fix {
+        for edit in self.edits.iter_mut().filter(|e| e.new.is_empty()) {
+            let old = text(&edit.span);
+            if old.starts_with('(') && !old.contains(')') {
+                edit.span.start += 1;
+            }
+        }
+        self
+    }
+
     /// Does a fix that adds `.clone` to a variable still have that variable's
     /// name before it?
     pub fn fits(&self, text: impl Fn(&Span) -> String) -> bool {

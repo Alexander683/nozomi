@@ -76,7 +76,7 @@ pub(super) fn layout_lexed(lexed: &Lexed, source: &str, base: usize, errors: &mu
                     kind: token_kind(t.kind),
                     token: Some(event.token),
                     span: t.range.start + base..t.range.end + base,
-                    first_on_line: prev.is_none_or(|p| p.line != t.line),
+                    first_on_line: prev.is_none_or(|p| lexed.last_line(p) != t.line),
                     touches: prev.is_some_and(|p| t.touches(p)),
                 });
                 prev = Some(t);

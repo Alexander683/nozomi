@@ -64,6 +64,15 @@ fn fix_makes_the_edits_that_need_no_decision() {
 }
 
 #[test]
+fn fix_keeps_both_parentheses() {
+    let source = "let main () =\n  let c: u32 = [1, 2].fold 0 (move (+))\n  print c\n";
+    let path = file("parentheses", source);
+    let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source.replace("move ", ""));
+}
+
+#[test]
 fn fix_leaves_a_file_with_uncommitted_changes() {
     let path = file("dirty", BROKEN);
     let folder = path.parent().unwrap();

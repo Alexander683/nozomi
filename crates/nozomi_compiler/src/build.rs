@@ -111,12 +111,18 @@ fn translate_with(
     }
     let mut program = match lower(&file, typed, &crates) {
         Ok(program) => program,
-        Err(errors) => return Err(BuildError::Program(errors, sources)),
+        Err(mut errors) => {
+            for e in &mut errors {
+                e.fix = e.fix.take().map(|f| f.keep_parens(|span| sources.text(span).to_string()));
+            }
+            return Err(BuildError::Program(errors, sources));
+        }
     };
     let mut errors = crate::ownership::check(&program, &file.library);
     if !errors.is_empty() {
         for e in &mut errors {
-            e.fix = e.fix.take().filter(|f| f.fits(|span| sources.text(span).to_string()));
+            let text = |span: &Span| sources.text(span).to_string();
+            e.fix = e.fix.take().filter(|f| f.fits(text));
         }
         return Err(BuildError::Program(errors, sources));
     }
