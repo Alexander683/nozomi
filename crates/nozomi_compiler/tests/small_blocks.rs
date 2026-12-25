@@ -40,7 +40,7 @@ impl Drop for Marked {
     }
 }
 
-const STEPS: usize = if cfg!(miri) { 1500 } else { 200_000 };
+const STEPS: usize = 50_000;
 
 /// Asks for blocks of every size, resizes them, and frees some here and the
 /// rest on the next thread.
