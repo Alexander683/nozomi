@@ -665,13 +665,18 @@ impl<'a> Checker<'a> {
             if matches!(ty, Ty::Var(_) | Ty::Error) {
                 continue;
             }
-            let rows: Vec<Vec<SPat>> = m
-                .arms
-                .iter()
-                .filter(|(_, guarded)| !guarded)
-                .flat_map(|(p, _)| expand_or(&self.simplify(p)))
-                .map(|p| vec![p])
-                .collect();
+            let mut rows: Vec<Vec<SPat>> = Vec::new();
+            for (p, is_guarded) in &m.arms {
+                let sides = expand_or(&self.simplify(p));
+                if !sides.iter().any(|s| self.is_useful(&rows, std::slice::from_ref(s), std::slice::from_ref(&ty))) {
+                    let e = self.error("unreachable-arm", &p.span, "this arm never matches");
+                    e.label = Some("the arms above it take all of this".into());
+                    e.help = Some("remove it, or move it up".into());
+                }
+                if !is_guarded {
+                    rows.extend(sides.into_iter().map(|s| vec![s]));
+                }
+            }
             if let Some(w) = self.missing(&rows, std::slice::from_ref(&ty)) {
                 let tname = self.show(&ty);
                 let e = self.error("non-exhaustive", &m.span, format!("this {} doesn't cover every `{tname}`", m.what));

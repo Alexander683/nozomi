@@ -1,0 +1,59 @@
+enum Shape
+  | Round f64
+  | Box { width: u32, height: u32 }
+  | Empty
+
+struct Point
+  x: u32
+  on: bool
+
+let variants shape =
+  match shape with
+    | .Round _ -> 1.0
+    | .Empty | .Box { width: 0, .. } -> 2.0
+    | .Box { width: 0, height } -> 3.0
+    | .Box { height: 1, .. } -> 4.0
+    | .Box { width, .. } -> 5.0
+    | .Empty -> 6.0
+
+let literals (n: u32) (word: String) =
+  let a = match n with
+    | 1 | 2 -> "few"
+    | 2 -> "two"
+    | 3 -> "three"
+    | n when n > 9 -> "many"
+    | _ -> "some"
+    | 5 -> "five"
+  let b = match word with
+    | "a" -> 1.0
+    | "b" -> 2.0
+    | "a" -> 3.0
+    | _ -> 4.0
+  print "#{a} #{b}"
+
+let structs (p: Point) =
+  match p with
+    | Point { x: 0, .. } -> "zero"
+    | Point { on: true, .. } -> "on"
+    | Point { on: false, x: 5 } -> "five"
+    | Point { x: 5, .. } -> "never"
+    | Point { on: false, x } -> "off #{x}"
+
+let lists (all: Vector<u32>) =
+  match all with
+    | [] -> "none"
+    | [_, ..] -> "some"
+    | [_, _] -> "two"
+
+let left_out (p: Point) =
+  match p with
+    | Point { x: 0, .. } -> "zero"
+    | Point { on: true, .. } -> "on"
+
+let sides (pair: (Shape?, bool)) =
+  match pair with
+    | (Some (.Round _ | .Empty), _) -> "simple"
+    | (Some (.Box { width, .. }), true) -> "box"
+    | (None, _) -> "none"
+
+let main () = print "done"
