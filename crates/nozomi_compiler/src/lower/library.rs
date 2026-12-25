@@ -19,6 +19,10 @@ impl<'a> Lowerer<'a> {
             let r = self.borrow(recv);
             return std("clone", vec![r], base);
         }
+        if name == "cmp" {
+            let other = self.arg_as(&a(0), &base.clone().by_ref());
+            return std("cmp", vec![self.borrow(recv), other], ty);
+        }
         match &base {
             Ty::Str => {
                 // `r` reads, `m` changes, `c` is a char, `n` a usize.

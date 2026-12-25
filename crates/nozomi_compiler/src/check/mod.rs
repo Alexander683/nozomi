@@ -318,7 +318,7 @@ pub struct Typed<'a> {
     /// What each `impl` says `Item` is, by the type's name.
     pub items: Items<'a>,
     /// What a trait says that a method without a written type returns.
-    pub promised: HashMap<*const FnDef, &'a Type>,
+    pub promised: HashMap<*const FnDef, &'a ValDef>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
 }
@@ -337,7 +337,7 @@ pub struct Checker<'a> {
     default_defs: Vec<(String, &'a FnDef)>,
     /// Each trait's abstract `Self`.
     trait_self: HashMap<String, Ty>,
-    promised: HashMap<*const FnDef, &'a Type>,
+    promised: HashMap<*const FnDef, &'a ValDef>,
     impl_defs: Vec<&'a ImplDef>,
     items: Items<'a>,
     int_ops: Vec<(Span, Ty)>,
@@ -458,6 +458,9 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
     // What the library's code says doesn't help.
     let is_shown = |at: &Span| *at != NOWHERE && !file.library.iter().any(|part| part.contains(&at.start));
     errors.iter_mut().for_each(|e| e.notes.retain(|n| is_shown(&n.0)));
+    if errors.iter().any(|e| is_shown(&e.span)) {
+        errors.retain(|e| is_shown(&e.span));
+    }
     errors.sort_by_key(|e| e.span.start);
     (errors, facts, typed, found)
 }

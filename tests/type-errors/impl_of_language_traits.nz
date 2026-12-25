@@ -1,0 +1,45 @@
+struct Twice deriving Eq
+  n: u32
+
+impl Eq for Twice
+  let eq &self other = self.n == other.n
+
+struct Name deriving Hash
+  text: String
+
+impl Eq for Name
+  let eq &self other = self.text.lower == other.text.lower
+
+struct Newest deriving Hash
+  time: u32
+
+impl Ord for Newest
+  let cmp &self other = other.time.cmp self.time
+
+struct Key deriving Eq
+  n: u32
+
+impl Hash for Key
+  let hash &self : u64 = 5
+
+struct Smaller
+  n: u32
+
+impl Ord for Smaller
+  let cmp &self (other: &Smaller) : bool = self.n < other.n
+
+struct Owned
+  n: u32
+
+impl Ord for Owned
+  let cmp &self (other: Owned) = self.n.cmp other.n
+
+struct Missing
+  n: u32
+
+impl Ord for Missing
+
+let main () =
+  let (a, b) = (Key { n: 1 }, Key { n: 2 })
+  print (a.cmp b)
+  print (1.0.cmp 2.0)

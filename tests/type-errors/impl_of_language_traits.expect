@@ -1,0 +1,9 @@
+error[duplicate-name]: `Twice` has `Eq` twice
+error[unsupported]: `Name` can't derive `Hash`, because it says itself which values are equal
+error[unsupported]: `Newest` can't derive `Hash`, because it says itself which values are equal
+error[unsupported]: `Hash` can't be written by hand
+error[type-mismatch]: `cmp` doesn't match the trait
+error[type-mismatch]: `cmp` doesn't match the trait
+error[missing-method]: `impl Ord for Missing` is missing `cmp`
+error[missing-impl]: `Key` has no order
+error[missing-impl]: `f64` has no total order

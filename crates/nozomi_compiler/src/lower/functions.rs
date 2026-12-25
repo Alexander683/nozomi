@@ -26,7 +26,7 @@ impl<'a> Lowerer<'a> {
         for (tn, def) in self.core_methods() {
             self.generic(tn, def);
         }
-        let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
+        let mut glue: HashMap<Ty, [Option<String>; 4]> = HashMap::new();
         let mut as_dyn = Vec::new();
         let mut roots = roots.iter();
         loop {
@@ -41,7 +41,7 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             for ty in self.types.clone().into_iter().skip(glue.len()) {
-                let of = ["Drop", "Clone"].map(|tr| self.trait_fn(&ty, tr));
+                let of = ["Drop", "Clone", "Eq", "Ord"].map(|tr| self.trait_fn(&ty, tr));
                 glue.insert(ty, of);
             }
             while let Some((of, to)) = self.dyns.get(as_dyn.len()).cloned() {
@@ -78,9 +78,9 @@ impl<'a> Lowerer<'a> {
                 continue;
             };
             let (copy, deriving) = (self.derives(n, "Copy"), self.deriving(n).to_vec());
-            let [drop, clone] = glue.remove(&ty).unwrap_or_default();
+            let [drop, clone, eq, cmp] = glue.remove(&ty).unwrap_or_default();
             let cloneable = self.cloneable(&ty, &mut HashSet::new());
-            p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone });
+            p.types.push(TypeDef { ty, copy, cloneable, deriving, kind, drop, clone, eq, cmp });
         }
         p.filled_maps = std::mem::take(&mut self.filled);
         p.borrows = std::mem::take(&mut self.borrows);
@@ -130,11 +130,12 @@ impl<'a> Lowerer<'a> {
         self.instance(def, self_name, None, tys, None);
     }
 
-    /// The one method of `impl Drop for …` or `impl Clone for …`.
+    /// The one method of `impl Drop for …`, or of `Clone`, `Eq` or `Ord`.
     pub(super) fn trait_fn(&mut self, ty: &Ty, tr: &str) -> Option<String> {
         let Ty::Named(n, _) = ty else { return None };
         let def = self.t.methods.get(n)?.iter().find(|m| m.1.as_deref() == Some(tr))?.0;
-        Some(self.instance(def, Some(n.clone()), None, vec![ty.clone()], None).0)
+        let actual = vec![ty.clone(); 1 + def.params.len()];
+        Some(self.instance(def, Some(n.clone()), None, actual, None).0)
     }
 
     /// The methods of the types in `std/core/vector.nz` and
@@ -215,12 +216,13 @@ impl<'a> Lowerer<'a> {
         let ret = self.ty_with(r, &subst);
         let key: Key = (def, actual.clone(), ret.clone());
         // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
-        let promised = self.t.promised.get(&(def as *const _)).copied().filter(|t| has_borrow(t));
-        let ret = match def.ret.as_ref().or(promised) {
+        let promised = self.t.promised.get(&(def as *const _)).copied();
+        let ret = match def.ret.as_ref().or(promised.map(|v| &v.ret).filter(|t| has_borrow(t))) {
             Some(written) => self.with_borrows(written, ret),
             None => self.next_item(def, self_name.as_deref(), actual.first()).unwrap_or(ret),
         };
-        // How each parameter is passed: as written, or as inferred.
+        // How each parameter is passed: as written, in the trait if not here,
+        // or as inferred.
         let mut written: Vec<Option<Mode>> = Vec::new();
         if let Some(r) = def.receiver {
             written.push(Some(match r {
@@ -229,8 +231,9 @@ impl<'a> Lowerer<'a> {
                 Receiver::Value => Mode::Own,
             }));
         }
-        for p in &def.params {
-            written.push(p.ty.as_ref().map(|t| match t {
+        for (i, p) in def.params.iter().enumerate() {
+            let in_trait = promised.and_then(|v| v.params.get(i)).map(|p| &p.ty);
+            written.push(p.ty.as_ref().or(in_trait).map(|t| match t {
                 Type::Ref { mutable: true, .. } => Mode::Mut,
                 Type::Ref { .. } | Type::Slice(_) => Mode::Read,
                 _ => Mode::Own,
@@ -294,6 +297,7 @@ impl<'a> Lowerer<'a> {
             self_name: job.self_name,
             ..Ctx::default()
         };
+        let is_promised = self.t.promised.contains_key(&(def as *const _));
         let mut params = Vec::new();
         let mut stmts = Vec::new();
         let mut tys = job.params.iter().cloned();
@@ -309,7 +313,7 @@ impl<'a> Lowerer<'a> {
             self.note_borrows(&p.pat, &ty);
             match &p.pat.kind {
                 PatKind::Bind { name, mutable } => {
-                    let inferred = p.ty.is_none() && def.name != "main";
+                    let inferred = p.ty.is_none() && !is_promised && def.name != "main";
                     // A parameter the body takes over may also be changed.
                     let owned = inferred && !self.is_copy(&ty) && !matches!(ty, Ty::Ref(_) | Ty::RefMut(_));
                     if *mutable {
@@ -325,7 +329,11 @@ impl<'a> Lowerer<'a> {
                     let name = self.fresh("param");
                     self.cx.vars.insert(
                         name.clone(),
-                        Var { ty: ty.clone(), mutable: false, param: p.ty.is_none().then_some((i, false)) },
+                        Var {
+                            ty: ty.clone(),
+                            mutable: false,
+                            param: (p.ty.is_none() && !is_promised).then_some((i, false)),
+                        },
                     );
                     let e = ex(Kind::Local(name.clone()), ty.clone(), &p.pat.span);
                     let value = self.borrow_place(e);

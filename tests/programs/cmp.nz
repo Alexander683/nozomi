@@ -1,0 +1,21 @@
+/// `a.cmp b` is below zero when `a` comes first, zero when they are equal, and
+/// above zero otherwise.
+struct Version deriving Ord
+  major: u32
+  minor: u32
+
+struct Order
+  name: String
+  total: u32
+
+let main () =
+  let (a, b): (u8, u8) = (3, 5)
+  print "#{a.cmp b} #{b.cmp a} #{a.cmp a}"
+  print "#{"a".cmp "b"} #{'b'.cmp 'a'} #{true.cmp false} #{(a, "x").cmp (a, "y")} #{[b].cmp [a, a]} #{(Some a).cmp None}"
+  let old = Version { major: 1, minor: 9 }
+  print (old.cmp Version { major: 2, minor: 0 })
+  let mut orders = [Order { name: "x", total: 1 }, Order { name: "z", total: 3 }, Order { name: "y", total: 3 }]
+  orders.sort_with fun a b -> b.total.cmp a.total
+  print "#{orders.map (fun o -> o.name.clone):?}"
+  orders.sort_with fun a b -> a.name.cmp b.name
+  print "#{orders.map (fun o -> o.name.clone):?}"

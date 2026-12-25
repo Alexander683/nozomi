@@ -314,7 +314,7 @@ impl Linker {
             let listed = self.parse(start..start + text.len());
             self.apply_interface(&nzi, listed, &mut items)
         });
-        self.add_from(&mut items);
+        self.add_impls(&mut items);
         let mut declared = HashMap::new();
         for item in &items {
             match item {
