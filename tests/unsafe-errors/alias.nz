@@ -1,0 +1,7 @@
+let main () =
+  let mut a: u32 = 5
+  let p = Ptr.from_mut &mut a
+  a += 1
+  unsafe p.write 3
+  a += 1
+  print "#{a}"

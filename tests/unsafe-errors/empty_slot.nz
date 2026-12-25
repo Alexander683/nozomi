@@ -1,0 +1,13 @@
+unsafe let peek (p: *const u32) = unsafe p.read
+
+let first (p: *const u32) : u32 =
+  let n = unsafe peek p
+  n + 1
+
+let main () =
+  let start: *mut u32 = unsafe Intrinsics.alloc 2
+  unsafe start.write 5
+  print "#{first start.as_const}"
+  let far = unsafe start.add 1
+  print "#{first far.as_const}"
+  unsafe Intrinsics.free start 2

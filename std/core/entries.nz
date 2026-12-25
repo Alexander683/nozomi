@@ -71,4 +71,4 @@ impl Drop for Entries<T>
     for i in 0..self.end
       if !(self.is_gap i) then
         // SAFETY: the item is there, and it isn't used again.
-        drop (unsafe self.block.take i)
+        unsafe self.block.drop_at i

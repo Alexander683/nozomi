@@ -557,6 +557,7 @@ const ZERO_ARG: &[&str] = &[
     "any.clone",
     "any.share",
     "ptr.read",
+    "ptr.drop_in_place",
     "ptr.is_null",
     "ptr.as_const",
 ];
@@ -952,6 +953,12 @@ pub fn call<'a>(
             Ok(Value::Ptr(Some(slots), at + as_int(&a(0)?, span)? as usize))
         }
         "ptr.read" => read_slot(&r, span),
+        "ptr.drop_in_place" => {
+            read_slot(&r, span)?;
+            let (slots, at) = pointer(&r, span)?;
+            slots.borrow_mut()[at] = None;
+            Ok(Value::Unit)
+        }
         "ptr.write" => {
             write_slot(&r, a(0)?, span)?;
             Ok(Value::Unit)

@@ -1,0 +1,10 @@
+use Nozomi.Block
+
+let main (args: Vector<String>) =
+  eprint "to stderr #{args.len}"
+  let mut words: Block<String> = Block.new 2
+  // SAFETY: wrong, the String is gone after `take`.
+  unsafe
+    words.write 0 "hello".clone
+    drop (words.take 0)
+    print "#{words.at 0}"

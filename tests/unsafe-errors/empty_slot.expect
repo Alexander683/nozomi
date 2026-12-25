@@ -1,0 +1,2 @@
+error[undefined-behaviour]: this reads memory that nothing was written to
+--> empty_slot.nz:1:42

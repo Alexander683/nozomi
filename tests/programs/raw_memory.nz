@@ -26,7 +26,7 @@ let main () =
   print "#{nothing.is_null}"
 
   let mut words: Block<String> = Block.new 2
-  // SAFETY: slots 0 and 1 are written first, and each is taken once.
+  // SAFETY: every slot is written before it is used, and emptied once.
   unsafe
     words.write 0 "one"
     words.write 1 "two"
@@ -37,3 +37,7 @@ let main () =
     let first = words.take 2
     let second = words.take 3
     print "#{first} #{second} #{words.len}"
+    words.write 0 "three"
+    words.drop_at 0
+    words.write 0 "four"
+    print "#{words.take 0}"

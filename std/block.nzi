@@ -13,6 +13,8 @@ impl Block<T>
   unsafe val write : &mut self -> usize -> T -> ()
   /// Moves an item out and leaves its slot empty.
   unsafe val take : &mut self -> usize -> T
+  /// Drops an item where it is and leaves its slot empty.
+  unsafe val drop_at : &mut self -> usize -> ()
   unsafe val at : &self -> usize -> &T
   unsafe val at_mut : &mut self -> usize -> &mut T
   /// Moves `count` items from one place in the Block to another:

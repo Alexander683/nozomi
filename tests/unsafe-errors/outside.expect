@@ -1,0 +1,2 @@
+error[undefined-behaviour]: this pointer is outside its memory
+--> outside.nz:3:10

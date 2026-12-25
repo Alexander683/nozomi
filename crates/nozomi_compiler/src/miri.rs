@@ -1,0 +1,155 @@
+//! `nozomi run --check-unsafe`: run a program in Miri, which knows what every
+//! byte of memory is and stops at the first wrong use of it.
+
+use crate::ast::Span;
+use crate::build::{translate_and_build, BuildError, Built, CRATE};
+use crate::check::CheckError;
+use crate::json::Json;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const INSTALL: &str = "`--check-unsafe` needs Miri, a tool of Rust. This installs it:
+
+  rustup toolchain install nightly --component miri,rust-src";
+
+/// The exit code of the program, or what it did wrong.
+pub fn run(path: &str, source: &str, args: &[String], work: &Path) -> Result<i32, BuildError> {
+    let built = translate_and_build(path, source, work, &work.join("program"), false)?;
+    if built.uses_crates {
+        return Err(BuildError::Tool("`--check-unsafe` can't check a program that uses Rust crates".into()));
+    }
+    let toolchain = toolchain()?;
+    let library = library(&toolchain)?;
+    let failed = |e: std::io::Error| BuildError::Tool(format!("cannot run Miri: {e}"));
+    let mut miri = Command::new("rustup")
+        .args(["run", &toolchain, "miri", "--edition=2024", "--error-format=json", "--crate-name", CRATE, "--sysroot"])
+        .arg(library)
+        // Files, the time and the environment are the real ones.
+        .args(["-Zmiri-disable-isolation", "-Zmiri-tree-borrows"])
+        .arg(work.join("main.rs"))
+        .arg("--")
+        .args(args)
+        .env("RUSTC_BOOTSTRAP", CRATE)
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let mut found = None;
+    for line in BufReader::new(miri.stderr.take().expect("it is piped")).lines() {
+        let line = line.map_err(failed)?;
+        // What the program itself prints can stand before it on the line.
+        let at = line.find("{\"$message_type\"").unwrap_or(line.len());
+        match crate::json::parse(&line[at..]) {
+            Some(d) if found.is_none() => found = problem(&built, &d),
+            // After the error, Miri shows the memory it is about.
+            None if found.is_none() => eprintln!("{line}"),
+            _ => {}
+        }
+    }
+    let status = miri.wait().map_err(failed)?;
+    match found {
+        Some(e) => Err(BuildError::Program(vec![e], built.sources)),
+        None => Ok(status.code().unwrap_or(1)),
+    }
+}
+
+/// The Rust toolchain that has Miri.
+fn toolchain() -> Result<String, BuildError> {
+    let missing = || BuildError::Tool(INSTALL.into());
+    let list = Command::new("rustup").args(["toolchain", "list"]).output().map_err(|_| missing())?;
+    let list = String::from_utf8_lossy(&list.stdout).into_owned();
+    let has_miri = |name: &&str| {
+        let found = Command::new("rustup").args(["which", "--toolchain", name, "miri"]).output();
+        found.is_ok_and(|o| o.status.success())
+    };
+    let names = list.lines().filter_map(|l| l.split_whitespace().next()).filter(|n| n.starts_with("nightly"));
+    names.into_iter().find(has_miri).map(str::to_string).ok_or_else(missing)
+}
+
+/// Rust's own library, compiled for Miri. The first time, this makes it.
+fn library(toolchain: &str) -> Result<String, BuildError> {
+    let made = Command::new("rustup")
+        .args(["run", toolchain, "cargo-miri", "miri", "setup", "--print-sysroot"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| BuildError::Tool(format!("cannot run Miri: {e}")))?;
+    if !made.status.success() {
+        let text = String::from_utf8_lossy(&made.stderr);
+        return Err(BuildError::Tool(format!("cannot prepare Miri:\n{text}\n{INSTALL}")));
+    }
+    Ok(String::from_utf8_lossy(&made.stdout).trim().to_string())
+}
+
+/// Miri's words for a mistake, and ours.
+const MISTAKES: &[(&str, &str)] = &[
+    ("Data race", "two threads use this memory at the same time, and one of them writes to it"),
+    ("uninitialized", "this reads memory that nothing was written to"),
+    ("null pointer", "this pointer is null"),
+    ("dangling", "this uses memory that was already freed"),
+    ("has been freed", "this uses memory that was already freed"),
+    ("deallocat", "this memory can't be freed here"),
+    ("in-bounds", "this pointer is outside its memory"),
+    ("out-of-bounds", "this pointer is outside its memory"),
+    ("alignment", "this pointer isn't aligned for its type"),
+    ("forbidden", "this pointer isn't valid any more: something else borrowed or changed the same place"),
+    ("invalid value", "these bytes aren't a value of this type"),
+];
+
+/// The error in one of Miri's messages, if it is about the program.
+fn problem(built: &Built, message: &Json) -> Option<CheckError> {
+    if message.get("level")?.str()? != "error" {
+        return None;
+    }
+    let text = message.get("message")?.str()?;
+    let (code, ours) = if let Some(what) = text.strip_prefix("Undefined Behavior: ") {
+        let ours = MISTAKES.iter().find(|(theirs, _)| what.contains(theirs)).map(|m| m.1);
+        ("undefined-behaviour", ours.unwrap_or("this breaks a rule of `unsafe` code").to_string())
+    } else if text.starts_with("memory leaked") {
+        ("memory-leak", "this memory is never freed".to_string())
+    } else if let Some(what) = text.strip_prefix("unsupported operation: ") {
+        ("unsupported", format!("`--check-unsafe` can't run this: {what}"))
+    } else if text.starts_with("abnormal termination") || text.starts_with("aborting due to") {
+        // The program stopped itself, and has said why.
+        return None;
+    } else {
+        return Some(CheckError::new("backend", &(0..0), format!("Miri failed: {text}")));
+    };
+    let mut frames = places(built, message);
+    // The mistake is often deep in the library, and its cause outside.
+    let is_own = |s: &Span| !built.library.iter().any(|r| r.contains(&s.start));
+    if frames.iter().any(is_own) {
+        frames.retain(is_own);
+    }
+    frames.dedup();
+    let mut frames = frames.into_iter();
+    let span = frames.next().unwrap_or(0..0);
+    let notes = frames.take(3).map(|s| (s, "called from here".to_string())).collect();
+    Some(CheckError {
+        notes,
+        help: Some(format!("Miri says: {}", text.trim_end_matches(", allocated here:"))),
+        ..CheckError::new(code, &span, ours)
+    })
+}
+
+/// Where it happened, and the calls that led there. Miri writes them as text:
+/// `at main.rs:62:22: 62:39`.
+fn places(built: &Built, message: &Json) -> Vec<Span> {
+    let mut starts = vec![0];
+    starts.extend(built.rust.source.match_indices('\n').map(|(i, _)| i + 1));
+    let offset = |line: &str, column: &str| {
+        let start = *starts.get(line.trim().parse::<usize>().ok()?.checked_sub(1)?)?;
+        let column = column.trim().parse::<usize>().ok()?.checked_sub(1)?;
+        let text = &built.rust.source[start..];
+        Some(start + text.char_indices().nth(column).map_or(text.len(), |c| c.0))
+    };
+    let children = message.get("children").map(|c| c.items()).unwrap_or_default();
+    let lines = children.iter().filter_map(|c| c.get("message")?.str()).flat_map(str::lines);
+    lines
+        .filter_map(|l| {
+            let place = l.trim().strip_prefix("at ")?.split_once("main.rs:")?.1;
+            let parts: Vec<&str> = place.split(':').collect();
+            let [line, column, end_line, end_column] = parts[..] else { return None };
+            built.rust.nozomi_span(&(offset(line, column)?..offset(end_line, end_column)?))
+        })
+        .collect()
+}

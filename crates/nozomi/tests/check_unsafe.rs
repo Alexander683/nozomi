@@ -1,0 +1,120 @@
+//! `nozomi run --check-unsafe` finds what is wrong in `unsafe` code. These
+//! tests need Miri, and pass without checking anything where it isn't
+//! installed.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+fn nozomi(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().unwrap();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (out.status.success(), text(&out.stdout), text(&out.stderr))
+}
+
+fn tests() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests")
+}
+
+fn programs(folder: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(tests().join(folder)).unwrap().map(|e| e.unwrap().path());
+    let mut files: Vec<_> = files.filter(|p| p.extension().is_some_and(|e| e == "nz")).collect();
+    files.sort();
+    files
+}
+
+/// `check` for every file, ten at a time.
+fn for_each(files: Vec<PathBuf>, check: impl Fn(&Path) -> Option<String> + Sync) {
+    let (left, wrong) = (Mutex::new(files), Mutex::new(Vec::new()));
+    std::thread::scope(|s| {
+        for _ in 0..10 {
+            s.spawn(|| loop {
+                let Some(file) = left.lock().unwrap().pop() else { break };
+                if let Some(what) = check(&file) {
+                    wrong.lock().unwrap().push(format!("{}:\n{what}", file.display()));
+                }
+            });
+        }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn has_miri() -> bool {
+    let program = tests().join("programs/raw_memory.nz");
+    let (_, _, err) = nozomi(&["run", "--check-unsafe", program.to_str().unwrap()]);
+    if err.contains("needs Miri") {
+        eprintln!("skipped: Miri isn't installed");
+        return false;
+    }
+    true
+}
+
+#[test]
+fn it_finds_wrong_unsafe_code() {
+    if !has_miri() {
+        return;
+    }
+    for_each(programs("unsafe-errors"), |file| {
+        let (is_good, _, err) = nozomi(&["run", "--check-unsafe", file.to_str().unwrap()]);
+        let expected = std::fs::read_to_string(file.with_extension("expect")).unwrap();
+        let mut lines = err.lines().skip_while(|l| !l.starts_with("error["));
+        let (error, place) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+        let place = place.rsplit('/').next().unwrap_or("");
+        (is_good || format!("{error}\n--> {place}\n") != expected).then_some(err)
+    });
+}
+
+/// Loops that Miri needs minutes for, and how to make them shorter.
+const SHORTER: &[(&str, &str, &str)] = &[
+    ("find_everywhere", ", 23, 24, 25, 31, 32, 33, 63, 64, 65, 79, 80, 81, 130, 200]", ", 33]"),
+    ("map_gaps", "count * 250", "count * 3"),
+    ("map_stress", "0..4000", "0..250"),
+    ("parallel_iterator", "left: 10000", "left: 40"),
+    ("parallel_iterator", "u32 = 2000", "u32 = 20"),
+    ("parallel_iterator", "filled 100 0", "filled 10 0"),
+    ("string_search", "u32 = 300", "u32 = 8"),
+    ("string_search", "repeat 3000", "repeat 100"),
+    ("string_stress", "u32 = 2000", "u32 = 60"),
+    ("vector_stress", "u32 = 3000", "u32 = 150"),
+];
+
+/// The standard library and the generated Rust. It takes a minute, so it only
+/// runs when asked: `scripts/test.sh -- --ignored miri`.
+#[test]
+#[ignore]
+fn miri_finds_nothing_in_the_programs() {
+    if !has_miri() {
+        return;
+    }
+    let short = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shorter");
+    std::fs::create_dir_all(&short).unwrap();
+    let mut files = [programs("programs"), programs("native")].concat();
+    // It misuses memory on purpose.
+    files.retain(|f| !f.ends_with("block_index.nz"));
+    for file in &mut files {
+        let name = file.file_stem().unwrap().to_str().unwrap().to_string();
+        let changes: Vec<_> = SHORTER.iter().filter(|c| c.0 == name).collect();
+        if changes.is_empty() {
+            continue;
+        }
+        let mut text = std::fs::read_to_string(&*file).unwrap();
+        for (_, old, new) in changes {
+            assert!(text.contains(old), "{name} has no `{old}`");
+            text = text.replace(old, new);
+        }
+        *file = short.join(format!("{name}.nz"));
+        std::fs::write(&*file, text).unwrap();
+    }
+    for module in std::fs::read_dir(tests().join("modules")).unwrap() {
+        files.extend(Some(module.unwrap().path().join("main.nz")).filter(|f| f.exists()));
+    }
+    for_each(files, |file| {
+        let (_, out, err) = nozomi(&["run", "--check-unsafe", file.to_str().unwrap()]);
+        let expected = std::fs::read_to_string(file.with_extension("out"));
+        // One that needs arguments prints something else, and one that stops
+        // with an error, or is shorter now, has nothing to compare with.
+        let is_same = file.with_extension("args").exists() || expected.map_or(true, |e| e == out);
+        (err.contains("error[") || !is_same).then_some(format!("{out}{err}"))
+    });
+}

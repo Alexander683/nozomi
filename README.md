@@ -167,7 +167,8 @@ let main () =
 - Number types never convert silently.
 - There is one way to write each thing, and `nozomi fmt` knows it.
 - Raw memory needs `unsafe`, and `nozomi run` checks even that: it stops when a
-  program reads memory nobody wrote to.
+  program reads memory nobody wrote to. `nozomi run --check-unsafe` finds far
+  more mistakes, with [Miri](https://github.com/rust-lang/miri).
 
 ### The library is written in Nozomi
 
@@ -187,10 +188,14 @@ target/release/nozomi run examples/orders.nz
 | Command | What it does |
 | --- | --- |
 | `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates |
+| `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory |
 | `nozomi build file.nz` | Makes a native program |
+| `nozomi check file.nz` | Reports every error, without running anything |
+| `nozomi fix file.nz` | Makes the fixes that need no decision |
+| `nozomi explain code` | Explains an error, such as `use-after-move` |
+| `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
-| `nozomi check file.nz` | Reports syntax errors |
 
 More programs are in [`examples/`](examples).
 
