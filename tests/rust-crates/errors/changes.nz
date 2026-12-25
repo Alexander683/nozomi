@@ -7,6 +7,7 @@ let first (xs: &mut Vector<String>) : &mut String = &mut xs[0]
 let main () =
   let mut card = Card.default
   let lines = &mut card.lines
+  let helper x = lines.push x
   (first &mut card.lines).push_str "x"
   let way: Move = .Turn { }
   let kept = Card.default

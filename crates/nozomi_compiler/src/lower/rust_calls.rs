@@ -5,7 +5,7 @@
 //! prints the conversions.
 
 use super::*;
-use crate::rust_crates::{Path, RustFn, Text, TextAs, INDEX, INDEX_MUT, ITEM, LENT_ITEM};
+use crate::rust_crates::{is_version_of, Path, RustFn, Text, TextAs, INDEX, INDEX_MUT, ITEM, LENT_ITEM};
 
 pub(super) fn is_rust(t: &Ty) -> bool {
     matches!(t, Ty::Named(n, _) if n.starts_with("Rust."))
@@ -230,9 +230,20 @@ impl<'a> Lowerer<'a> {
             RustTy::Result(a, b) => Ty::Result(bx(self.taken(a, span)), bx(self.taken(b, span))),
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.taken(t, span)).collect()),
             RustTy::Box(t) | RustTy::Impl(t) => self.taken(t, span),
-            RustTy::Fn(..) => {
-                self.unsupported(span, "a Rust function that returns a function");
-                Ty::Unit
+            RustTy::Fn(ps, r) => {
+                let ps = ps.iter().map(|p| {
+                    if p.any(&|t| matches!(t, RustTy::Ref(true, t) if !t.is_same())) {
+                        self.unsupported(span, "a function from Rust that changes text or a list");
+                    }
+                    let t = self.plain(p, span);
+                    match p {
+                        RustTy::Ref(true, _) => Ty::RefMut(bx(t)),
+                        p if p.holds_borrow() => t.by_ref(),
+                        _ => t,
+                    }
+                });
+                let ps = ps.collect();
+                Ty::Fn(ps, bx(self.taken(r, span)))
             }
             t => self.plain(t, span),
         }
@@ -281,13 +292,13 @@ impl<'a> Lowerer<'a> {
     pub(super) fn call_rust(
         &mut self,
         def: &'a FnDef,
-        self_name: Option<String>,
+        owner: Option<Owner>,
         recv: Option<Expr>,
         args: Args<'a>,
         hint: Option<Ty>,
         span: &Span,
     ) -> Expr {
-        let full = self_name.map_or(def.name.clone(), |n| format!("{n}.{}", def.name));
+        let full = owner.as_ref().map_or(def.name.clone(), |of| format!("{}.{}", of.name, def.name));
         let all = &self.crates.fns[&full];
         // What the type parameters are.
         let check::Ty::Fn(ps, r) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
@@ -298,6 +309,9 @@ impl<'a> Lowerer<'a> {
         let mut subst = Subst::default();
         for (p, a) in ps.iter().zip(&actual) {
             self.learn(&p.ty, a, &mut subst);
+        }
+        if let (Some(t), Some(of)) = (self.t.self_types.get(&(def as *const _)), owner.and_then(|of| of.ty)) {
+            self.learn(t, &of, &mut subst);
         }
         if let Some(h) = &hint {
             self.learn(&r, h, &mut subst);
@@ -404,6 +418,17 @@ impl<'a> Lowerer<'a> {
             _ => {}
         }
         t.parts().into_iter().find_map(|t| self.unknown_number(t))
+    }
+
+    /// The version of a method that this Rust type has: `deref` of a
+    /// `Matrix<f64, 2>`, and of a `Matrix<f64, 3>`.
+    fn rust_version(&mut self, n: &str, name: &str, of: &Ty) -> Option<&'a FnDef> {
+        let of = Some(self.crates.inside(of)).filter(|_| is_rust(of))?;
+        let mut ms = self.t.methods.get(n)?.iter().map(|m| m.0).filter(|d| is_version_of(&d.name, name));
+        ms.find(|d| {
+            let path = &self.crates.fns[&format!("{n}.{}", d.name)][0].path;
+            matches!(path, Path::Method(is_for, ..) if is_for.covers(&of))
+        })
     }
 
     /// The method that a Rust trait has for this type of the program.
@@ -549,8 +574,8 @@ impl<'a> Lowerer<'a> {
     pub(super) fn rust_target(&mut self, x: &Expr, changes: bool, span: &Span) -> Option<Expr> {
         let Ty::Named(n, _) = x.ty.strip().clone() else { return None };
         let name = if changes { "deref_mut" } else { "deref" };
-        let def = self.t.methods.get(&n)?.iter().find(|(d, _)| is_rust(x.ty.strip()) && d.name == name)?.0;
-        Some(self.call_rust(def, Some(n), Some(x.clone()), vec![], None, span))
+        let def = self.rust_version(&n, name, x.ty.strip())?;
+        Some(self.call_rust(def, Some(n.into()), Some(x.clone()), vec![], None, span))
     }
 
     /// Does `Deref` lead from this Rust type to a Map?
@@ -728,6 +753,9 @@ impl<'a> Lowerer<'a> {
         match &e.kind {
             Kind::FromRust(RustTy::Ref(_, t), x) => {
                 let Kind::Ref(place) = &x.kind else { return None };
+                if starts_in_rust(&mut place.clone()) {
+                    return Some((self.rust_place(place)?.0, (**t).clone()));
+                }
                 self.need_mut(place);
                 let ty = Ty::RefMut(place.ty.clone().into());
                 Some((ex(Kind::RefMut(place.clone()), ty, &e.span), (**t).clone()))
@@ -740,8 +768,64 @@ impl<'a> Lowerer<'a> {
                 // The borrow itself, as Rust returns it.
                 Some((ex(Kind::Rust(bx(raw(f)), xs.clone()), Ty::RefMut(bx(e.ty.clone())), &e.span), *t))
             }
+            // A part of such a place.
+            Kind::Index(list, i) => {
+                let (there, RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _)) = self.rust_place(list)? else {
+                    return None;
+                };
+                let list = ex(Kind::Deref(bx(there)), Ty::hidden(), &list.span);
+                let item = ex(Kind::Index(bx(list), i.clone()), e.ty.clone(), &e.span);
+                Some((ex(Kind::RefMut(bx(item)), Ty::RefMut(bx(e.ty.clone())), &e.span), *t))
+            }
+            Kind::Field(of, name, _) => {
+                let ty = of.ty.strip().clone();
+                let t = self.rust_field_type(&ty, name)?;
+                let of = ex(Kind::Deref(bx(self.rust_place(of)?.0)), ty, &of.span);
+                let part = ex(Kind::Field(bx(of), name.clone(), false), e.ty.clone(), &e.span);
+                Some((ex(Kind::RefMut(bx(part)), Ty::RefMut(bx(e.ty.clone())), &e.span), t))
+            }
+            Kind::Deref(x) => self.rust_place(x),
             _ => None,
         }
+    }
+
+    /// `let lines = &mut card.lines`: the name is one for the place inside the
+    /// Rust value, and each use of it is a use of that place.
+    pub(super) fn name_in_rust(&mut self, pat: &APat, place: &Expr, value: E<'a>) -> Option<Stmt> {
+        let PatKind::Bind { name, .. } = &pat.kind else { return None };
+        let is_place = match &place.kind {
+            Kind::FromRust(..) | Kind::Index(..) | Kind::Field(..) => match &value.kind {
+                ExprKind::Ref { mutable, .. } => *mutable,
+                _ => self.is_name_in_rust(value),
+            },
+            Kind::Rust(..) => true,
+            _ => false,
+        };
+        let (there, t) = self.rust_place(place).filter(|_| is_place)?;
+        let is_same = t.is_same();
+        let ty = Ty::RefMut(bx(if is_same { self.plain(&t, &place.span) } else { Ty::hidden() }));
+        let core = self.declare(name, ty.clone(), false, None);
+        if !is_same {
+            self.cx.in_rust.insert(core.clone(), t);
+        }
+        Some(Stmt::Let { pat: Pat::Bind(core, ty, false), value: there, else_: None })
+    }
+    /// Is this a place inside a Rust value, which Nozomi sees as a copy?
+    pub(super) fn is_in_rust(&mut self, e: E<'a>) -> bool {
+        self.crates.is_used() && starts_in_rust(&mut self.changing(e))
+    }
+    fn is_name_in_rust(&self, e: E<'a>) -> bool {
+        let ExprKind::Name(n) = &e.kind else { return false };
+        matches!(self.lookup(n), Some(Entry::Var(core)) if self.cx.in_rust.contains_key(&core))
+    }
+    /// What is at a place inside a Rust value that has a name.
+    pub(super) fn seen_in_rust(&mut self, core: &str, t: RustTy, span: &Span) -> Expr {
+        let ty = self.plain(&t, span);
+        let at = ex(Kind::Local(core.into()), self.cx.vars[core].ty.clone(), span);
+        let place = self.borrow(ex(Kind::Deref(bx(at)), ty, span));
+        let t = RustTy::Ref(false, t.boxed());
+        let ty = self.taken(&t, span);
+        ex(Kind::FromRust(t, bx(place)), ty, span)
     }
 
     /// `place = value`, if `place` is such a copy.
@@ -784,12 +868,14 @@ impl<'a> Lowerer<'a> {
         }
         args.iter().enumerate().find_map(|(i, (_, a))| {
             let Arg::Ast(e) = a else { return None };
-            let ExprKind::Ref { mutable: true, expr } = &e.kind else { return None };
-            if !matches!(self.type_of(expr).strip(), Ty::Str | Ty::Vector(_) | Ty::Map(..)) {
-                return None;
-            }
-            let mut place = self.changing(expr);
-            starts_in_rust(&mut place).then_some((i, place))
+            let expr: E<'a> = match &e.kind {
+                ExprKind::Ref { mutable: true, expr } => expr,
+                ExprKind::Name(_) if self.is_name_in_rust(e) => e,
+                _ => return None,
+            };
+            let can_be = matches!(self.type_of(expr).strip(), Ty::Str | Ty::Vector(_) | Ty::Map(..));
+            let is_there = can_be && self.is_in_rust(expr);
+            is_there.then(|| (i, self.changing(expr)))
         })
     }
 

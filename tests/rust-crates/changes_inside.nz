@@ -1,0 +1,78 @@
+use Rust.shapes.Card
+use Rust.shapes.Deck
+use Rust.shapes.Pin
+use Rust.std.cell.RefCell
+
+/// Names for places inside Rust values.
+let add (lines: &mut Vector<String>) = lines.push "added"
+
+let count (card: &mut Card) (stop: bool) : usize =
+  let votes = &mut card.votes
+  votes["ann"] = 1
+  if stop then return votes.len
+  votes["bob"] += 2
+  votes.len
+
+let main () =
+  let mut card = Card.default
+  let title = &mut card.title
+  let lines = &mut card.lines
+  lines.push "b"
+  title.push_str "t"
+  lines.push "a"
+  add &mut lines
+  lines.sort
+  lines[0].push_str "!"
+  print "#{lines.len} #{lines:?}"
+  for mut line in lines
+    line.push_str "."
+  print "#{card.lines:?} #{card.title}"
+
+  let title = &mut card.title
+  title = "new"
+  title.push_str "er"
+  let push = fun x -> card.lines.push x
+  push "twelve"
+  let long = card.longest
+  long.push_str "?"
+  long.push_str "!"
+  let copy = card.lines[0]
+  let last = &mut card.lines[3]
+  last.push_str copy
+  print "#{card.title} #{card.lines:?}"
+  let note = &mut card.note
+  note = Some "n"
+  print "#{note:?} #{count &mut card true} #{count &mut card false} #{card.votes.get "bob":?}"
+
+  let pins: &mut Vector<Pin> = &mut card.pins
+  pins.push (Pin { x: 1, y: 2 })
+  pins.push (Pin { x: 0, y: 0 })
+  pins[1].y = 3
+  let pin = &mut pins[1]
+  pin.x = 4
+  let x = &mut card.pins[0].x
+  x += 1
+  let mut kept = card.pins[0].x
+  kept += 9
+  print "#{card.pins:?} #{kept}"
+
+  let mut deck = Deck.default
+  deck.cards.push card
+  deck.cards[0].title = "x"
+  deck.cards[0].title.push_str "y"
+  deck.cards[0].lines.clear
+  deck.cards[0].lines.push "l"
+  deck.cards[0].pins[0].x = 9
+  let words = &mut deck.cards[0].lines
+  words.push "m"
+  print "#{deck.cards[0].title} #{deck.cards[0].lines:?} #{deck.cards[0].pins:?}"
+
+  let table = RefCell.new [["a"], ["b"]]
+  if true then
+    let mut held = table.borrow_mut
+    let row = &mut held[1]
+    row.push "c"
+    let word = &mut row[0]
+    word = "B"
+    word.push_str "?"
+  print "#{table.borrow:?}"

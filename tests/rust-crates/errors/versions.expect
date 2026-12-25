@@ -1,0 +1,4 @@
+5: error[annotation-needed]: which `new` this is isn't known: `Rust.shapes.Spot<T, 2>` and `Rust.shapes.Spot<T, 3>` have their own
+7: error[type-mismatch]: a `Rust.shapes.Spot<f64, 3>` has no `deeper`: Rust has it for `Rust.shapes.Spot<T, 2>`
+8: error[type-mismatch]: this takes 3 arguments, but 2 were given
+10: error[type-mismatch]: a `Rust.shapes.Spot<char, 2>` has no `size`: Rust has it for `Rust.shapes.Spot<f64, 2>`, `Rust.shapes.Spot<f64, 3>` and `Rust.shapes.Spot<u8, 3>`

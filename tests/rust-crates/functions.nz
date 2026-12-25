@@ -1,0 +1,22 @@
+use Rust.shapes.adder
+use Rust.shapes.counter
+use Rust.shapes.greeter
+use Rust.shapes.plain_double
+use Rust.shapes.starts_with
+
+/// Functions that a Rust function returns.
+let twice (f: i32 -> i32) n = f (f n)
+
+let main () =
+  let add = adder 3
+  print "#{add 4} #{twice add 1}"
+  let hi = greeter "hi"
+  let name = "bo"
+  print "#{hi name 2} #{hi "al" 1}"
+  let double = plain_double
+  print "#{[1, 2, 3].iter.map double |> .collect:?} #{twice double 5}"
+  let count = counter
+  print "#{count ()} #{count ()}"
+  let word = "ab"
+  let test = starts_with word
+  print "#{["abc", "xyz"].iter.filter test |> .collect:?} #{test "a"}"

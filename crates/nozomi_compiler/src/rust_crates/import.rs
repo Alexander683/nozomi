@@ -40,6 +40,8 @@ pub struct Importer {
     /// Where each type is described, by its Nozomi name.
     homes: HashMap<String, (Rc<Docs>, Id)>,
     queue: Vec<Pending>,
+    /// The names in the brackets of each `dyn Trait`.
+    objects: HashMap<String, Vec<String>>,
     /// The traits the program names: their methods work on Nozomi's types too.
     traits: Vec<Pending>,
     /// The impls of operators that are done, by crate.
@@ -71,11 +73,23 @@ pub struct Imported {
     pub crates: Crates,
 }
 
+/// The methods of a type that are done: the trait of each version, and the kind
+/// of the type it is for.
+type Taken = HashMap<String, Vec<(Option<Id>, RustTy)>>;
+
 struct Pending {
     name: String,
     docs: Rc<Docs>,
     id: Id,
     span: Span,
+}
+
+/// Where a value is of which only its traits are known.
+enum Held {
+    /// `lent`: it borrows from something.
+    Boxed { lent: bool },
+    /// Behind the `&` of a `&dyn Shape`.
+    Behind,
 }
 
 /// What the names in a signature mean.
@@ -143,6 +157,7 @@ impl Importer {
             names: HashMap::new(),
             homes: HashMap::new(),
             queue: Vec::new(),
+            objects: HashMap::new(),
             traits: Vec::new(),
             operators: HashSet::new(),
             derived: Vec::new(),
@@ -473,7 +488,15 @@ impl Importer {
             }
             "borrowed_ref" => {
                 let mutable = part("is_mutable")?.is_true();
-                RustTy::Ref(mutable, self.ty(part("type")?, scope)?.boxed())
+                let to = part("type")?;
+                let inside = match (self.ty(to, scope), to.get("dyn_trait")) {
+                    (Err(_), Some(object)) => {
+                        let traits = object.get("traits").map(|t| t.items()).unwrap_or_default();
+                        self.object(&traits.iter().collect::<Vec<_>>(), Held::Behind, scope)?
+                    }
+                    (t, _) => t?,
+                };
+                RustTy::Ref(mutable, inside.boxed())
             }
             "impl_trait" => {
                 let bounds: Vec<&Json> = data.items().iter().collect();
@@ -481,7 +504,7 @@ impl Importer {
                     Some(t) => t,
                     None if scope.is_result => {
                         let lent = bounds.iter().any(|b| b.get("outlives").is_some_and(|l| l.str() != Some("'static")));
-                        RustTy::Impl(self.object(&bounds, lent, scope)?.boxed())
+                        RustTy::Impl(self.object(&bounds, Held::Boxed { lent }, scope)?.boxed())
                     }
                     None => return Err("it uses an `impl Trait` that Nozomi has no type for".into()),
                 }
@@ -528,7 +551,10 @@ impl Importer {
 
     /// The types between a path's `<` and `>`.
     fn args(&mut self, path: &Json, scope: &Scope) -> Result<Vec<RustTy>, Refused> {
-        let args = path.has("args").and_then(|a| a.get("angle_bracketed")).and_then(|a| a.get("args"));
+        self.args_in(path.has("args"), scope)
+    }
+    fn args_in(&mut self, args: Option<&Json>, scope: &Scope) -> Result<Vec<RustTy>, Refused> {
+        let args = args.and_then(|a| a.get("angle_bracketed")).and_then(|a| a.get("args"));
         let mut out = Vec::new();
         for a in args.map(|a| a.items()).unwrap_or_default() {
             match a.only() {
@@ -567,7 +593,7 @@ impl Importer {
                     .any(|t| ["Error", "Any"].contains(&t.trait_.as_str())) => {}
                 None => {
                     let lent = inside.has("lifetime").is_some_and(|l| l.str() != Some("'static"));
-                    return self.object(&traits, lent, scope);
+                    return self.object(&traits, Held::Boxed { lent }, scope);
                 }
             }
         }
@@ -622,9 +648,8 @@ impl Importer {
         Ok(RustTy::Named(name, args))
     }
 
-    /// The type of a box with a value that has these traits. `lent`: it borrows
-    /// from something.
-    fn object(&mut self, bounds: &[&Json], lent: bool, scope: &Scope) -> Result<RustTy, Refused> {
+    /// The type of a value of which only these traits are known.
+    fn object(&mut self, bounds: &[&Json], held: Held, scope: &Scope) -> Result<RustTy, Refused> {
         let mut traits: Vec<Bounded> = bounds.iter().filter_map(|b| bound(b)).collect();
         let is_auto = |b: &Bounded| AUTO.contains(&b.trait_.as_str());
         traits.sort_by_key(|b| is_auto(b));
@@ -632,10 +657,14 @@ impl Importer {
             return Err("it returns a value that Rust says nothing about".into());
         };
         let short = &main.trait_;
-        let is_filled =
-            |a: &Json| ["args", "constraints"].iter().any(|k| a.get(k).is_some_and(|l| !l.items().is_empty()));
-        if main.args.is_some_and(|a| a.get("angle_bracketed").is_none_or(is_filled)) {
-            return Err(format!("it uses a `dyn {short}` with a type of its own"));
+        // `dyn Handler<u32, Out = String>`: both are in the brackets.
+        let mut args = self.args_in(main.args, scope)?;
+        let mut names = Vec::new();
+        let constraints = main.args.and_then(|a| a.get("angle_bracketed")).and_then(|a| a.get("constraints"));
+        for c in constraints.map(|c| c.items()).unwrap_or_default() {
+            let is = c.get("binding").and_then(|b| b.get("equality")).and_then(|t| t.get("type"));
+            args.push(self.ty(is.ok_or("a type is unknown")?, scope)?);
+            names.push(name(c).to_string());
         }
         let id = main.id.ok_or("a trait is unknown")?;
         let public = self.trait_path(&scope.docs, id).ok_or_else(|| format!("its trait `{short}` can't be named"))?;
@@ -644,16 +673,27 @@ impl Importer {
         if about.get("is_dyn_compatible").is_some_and(|b| !b.is_true()) {
             return Err(format!("a value with the trait `{short}` can't be in a box"));
         }
+        let mut generics: Vec<String> = type_params(about).into_iter().map(|p| p.0).collect();
+        if generics.len() + names.len() != args.len() {
+            return Err(format!("a type in the brackets of its `dyn {short}` is left out"));
+        }
+        let holes: Vec<String> = (0..args.len()).map(|i| format!("{{{i}}}")).collect();
+        let bound = names.iter().zip(&holes[generics.len()..]).map(|(n, hole)| format!("{n} = {hole}"));
+        let inside: Vec<String> = holes[..generics.len()].iter().cloned().chain(bound).collect();
+        let inside = if inside.is_empty() { String::new() } else { format!("<{}>", inside.join(", ")) };
+        generics.extend(names);
         let mut autos: Vec<&str> = traits[1..].iter().filter(|b| is_auto(b)).map(|b| b.trait_.as_str()).collect();
         autos.sort_unstable();
+        let lent = matches!(held, Held::Boxed { lent: true });
         let more = autos.iter().map(|a| format!(" + {a}")).chain(lent.then(|| " + '_".to_string())).collect::<String>();
         let (home, short) = public.rsplit_once("::").ok_or("a trait is unknown")?;
-        let name = format!("Rust.{}{OBJECT}{short}{more}", home.replace("::", "."));
+        let kind = if matches!(held, Held::Behind) { UNBOXED } else { "" };
+        let name = format!("Rust.{}{OBJECT}{short}{more}{kind}", home.replace("::", "."));
         if !self.crates.types.contains_key(&name) {
             let autos = autos.iter().map(|a| format!(" + ::std::marker::{a}")).collect::<String>();
-            let object = format!("dyn ::{public}{autos}{}", if lent { " + '_" } else { "" });
+            let object = format!("dyn ::{public}{inside}{autos}{}", if lent { " + '_" } else { "" });
             let ty = RustType {
-                path: format!("Box<{object}>"),
+                path: if kind.is_empty() { format!("Box<{object}>") } else { format!("({object})") },
                 object: Some(object),
                 numbers: vec![],
                 lifetimes: lent as usize,
@@ -664,35 +704,42 @@ impl Importer {
                 partial: HashSet::from([String::new()]),
             };
             self.crates.types.insert(name.clone(), ty);
+            self.objects.insert(name.clone(), generics);
             self.queue.push(Pending { name: name.clone(), docs: origin, id: own_id, span: self.span.clone() });
         }
-        Ok(RustTy::Named(name, vec![]))
+        Ok(RustTy::Named(name, args))
     }
 
     /// What a box with a trait's value can do: the methods of the trait, and of
     /// the ones it needs.
     fn define_object(&mut self, p: &Pending, members: &HashSet<String>) {
-        let self_ty = RustTy::Named(p.name.clone(), vec![]);
-        let (mut left, mut seen) = (vec![(p.docs.clone(), p.id)], HashSet::new());
+        let generics = self.objects[&p.name].clone();
+        let params: Vec<RustTy> = generics.iter().map(|g| RustTy::Param(g.clone())).collect();
+        let self_ty = RustTy::Named(p.name.clone(), params.clone());
+        let known: HashMap<String, RustTy> = generics.iter().cloned().zip(params.iter().cloned()).collect();
+        let (mut left, mut seen) = (vec![(p.docs.clone(), p.id, params)], HashSet::new());
         let (mut fns, mut display) = (Vec::new(), false);
-        while let Some((docs, id)) = left.pop() {
+        while let Some((docs, id, args)) = left.pop() {
             let Some(item) = docs.item(id).filter(|_| seen.insert((docs.name.clone(), id))) else { continue };
             let is_std = STD.contains(&docs.name.as_str());
             display |= is_std && name(item) == "Display";
             let about = inner(item).1;
-            for b in about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().filter_map(bound) {
-                left.extend(b.id.and_then(|id| self.origin(&docs, id).ok()));
-            }
-            let Some(path) = self.trait_path(&docs, id).filter(|_| !is_std || !OWN_WAY.contains(&name(item))) else {
-                continue;
-            };
+            let names: Vec<String> = type_params(about).into_iter().map(|p| p.0).collect();
+            let args = args[..names.len().min(args.len())].to_vec();
             let scope = Scope {
                 docs: docs.clone(),
                 self_ty: Some(self_ty.clone()),
-                types: HashMap::new(),
-                associated: HashMap::new(),
+                types: names.into_iter().zip(args.iter().cloned()).collect(),
+                associated: known.clone(),
                 is_result: false,
                 lifetimes: vec![],
+            };
+            for b in about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().filter_map(bound) {
+                let of = b.id.and_then(|id| self.origin(&docs, id).ok()).zip(self.args_in(b.args, &scope).ok());
+                left.extend(of.map(|((docs, id), args)| (docs, id, args)));
+            }
+            let Some(path) = self.trait_path(&docs, id).filter(|_| !is_std || !OWN_WAY.contains(&name(item))) else {
+                continue;
             };
             for item in ids(about.get("items")).into_iter().filter_map(|id| docs.item(id)) {
                 let n = name(item).to_string();
@@ -700,7 +747,7 @@ impl Importer {
                 if inner(item).0 != "function" || !members.contains(&n) || self.crates.fns.contains_key(&full) {
                     continue;
                 }
-                let path = Path::Method(self_ty.clone(), Some((format!("::{path}"), vec![])), n.clone());
+                let path = Path::Method(self_ty.clone(), Some((format!("::{path}"), args.clone())), n.clone());
                 match self.signature(item, &n, path, &scope) {
                     Ok((def, f)) if def.generics.is_empty() && matches!(f.params.first(), Some(RustTy::Ref(..))) => {
                         self.crates.fns.insert(full, vec![f]);
@@ -717,7 +764,7 @@ impl Importer {
         let span = self.span.clone();
         self.items.push(Stmt::Struct(StructDef {
             name: p.name.clone(),
-            generics: vec![],
+            generics: generics.clone(),
             fields: vec![],
             deriving: if display { vec!["Display".into()] } else { vec![] },
             attributes: vec![],
@@ -726,7 +773,8 @@ impl Importer {
         }));
         let ty = written_type(&self_ty);
         let items = vec![Stmt::Fns { rec: false, fns }];
-        self.items.push(Stmt::Impl(ImplDef { trait_name: None, ty, bounds: vec![], items, span }));
+        let bounds = generics.into_iter().map(|param| Bound { param, traits: vec![], items: vec![] }).collect();
+        self.items.push(Stmt::Impl(ImplDef { trait_name: None, ty, bounds, items, span }));
     }
 
     /// The path a program names a trait by, if it can.
@@ -1062,7 +1110,9 @@ impl Importer {
                 }
                 // Any value will do for a `&dyn Trait` too.
                 None => match (self.ty(t, &scope), dyn_param(t)) {
-                    (t, Some((around, text))) if t.as_ref().map_or(true, RustTy::is_object) => {
+                    (t, Some((around, text)))
+                        if t.as_ref().map_or(true, |t| t.is_object() || t.parts().iter().any(|t| t.is_unboxed())) =>
+                    {
                         let own = format!("Any{i}");
                         generics.push(own.clone());
                         texts.insert(own.clone(), text);
@@ -1633,7 +1683,7 @@ impl Importer {
     fn methods(&mut self, p: &Pending, data: &Json, scope: &Scope, members: &HashSet<String>) {
         let wanted = |n: &str| members.contains(n) || matches!(n, "next" | "deref" | "deref_mut");
         // The methods of the type itself come before those of traits.
-        let mut taken: HashMap<String, Option<Id>> = HashMap::new();
+        let mut taken = Taken::new();
         for inherent in [true, false] {
             for id in ids(data.get("impls")) {
                 let Some(imp) = p.docs.item(id).map(|i| inner(i).1) else { continue };
@@ -1669,7 +1719,7 @@ impl Importer {
         own: &[&Json],
         scope: &Scope,
         wanted: &impl Fn(&str) -> bool,
-        taken: &mut HashMap<String, Option<Id>>,
+        taken: &mut Taken,
     ) -> Result<(), Refused> {
         let self_ty = scope.self_ty.clone().unwrap_or(RustTy::Unit);
         let mut scope = Scope { types: HashMap::new(), ..scope.clone() };
@@ -1745,30 +1795,33 @@ impl Importer {
             if !matches!(kind, "function" | "assoc_const") || !wanted(&n) {
                 continue;
             }
-            let full = format!("{}.{n}", p.name);
+            let earlier = taken.get(&n).map(|t| t.as_slice()).unwrap_or_default();
             // `From` can be there once for each type it converts from.
-            let again = match taken.get(&n) {
-                None => false,
-                Some(earlier) if trait_id.is_some() && *earlier == trait_id => true,
-                Some(_) => continue,
-            };
+            let again = trait_id.is_some() && earlier.first().is_some_and(|e| e.0 == trait_id);
+            let is_covered = earlier.iter().any(|e| e.1.covers(&of));
+            if is_covered && !again {
+                continue;
+            }
+            let key = numbered(&n, earlier.len());
+            let first = format!("{}.{n}", p.name);
             let path = Path::Method(of.clone(), from_trait.clone(), n.clone());
             let made = match data.get("type").filter(|_| kind == "assoc_const") {
-                Some(t) => self.ty(t, &scope).map(|t| self.value(&n, path, t)),
-                None => self.signature(item, &n, path, &scope),
+                Some(t) => self.ty(t, &scope).map(|t| self.value(&key, path, t)),
+                None => self.signature(item, &key, path, &scope),
             };
             let (mut def, f) = match made {
                 Ok(x) => x,
                 Err(why) => {
-                    self.refused.entry(full).or_insert(why);
+                    self.refused.entry(first).or_insert(why);
                     continue;
                 }
             };
             let one_of_many = trait_id.is_some() && def.receiver.is_none() && def.params.len() == 1;
-            if again {
-                if one_of_many {
-                    self.crates.fns.get_mut(&full).map(|fs| fs.push(f));
-                }
+            if again && one_of_many {
+                self.crates.fns.get_mut(&first).map(|fs| fs.push(f));
+                continue;
+            }
+            if is_covered {
                 continue;
             }
             if one_of_many && from_trait.as_ref().is_some_and(|t| !t.1.is_empty()) {
@@ -1776,9 +1829,9 @@ impl Importer {
                 def.generics.push("From".into());
                 def.params = vec![self.param("from".into(), &RustTy::Param("From".into()))];
             }
-            taken.insert(n, trait_id);
-            self.refused.remove(&full);
-            self.crates.fns.insert(full, vec![f]);
+            taken.entry(n).or_default().push((trait_id, of.clone()));
+            self.refused.remove(&first);
+            self.crates.fns.insert(format!("{}.{key}", p.name), vec![f]);
             fns.push(def);
         }
         if fns.is_empty() {
@@ -1846,14 +1899,6 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
         out.push((own.to_string(), bounds));
     }
     out
-}
-
-/// Is it the name of a number, and not something to work out: `N + 1`?
-fn is_name(text: &str) -> bool {
-    text.starts_with(char::is_alphabetic)
-        && text.chars().all(|c| c.is_alphanumeric() || c == '_')
-        && text != "true"
-        && text != "false"
 }
 
 /// The lifetimes and type parameters in a type, `None` for a lifetime that is

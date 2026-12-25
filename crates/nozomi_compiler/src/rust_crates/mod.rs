@@ -139,7 +139,8 @@ pub enum TextAs {
 pub struct RustType {
     /// `::regex::Regex`
     pub path: String,
-    /// `dyn ::shapes::Shape`, if it is a box with that.
+    /// `dyn ::shapes::Shape`, if it is a box with that. The types in its brackets
+    /// are `{0}` and so on, here and in the path.
     pub object: Option<String>,
     /// Which of its type parameters are numbers.
     pub numbers: Vec<bool>,
@@ -245,6 +246,18 @@ pub fn operator_key(name: &str) -> Option<&'static str> {
 pub fn trait_method(name: &str) -> Option<&str> {
     name.strip_prefix("Rust.(")?.rsplit_once(").").map(|n| n.0)
 }
+/// A method can be there once for each kind of its type: the `new` of a
+/// `Matrix<f64, 2>`, and that of a `Matrix<f64, 3>`, which is `new#1`.
+pub fn numbered(name: &str, version: usize) -> String {
+    if version == 0 {
+        name.into()
+    } else {
+        format!("{name}#{version}")
+    }
+}
+pub fn is_version_of(version: &str, name: &str) -> bool {
+    version.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+}
 /// What a `for` over a Rust collection gives, as if it were a method: from the
 /// collection itself, and from a borrow of it.
 pub const ITEM: &str = "(item)";
@@ -252,6 +265,8 @@ pub const LENT_ITEM: &str = "(lent item)";
 
 /// `Rust.shapes.dyn Shape` is the type of a `Box<dyn Shape>`.
 const OBJECT: &str = ".dyn ";
+/// Without the box, as in `&dyn Shape`, there is this after it.
+const UNBOXED: &str = " + ?Sized";
 
 /// `Rust.shapes.dyn Shape` in a message is `dyn Rust.shapes.Shape`.
 pub fn with_dyn_first(text: &str) -> String {
@@ -260,7 +275,7 @@ pub fn with_dyn_first(text: &str) -> String {
         let start = out[..at].rfind(|c: char| !c.is_alphanumeric() && c != '_' && c != '.').map_or(0, |i| i + 1);
         out.replace_range(at..at + OBJECT.len(), ".");
         out.insert_str(start, "dyn ");
-        out = out.replace(" + '_", "");
+        out = out.replace(" + '_", "").replace(UNBOXED, "");
     }
     out
 }
@@ -268,6 +283,21 @@ pub fn with_dyn_first(text: &str) -> String {
 /// Is this name of a type a number, as the `3` in `Matrix<f64, 3>`?
 pub fn is_number(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Is it the name of a number, and not something to work out: `N + 1`?
+fn is_name(text: &str) -> bool {
+    text.starts_with(char::is_alphabetic)
+        && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && text != "true"
+        && text != "false"
+}
+
+impl Ty {
+    /// A type that only `rustc` knows.
+    pub fn hidden() -> Ty {
+        Ty::Named("Rust._".into(), vec![])
+    }
 }
 
 /// The body of every imported function starts here, past the end of any file.
@@ -338,6 +368,28 @@ impl RustTy {
     }
     pub fn mentions(&self, param: &str) -> bool {
         self.any(&|t| matches!(t, RustTy::Param(p) | RustTy::Array(_, p) if p == param))
+    }
+    /// Is each `other` one of these too: a `Matrix<f64, 2>` is a `Matrix<T, N>`.
+    pub fn covers(&self, other: &RustTy) -> bool {
+        fn walk<'t>(a: &'t RustTy, b: &'t RustTy, known: &mut HashMap<&'t str, &'t RustTy>) -> bool {
+            if let RustTy::Param(p) = a {
+                return *known.entry(p).or_insert(b) == b;
+            }
+            let (xs, ys) = (a.parts(), b.parts());
+            // Without what is inside, they have to be the same.
+            let shell = |t: &RustTy| t.map(&mut |_| RustTy::Unit);
+            let same = match (a, b) {
+                (RustTy::Array(_, n), RustTy::Array(_, m)) => n == m || is_name(n),
+                (RustTy::Text(_), RustTy::Text(_)) => true,
+                _ => shell(a) == shell(b),
+            };
+            same && xs.len() == ys.len() && xs.into_iter().zip(ys).all(|(x, y)| walk(x, y, known))
+        }
+        walk(self, other, &mut HashMap::new())
+    }
+    /// Is it a `dyn Shape` that isn't in a box?
+    pub fn is_unboxed(&self) -> bool {
+        matches!(self, RustTy::Named(n, _) if n.ends_with(UNBOXED))
     }
     /// Is it a box with a trait's value in it: `Box<dyn Shape>`?
     pub fn is_object(&self) -> bool {

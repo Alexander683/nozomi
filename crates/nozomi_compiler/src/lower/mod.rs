@@ -119,6 +119,8 @@ struct Ctx<'a> {
     /// The words of a loop, which are a part of the text it goes through. One is
     /// copied where the program keeps it.
     parts: HashSet<String>,
+    /// The names for places inside Rust values, and what is there.
+    in_rust: HashMap<String, RustTy>,
 }
 
 #[derive(Default, Clone)]

@@ -1,0 +1,23 @@
+use Rust.shapes.Flat
+use Rust.shapes.Solid
+use Rust.shapes.Spot
+
+/// Methods that a crate has once for each kind of a type.
+type Plane = Flat<f64>
+type Small = Spot<u8, 3>
+
+let area (p: &Flat<f64>) = p.size
+
+let main () =
+  let flat = Flat.new 2.0 3.0
+  let mut solid = Solid.new 2.0 3.0 4.0
+  print "#{area flat} #{solid.size} #{(Small.new 1 2 3).size}"
+  solid.raise 5.0
+  print "#{solid.at:?} #{(flat.deeper 1.5).size}"
+  print "#{solid.x + solid.z}"
+  solid.y = 1.0
+  print "#{solid.size}"
+  let words = Flat.new "a" "b"
+  print "#{words.at:?} #{Plane.SIDES} #{Small.SIDES}"
+  let sizes: Vector<f64> = [Solid.new 1.0 1.0 1.0, solid].iter.map .size |> .collect
+  print "#{sizes:?}"

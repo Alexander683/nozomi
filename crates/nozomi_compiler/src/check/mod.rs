@@ -31,7 +31,7 @@ use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::link::written_name;
 use crate::lint::Found;
-use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
+use crate::rust_crates::{is_version_of, operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG, NOT};
 use crate::Whole;
 use exhaustive::*;
 use expressions::*;
@@ -377,6 +377,8 @@ pub struct Typed<'a> {
     pub promised: HashMap<*const FnDef, &'a ValDef>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
+    /// Which version of a Rust method a call means, if it isn't the first one.
+    pub versions: HashMap<Span, String>,
     /// The type that each `T.default` and `Self.zero` asks.
     pub asked: HashMap<Span, Ty>,
     /// The type of each function in an `impl` that has no `self`.
@@ -453,6 +455,8 @@ pub struct Checker<'a> {
     refused: Option<&'a HashMap<String, String>>,
     /// The types of Rust crates that the program never names.
     unnamed: Option<&'a HashSet<String>>,
+    versions: HashMap<Span, String>,
+    aliased: Option<&'a HashMap<Span, Type>>,
     /// See `File::shapes`.
     shapes: Option<&'a HashMap<String, Type>>,
     /// Methods of Rust traits for Nozomi's own types, by name.
@@ -594,6 +598,8 @@ impl<'a> Checker<'a> {
             shapes: None,
             trait_methods: HashMap::new(),
             trait_calls: HashSet::new(),
+            versions: HashMap::new(),
+            aliased: None,
             asked: HashMap::new(),
             self_types: HashMap::new(),
             fn_generics: HashMap::new(),
@@ -669,7 +675,12 @@ impl<'a> Checker<'a> {
         t.awaits_at_top = self.awaits_at_top;
         t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
-        t.asked = std::mem::take(&mut self.asked);
+        t.versions = std::mem::take(&mut self.versions);
+        for (span, of) in std::mem::take(&mut self.asked) {
+            if !self.has_open(&of) {
+                t.asked.insert(span, self.zonk(&of));
+            }
+        }
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         t.param_items = self.params.iter().enumerate().filter_map(|(i, p)| Some((i as u32, p.of.clone()?))).collect();
         t.items = self.items.clone();

@@ -227,6 +227,7 @@ impl<'a> Checker<'a> {
         self.library = &file.library;
         self.refused = Some(&file.refused);
         self.unnamed = Some(&file.unnamed);
+        self.aliased = Some(&file.aliased);
         self.shapes = Some(&file.shapes);
         self.collect_language_traits();
         self.collect(&file.items);

@@ -19,6 +19,9 @@ pub struct File {
     pub refused: HashMap<String, String>,
     /// The types of Rust crates that the program never names.
     pub unnamed: HashSet<String>,
+    /// What another name for a Rust type stands for, where it is used: the
+    /// `Vector3` of `Vector3.new`. What it leaves open is `_`.
+    pub aliased: HashMap<Span, Type>,
     /// The function that some type parameters of Rust functions can be, by the
     /// name of a bound on them.
     pub shapes: HashMap<String, Type>,

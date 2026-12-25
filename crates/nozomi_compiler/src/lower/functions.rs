@@ -461,7 +461,10 @@ impl<'a> Lowerer<'a> {
     pub(super) fn lookup(&self, name: &str) -> Option<Entry<'a>> {
         self.cx.scopes.iter().rev().find_map(|s| s.get(name)).cloned()
     }
-    pub(super) fn local(&self, core: &str, span: &Span) -> Expr {
+    pub(super) fn local(&mut self, core: &str, span: &Span) -> Expr {
+        if let Some(t) = self.cx.in_rust.get(core).cloned() {
+            return self.seen_in_rust(core, t, span);
+        }
         ex(Kind::Local(core.to_string()), self.cx.vars[core].ty.clone(), span)
     }
     pub(super) fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
