@@ -1,0 +1,412 @@
+==================
+Modules and names
+==================
+
+mod Shapes
+use Crate.Shapes.Square
+extern import "zlib.h" as Zlib
+
+---
+
+(source_file
+  (mod_declaration
+    (type_identifier))
+  (use_declaration
+    (path
+      (type_identifier)
+      (type_identifier)
+      (type_identifier)))
+  (extern_declaration
+    (string
+      (string_content))
+    (type_identifier)))
+
+==================
+Structs and enums
+==================
+
+struct Order<T> deriving Clone, Rust.serde.Serialize
+  id: u64
+  items: &'a [Item]?
+
+enum Shape
+  | Circle f64
+  | Box { width: f64, height: f64 }
+  | Read Io.Error from
+
+struct Hidden
+
+---
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (deriving
+      (path
+        (type_identifier))
+      (path
+        (type_identifier)
+        (identifier)
+        (type_identifier)))
+    (field_block
+      (field_declaration
+        (identifier)
+        (type_identifier))
+      (field_declaration
+        (identifier)
+        (optional_type
+          (reference_type
+            (lifetime)
+            (array_type
+              (type_identifier)))))))
+  (enum_declaration
+    (type_identifier)
+    (variant_block
+      (variant_declaration
+        (type_identifier)
+        (type_identifier))
+      (variant_declaration
+        (type_identifier)
+        (record_type
+          (field_declaration
+            (identifier)
+            (type_identifier))
+          (field_declaration
+            (identifier)
+            (type_identifier))))
+      (variant_declaration
+        (type_identifier)
+        (type_path
+          (type_identifier)
+          (type_identifier)))))
+  (struct_declaration
+    (type_identifier)))
+
+==================
+Traits and impls
+==================
+
+trait Shape: Eq + Iterator<Item = u32>
+  type Item: Eq
+  default val describe : &self -> String
+  let describe &self = ""
+
+impl<T: Shape, const N: usize> Show<T> for Grid<T, 3>
+  type Item = T
+
+---
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (bounds
+      (type_identifier)
+      (generic_type
+        (type_identifier)
+        (type_arguments
+          (associated_type
+            (type_identifier)
+            (type_identifier)))))
+    (block
+      (type_declaration
+        (type_identifier)
+        (bounds
+          (type_identifier)))
+      (val_declaration
+        (identifier)
+        (signature
+          (receiver
+            (self))
+          (type_identifier)))
+      (function_definition
+        (identifier)
+        (receiver
+          (self))
+        (string))))
+  (impl_declaration
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (bounds
+          (type_identifier)))
+      (const_parameter
+        (type_identifier)
+        (type_identifier)))
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)))
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)
+        (integer)))
+    (block
+      (type_declaration
+        (type_identifier)
+        (type_identifier)))))
+
+==================
+Values of an interface
+==================
+
+val load : &Path -> async Result<Config, _>
+val f<T> : (T -> T) -> ~dry_run:bool = false -> *const u8
+package val note : &mut self { log, sent } -> ()
+val match : self -> &dyn Shape ->
+    ()
+
+---
+
+(source_file
+  (val_declaration
+    (identifier)
+    (signature
+      (reference_type
+        (type_identifier))
+      (async_type
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)
+            (wildcard_type))))))
+  (val_declaration
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (signature
+      (tuple_type
+        (function_type
+          (type_identifier)
+          (type_identifier)))
+      (labelled_type
+        (identifier)
+        (type_identifier)
+        (boolean))
+      (pointer_type
+        (type_identifier))))
+  (val_declaration
+    (identifier)
+    (signature
+      (receiver
+        (self))
+      (self_fields
+        (identifier)
+        (identifier))
+      (tuple_type)))
+  (val_declaration
+    (identifier)
+    (signature
+      (receiver
+        (self))
+      (reference_type
+        (dyn_type
+          (type_identifier)))
+      (tuple_type))))
+
+==================
+Types and constants
+==================
+
+type Id = distinct u64
+type F<T> = (T, U) -> T
+const TABLE: [u32; 256] = make
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (type_identifier))
+  (type_declaration
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (function_type
+      (tuple_type
+        (type_identifier)
+        (type_identifier))
+      (type_identifier)))
+  (const_declaration
+    (type_identifier)
+    (array_type
+      (type_identifier)
+      (integer))
+    (identifier)))
+
+==================
+Attributes
+==================
+
+#[test]
+let f () = 1
+#[expect(unused-variable, wildcard-match)]
+#[export(c)]
+
+---
+
+(source_file
+  (attribute_item
+    (attribute
+      (identifier)))
+  (function_definition
+    (identifier)
+    (unit)
+    (integer))
+  (attribute_item
+    (attribute
+      (identifier)
+      (attribute_arguments
+        (lint_name)
+        (lint_name))))
+  (attribute_item
+    (attribute
+      (identifier)
+      (attribute_arguments
+        (lint_name)))))
+
+==================
+Functions
+==================
+
+let area width height : u32 = width * height
+let f &mut self ~a ~(b = 3) (~c: T = 4) (d: T) (e, _) [g, ..] { h } () = 1
+let async twice<T: Eq> x =
+  x
+unsafe let at &self i = i
+let rec even n = odd n
+and odd n = even n
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (identifier)
+    (identifier)
+    (type_identifier)
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (function_definition
+    (identifier)
+    (receiver
+      (self))
+    (labelled_parameter
+      (identifier))
+    (labelled_parameter
+      (identifier)
+      (integer))
+    (labelled_parameter
+      (identifier)
+      (type_identifier)
+      (integer))
+    (typed_parameter
+      (identifier)
+      (type_identifier))
+    (tuple_pattern
+      (identifier)
+      (wildcard))
+    (list_pattern
+      (identifier)
+      (rest_pattern))
+    (record_pattern
+      (field_pattern
+        (identifier)))
+    (unit)
+    (integer))
+  (function_definition
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (bounds
+          (type_identifier))))
+    (identifier)
+    (block
+      (identifier)))
+  (function_definition
+    (identifier)
+    (receiver
+      (self))
+    (identifier)
+    (identifier))
+  (function_definition
+    (identifier)
+    (identifier)
+    (call_expression
+      (identifier)
+      (identifier)))
+  (and_function
+    (identifier)
+    (identifier)
+    (call_expression
+      (identifier)
+      (identifier))))
+
+==================
+Variables
+==================
+
+let x: u32 = 1
+let mut y = 2
+let (a, b) = c
+let Ok n = try f x else fail .Bad n
+let m = try f x else .Bad n
+let guard = lock in
+let a = 1 in a
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (type_identifier)
+    (integer))
+  (let_declaration
+    (mut_pattern
+      (identifier))
+    (integer))
+  (let_declaration
+    (tuple_pattern
+      (identifier)
+      (identifier))
+    (identifier))
+  (let_declaration
+    (variant_pattern
+      (type_identifier)
+      (identifier))
+    (try_expression
+      (call_expression
+        (identifier)
+        (identifier)))
+    (jump_expression
+      (call_expression
+        (variant
+          (type_identifier))
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (try_expression
+      (call_expression
+        (identifier)
+        (identifier))
+      (try_else
+        (call_expression
+          (variant
+            (type_identifier))
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (identifier))
+  (in_clause)
+  (let_declaration
+    (identifier)
+    (integer))
+  (in_clause
+    (identifier)))

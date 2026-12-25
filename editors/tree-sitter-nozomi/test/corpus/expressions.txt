@@ -1,0 +1,525 @@
+==================
+Calls
+==================
+
+print x
+f (g a) b.c ~name ~label:3 &mut d move e -1
+xs.map(f).len
+Some 1
+.Shipped at
+greet
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (identifier))
+  (binary_expression
+    (call_expression
+      (identifier)
+      (parenthesized_expression
+        (call_expression
+          (identifier)
+          (identifier)))
+      (member_expression
+        (identifier)
+        (identifier))
+      (labelled_argument
+        (identifier))
+      (labelled_argument
+        (identifier)
+        (integer))
+      (reference_expression
+        (identifier))
+      (move_expression
+        (identifier)))
+    (integer))
+  (member_expression
+    (call_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (arguments
+        (identifier)))
+    (identifier))
+  (call_expression
+    (type_identifier)
+    (integer))
+  (call_expression
+    (variant
+      (type_identifier))
+    (identifier))
+  (identifier))
+
+==================
+A space decides
+==================
+
+a [1]
+a[1]
+a .b
+a.b
+a (1, 2)
+a(1, 2)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (array_expression
+      (integer)))
+  (index_expression
+    (identifier)
+    (integer))
+  (call_expression
+    (identifier)
+    (method_shorthand
+      (identifier)))
+  (member_expression
+    (identifier)
+    (identifier))
+  (call_expression
+    (identifier)
+    (tuple_expression
+      (integer)
+      (integer)))
+  (call_expression
+    (identifier)
+    (arguments
+      (integer)
+      (integer))))
+
+==================
+Generics and comparisons
+==================
+
+a<b
+a<b && c>d
+size_of<Vector<u32>> x
+a < b
+
+---
+
+(source_file
+  (binary_expression
+    (identifier)
+    (identifier))
+  (binary_expression
+    (binary_expression
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (call_expression
+    (type_application
+      (identifier)
+      (type_arguments
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))))
+    (identifier))
+  (binary_expression
+    (identifier)
+    (identifier)))
+
+==================
+Operators
+==================
+
+a || b && c == d ^ e |> .f << g + h * -i
+f >> g
+a +% b *% c
+
+---
+
+(source_file
+  (binary_expression
+    (identifier)
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (binary_expression
+              (method_shorthand
+                (identifier))
+              (binary_expression
+                (identifier)
+                (binary_expression
+                  (identifier)
+                  (unary_expression
+                    (identifier))))))))))
+  (binary_expression
+    (identifier)
+    (identifier))
+  (binary_expression
+    (identifier)
+    (binary_expression
+      (identifier)
+      (identifier))))
+
+==================
+Ranges
+==================
+
+1..n
+x[1..]
+x[..=2]
+x[1..=2]
+
+---
+
+(source_file
+  (range_expression
+    (integer)
+    (identifier))
+  (index_expression
+    (identifier)
+    (open_range
+      (integer)))
+  (index_expression
+    (identifier)
+    (open_range
+      (integer)))
+  (index_expression
+    (identifier)
+    (range_expression
+      (integer)
+      (integer))))
+
+==================
+Prefix words
+==================
+
+try await load x
+await f x + 1
+unsafe
+  a
+unsafe a.b c
+dyn &x
+&x.y
+!a.b
+assert a == b
+
+---
+
+(source_file
+  (try_expression
+    (await_expression
+      (call_expression
+        (identifier)
+        (identifier))))
+  (binary_expression
+    (await_expression
+      (call_expression
+        (identifier)
+        (identifier)))
+    (integer))
+  (unsafe_expression
+    (block
+      (identifier)))
+  (unsafe_expression
+    (call_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (identifier)))
+  (dyn_expression
+    (reference_expression
+      (identifier)))
+  (reference_expression
+    (member_expression
+      (identifier)
+      (identifier)))
+  (unary_expression
+    (member_expression
+      (identifier)
+      (identifier)))
+  (assert_expression
+    (binary_expression
+      (identifier)
+      (identifier))))
+
+==================
+Jumps
+==================
+
+return x if y
+return if y
+fail .A x if y == 1
+break
+continue if a
+let x = a || return b
+
+---
+
+(source_file
+  (jump_expression
+    (identifier)
+    (if_guard
+      (identifier)))
+  (jump_expression
+    (if_guard
+      (identifier)))
+  (jump_expression
+    (call_expression
+      (variant
+        (type_identifier))
+      (identifier))
+    (if_guard
+      (binary_expression
+        (identifier)
+        (integer))))
+  (jump_expression)
+  (jump_expression
+    (if_guard
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (identifier)
+      (jump_expression
+        (identifier)))))
+
+==================
+Conditions
+==================
+
+if a then b
+if let Some x = y then x = 2 else y += 1
+if a then try f else b
+
+---
+
+(source_file
+  (if_expression
+    (identifier)
+    (identifier))
+  (if_expression
+    (let_condition
+      (variant_pattern
+        (type_identifier)
+        (identifier))
+      (identifier))
+    (assignment
+      (identifier)
+      (integer))
+    (assignment
+      (identifier)
+      (integer)))
+  (if_expression
+    (identifier)
+    (try_expression
+      (identifier))
+    (identifier)))
+
+==================
+Closures
+==================
+
+fun x (y: u32) () -> x + y
+map fun (a, _) -> a |> .b
+(_ * 2)
+fold 0 (+)
+
+---
+
+(source_file
+  (closure
+    (identifier)
+    (typed_parameter
+      (identifier)
+      (type_identifier))
+    (unit)
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (call_expression
+    (identifier)
+    (closure
+      (tuple_pattern
+        (identifier)
+        (wildcard))
+      (binary_expression
+        (identifier)
+        (method_shorthand
+          (identifier)))))
+  (parenthesized_expression
+    (binary_expression
+      (wildcard)
+      (integer)))
+  (call_expression
+    (identifier)
+    (integer)
+    (operator_function)))
+
+==================
+Groups
+==================
+
+()
+(a)
+(a, b,)
+(a,)
+[]
+[a, b]
+Order { id: 1, name }
+.Rect { x: 1 }
+{ order with id: 2 }
+
+---
+
+(source_file
+  (unit)
+  (parenthesized_expression
+    (identifier))
+  (tuple_expression
+    (identifier)
+    (identifier))
+  (tuple_expression
+    (identifier))
+  (array_expression)
+  (array_expression
+    (identifier)
+    (identifier))
+  (struct_expression
+    (type_identifier)
+    (field_value
+      (identifier)
+      (integer))
+    (field_value
+      (identifier)))
+  (struct_expression
+    (variant
+      (type_identifier))
+    (field_value
+      (identifier)
+      (integer)))
+  (record_update
+    (identifier)
+    (field_value
+      (identifier)
+      (integer))))
+
+==================
+Loops
+==================
+
+for x in xs
+  x
+par for mut (a, b) in move xs
+  a
+while true
+  select
+    | Ok job <- jobs.recv when a -> run job
+    | _ <- stop -> break
+
+---
+
+(source_file
+  (for_statement
+    (identifier)
+    (identifier)
+    (block
+      (identifier)))
+  (for_statement
+    (mut_pattern
+      (tuple_pattern
+        (identifier)
+        (identifier)))
+    (move_expression
+      (identifier))
+    (block
+      (identifier)))
+  (while_statement
+    (boolean)
+    (block
+      (select_statement
+        (select_block
+          (select_arm
+            (variant_pattern
+              (type_identifier)
+              (identifier))
+            (member_expression
+              (identifier)
+              (identifier))
+            (when_guard
+              (identifier))
+            (call_expression
+              (identifier)
+              (identifier)))
+          (select_arm
+            (wildcard)
+            (identifier)
+            (jump_expression)))))))
+
+==================
+Assignments
+==================
+
+x = 1
+x.y[0] += 2
+_ = f x
+x =
+  1
+
+---
+
+(source_file
+  (assignment
+    (identifier)
+    (integer))
+  (assignment
+    (index_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (integer))
+    (integer))
+  (assignment
+    (wildcard)
+    (call_expression
+      (identifier)
+      (identifier)))
+  (assignment
+    (identifier)
+    (block
+      (integer))))
+
+==================
+Names that are words elsewhere
+==================
+
+t.0.1
+counts.with.match
+select 1
+default.mod
+???
+...
+
+---
+
+(source_file
+  (member_expression
+    (identifier)
+    (float))
+  (member_expression
+    (member_expression
+      (identifier)
+      (identifier))
+    (identifier))
+  (call_expression
+    (identifier)
+    (integer))
+  (member_expression
+    (identifier)
+    (identifier))
+  (typed_hole)
+  (todo))

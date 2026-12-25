@@ -1,0 +1,53 @@
+/// Why an order can't be read.
+// <- comment.documentation
+enum Problem deriving Debug
+// <- keyword.type
+//   ^ type
+//           ^ keyword
+  | BadPrice String
+//  ^ constructor
+//           ^ type
+
+struct Order<T>
+  price: u32
+//^ property
+//     ^ punctuation.delimiter
+//       ^ type.builtin
+
+impl Order
+  let parse &self (line: &String) ~(limit = 5) : Result<Self, Problem> =
+//^ keyword
+//    ^ function
+//          ^ operator
+//           ^ variable.builtin
+//                 ^ variable.parameter
+//                        ^ type
+//                                  ^ variable.parameter
+//                                               ^ type
+//                                                     ^ punctuation.bracket
+    let Ok price = line.trim.parse else fail .BadPrice line
+//      ^ constructor
+//         ^ variable
+//                 ^ variable
+//                      ^ property
+//                                 ^ keyword.conditional
+//                                      ^ keyword.exception
+//                                            ^ constructor
+    print "#{price:>5} \n" 1.5 true
+//  ^ function.builtin
+//        ^ string
+//         ^ punctuation.special
+//           ^ variable
+//                ^ string.special
+//                     ^ string.escape
+//                         ^ number.float
+//                             ^ boolean
+    self.items.sum_by fun item -> item.price < u32.MAX
+//  ^ variable.builtin
+//       ^ property
+//             ^ function.method.call
+//                    ^ keyword.function
+//                        ^ variable.parameter
+//                             ^ operator
+//                                           ^ operator
+//                                                 ^ constant

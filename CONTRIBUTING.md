@@ -62,7 +62,8 @@ Say in the issue that you are working on it. These parts want help the most:
 
 - **The library**, in `std/`. It is written in Nozomi, so it is the best place to
   learn the language.
-- **Editors:** a grammar for colours, plugins, and more in the language server.
+- **Editors:** try the extensions in [`editors`](editors), and add more to the language
+  server.
 - **Rust crates:** try one that you like, and report what doesn't work.
 - **Systems:** Linux today, and Windows later.
 - **The compiler:** wrong programs that it accepts, right ones that it refuses, and

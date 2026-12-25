@@ -1,0 +1,25 @@
+# Nozomi for VS Code
+
+Support for the [Nozomi](https://github.com/nozomi-lang/nozomi) language in `.nz` and `.nzi` files:
+
+- colours,
+- errors and warnings while you type, with quick fixes,
+- types and documentation on hover,
+- go to definition,
+- formatting.
+
+Everything but the colours comes from `nozomi lsp`, which is part of the `nozomi` program. The
+extension looks for `nozomi` on the `PATH`. If yours is somewhere else, set `nozomi.path` to its
+full path in your user settings.
+
+After you install a new version of `nozomi`, run **Nozomi: Restart Language Server** from the
+command palette.
+
+## Folders You Don't Trust
+
+A Nozomi project can use Rust crates, and to learn their types the language server runs `cargo`,
+which can run code of that project. So in a folder that you haven't trusted in VS Code, you get
+only colours, and the server doesn't start.
+
+A project can't choose which program is started: `nozomi.path` in the settings of a folder is
+ignored, and a `nozomi` inside the opened folder isn't picked up.

@@ -95,6 +95,7 @@ body changes it, it becomes a `&mut`, and if the body keeps it, it is moved in.
 | Calls of Rust crates | `rust_crates/import.rs`, `lower/rust_calls.rs` | `tests/rust-crates` |
 | Sockets, tasks, threads | `runtime/` | `tests/native` |
 | The language server | `crates/nozomi/src/lsp/mod.rs` | `crates/nozomi/tests/lsp.rs` |
+| Colours in editors | `editors/README.md` | `crates/nozomi_syntax/tests/editors.rs`, `editors/tree-sitter-nozomi/test` |
 
 ## The Tests
 

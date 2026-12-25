@@ -1,0 +1,16 @@
+id = "nozomi"
+name = "Nozomi"
+description = "Nozomi support: colours, outline and the language server."
+version = "0.1.0"
+schema_version = 1
+authors = ["nozomi-lang"]
+repository = "https://github.com/nozomi-lang/nozomi"
+
+[grammars.nozomi]
+repository = "https://github.com/nozomi-lang/nozomi"
+rev = "3b2d6f4891712ee39bfb02a90dea275724f5036a29166498baa908c1491952b5"
+path = "editors/tree-sitter-nozomi"
+
+[language_servers.nozomi]
+name = "Nozomi"
+languages = ["Nozomi"]

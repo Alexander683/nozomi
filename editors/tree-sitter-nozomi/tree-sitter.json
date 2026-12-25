@@ -1,0 +1,22 @@
+{
+  "grammars": [
+    {
+      "name": "nozomi",
+      "camelcase": "Nozomi",
+      "title": "Nozomi",
+      "scope": "source.nozomi",
+      "path": ".",
+      "file-types": ["nz", "nzi"],
+      "highlights": "queries/highlights.scm",
+      "injection-regex": "^(nozomi|nz)$"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "description": "Nozomi grammar for tree-sitter",
+    "authors": [{ "name": "nozomi-lang" }],
+    "links": { "repository": "https://github.com/nozomi-lang/nozomi" }
+  },
+  "bindings": {}
+}

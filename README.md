@@ -306,22 +306,16 @@ More programs are in [`examples/`](examples).
 
 ### Editors
 
-There is no plugin for any editor yet, and no colours for the code. The language
-server works: it shows errors and warnings while you type, types and docs on
-hover, goes to definitions, formats, and offers fixes. It doesn't complete names,
-rename them or find their uses yet.
+There are extensions for VS Code and Zed, and a tree-sitter grammar for Neovim and
+Helix. Nothing is published yet: [`editors`](editors) says how to install each from
+a checkout.
 
-For Neovim 0.11 or newer, put this in `init.lua`:
+They colour the code and start the language server, which shows errors and warnings
+while you type, types and docs on hover, goes to definitions, formats, and offers
+fixes. It doesn't complete names, rename them or find their uses yet.
 
-```lua
-vim.filetype.add({ extension = { nz = "nozomi", nzi = "nozomi" } })
-vim.lsp.config("nozomi", { cmd = { "nozomi", "lsp" }, filetypes = { "nozomi" } })
-vim.lsp.enable("nozomi")
-```
-
-Any other editor that can start a language server needs the same three things: the
-command `nozomi lsp`, which talks over stdin and stdout, and the endings `.nz` and
-`.nzi`.
+Any other editor that can start a language server needs three things: the command
+`nozomi lsp`, which talks over stdin and stdout, and the endings `.nz` and `.nzi`.
 
 ## What Doesn't Work Yet
 
@@ -345,7 +339,8 @@ command `nozomi lsp`, which talks over stdin and stdout, and the endings `.nz` a
   ([#239](https://github.com/nozomi-lang/nozomi/issues/239)).
 - **`Process`** gives the output of a program only when it has ended.
 - **C interop** is designed, but not built.
-- **[Editors](#editors)** have no plugin, and the language server can't complete names.
+- **[Editors](#editors)**: the extensions aren't published, and the language server
+  can't complete names.
 - **A crash** names the line where it happened, but not the calls that led there
   ([#195](https://github.com/nozomi-lang/nozomi/issues/195)).
 - **Speed.** `nozomi bench` compares 43 programs with the best Rust or C++ version of
@@ -377,6 +372,7 @@ through the compiler.
 | [`crates/nozomi_compiler`](crates/nozomi_compiler) | The type checker, interpreter and Rust backend |
 | [`crates/nozomi`](crates/nozomi) | The `nozomi` command and the language server |
 | [`std`](std) | The standard library: `.nz` is the code, `.nzi` its public types and docs |
+| [`editors`](editors) | Extensions for VS Code and Zed, and a tree-sitter grammar |
 | [`examples`](examples), [`comparisons`](comparisons) | Programs to read, alone and next to other languages |
 | [`benches`](benches) | Programs that measure speed. `benches/rivals` has them with the best Rust and C++ libraries, and `benches/ai/run.py` measures how well an AI writes Nozomi |
 | [`tests`](tests) | Nozomi programs with the output or errors they must give |

@@ -1,0 +1,4 @@
+*.vsix
+*.wasm
+grammars/
+node_modules/

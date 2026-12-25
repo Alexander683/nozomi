@@ -1,0 +1,265 @@
+==================
+A deeper line goes on with the line above
+==================
+
+let x = add_tax price
+  0.25
+let y = 1
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (identifier)
+      (float)))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+==================
+A header goes on after an operator
+==================
+
+while a &&
+    b
+  c
+d
+
+---
+
+(source_file
+  (while_statement
+    (binary_expression
+      (identifier)
+      (identifier))
+    (block
+      (identifier)))
+  (identifier))
+
+==================
+Lines that start with a method
+==================
+
+let x = orders
+  .filter .is_open
+  .map fun order ->
+    order.total
+  .sum
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (member_expression
+      (call_expression
+        (member_expression
+          (call_expression
+            (member_expression
+              (identifier)
+              (identifier))
+            (method_shorthand
+              (identifier)))
+          (identifier))
+        (closure
+          (identifier)
+          (block
+            (member_expression
+              (identifier)
+              (identifier)))))
+      (identifier))))
+
+==================
+Methods at the same column
+==================
+
+xs
+.len
+
+---
+
+(source_file
+  (member_expression
+    (identifier)
+    (identifier)))
+
+==================
+Else under its if
+==================
+
+let size =
+  if a then
+    b
+  // why
+  else if c then d
+  else
+    e
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (block
+      (if_expression
+        (identifier)
+        (block
+          (identifier))
+        (line_comment)
+        (if_expression
+          (identifier)
+          (identifier)
+          (block
+            (identifier)))))))
+
+==================
+Blocks inside brackets
+==================
+
+f (fun x ->
+    let y = x
+    y
+  ) [
+  1,
+  2,
+] (match x with
+  | 1 -> 2)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (parenthesized_expression
+      (closure
+        (identifier)
+        (block
+          (let_declaration
+            (identifier)
+            (identifier))
+          (identifier))))
+    (array_expression
+      (integer)
+      (integer))
+    (parenthesized_expression
+      (match_expression
+        (identifier)
+        (match_block
+          (match_arm
+            (integer)
+            (integer)))))))
+
+==================
+Several blocks end at once
+==================
+
+impl A
+  let f x =
+    for y in x
+      y
+let g = 1
+
+---
+
+(source_file
+  (impl_declaration
+    (type_identifier)
+    (block
+      (function_definition
+        (identifier)
+        (identifier)
+        (block
+          (for_statement
+            (identifier)
+            (identifier)
+            (block
+              (identifier)))))))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+==================
+Comments don't change the blocks
+==================
+
+let f x =
+// here
+  a // behind
+      /* there
+ */
+  b
+  // last
+let g = 1
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (identifier)
+    (block
+      (line_comment)
+      (identifier)
+      (line_comment)
+      (block_comment)
+      (identifier)))
+  (line_comment)
+  (let_declaration
+    (identifier)
+    (integer)))
+
+==================
+A file that starts indented
+==================
+
+  let x = 1
+  let y = 2
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+==================
+Arms on one line
+==================
+
+let f = function | 1 -> 2 | _ -> 3
+let g x =
+  match x with
+    | 1 -> continue | _ -> break
+
+---
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (match_block
+        (match_arm
+          (integer)
+          (integer))
+        (match_arm
+          (wildcard)
+          (integer)))))
+  (function_definition
+    (identifier)
+    (identifier)
+    (block
+      (match_expression
+        (identifier)
+        (match_block
+          (match_arm
+            (integer)
+            (jump_expression))
+          (match_arm
+            (wildcard)
+            (jump_expression)))))))

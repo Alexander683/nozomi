@@ -1,0 +1,149 @@
+# Editors
+
+| Folder | What it holds |
+| --- | --- |
+| [`tree-sitter-nozomi`](tree-sitter-nozomi) | A tree-sitter grammar, for Neovim, Helix and Zed |
+| [`vscode`](vscode) | The VS Code extension: colours, and a client for the language server |
+| [`zed`](zed) | The Zed extension: the same, with the tree-sitter grammar |
+
+Nothing is published yet, so you install them from a checkout of this repository. Errors, hover,
+go to definition, formatting and fixes come from `nozomi lsp`, so put `nozomi` on your `PATH`.
+
+The language server runs `cargo` in projects with Rust crates, and `cargo` can run code of the
+project. VS Code and Zed start it only in a folder that you trust. Neovim and Helix may start it in
+every folder.
+
+## VS Code
+
+You need Node.js.
+
+```sh
+cd editors/vscode
+npm ci --ignore-scripts
+npx @vscode/vsce package
+code --install-extension nozomi-0.1.0.vsix
+```
+
+If VS Code doesn't find `nozomi`, set `nozomi.path` in your user settings.
+
+## Zed
+
+You need Rust from [rustup](https://rustup.rs). Zed fetches the grammar from GitHub into a SHA-1
+repository, and this repository uses SHA-256. So make the folder for the grammar yourself, once:
+
+```sh
+git init --object-format=sha256 editors/zed/grammars/nozomi
+git -C editors/zed/grammars/nozomi remote add origin https://github.com/nozomi-lang/nozomi
+```
+
+Then run `zed: install dev extension` from the command palette, and choose the folder
+`editors/zed`. If Zed doesn't find `nozomi`, put its path in your settings:
+
+```json
+{ "lsp": { "nozomi": { "binary": { "path": "/full/path/to/nozomi" } } } }
+```
+
+## Neovim
+
+You need Neovim 0.11 or newer and a C compiler.
+
+```sh
+cd editors/tree-sitter-nozomi
+config=~/.config/nvim
+mkdir -p $config/parser $config/queries/nozomi
+cc -O2 -shared -fPIC -I src -o $config/parser/nozomi.so src/parser.c src/scanner.c
+cp queries/*.scm $config/queries/nozomi/
+```
+
+And in `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { nz = "nozomi", nzi = "nozomi" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "nozomi",
+  callback = function() vim.treesitter.start() end,
+})
+vim.lsp.config("nozomi", { cmd = { "nozomi", "lsp" }, filetypes = { "nozomi" } })
+vim.lsp.enable("nozomi")
+```
+
+## Helix
+
+In `~/.config/helix/languages.toml`, with the path of your checkout:
+
+```toml
+[language-server.nozomi]
+command = "nozomi"
+args = ["lsp"]
+
+[[language]]
+name = "nozomi"
+scope = "source.nozomi"
+file-types = ["nz", "nzi"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 2, unit = "  " }
+language-servers = ["nozomi"]
+
+[[grammar]]
+name = "nozomi"
+source = { path = "/path/to/nozomi/editors/tree-sitter-nozomi" }
+```
+
+Then build the grammar and copy the queries:
+
+```sh
+hx --grammar build
+mkdir -p ~/.config/helix/runtime/queries/nozomi
+cp editors/tree-sitter-nozomi/queries/*.scm ~/.config/helix/runtime/queries/nozomi/
+```
+
+## When the Language Changes
+
+A new keyword goes into `tree-sitter-nozomi/grammar.js`, `tree-sitter-nozomi/queries/highlights.scm`
+and `vscode/syntaxes/nozomi.tmLanguage.json`. `cargo test` fails while a grammar doesn't know one.
+Zed's `highlights.scm` and `injections.scm` are copies of the ones in `tree-sitter-nozomi/queries`,
+and `cargo test` compares them.
+
+To change the grammar, install the
+[tree-sitter command](https://tree-sitter.github.io/tree-sitter/creating-parsers/1-getting-started.html)
+0.27, and run this in `tree-sitter-nozomi`, after a `cargo build`:
+
+```sh
+tree-sitter generate      # writes src/parser.c, which is in git
+tree-sitter test          # the trees and colours in test/
+python3 test/check.py     # reads every .nz and .nzi file of this repository
+```
+
+`src/scanner.c` is written by hand, and reads whatever is in a file. After a change to it, run
+`test/fuzz.c` too. The first lines of that file say how.
+
+Zed takes the grammar from GitHub, at the commit that `rev` in `zed/extension.toml` names. Change
+`rev` when the grammar changes.
+
+## Publishing
+
+These steps need accounts, and nobody has done them yet.
+
+**VS Code Marketplace.** Make the publisher `nozomi-lang` at
+<https://marketplace.visualstudio.com/manage>, build the `.vsix` as above, and upload it on that page.
+
+**Open VSX**, for VSCodium and Cursor. Sign the publisher agreement at <https://open-vsx.org>, make a
+token there, and run:
+
+```sh
+npx ovsx create-namespace nozomi-lang -p <token>
+npx ovsx publish nozomi-0.1.0.vsix -p <token>
+```
+
+**Zed.** Its registry takes extensions as git submodules, and a SHA-1 repository can't hold a SHA-256
+one. So `zed` and `tree-sitter-nozomi` each need a public SHA-1 repository of their own, with a real
+`LICENSE` file in place of the link. Then:
+
+1. Set `repository` and `rev` in `extension.toml` to the grammar's new repository, and remove `path`.
+2. Install the extension in Zed from the new repository, and try it.
+3. Open a pull request to [`zed-industries/extensions`](https://github.com/zed-industries/extensions)
+   with the submodule `extensions/nozomi` and an entry in `extensions.toml`.
+
+**Neovim and Helix.** With the grammar in a repository of its own, propose it to `nvim-treesitter` and
+Helix, so that their users have nothing to install.

@@ -1,0 +1,151 @@
+==================
+Numbers
+==================
+
+1_000
+0xff_ff
+0b1010
+0_u32
+1.5
+1e6
+1.5e-3
+0.5_f64
+
+---
+
+(source_file
+  (integer)
+  (integer)
+  (integer)
+  (integer)
+  (float)
+  (float)
+  (float)
+  (float))
+
+==================
+Text
+==================
+
+"a\n\u{41}\""
+"# {#}"
+"a
+  b"
+r"\d#{x}"
+b"PNG"
+sql"id = #{id}"
+'a'
+'\n'
+'é'
+
+---
+
+(source_file
+  (string
+    (string_content)
+    (escape_sequence)
+    (escape_sequence)
+    (escape_sequence))
+  (string
+    (string_content))
+  (string
+    (string_content))
+  (raw_string)
+  (byte_string
+    (string_content))
+  (tagged_string
+    (identifier)
+    (string
+      (string_content)
+      (interpolation
+        (identifier))))
+  (character)
+  (character)
+  (character))
+
+==================
+Holes in text
+==================
+
+"#{x}"
+"#{n:>5} #{x:?}#{price:.2}"
+"#{m.get "k"}"
+"#{f ~a:1}"
+"#{f ~a:b}"
+"#{{ a with b: 1 }}"
+
+---
+
+(source_file
+  (string
+    (interpolation
+      (identifier)))
+  (string
+    (interpolation
+      (identifier)
+      (format_spec))
+    (string_content)
+    (interpolation
+      (identifier)
+      (format_spec))
+    (interpolation
+      (identifier)
+      (format_spec)))
+  (string
+    (interpolation
+      (call_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (string
+          (string_content)))))
+  (string
+    (interpolation
+      (call_expression
+        (identifier)
+        (labelled_argument
+          (identifier)))
+      (format_spec)))
+  (string
+    (interpolation
+      (call_expression
+        (identifier)
+        (labelled_argument
+          (identifier)))
+      (format_spec)))
+  (string
+    (interpolation
+      (record_update
+        (identifier)
+        (field_value
+          (identifier)
+          (integer))))))
+
+==================
+Comments
+==================
+
+#!/usr/bin/env -S nozomi run
+//! about the file
+/// about x
+let x = 1 // behind
+/* a /* nested */ one */
+let y = 1 /* two */ + 2
+
+---
+
+(source_file
+  (shebang)
+  (doc_comment)
+  (doc_comment)
+  (let_declaration
+    (identifier)
+    (integer))
+  (line_comment)
+  (block_comment)
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (integer)
+      (block_comment)
+      (integer))))

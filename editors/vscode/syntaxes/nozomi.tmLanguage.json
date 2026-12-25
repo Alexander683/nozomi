@@ -1,0 +1,535 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nozomi",
+  "scopeName": "source.nozomi",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#attribute"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#labels"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#members"
+    },
+    {
+      "include": "#variants"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#calls"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.shebang.nozomi",
+          "match": "\\A#!.*$"
+        },
+        {
+          "name": "comment.line.documentation.nozomi",
+          "match": "//[/!].*$"
+        },
+        {
+          "name": "comment.line.double-slash.nozomi",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.nozomi",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "attribute": {
+      "name": "meta.attribute.nozomi",
+      "begin": "#\\[",
+      "end": "\\]",
+      "patterns": [
+        {
+          "name": "entity.other.attribute-name.nozomi",
+          "match": "[a-z][0-9a-z_-]*"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.raw.nozomi",
+          "begin": "\\br\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.double.nozomi",
+          "begin": "\\bb\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#string-parts"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.tagged.nozomi",
+          "begin": "\\b([a-z_]\\w*)(\")",
+          "end": "\"",
+          "beginCaptures": {
+            "1": {
+              "name": "entity.name.function.tagged.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#string-parts"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.nozomi",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#string-parts"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.nozomi",
+          "match": "'(?:\\\\.|[^\\\\'])'"
+        }
+      ]
+    },
+    "string-parts": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.nozomi",
+          "match": "\\\\(?:u\\{[0-9A-Fa-f]*\\}|.|$)"
+        },
+        {
+          "name": "meta.interpolation.nozomi",
+          "contentName": "meta.embedded.expression.nozomi",
+          "begin": "#\\{",
+          "end": "(:[0-9<>^.?xXboe+#]+)?(\\})",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.nozomi"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "constant.other.format-spec.nozomi"
+            },
+            "2": {
+              "name": "punctuation.section.interpolation.end.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.nozomi",
+          "match": "\\b0[xX]\\w*"
+        },
+        {
+          "name": "constant.numeric.float.nozomi",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)(?:_[A-Za-z]\\w*)?"
+        },
+        {
+          "name": "constant.numeric.integer.nozomi",
+          "match": "\\b[0-9]\\w*"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.nozomi",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "variable.language.self.nozomi",
+          "match": "\\bself\\b"
+        },
+        {
+          "name": "constant.language.placeholder.nozomi",
+          "match": "\\?\\?\\?|\\.\\.\\."
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.conditional.nozomi",
+          "match": "\\b(?:if|then|else|match|with|when)\\b"
+        },
+        {
+          "name": "keyword.control.loop.nozomi",
+          "match": "\\b(?:for|while|par|break|continue)\\b"
+        },
+        {
+          "name": "keyword.control.flow.nozomi",
+          "match": "\\b(?:return|fail|try|await)\\b"
+        },
+        {
+          "name": "keyword.control.import.nozomi",
+          "match": "\\b(?:use|mod)\\b"
+        },
+        {
+          "name": "keyword.other.nozomi",
+          "match": "\\b(?:let|rec|and|in|as|fun|function|val|deriving|assert)\\b"
+        },
+        {
+          "name": "storage.type.nozomi",
+          "match": "\\b(?:struct|enum|trait|impl|type|const)\\b"
+        },
+        {
+          "name": "storage.modifier.nozomi",
+          "match": "\\b(?:mut|move|unsafe|async|dyn)\\b"
+        },
+        {
+          "name": "keyword.control.flow.nozomi",
+          "match": "^\\s*select(?=\\s*(?://.*)?$)"
+        },
+        {
+          "name": "storage.modifier.nozomi",
+          "match": "\\b(?:package|default)(?=\\s+val\\b)"
+        },
+        {
+          "name": "storage.modifier.nozomi",
+          "match": "(?<== )distinct(?=\\s+(?:[A-Z(\\[&]|bool\\b|char\\b|[iuf][0-9]|[iu]size\\b))"
+        },
+        {
+          "name": "keyword.control.import.nozomi",
+          "match": "\\bextern\\s+import\\b"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "comment": "A function: its name has something behind it other than `=` or `:`.",
+          "begin": "\\b(let|and)\\s+((?:(?:async|rec)\\s+)*)(?!mut\\b)([a-z_]\\w*)(?=<|\\s+(?!as\\b)[^=:\\s|])",
+          "end": "(?==)|(?<!=)$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.nozomi"
+            },
+            "2": {
+              "name": "storage.modifier.nozomi"
+            },
+            "3": {
+              "name": "entity.name.function.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#parameter-list"
+            },
+            {
+              "include": "#parameters"
+            }
+          ]
+        },
+        {
+          "match": "\\b(val)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.nozomi"
+            },
+            "2": {
+              "name": "entity.name.function.nozomi"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|trait|type)\\s+(\\w+)",
+          "captures": {
+            "1": {
+              "name": "storage.type.nozomi"
+            },
+            "2": {
+              "name": "entity.name.type.nozomi"
+            }
+          }
+        },
+        {
+          "comment": "The parameters of a closure.",
+          "begin": "\\bfun\\b",
+          "end": "->|$",
+          "beginCaptures": {
+            "0": {
+              "name": "keyword.other.nozomi"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "keyword.operator.arrow.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#parameter-list"
+            },
+            {
+              "include": "#parameters"
+            }
+          ]
+        },
+        {
+          "comment": "A variant of an `enum`, which has no `->` behind it.",
+          "begin": "^\\s*(\\|)\\s+([A-Z]\\w*)(?!.*->)",
+          "end": "$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.nozomi"
+            },
+            "2": {
+              "name": "variable.other.enummember.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "name": "keyword.other.nozomi",
+              "match": "\\bfrom(?=\\s*(?://.*)?$)"
+            },
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        {
+          "comment": "An arm of a `match`, up to what it gives, or a variant of an `enum`.",
+          "begin": "(?:^\\s*|(?<=\\s))\\|(?![|>])",
+          "end": "->|<-|(?=\\bwhen\\b)|$",
+          "beginCaptures": {
+            "0": {
+              "name": "keyword.operator.nozomi"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "keyword.operator.arrow.nozomi"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#constants"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#variants"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#operators"
+            }
+          ]
+        }
+      ]
+    },
+    "parameter-list": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        {
+          "include": "#parameter-list"
+        },
+        {
+          "include": "#parameters"
+        }
+      ]
+    },
+    "parameters": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "name": "variable.parameter.nozomi",
+          "match": "(?<![.\\w])[a-z_]\\w*"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    },
+    "labels": {
+      "match": "(~)\\(?([a-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.nozomi"
+        },
+        "2": {
+          "name": "variable.parameter.nozomi"
+        }
+      }
+    },
+    "members": {
+      "patterns": [
+        {
+          "comment": "A field with its type or value.",
+          "name": "variable.other.property.nozomi",
+          "match": "(?<![\\w.~]|let |mut )[a-z_]\\w*(?=:\\s)"
+        },
+        {
+          "comment": "After a `.` every word is a name.",
+          "match": "(?<!\\.)(\\.)([a-z_]\\w*)(?=\\(|[ \\t]+(?:(?!(?:and|as|deriving|else|if|in|then|when|with)\\b)[0-9A-Za-z_\"\\'(\\[{~]|&(?!&)|\\.[A-Za-z]))",
+          "captures": {
+            "2": {
+              "name": "entity.name.function.member.nozomi"
+            }
+          }
+        },
+        {
+          "match": "(?<!\\.)(\\.)([a-z_]\\w*|[0-9]+)",
+          "captures": {
+            "2": {
+              "name": "variable.other.property.nozomi"
+            }
+          }
+        }
+      ]
+    },
+    "variants": {
+      "patterns": [
+        {
+          "name": "variable.other.enummember.nozomi",
+          "match": "(?<![\\w.])\\.[A-Z]\\w*"
+        },
+        {
+          "name": "variable.other.enummember.nozomi",
+          "match": "\\b(?:Some|None|Ok|Err)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.nozomi",
+          "match": "\\b(?:bool|char|f32|f64|[iu](?:8|16|32|64|128|size))\\b"
+        },
+        {
+          "name": "constant.other.caps.nozomi",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "name": "entity.name.type.nozomi",
+          "match": "\\b[A-Z]\\w*"
+        },
+        {
+          "name": "storage.modifier.lifetime.nozomi",
+          "match": "'[A-Za-z_]\\w*"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "name": "support.function.nozomi",
+          "match": "\\bprint(?=\\(|[ \\t]+(?:(?!(?:and|as|deriving|else|if|in|then|when|with)\\b)[0-9A-Za-z_\"\\'(\\[{~]|&(?!&)|\\.[A-Za-z]))"
+        },
+        {
+          "comment": "A call at the start of a line. The words are keywords.",
+          "match": "^\\s*(?!(?:if|then|else|match|with|when|for|while|par|break|continue|return|fail|try|await|use|mod|let|rec|and|in|as|fun|function|val|deriving|assert|struct|enum|trait|impl|type|const|mut|move|unsafe|async|dyn|true|false|self|package\\s+val|default\\s+val)\\b)([a-z_]\\w*)(?=\\(|[ \\t]+(?:(?!(?:and|as|deriving|else|if|in|then|when|with)\\b)[0-9A-Za-z_\"\\'(\\[{~]|&(?!&)|\\.[A-Za-z]))",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.nozomi"
+            }
+          }
+        },
+        {
+          "name": "entity.name.function.call.nozomi",
+          "match": "(?<=[(\\[{]|[=+*/%^<>&!|,:-] |try |await |then |else |return |fail |move |unsafe |assert |if |in |match |while |when )[a-z_]\\w*(?=\\(|[ \\t]+(?:(?!(?:and|as|deriving|else|if|in|then|when|with)\\b)[0-9A-Za-z_\"\\'(\\[{~]|&(?!&)|\\.[A-Za-z]))"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.nozomi",
+          "match": "->|<-|\\|>|<<|>>|&&|\\|\\||\\.\\.=?|[-+*]%|[-+*/%=!<>]=|[-+*/%^!<>=&|~?@]"
+        }
+      ]
+    }
+  }
+}

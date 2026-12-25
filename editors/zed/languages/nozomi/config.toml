@@ -1,0 +1,18 @@
+name = "Nozomi"
+grammar = "nozomi"
+path_suffixes = ["nz", "nzi"]
+first_line_pattern = '^#!.*\bnozomi\b'
+line_comments = ["// ", "/// ", "//! "]
+block_comment = { start = "/*", prefix = "", end = "*/", tab_size = 0 }
+tab_size = 2
+autoclose_before = ";:.,=}])> \n\t\""
+brackets = [
+  { start = "{", end = "}", close = true, newline = true, not_in = ["comment"] },
+  { start = "[", end = "]", close = true, newline = true, not_in = ["string", "comment"] },
+  { start = "(", end = ")", close = true, newline = true, not_in = ["string", "comment"] },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+]
+increase_indent_pattern = '^\s*(([^/\s].*)?(=|->|\b(then|else|with|function|unsafe))|(par\s+)?(for|while|impl|trait|struct|enum)\b.*|select)\s*(//.*)?$'
+decrease_indent_patterns = [
+  { pattern = '^\s*else\b', valid_after = ["if"] },
+]

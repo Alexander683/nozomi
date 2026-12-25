@@ -1,0 +1,16 @@
+[package]
+name = "zed_nozomi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 WITH LLVM-exception"
+publish = false
+
+[lib]
+path = "src/nozomi.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"
+
+# Not a part of the compiler's workspace.
+[workspace]

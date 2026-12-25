@@ -1,0 +1,16 @@
+[
+  (function_definition)
+  (and_function)
+  (struct_declaration)
+  (enum_declaration)
+  (trait_declaration)
+  (impl_declaration)
+  (for_statement)
+  (while_statement)
+  (select_statement)
+  (if_expression)
+  (match_expression)
+  (match_arm)
+  (array_expression)
+  (block_comment)
+] @fold

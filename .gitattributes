@@ -1,0 +1,4 @@
+editors/tree-sitter-nozomi/src/grammar.json linguist-generated
+editors/tree-sitter-nozomi/src/node-types.json linguist-generated
+editors/tree-sitter-nozomi/src/parser.c linguist-generated
+editors/tree-sitter-nozomi/src/tree_sitter/** linguist-generated

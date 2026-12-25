@@ -1,0 +1,71 @@
+{
+  "name": "nozomi",
+  "displayName": "Nozomi",
+  "description": "Colours, errors, hover, go to definition, formatting and quick fixes for the Nozomi language.",
+  "version": "0.1.0",
+  "publisher": "nozomi-lang",
+  "license": "Apache-2.0 WITH LLVM-exception",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nozomi-lang/nozomi.git",
+    "directory": "editors/vscode"
+  },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "engines": { "vscode": "^1.91.0" },
+  "main": "extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only colours. The language server starts in a trusted folder, because it can run the build scripts of the Rust crates that a project uses.",
+      "restrictedConfigurations": ["nozomi.path"]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Only colours, because the language server reads files from the disk."
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "nozomi",
+        "aliases": ["Nozomi"],
+        "extensions": [".nz", ".nzi"],
+        "firstLine": "^#!.*\\bnozomi\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "nozomi",
+        "scopeName": "source.nozomi",
+        "path": "./syntaxes/nozomi.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.expression.nozomi": "nozomi" }
+      }
+    ],
+    "configuration": {
+      "title": "Nozomi",
+      "properties": {
+        "nozomi.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The full path of the `nozomi` program, such as `~/.local/bin/nozomi`. When it is empty, `nozomi` is looked up on the `PATH`."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[nozomi]": { "editor.tabSize": 2, "editor.insertSpaces": true }
+    },
+    "commands": [
+      {
+        "command": "nozomi.restartServer",
+        "title": "Restart Language Server",
+        "category": "Nozomi",
+        "enablement": "isWorkspaceTrusted"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  }
+}
