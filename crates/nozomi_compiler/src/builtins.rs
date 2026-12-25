@@ -591,6 +591,9 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
     if matches!(name, "clone" | "share") && !matches!(kind_prefix(v), "str" | "list" | "map") {
         full = format!("any.{name}");
     }
+    if name == "cmp" {
+        full = "any.cmp".into();
+    }
     let known = ZERO_ARG.contains(&full.as_str()) || WITH_ARGS.contains(&full.as_str());
     if !known {
         return err(span, format!("a {} has no field or method `{name}`", v.type_name()));
@@ -602,6 +605,7 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
 }
 
 const WITH_ARGS: &[&str] = &[
+    "any.cmp",
     "str.push_str",
     "str.push",
     "str.contains",
@@ -817,6 +821,7 @@ pub fn call<'a>(
 
         // ---- any
         "any.clone" | "str.clone" | "list.clone" | "map.clone" => Ok(r.deep_clone()),
+        "any.cmp" => Ok(Value::Int(compare(&r, &a(0)?, span)? as i64)),
         "any.share" | "str.share" | "list.share" | "map.share" => Ok(r),
 
         // ---- strings

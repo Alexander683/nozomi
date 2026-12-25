@@ -39,6 +39,9 @@ impl<'a> Checker<'a> {
             if name == "clone" {
                 return rt;
             }
+            if name == "cmp" {
+                return self.cmp(rt, span);
+            }
             let pn = self.params[*p as usize].name.clone();
             let e = self.error("missing-impl", span, format!("`{pn}` has no method `{name}`"));
             e.help = Some(if bounds.is_empty() {
@@ -47,6 +50,9 @@ impl<'a> Checker<'a> {
                 format!("its bounds ({}) don't have `{name}`", bounds.join(", "))
             });
             return Ty::Error;
+        }
+        if name == "cmp" && matches!(rt, Ty::Tuple(_)) {
+            return self.cmp(rt, span);
         }
         let Ty::Con(tn, _) = &rt else {
             let s = self.show(&rt);
@@ -141,6 +147,9 @@ impl<'a> Checker<'a> {
             }
             return rt;
         }
+        if name == "cmp" && !foreign && !is_dyn(tn) && lanes(tn).is_none() {
+            return self.cmp(rt, span);
+        }
         // What `Deref` leads to.
         let refused = self.refused.is_some_and(|r| r.contains_key(&format!("{tn}.{name}")));
         if let Some(target) = Some(&rt).filter(|_| foreign && !refused).and_then(|t| self.rust_target(t, span)) {
@@ -161,6 +170,13 @@ impl<'a> Checker<'a> {
             None => self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")),
         };
         Ty::Error
+    }
+
+    /// `a.cmp b`, which every type with an order has.
+    fn cmp(&mut self, ty: Ty, span: &Span) -> Ty {
+        self.need(&ty, "Ord", span);
+        let other = FnParam { label: None, ty, optional: false };
+        Ty::Fn(vec![other], Box::new(Ty::Con("i32".into(), vec![])))
     }
 
     /// A method that a Rust trait gives one of Nozomi's types.

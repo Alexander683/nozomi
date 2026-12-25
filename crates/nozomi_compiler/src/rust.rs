@@ -278,7 +278,7 @@ impl<'a> Printer<'a> {
             derives.push("Clone");
         } else {
             let body = match &t.clone {
-                Some(f) => format!("{f}(self)"),
+                Some(f) => format!("{f}({}self)", if t.copy { "*" } else { "" }),
                 None if !t.cloneable => {
                     format!("nz::trap(\"a `{source}` can't be copied: it holds a Rust value without `Clone`\", \"\")")
                 }
@@ -300,6 +300,20 @@ impl<'a> Printer<'a> {
         }
         if t.copy {
             derives.push("Copy");
+        }
+        let both = if t.copy { "*self, *o" } else { "self, o" };
+        if let Some(f) = &t.eq {
+            let (partial, whole) = (bounded("PartialEq"), bounded("Eq"));
+            put!(
+                self,
+                "impl{partial} PartialEq for {name}{args} {{ fn eq(&self, o: &Self) -> bool {{ {f}({both}) }} }}\n"
+            );
+            put!(self, "impl{whole} Eq for {name}{args} {{}}\n");
+        }
+        if let Some(f) = &t.cmp {
+            let (partial, whole) = (bounded("PartialOrd"), bounded("Ord"));
+            put!(self, "impl{partial} PartialOrd for {name}{args} {{ fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {{ Some({f}({both}).cmp(&0)) }} }}\n");
+            put!(self, "impl{whole} Ord for {name}{args} {{ fn cmp(&self, o: &Self) -> std::cmp::Ordering {{ {f}({both}).cmp(&0) }} }}\n");
         }
         for (tr, rust) in [("Eq", "PartialEq"), ("Ord", "PartialOrd"), ("Hash", "Hash")] {
             if t.deriving.iter().any(|d| d == tr) {

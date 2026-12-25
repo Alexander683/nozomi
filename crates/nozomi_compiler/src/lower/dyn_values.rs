@@ -53,27 +53,12 @@ impl<'a> Lowerer<'a> {
                 continue;
             };
             let (call, params, ret) = self.instance(own, Some(name.clone()), None, given, Some(method.ret.strip()));
-            let mut pairs = params.iter().zip(&method.params).skip(1).zip(&own.params);
-            let kept = pairs.find(|((is, given), _)| is != given && **is != (*given).clone().by_ref());
-            let problem = if let Some((_, p)) = kept {
-                let name = crate::print::pat(&p.pat);
-                Some((
-                    format!("`{}` needs its own `{name}`, but a call of the `dyn` only lends it", own.name),
-                    format!("copy it, as in `{name}.clone`, or write the type without `&` in the `val` line"),
-                ))
-            } else if ret != method.ret {
+            if ret != method.ret {
                 let (is, needed) = if self.holds(&ret) { ("borrow", "value") } else { ("value", "borrow") };
-                Some((
-                    format!("`{}` returns a {is}, but its `val` line says a {needed}", own.name),
-                    "write the same type in both".into(),
-                ))
-            } else {
-                None
-            };
-            if let Some((message, help)) = problem {
+                let message = format!("`{}` returns a {is}, but its `val` line says a {needed}", own.name);
                 let e = self.error("move-out-of-borrow", &own.span, message);
                 e.notes.push((def.span.clone(), "the `val` line".into()));
-                e.help = Some(help);
+                e.help = Some("write the same type in both".into());
             }
             out.push((call, params));
         }

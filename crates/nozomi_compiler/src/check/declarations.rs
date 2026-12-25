@@ -11,11 +11,16 @@ const BY_HAND: [(&str, &str, Receiver, &str); 3] = [
     ("Drop", "drop", Receiver::RefMut, "()"),
 ];
 
+/// Those that a program can only derive.
+const DERIVED: [&str; 3] = ["Copy", "Debug", "Hash"];
+
 /// The language's traits that work as a program's own do.
 fn language_traits() -> &'static [Stmt] {
     static TRAITS: std::sync::OnceLock<Vec<Stmt>> = std::sync::OnceLock::new();
     TRAITS.get_or_init(|| {
-        let text = "trait Iterator\n  type Item\n  val next : &mut self -> Self.Item?\n";
+        let text = "trait Iterator\n  type Item\n  val next : &mut self -> Self.Item?\n\
+                    trait Eq\n  val eq : &self -> &Self -> bool\n\
+                    trait Ord\n  val cmp : &self -> &Self -> i32\n";
         let (mut file, errors) = nozomi_syntax::parser::parse_file(text);
         assert!(errors.is_empty(), "{errors:?}");
         // These lines aren't in the program, so no error can show them.
@@ -173,6 +178,8 @@ impl<'a> Checker<'a> {
     pub(super) fn check_impls(&mut self) {
         for imp in self.impl_defs.clone() {
             let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
+            let of = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
+            self.check_derived(imp, &tr, &of);
             let given: Vec<&FnDef> = functions(&imp.items).collect();
             if let Some(by_hand) = BY_HAND.iter().find(|b| b.0 == tr) {
                 self.check_methods(imp, &tr, &given, &[(by_hand.1.to_string(), Some(by_hand.2), true)]);
@@ -185,7 +192,6 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             };
-            let of = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
             for s in info.supers.to_vec() {
                 if self.implements(&Ty::Con(of.clone(), vec![]), &s) == Some(false) {
                     let add = if self.traits.contains_key(&s) || BY_HAND.iter().any(|b| b.0 == s && s != "Clone") {
@@ -198,9 +204,9 @@ impl<'a> Checker<'a> {
                 }
             }
             let info = &self.traits[&tr];
-            for f in given.iter().filter(|f| f.ret.is_none()) {
+            for f in &given {
                 if let Some(val) = info.vals.iter().find(|v| v.name == f.name) {
-                    self.promised.insert(*f as *const _, &val.ret);
+                    self.promised.insert(*f as *const _, val);
                 }
             }
             let has_body = |name: &String| info.bodies.iter().any(|b| b.name == *name);
@@ -210,6 +216,37 @@ impl<'a> Checker<'a> {
             let methods: Vec<_> = vals.chain(bodies).collect();
             self.check_methods(imp, &tr, &given, &methods);
         }
+    }
+
+    /// What a type can't both derive and have an `impl` for.
+    fn check_derived(&mut self, imp: &ImplDef, tr: &str, of: &str) {
+        let kind = if self.enums.contains_key(of) { "enum" } else { "struct" };
+        if DERIVED.contains(&tr) && !is_dyn(of) {
+            let e = self.error("unsupported", &imp.span, format!("`{tr}` can't be written by hand"));
+            e.help = Some(match tr {
+                "Debug" => "every type has it: `#{x:?}` shows its fields".into(),
+                _ => format!("derive it: `{} {of} deriving {tr}`", kind),
+            });
+            return;
+        }
+        let traits = &self.impls[of];
+        if traits.iter().filter(|t| *t == tr).count() > 1 {
+            let e = self.error("duplicate-name", &imp.span, format!("`{of}` has `{tr}` twice"));
+            e.help = Some(format!("remove this `impl`, or the `deriving {tr}` of `{of}`"));
+        } else if (tr == "Eq" || tr == "Ord" && self.equal_by_order(of)) && traits.iter().any(|t| t == "Hash") {
+            let message = format!("`{of}` can't derive `Hash`, because it says itself which values are equal");
+            let e = self.error("unsupported", &imp.span, message);
+            e.help = Some("two equal values must have the same hash, and the derived one looks at every field".into());
+        }
+    }
+
+    /// Does its `==` come from its `cmp`?
+    fn equal_by_order(&self, of: &str) -> bool {
+        let last = |t: &Type| crate::eval::type_last_name(t);
+        self.impl_defs.iter().any(|i| {
+            let is_eq = i.trait_name.as_ref().and_then(last).is_some_and(|t| t == "Eq");
+            is_eq && last(&i.ty).is_some_and(|t| t == of) && self.library.iter().any(|l| l.contains(&i.span.start))
+        })
     }
 
     /// The `type` lines of an `impl` are those of its trait.

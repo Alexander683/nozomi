@@ -156,9 +156,12 @@ pub struct TypeDef {
     pub cloneable: bool,
     pub deriving: Vec<String>,
     pub kind: TypeKind,
-    /// The functions of its `impl Drop` and `impl Clone`.
+    /// The functions of its `impl Drop`, `impl Clone`, `impl Eq` and
+    /// `impl Ord`.
     pub drop: Option<String>,
     pub clone: Option<String>,
+    pub eq: Option<String>,
+    pub cmp: Option<String>,
 }
 
 #[derive(Debug)]

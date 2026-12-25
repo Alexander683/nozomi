@@ -382,6 +382,8 @@ pub fn order<T: PartialOrd>(a: T, b: T, at: &str) -> Ordering {
     }
 }
 
+pub fn cmp<T: PartialOrd + ?Sized>(a: &T, b: &T) -> i32 { a.partial_cmp(b).map_or(0, |o| o as i32) }
+
 #[derive(Clone, Copy)]
 pub struct Range<T> { start: T, end: T }
 impl<T: Int> Range<T> {

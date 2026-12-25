@@ -108,7 +108,7 @@ impl Checker<'_> {
             Ty::Con(of, _) if def.name == "next" => self.items.get(&(of.clone(), "Item".into())),
             _ => None,
         };
-        let promised = || self.promised.get(&(def as *const _)).copied();
+        let promised = || self.promised.get(&(def as *const _)).map(|v| &v.ret);
         let next = || Some(Type::Option(Box::new(item()?.1.clone())));
         let written = def.ret.clone().or_else(next).or_else(|| promised().cloned());
         if let Some(open) = self.open.as_mut().and_then(|all| all.last_mut()) {

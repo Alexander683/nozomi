@@ -369,6 +369,8 @@ impl<'a> Checker<'a> {
 
     pub(super) fn agree_with_val(&mut self, vt: &Ty, t: &Ty, v: &'a ValDef, def: &'a FnDef) {
         let (Ty::Fn(vp, _), Ty::Fn(dp, _)) = (vt, t) else { return };
+        let by = if v.span == NOWHERE { "the trait" } else { "its `val` line" };
+        let message = || format!("`{}` doesn't match {by}", def.name);
         if vp.len() != dp.len() {
             let e = self.error(
                 "type-mismatch",
@@ -380,9 +382,22 @@ impl<'a> Checker<'a> {
         }
         if let Err((a, b)) = self.unify(vt, t, &v.span) {
             let (sa, sb) = (self.show(&a), self.show(&b));
-            let e = self.error("type-mismatch", &def.span, format!("`{}` doesn't match its `val` line", def.name));
+            let e = self.error("type-mismatch", &def.span, message());
             e.label = Some(format!("this is `{sb}`"));
             e.notes.push((v.span.clone(), format!("this says `{sa}`")));
+            if v.span == NOWHERE {
+                e.help = Some(format!("it should be `{sa}`"));
+            }
+        }
+        for (own, listed) in def.params.iter().zip(&v.params) {
+            let Some(ty) = &own.ty else { continue };
+            let lent = |t: &Type| if let Type::Ref { mutable, .. } = t { Some(*mutable) } else { None };
+            if lent(ty) != lent(&listed.ty) {
+                let e = self.error("type-mismatch", &def.span, message());
+                e.notes.push((v.span.clone(), "the `val` line".into()));
+                let (is, needed) = (crate::print::ty(ty), crate::print::ty(&listed.ty));
+                e.help = Some(format!("it takes a `{is}` here, and {by} says `{needed}`"));
+            }
         }
     }
 
@@ -407,8 +422,11 @@ impl<'a> Checker<'a> {
         Ty::Fn(rest, ret)
     }
 
-    /// Each `impl Trait for Type` provides what the trait requires, and
-    /// nothing it doesn't list.
+    /// A trait that only an `impl` gives a type.
+    fn is_own_trait(&self, tr: &str) -> bool {
+        self.traits.contains_key(tr) && !matches!(tr, "Eq" | "Ord")
+    }
+
     /// Whether `ty` implements trait `tr`: None while the type is unknown.
     pub(super) fn implements(&self, ty: &Ty, tr: &str) -> Option<bool> {
         // `<` on its own: an order, maybe partial. Floats have one (only
@@ -457,7 +475,7 @@ impl<'a> Checker<'a> {
         }
         match self.resolve(ty) {
             Ty::Error => Some(true),
-            Ty::Var(_) if self.traits.contains_key(tr) => None,
+            Ty::Var(_) if self.is_own_trait(tr) => None,
             Ty::Var(v) => match self.vars[v as usize].kind {
                 Kind::Int => Some(int_traits.contains(&tr)),
                 Kind::Float => Some(float_traits.contains(&tr)),
@@ -479,7 +497,7 @@ impl<'a> Checker<'a> {
             Ty::Con(n, args) => {
                 let n = n.as_str();
                 let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
-                if self.traits.contains_key(tr) {
+                if self.is_own_trait(tr) {
                     return Some(has(tr));
                 }
                 if INTS.contains(&n) || n == "bool" || n == "char" {
@@ -560,7 +578,7 @@ impl<'a> Checker<'a> {
         };
         let tr = if tr == "Compare" { "Ord" } else { tr };
         let help = help.or_else(|| match (&user, is_param) {
-            (Some((_, n)), _) if self.traits.contains_key(tr) => Some(format!("add `impl {tr} for {n}`")),
+            (Some((_, n)), _) if self.is_own_trait(tr) => Some(format!("add `impl {tr} for {n}`")),
             (Some((kind, n)), _) => Some(format!("derive it: `{kind} {n} deriving {tr}`")),
             (None, true) => Some(format!("add the bound to the type parameter: `<{t}: {tr}>`")),
             _ => None,

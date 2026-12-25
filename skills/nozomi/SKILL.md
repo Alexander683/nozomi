@@ -285,6 +285,32 @@ let main () =
 7
 ```
 
+`deriving Ord` compares field by field and brings `Eq` with it. For another
+order, write the `cmp` yourself: it gives a number below zero when `self` comes
+first. Everything with an order has `cmp`, so it is also what `sort_with` takes:
+
+```nozomi
+struct Task deriving Debug
+  name: String
+  priority: u32
+
+/// The most important comes first.
+impl Ord for Task
+  let cmp &self other = other.priority.cmp self.priority
+
+let main () =
+  let mut tasks = [Task { name: "rest", priority: 1 }, Task { name: "work", priority: 2 }]
+  tasks.sort
+  print "#{tasks:?}"
+  tasks.sort_with fun a b -> a.name.cmp b.name
+  print tasks[0].name
+```
+
+```text
+[Task { name: "work", priority: 2 }, Task { name: "rest", priority: 1 }]
+rest
+```
+
 ## Ownership
 
 As in Rust, a value moves when it is passed on, and `&` or `&mut` borrows it. The

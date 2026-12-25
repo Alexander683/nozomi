@@ -55,12 +55,7 @@ fn has_own_from(items: &[Stmt], of: &str) -> bool {
 
 /// A type with an order can be compared with `==` too.
 pub(super) fn order_includes_equality(items: &mut [Stmt]) {
-    let last = crate::eval::type_last_name;
-    let by_hand = |i: &Stmt| match i {
-        Stmt::Impl(i) if last(i.trait_name.as_ref()?)? == "Eq" => last(&i.ty),
-        _ => None,
-    };
-    let by_hand: Vec<String> = items.iter().filter_map(by_hand).collect();
+    let by_hand = impls_of(items);
     for item in items {
         let (name, deriving) = match item {
             Stmt::Struct(s) => (&s.name, &mut s.deriving),
@@ -68,17 +63,30 @@ pub(super) fn order_includes_equality(items: &mut [Stmt]) {
             _ => continue,
         };
         let has = |tr: &str| deriving.iter().any(|d| d == tr);
-        if has("Ord") && !has("Eq") && !by_hand.contains(name) {
+        if has("Ord") && !has("Eq") && !is_by_hand(&by_hand, name, "Eq") {
             deriving.push("Eq".into());
         }
     }
 }
 
+/// The types that have an `impl` of a trait, and the trait.
+fn impls_of(items: &[Stmt]) -> Vec<(String, String)> {
+    let last = crate::eval::type_last_name;
+    let of = |i: &Stmt| if let Stmt::Impl(i) = i { Some((last(&i.ty)?, last(i.trait_name.as_ref()?)?)) } else { None };
+    items.iter().filter_map(of).collect()
+}
+
+fn is_by_hand(impls: &[(String, String)], ty: &str, tr: &str) -> bool {
+    impls.iter().any(|(t, own)| t == ty && own == tr)
+}
+
 /// Give each `distinct` type the traits of the type in it.
 pub(super) fn take_over_traits(items: &mut [Stmt]) {
     let mut found = HashMap::new();
+    let by_hand = impls_of(items);
     for s in wrappers(items) {
-        let traits = TAKEN_OVER.iter().filter(|tr| has(items, &s.fields[0].1, &s.generics, tr, 0));
+        let own = |tr: &str| is_by_hand(&by_hand, &s.name, tr);
+        let traits = TAKEN_OVER.iter().filter(|tr| !own(tr) && has(items, &s.fields[0].1, &s.generics, tr, 0));
         found.insert(s.name.clone(), traits.map(|t| t.to_string()).collect::<Vec<_>>());
     }
     for item in items {
@@ -136,9 +144,30 @@ fn has(items: &[Stmt], ty: &Type, generics: &[String], tr: &str, depth: usize) -
 }
 
 impl Linker {
-    /// The `from` of each `distinct` type that doesn't write its own.
-    pub(super) fn add_from(&mut self, items: &mut Vec<Stmt>) {
+    /// The `from` of each `distinct` type that doesn't write its own, and
+    /// the `==` of one with nothing but an `impl Ord`.
+    pub(super) fn add_impls(&mut self, items: &mut Vec<Stmt>) {
         let mut text = String::new();
+        let by_hand = impls_of(items);
+        for i in items.iter() {
+            let Stmt::Impl(ImplDef { trait_name: Some(tr), ty, bounds, .. }) = i else { continue };
+            let last = crate::eval::type_last_name;
+            let (Some("Ord"), Some(name)) = (last(tr).as_deref(), last(ty)) else { continue };
+            let derives = |i: &Stmt| match i {
+                Stmt::Struct(s) => s.name == name && (s.is_distinct || s.deriving.iter().any(|d| d == "Eq")),
+                Stmt::Enum(e) => e.name == name && e.deriving.iter().any(|d| d == "Eq"),
+                _ => false,
+            };
+            if is_by_hand(&by_hand, &name, "Eq") || items.iter().any(derives) {
+                continue;
+            }
+            let bounds: Vec<String> = bounds.iter().map(|b| format!("{}: {}", b.param, b.traits.join(" + "))).collect();
+            let bounds = if bounds.is_empty() { String::new() } else { format!("<{}>", bounds.join(", ")) };
+            text.push_str(&format!(
+                "impl{bounds} Eq for {}\n  let eq &self other = (self.cmp other) == 0\n",
+                crate::print::ty(ty)
+            ));
+        }
         for s in wrappers(items) {
             if has_own_from(items, &s.name) {
                 continue;
@@ -147,7 +176,7 @@ impl Linker {
             text.push_str(&format!("impl {}{of}\n  let from value = Self {{ value }}\n", s.name));
         }
         if !text.is_empty() {
-            let start = self.sources.add("std/distinct.nz".into(), &text);
+            let start = self.sources.add("std/written_for_types.nz".into(), &text);
             let part = start..start + text.len();
             items.extend(self.parse(part.clone()));
             self.written_for_types.push(part);

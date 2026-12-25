@@ -1,0 +1,75 @@
+/// `==` and `<` that a program writes itself, also for what holds such a value.
+use Nozomi.Heap
+use Nozomi.SortedMap
+
+struct Name
+  text: String
+
+impl Eq for Name
+  let eq &self other = self.text.lower == other.text.lower
+
+/// The latest comes first. `cmp` alone gives it `==` too.
+struct Newest deriving Copy
+  time: u32
+  id: u32
+
+impl Ord for Newest
+  let cmp &self other = other.time.cmp self.time
+
+struct Task deriving Eq, Ord
+  due: Newest
+  title: String
+
+struct Pair<T>
+  left: T
+  right: T
+
+impl<T: Ord> Ord for Pair<T>
+  let cmp &self (other: &Pair<T>) : i32 =
+    let order = self.right.cmp other.right
+    if order == 0 then self.left.cmp other.left else order
+
+type Level = distinct u32
+
+impl Ord for Level
+  let cmp &self other = other.value.cmp self.value
+
+struct Loud
+  n: u32
+
+impl Clone for Loud
+  let clone &self = Loud { n: self.n + 1 }
+
+let largest<T: Ord> (xs: Vector<T>) : T = xs.max.unwrap
+
+let later<T: Ord> (a: T) (b: T) : bool = (a.cmp b) > 0
+
+let main () =
+  let (ann, loud, bob) = (Name { text: "ann" }, Name { text: "ANN" }, Name { text: "bob" })
+  print "#{ann == loud} #{ann != loud} #{ann == bob}"
+  let names = [ann, bob]
+  print "#{names.contains loud} #{names.first == Some &loud} #{names == [loud, Name { text: "Bob" }]}"
+
+  let (old, new) = (Newest { time: 1, id: 1 }, Newest { time: 2, id: 2 })
+  print "#{old < new} #{old > new} #{old == Newest { time: 1, id: 3 }} #{old.cmp new} #{later old new}"
+  let mut all = [old, new, Newest { time: 3, id: 3 }]
+  all.sort
+  print "#{all.map (fun x -> x.time):?} #{(largest all).time} #{(old, "a") < (new, "b")}"
+  let (a, b) = (Task { due: old, title: "a" }, Task { due: new, title: "b" })
+  print "#{a < b} #{a == b} #{[a, b].min.unwrap.title}"
+
+  let mut heap: Heap<Newest> = Heap.new
+  let mut map: SortedMap<Newest, String> = SortedMap.new
+  for time in [2, 5, 1]
+    heap.push Newest { time, id: 0 }
+    _ = map.insert Newest { time, id: 0 } "at #{time}"
+  print heap.pop.unwrap.time
+  for (key, value) in map
+    print "#{key.time} #{value}"
+
+  let (low, high) = (Pair { left: "b", right: "c" }, Pair { left: "a", right: "d" })
+  print "#{low < high} #{low == high} #{low == low}"
+  print "#{Level.from 1 < Level.from 2} #{Level.from 1 == Level.from 1}"
+
+  let louds = [Loud { n: 1 }]
+  print "#{louds.clone[0].n} #{louds[0].n}"
