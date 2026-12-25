@@ -1,0 +1,5 @@
+2 true [T { x: 1 }, T { x: 2 }]
+true false
+a 5
+Some "b"
+3

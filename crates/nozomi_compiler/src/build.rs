@@ -96,11 +96,19 @@ fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
     translate_with(path, source, crate::lower::lower)
 }
 
-fn translate_with(
-    path: &str,
-    source: &str,
-    lower: for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>,
-) -> Result<Translated, BuildError> {
+type Lower = for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>;
+
+fn translate_with(path: &str, source: &str, lower: Lower) -> Result<Translated, BuildError> {
+    let mut done = translate_program(path, source, lower);
+    match &mut done {
+        Ok(t) => t.warnings.iter_mut().for_each(CheckError::with_written_names),
+        Err(BuildError::Program(errors, _)) => errors.iter_mut().for_each(CheckError::with_written_names),
+        Err(_) => {}
+    }
+    done
+}
+
+fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translated, BuildError> {
     let crate::link::Linked { file, sources, errors, names, crates, warnings } = link_for_build(path, source);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
