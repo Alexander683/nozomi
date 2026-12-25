@@ -1,0 +1,10 @@
+mod Shops
+
+use Crate.Shops.Shop
+
+let main () =
+  let mut shop = Shop.new
+  shop.send_all
+  shop.write "x"
+  shop.swap
+  print "#{shop.count}"

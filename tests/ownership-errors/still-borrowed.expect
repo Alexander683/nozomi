@@ -1,5 +1,5 @@
 12: error[borrow-conflict]: `names` is still borrowed, so it can't be changed or moved here
-18: error[borrow-conflict]: `shop` is still borrowed, so it can't be changed or moved here
+18: error[borrow-conflict]: `shop.names` is still borrowed, so it can't be changed or moved here
 24: error[borrow-conflict]: `ages` is still borrowed, so it can't be changed or moved here
 30: error[borrow-conflict]: `names` is still borrowed, so it can't be changed or moved here
 36: error[borrow-conflict]: `count` is still borrowed, so it can't be changed or moved here

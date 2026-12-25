@@ -1,0 +1,121 @@
+// A method borrows only the fields of `self` that it uses (D213).
+struct Order
+  id: u32
+  parts: Vector<u32>
+
+struct Stock
+  counts: Map<u32, u32>
+  taken: u32
+
+impl Stock
+  let take &mut self part =
+    self.taken += 1
+    _ = self.counts.insert part ((self.left part) - 1)
+
+  let left &self (part: u32) : u32 = self.counts.get part |> .unwrap_or 0
+
+struct Shop
+  orders: Vector<Order>
+  stock: Stock
+  log: Vector<String>
+
+impl Shop
+  let note &mut self line = self.log.push line
+
+  let send &mut self (order: &Order) =
+    for part in order.parts
+      self.stock.take part
+    self.note "sent #{order.id}"
+
+  let send_all &mut self =
+    for order in self.orders
+      self.send order
+    self.orders.clear
+
+  // The borrow of `orders` is still there when the log changes.
+  let first &self : &Order = self.orders[0]
+
+  let note_first &mut self =
+    let first = self.first
+    self.note "first is #{first.id}"
+    self.stock.take first.parts[0]
+    self.note "it has #{first.parts.len}"
+
+  let longest_line &self : usize = self.log.iter.map .len |> .max |> .unwrap_or 0
+
+  let last_line &mut self : &mut String = &mut self.log[self.log.len - 1]
+
+  let mark_last &mut self =
+    let mut last = self.last_line
+    last.push_str " (#{self.orders.len} left)"
+
+  let count_down &mut self (n: u32) =
+    return if n == 0
+    self.note "#{n}"
+    self.count_down (n - 1)
+
+  let count_orders &mut self =
+    for order in self.orders
+      self.count_down order.id
+
+  let count_line &mut self line : usize =
+    self.note line
+    self.log.len
+
+  let note_all &mut self =
+    let counts = self.orders.iter.map (fun order -> self.count_line "saw #{order.id}") |> .collect
+    self.note "#{counts:?}"
+
+struct Pair<A, B>
+  left: Vector<A>
+  right: Vector<B>
+
+impl Pair<A, B>
+  let add &mut self item = self.right.push item
+
+  let double &mut self =
+    for _ in self.left
+      self.add self.right[0].clone
+
+struct Tree
+  value: u32
+  kids: Vector<Tree>
+  seen: u32
+
+impl Tree
+  let saw &mut self n =
+    self.seen += n
+
+  let visit &mut self : u32 =
+    for mut kid in self.kids
+      let below = kid.visit
+      self.saw below
+    self.seen + self.value
+
+let main () =
+  let orders = [Order { id: 2, parts: [7, 8] }, Order { id: 1, parts: [7] }]
+  let mut stock = Stock { counts: Map.new, taken: 0 }
+  _ = stock.counts.insert 7 5
+  _ = stock.counts.insert 8 1
+  let mut shop = Shop { orders, stock, log: [] }
+  shop.note_first
+  shop.count_orders
+  shop.mark_last
+  shop.note_all
+  shop.send_all
+  for line in shop.log
+    print line
+  print "#{shop.stock.taken} taken, #{shop.stock.left 7} and #{shop.stock.left 8} left, #{shop.longest_line}"
+
+  let mut pair = Pair { left: [true, false], right: ["x"] }
+  pair.double
+  print "#{pair.right:?}"
+
+  let leaf = fun value -> Tree { value, kids: [], seen: 0 }
+  let mut tree = Tree { value: 1, kids: [leaf 2, leaf 3], seen: 0 }
+  print "#{tree.visit}"
+
+  let first = shop.stock.counts.len
+  let log = &shop.log
+  shop.stock.take 7
+  print "#{first} #{log.len}"

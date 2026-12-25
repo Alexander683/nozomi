@@ -1,0 +1,24 @@
+struct Shop
+  orders: Vector<u32>
+  log: Vector<String>
+  lines: u32
+
+impl Shop
+  let new () = Self { orders: [1, 2], log: [], lines: 0 }
+
+  let all &self = self.orders
+
+  let note &mut self line =
+    self.count_line
+    self.log.push line
+
+  let count_line &mut self =
+    self.lines += 1
+
+  let send_all &mut self =
+    for order in self.orders
+      self.note "sent #{order}"
+
+  let print_log &self =
+    for line in self.log
+      print "#{line} of #{self.lines}"

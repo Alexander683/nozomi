@@ -400,6 +400,14 @@ impl<'a> Lowerer<'a> {
             body,
             span: def.span.clone(),
             lending: Lending::default(),
+            own_fields: match &def.listed_self {
+                Some(crate::ast::ListedSelf { fields: Some(fields), span }) => {
+                    OwnFields::Listed(fields.clone(), span.clone())
+                }
+                Some(own) => OwnFields::All(Some(own.span.clone())),
+                None if is_promised => OwnFields::All(None),
+                None => OwnFields::Used,
+            },
         }
     }
 

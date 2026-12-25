@@ -549,10 +549,7 @@ impl Linker {
     /// A `val` line that the parser skipped.
     fn unread_val(&mut self, span: &Span) {
         // `left_out` has an error for `async`.
-        if self.sources.text(span).contains("self {") {
-            let help = "write it without the fields: the method borrows all of them".to_string();
-            self.error("unsupported", span, "a view of some fields isn't supported yet".into(), Some(help));
-        } else if !self.sources.text(span).contains("async ") {
+        if !self.sources.text(span).contains("async ") {
             let help = "it looks like `val name : &self -> u32 -> ~label:bool -> String`".to_string();
             self.error("syntax", span, "this `val` line can't be read".into(), Some(help));
         }
@@ -599,6 +596,18 @@ impl Linker {
 
     /// Give `def` the types of its `val` line, and compare what both write.
     /// `of` is what `Self` stands for.
+    /// A trait can't say `&mut self { log }`.
+    fn no_fields_of_self(&mut self, items: &[Stmt]) {
+        for item in items {
+            let Stmt::Val(ValDef { listed_self: Some(own), .. }) = item else { continue };
+            if own.fields.is_some() {
+                let help = "leave the fields out: the method can use all of `self`".to_string();
+                let message = "a trait doesn't know which fields a type has".to_string();
+                self.error("unsupported", &own.span, message, Some(help));
+            }
+        }
+    }
+
     fn apply_val(&mut self, file: &str, v: ValDef, def: &mut FnDef, of: &str) {
         let is_hole =
             |t: &Type| crate::print::ty(t).split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "_");
@@ -639,6 +648,7 @@ impl Linker {
             }
         }
         def.ret = Some(v.ret);
+        def.listed_self = v.listed_self;
         for b in v.bounds {
             if !def.generics.contains(&b.param) {
                 def.generics.push(b.param.clone());
@@ -813,6 +823,7 @@ impl Linker {
             body: Expr { kind: ExprKind::Block(statements), span: span.clone() },
             span,
             bounds: vec![],
+            listed_self: None,
         };
         items.push(Stmt::Fns { rec: false, fns: vec![main] });
     }
@@ -1111,6 +1122,7 @@ impl Linker {
             Stmt::Trait(d) => {
                 let span = d.span.clone();
                 self.traits(&mut d.supers, &span);
+                self.no_fields_of_self(&d.items);
                 d.items.iter_mut().for_each(|i| self.member_item(i, &[]));
                 d.name = self.modules[at].full(&d.name);
             }

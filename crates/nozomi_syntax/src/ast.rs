@@ -119,6 +119,16 @@ pub struct FnDef {
     pub span: Span,
     /// `let largest<T: Shape> …`: the bounds on its type parameters.
     pub bounds: Vec<Bound>,
+    /// The `self` of its `val` line, if it has one in an interface.
+    pub listed_self: Option<ListedSelf>,
+}
+
+/// `&mut self { log }`: the method borrows only these fields (D213).
+#[derive(Debug, Clone)]
+pub struct ListedSelf {
+    /// `None` for `&mut self`, which borrows all of them.
+    pub fields: Option<Vec<String>>,
+    pub span: Span,
 }
 
 /// A type parameter and the traits it must implement: `T: Shape + Eq`.
@@ -152,6 +162,7 @@ pub struct ValDef {
     /// `default val`: the trait gives a body.
     pub default: bool,
     pub receiver: Option<Receiver>,
+    pub listed_self: Option<ListedSelf>,
     pub params: Vec<ValParam>,
     pub ret: Type,
     pub span: Span,
