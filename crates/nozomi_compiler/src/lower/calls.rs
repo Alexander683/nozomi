@@ -662,12 +662,8 @@ impl<'a> Lowerer<'a> {
     ) -> Expr {
         let span = &site.span;
         let base = recv.ty.strip().clone();
-        let mut recv = recv;
-        if let Some(RustTy::Iter(_)) = recv.from_rust() {
-            if let Some((x, item)) = lent_items(&recv) {
-                recv = collect(ex(Kind::Each(item, bx(x)), recv.ty.clone(), span));
-            }
-        }
+        let is_rust_iterator = matches!(recv.from_rust(), Some(RustTy::Iter(_)));
+        let mut recv = if is_rust_iterator { self.as_items(recv) } else { recv };
         if self.crates.is_used() && self.method_changes(&base, name) {
             let (args, hint) = (args.clone(), hint.clone());
             match self.in_rust(recv, |l, there| l.member(there, name, f, args, hint, site, want)) {
@@ -704,12 +700,14 @@ impl<'a> Lowerer<'a> {
             if let Some(target) = target {
                 return self.member(target, name, f, args, hint, site, want);
             }
-            if let Some(item) = self.rust_item(&base) {
-                let recv = self.own_as(recv, &base);
-                let items = vector(self.taken(&item, span));
-                let all = collect(ex(Kind::Each(item, bx(recv)), items, span));
+            if self.rust_item(&base).is_some() {
+                let all = self.as_items(recv);
                 return self.member(all, name, f, args, hint, site, want);
             }
+        }
+        if let (Ty::Range(t), Some(_)) = (&base, self.method_of("Vector", name)) {
+            let (items, _) = self.items(recv, t);
+            return self.member(collect(items), name, f, args, hint, site, want);
         }
         let makes_items = !self.t.trait_calls.contains(&f.span) && !matches!(name, "clone" | "share" | "cmp");
         if let Some(items) = Some(&recv).filter(|_| makes_items).and_then(|x| self.own_items(x.clone())) {

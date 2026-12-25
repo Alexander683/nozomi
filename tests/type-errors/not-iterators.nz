@@ -1,0 +1,21 @@
+struct Team
+  names: Vector<String>
+
+impl Team
+  let iter &self : &Vector<String> = &self.names
+
+let bad_number (xs: &Vector<u32>) = xs.zip 5
+
+let bad_text (xs: &Vector<u32>) = xs.zip "text"
+
+let main () =
+  let team = Team { names: ["x".clone] }
+  let mut names = ["a".clone]
+  names.extend team
+  let mut numbers: Vector<u32> = [1]
+  numbers.extend team
+  numbers.extend names
+  let map: Map<String, u32> = Map.new
+  print "#{names.zip map:?}"
+  let n: u32 = 3
+  (0..n).reverse

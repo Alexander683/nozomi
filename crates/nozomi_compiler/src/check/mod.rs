@@ -231,6 +231,13 @@ enum Deferred {
         elem: Ty,
         span: Span,
     },
+    /// What `xs.zip` and `xs.extend` take: a Vector, a Range or an iterator.
+    /// It is a Vector when the function doesn't say.
+    Items {
+        given: Ty,
+        elem: Ty,
+        span: Span,
+    },
     /// A variant that several enums have: where it is used decides.
     Variant {
         name: String,

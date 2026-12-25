@@ -90,7 +90,33 @@ impl<'a> Checker<'a> {
                 // Still unknown: this reports it.
                 Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
                 // Still unknown: another error already covers the type.
-                Deferred::Impl { .. } | Deferred::Item { .. } => {}
+                Deferred::Impl { .. } | Deferred::Item { .. } | Deferred::Items { .. } => {}
+            }
+        }
+    }
+
+    /// `f` is `xs.zip` or `xs.extend`, and `at` is where it gets its items.
+    pub(super) fn items_given(&mut self, f: &Span, at: &Span) {
+        for d in &mut self.deferred {
+            if let Deferred::Items { span, .. } = d {
+                if span == f {
+                    *span = at.clone();
+                }
+            }
+        }
+        self.settle_items(false);
+    }
+
+    /// Settle what `xs.zip` and `xs.extend` take. At the end of a function
+    /// that doesn't say it, that is a Vector.
+    pub(super) fn settle_items(&mut self, is_end: bool) {
+        for d in std::mem::take(&mut self.deferred) {
+            let is_items = matches!(d, Deferred::Items { .. });
+            match if is_items { self.try_deferred(d) } else { Some(d) } {
+                Some(Deferred::Items { given, elem, span }) if is_end => {
+                    self.expect(&Ty::Con("Vector".into(), vec![elem]), &given, &span);
+                }
+                left => self.deferred.extend(left),
             }
         }
     }
@@ -176,6 +202,16 @@ impl<'a> Checker<'a> {
                     None
                 }
             },
+            Deferred::Items { given, elem, span } => {
+                let found = self.resolve(&given);
+                let elem = match &found {
+                    Ty::Var(_) => return Some(Deferred::Items { given, elem, span }),
+                    t if self.has_items(t) => (self.elem_type(t, &span), elem),
+                    _ => (found, Ty::Con("Vector".into(), vec![elem])),
+                };
+                self.expect(&elem.1, &elem.0, &span);
+                None
+            }
             Deferred::Impl { ty, tr, span, param } if self.shapes.is_some_and(|s| s.contains_key(&tr)) => {
                 match self.resolve(&ty) {
                     Ty::Var(_) => return Some(Deferred::Impl { ty, tr, span, param }),

@@ -609,6 +609,11 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
     Ok(Value::Func(Rc::new(Func::Builtin { name: full, recv: Some(v.clone()) })))
 }
 
+pub fn is_range_method(name: &str) -> bool {
+    let full = format!("range.{name}");
+    ZERO_ARG.contains(&full.as_str()) || WITH_ARGS.contains(&full.as_str())
+}
+
 const WITH_ARGS: &[&str] = &[
     "any.cmp",
     "str.push_str",
@@ -1152,7 +1157,7 @@ pub fn call<'a>(
         }
         "list.extend" => {
             let Value::List(l) = &r else { unreachable!() };
-            let more = items_of(&a(0)?, span)?;
+            let more = Steps::of(&a(0)?, span)?.collect(it)?;
             l.borrow_mut().extend(more);
             Ok(Value::Unit)
         }
