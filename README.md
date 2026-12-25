@@ -40,8 +40,8 @@ It may interest you if you
 is shorter and faster, and where it isn't. To try it, [build it from
 source](#install), which takes about a minute.
 
-> **Nozomi is young.** It is a personal project, the language still changes,
-> and a lot is missing. See [what doesn't work yet](#what-doesnt-work-yet).
+> **Nozomi is young.** The language still changes, and a lot is missing. See
+> [what doesn't work yet](#what-doesnt-work-yet).
 
 Nozomi (望み) is Japanese for "hope" or "wish".
 
@@ -189,50 +189,8 @@ let find_ids (text: &String) : Result<Vector<String>, Error> =
   Ok ids
 ```
 
-What goes under `[rust]` is what Cargo has under `[dependencies]`. A
-`package.lock` keeps the versions. Types, borrows and errors are checked as in
-the rest of the program. [Some things are missing](#what-doesnt-work-yet).
-
-A Rust trait brings its methods to Nozomi's own types: after
-`use Rust.rand.seq.SliceRandom`, a Vector can `cards.shuffle &mut rng`.
-
-A struct or an enum gets a Rust derive by its path. Here is JSON, with
-`serde = { version = "1", features = ["derive"] }` and `serde_json = "1"`:
-
-```nozomi
-use Rust.serde_json.from_str
-use Rust.serde_json.to_string
-
-struct User deriving Rust.serde.Serialize, Rust.serde.Deserialize
-  name: String
-  tags: Vector<String>
-  boss: User?
-
-let main () =
-  let ada = User { name: "ada", tags: ["math"], boss: None }
-  let bob = User { name: "bob", tags: [], boss: Some ada }
-  let text = try to_string bob
-  print text
-  let back: User = try from_str text
-  print back.boss.unwrap.name
-```
-
-It works with Nozomi's own String, Vector and Map: Rust gets a twin of the type,
-with its own ones in it. The derived trait's functions are there too, so a struct
-that derives `Rust.clap.Parser` can read the command line with `Args.parse`.
-
-Rust's own library is there too, without a `package.toml`. Nozomi reads it from
-its source, which `rustup component add rust-src` installs, and which the Rust that
-Nozomi downloads has:
-
-```nozomi
-use Rust.std.thread.spawn
-
-let main () =
-  let names = ["ada", "bob"]
-  let count = spawn move fun () -> names.len
-  print "#{count.join |> .unwrap}"
-```
+Derives such as `serde`'s, Rust traits on Nozomi's own types, and Rust's own library
+work too: [Using Rust crates](docs/rust-crates.md) shows how, and what is missing.
 
 ### Nothing happens behind your back
 
@@ -297,29 +255,17 @@ take `src/main.nz`, and `lint` and `fmt` take all of its files. A module is a
 file next to `main.nz`, named with `mod`. A single file needs no project:
 `nozomi run file.nz`.
 
-## All the Commands
+While you write, these help most:
 
 | Command | What it does |
 | --- | --- |
-| `nozomi new name` | Starts a project in a new folder, with `git init` |
-| `nozomi init` | Makes a project of this folder, and overwrites nothing |
-| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates, `async` and `par for` |
-| `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory. It needs Miri, and says how to install it |
-| `nozomi build file.nz` | Makes a native program |
-| `nozomi check file.nz` | Reports every error and warning, without running anything |
-| `nozomi lint file.nz` | The same, but a warning fails too, for CI. `--pedantic` adds stricter ones |
-| `nozomi fix file.nz` | Makes the fixes that need no decision, for errors and warnings |
-| `nozomi explain code` | Explains an error or a warning, such as `use-after-move`. `--last` takes the last one |
-| `nozomi guide` | Teaches Nozomi to an AI. It is also a [skill](skills/nozomi/SKILL.md) |
-| `nozomi types file.nz` | Shows the file with every type written out |
-| `nozomi interface file.nz` | Shows a draft of a module's `.nzi`, with `_` where the code doesn't say the type |
-| `nozomi fmt file.nz` | Formats a file |
-| `nozomi toolchain` | Shows which Rust `build` uses. `install` downloads one for Nozomi only, and `remove` removes it |
-| `nozomi lsp` | Runs the [language server](#editors) |
-| `nozomi test` | Runs the functions with `#[test]` above them, and the examples in doc comments |
-| `nozomi bench` | Times the programs in the folder `benches` against the last run, and shows their memory. Here it also has the best Rust and C++ libraries to compare with |
+| `nozomi check` | Reports every error and warning, without running anything |
+| `nozomi fix file.nz` | Makes the fixes that need no decision |
+| `nozomi explain code` | Explains an error, such as `use-after-move` |
+| `nozomi fmt` | Formats the code |
 
-More programs are in [`examples/`](examples).
+[All the commands](docs/commands.md) are listed in `docs`, and more programs are in
+[`examples/`](examples).
 
 ### Editors
 
@@ -338,31 +284,25 @@ Any other editor that can start a language server needs three things: the comman
 
 - **The language isn't stable.** A program that works today may need a change next
   month. There are no releases yet.
-- **Windows** isn't supported ([#204](https://github.com/nozomi-lang/nozomi/issues/204)).
+- **Windows** isn't supported.
   The compiler and its programs run on macOS and Linux.
 - **Nozomi libraries.** A program can have many files, but it can't use a Nozomi
-  library from somewhere else. There is no package manager
-  ([#198](https://github.com/nozomi-lang/nozomi/issues/198)).
-- **Rust crates**: macros, the attributes of a derive such as `#[serde(…)]`, async
-  functions, a Map given directly to a generic function, and functions whose types
-  use what Rust's own traits say, such as `IntoIterator`'s `IntoIter`. So async
-  crates such as `tokio` don't work.
-- **Some correct borrows** are refused
-  ([#252](https://github.com/nozomi-lang/nozomi/issues/252)).
+  library from somewhere else. There is no package manager.
+- **Rust crates** with macros or async functions, such as `tokio`, don't work. [More on
+  this](docs/rust-crates.md#what-is-missing).
+- **Some correct borrows** are refused.
 - **`Net`** has TCP, but no TLS or HTTP yet.
-- **`Json`** accepts some texts that aren't JSON, such as `01`
-  ([#239](https://github.com/nozomi-lang/nozomi/issues/239)).
+- **`Json`** accepts some texts that aren't JSON, such as `01`.
 - **`Process`** gives the output of a program only when it has ended.
 - **C interop** is designed, but not built.
 - **[Editors](#editors)**: the extensions aren't published, and the language server
   can't complete names.
-- **A crash** names the line where it happened, but not the calls that led there
-  ([#195](https://github.com/nozomi-lang/nozomi/issues/195)).
-- **Speed.** `nozomi bench` compares 43 programs with the best Rust or C++ version of
-  each. On an Apple M4 Max, 38 of them take at most 10% longer than that one. The worst
-  is a long chain of steps, `chains`, which takes 1.8 times as long as in Rust
-  ([#200](https://github.com/nozomi-lang/nozomi/issues/200)). `nozomi build` compiles
-  the whole program each time, which takes about half a second for a small one.
+- **A crash** names the line where it happened, but not the calls that led there.
+- **Speed.** `nozomi bench` compares 43 programs with the best Rust or C++ version
+  of each. On an Apple M4 Max, 38 of them take at most 10% longer than that one. The
+  worst is a long chain of steps, `chains`, which takes 1.8 times as long as in
+  Rust. `nozomi build` compiles the whole program each time, which takes about half
+  a second for a small one.
 
 The [issues](https://github.com/nozomi-lang/nozomi/issues) have the rest.
 
@@ -385,12 +325,11 @@ was for most of its life.
 
 ## How It Is Made
 
-Most of the code was written by AI models. One person directs the design: what
-the language has, how it reads, and what stays out. The check is tests, the same
-programs run by the interpreter and as built programs with the outputs compared,
-and fuzzing, which feeds broken programs to the compiler. That finds many
-mistakes, but not all: please [report](https://github.com/nozomi-lang/nozomi/issues/new/choose)
-those you meet.
+Most of the code was written by AI models, so a lot goes into checking it. The same
+programs run in the interpreter and as built programs, and must print the same.
+Random and broken programs are fed to the compiler, and every change has to pass
+more than 300 tests. That finds many mistakes, but not all: please
+[report](https://github.com/nozomi-lang/nozomi/issues/new/choose) those you meet.
 
 ## Taking Part
 
@@ -403,6 +342,7 @@ through the compiler.
 | [`crates/nozomi_syntax`](crates/nozomi_syntax) | Tokens, indentation, the parser and the formatter |
 | [`crates/nozomi_compiler`](crates/nozomi_compiler) | The type checker, interpreter and Rust backend |
 | [`crates/nozomi`](crates/nozomi) | The `nozomi` command and the language server |
+| [`docs`](docs) | More about the commands and Rust crates |
 | [`std`](std) | The standard library: `.nz` is the code, `.nzi` its public types and docs |
 | [`editors`](editors) | Extensions for VS Code and Zed, and a tree-sitter grammar |
 | [`examples`](examples), [`comparisons`](comparisons) | Programs to read, alone and next to other languages |
