@@ -1,0 +1,102 @@
+/// Closures that store borrows in variables around them, when that is fine.
+struct Bag
+  items: Vector<&String>
+  last: &String?
+
+struct Item
+  name: String
+  size: usize
+
+let add_to (all: &mut Vector<&String>) (text: &String) =
+  let add = fun () -> all.push text
+  add ()
+  add ()
+
+let moved_in (all: &mut Vector<&String>) (text: &String) =
+  let add = move fun () -> all.push text
+  add ()
+
+let longest (names: &Vector<String>) : &String? =
+  let mut best: &String? = None
+  let look = fun () ->
+    for n in names
+      let is_longer = match best with
+        | Some b -> n.len > b.len
+        | None -> true
+      if is_longer then
+        best = Some n
+  look ()
+  best
+
+let main () =
+  let text = "text"
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let held = &text
+    let add = fun () -> all.push held
+    add ()
+    add ()
+    let outer = fun () ->
+      let inner = fun () -> all.push text
+      inner ()
+    outer ()
+  add_to &mut all text
+  moved_in &mut all text
+  print "#{all.len} #{text}"
+
+  // The items of a list of borrows can last longer than the list.
+  if all.len > 1 then
+    let names = [&text]
+    let sizes = names.map fun n ->
+      all.push n
+      n.len
+    print "#{sizes:?}"
+  print all.len
+
+  let mut bag = Bag { items: [], last: None }
+  let put = fun () ->
+    bag.items.push text
+    bag.last = Some &text
+  put ()
+  print "#{bag.items.len} #{bag.last:?}"
+
+  // A copy can go anywhere.
+  let mut copies: Vector<String> = []
+  let mut sum = 0
+  if copies.is_empty then
+    let local = "local"
+    let add = fun () ->
+      copies.push local.clone
+      sum += local.len + all.len
+    add ()
+  print "#{copies:?} #{sum}"
+
+  // The borrow is over once nothing uses the list.
+  let mut item = Item { name: "item", size: 1 }
+  let mut names: Vector<&String> = []
+  let add = fun () -> names.push item.name
+  add ()
+  item.size += 1
+  print "#{names.len} #{item.size}"
+  item.name.push '!'
+  print item.name
+
+  // What a closure stores in a value of its own ends with it.
+  let count = fun () ->
+    let local = "local"
+    let mut own: Vector<&String> = []
+    own.push local
+    all.push text
+    own.len
+  print "#{count ()} #{all.len}"
+
+  let mut last: Vector<&String> = []
+  for word in ["a", "b"]
+    let word = "#{word}!"
+    last = []
+    let add = fun () -> last.push word
+    add ()
+    print "#{last:?}"
+    last = []
+  print last.len
+  print "#{longest ["a", "ccc", "bb"]:?}"

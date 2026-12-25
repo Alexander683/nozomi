@@ -1,6 +1,6 @@
 //! What was moved before each step, and which borrows are used after it.
 
-use super::graph::{Act, From, Graph, Local, Node, Place, Step};
+use super::graph::{Act, Body, Capture, From, Graph, Local, Node, Place, Step};
 use crate::ast::Span;
 use crate::check::CheckError;
 use crate::core::Lending;
@@ -27,24 +27,24 @@ enum Use {
 }
 
 pub fn errors(graph: &Graph) -> Vec<CheckError> {
-    graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).errors()).collect()
+    graph.bodies.iter().flat_map(|body| Flow::new(&graph.locals, body).errors()).collect()
 }
 
 /// Every `x.clone` that is the last use of `x`.
 pub fn needless_clones(graph: &Graph) -> Vec<CheckError> {
-    graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).needless_clones()).collect()
+    graph.bodies.iter().flat_map(|body| Flow::new(&graph.locals, body).needless_clones()).collect()
 }
 
 /// Which of the borrows that a function gets it returns, and which it keeps.
 pub fn lending(graph: &Graph) -> Lending {
-    let nodes = graph.bodies.last().expect("the function's own body");
-    let flow = Flow::new(&graph.locals, nodes);
+    let body = graph.bodies.last().expect("the function's own body");
+    let flow = Flow::new(&graph.locals, body);
     let origin = |b: &usize| {
         let of = flow.borrowed(*b).0.local;
         graph.origins.iter().find(|o| o.0 == of).map(|o| (o.1, o.2))
     };
     let mut lending = Lending::default();
-    for (node, state) in nodes.iter().zip(flow.states()) {
+    for (node, state) in body.nodes.iter().zip(flow.states()) {
         let Some(state) = state else { continue };
         if let Act::Return(value) = node.act {
             lending.returned.extend(state.held(value).iter().filter_map(origin));
@@ -60,6 +60,10 @@ pub fn lending(graph: &Graph) -> Lending {
 struct Flow<'a> {
     locals: &'a [Local],
     nodes: &'a [Node],
+    captures: &'a [Capture],
+    /// The variables from outside a closure that can hold borrows. What they
+    /// hold lasts longer than the closure.
+    outside: BTreeSet<usize>,
     before: Vec<Vec<usize>>,
     /// The variables whose borrows are used after each step.
     used_after: Vec<BTreeSet<usize>>,
@@ -70,14 +74,16 @@ struct Flow<'a> {
 }
 
 impl<'a> Flow<'a> {
-    fn new(locals: &'a [Local], nodes: &'a [Node]) -> Flow<'a> {
+    fn new(locals: &'a [Local], Body { nodes, captures }: &'a Body) -> Flow<'a> {
         let mut before = vec![Vec::new(); nodes.len()];
         for (i, node) in nodes.iter().enumerate() {
             node.next.iter().for_each(|&n| before[n].push(i));
         }
         let used_after = vec![BTreeSet::new(); nodes.len()];
         let dropped_after = used_after.clone();
-        Flow { locals, nodes, before, used_after, dropped_after, errors: Vec::new(), reported: HashSet::new() }
+        let outside = captures.iter().map(|c| c.place.local).filter(|&l| locals[l].holds).collect();
+        let (errors, reported) = (Vec::new(), HashSet::new());
+        Flow { locals, nodes, captures, outside, before, used_after, dropped_after, errors, reported }
     }
 
     fn errors(mut self) -> Vec<CheckError> {
@@ -86,9 +92,14 @@ impl<'a> Flow<'a> {
         let returned = self.returned(&states);
         for (i, state) in states.iter().enumerate() {
             if let Some(state) = state {
-                self.check(i, state, &returned);
+                self.check_kept(state);
+                if !self.nodes[i].is_inside {
+                    self.check(i, state, &returned);
+                }
             }
         }
+        // Last, because the errors above say more about the same borrow.
+        states.iter().flatten().for_each(|state| self.check_unwound(state));
         self.errors
     }
 
@@ -204,14 +215,14 @@ impl<'a> Flow<'a> {
         match &self.nodes[i].act {
             Act::Move(place) => {
                 state.moved.insert(i);
-                if place.path.is_empty() {
+                if place.path.is_empty() && !self.outside.contains(&place.local) {
                     state.holds.remove(&place.local);
                 }
             }
             Act::Write(place) => {
                 state.moved.retain(|&m| !self.moved_place(m).is_in(place));
                 self.forget(state, |at| at.is_in(place) && has_reference(&at.path[place.path.len()..]));
-                if place.path.is_empty() {
+                if place.path.is_empty() && !self.outside.contains(&place.local) {
                     state.holds.remove(&place.local);
                 }
             }
@@ -235,6 +246,15 @@ impl<'a> Flow<'a> {
             Act::StoreAt { into, from } => {
                 let held = state.held(*from);
                 self.add_at(state, into, &held);
+            }
+            Act::Give { to, param, from } => {
+                let held = self.all_from(state, from);
+                for b in self.reached(*to, state, Borrows::new()) {
+                    let local = self.borrowed(b).0.local;
+                    if self.locals[local].given == Some(*param) {
+                        state.holds.entry(local).or_default().extend(&held);
+                    }
+                }
             }
             Act::Start(local) | Act::End(local) => {
                 state.holds.remove(local);
@@ -402,7 +422,7 @@ impl<'a> Flow<'a> {
             act => starts_over(act),
         };
         let dropped = self.dropped_after[i].iter().filter(|&&l| !self.has_no_drops(l, state));
-        let used = self.used_after[i].iter().chain(dropped).filter(|&&l| Some(l) != new);
+        let used = self.used_after[i].iter().chain(dropped).chain(&self.outside).filter(|&&l| Some(l) != new);
         used.fold(Borrows::new(), |all, &local| self.reached(local, state, all))
     }
     /// What a variable holds, and what is held by what it leads to.
@@ -464,6 +484,39 @@ impl<'a> Flow<'a> {
                 let mut e = self.too_short(place, &self.nodes[i].span);
                 e.notes = self.note(b, i, "it is borrowed here");
                 self.errors.push(e);
+            }
+        }
+    }
+
+    /// A variable from outside keeps what a closure stores in it, also when the
+    /// closure and what it has are gone, or when it runs again.
+    fn check_kept(&mut self, state: &State) {
+        for b in self.outside.iter().flat_map(|&l| state.held(l)) {
+            let (place, _) = self.borrowed(b);
+            let is_short = self.captures.iter().any(|c| c.is_short && place.is_in(&c.place));
+            if is_short && !place.path.contains(&Step::Deref(false)) && self.reported.insert((b, place.local)) {
+                let help =
+                    "a borrow of what a `fun` changes or owns lasts for one call: store a copy made with `.clone`";
+                let e = self.too_short(place, &self.nodes[b].span);
+                self.errors.push(CheckError { help: Some(help.into()), ..e });
+            }
+        }
+    }
+
+    /// A panic runs each `drop` too, the last variable first. So one that uses
+    /// a borrow can't hold it for a while either.
+    fn check_unwound(&mut self, state: &State) {
+        let users = (0..self.locals.len()).filter(|&l| self.locals[l].drops_all);
+        for user in users.collect::<Vec<_>>() {
+            if !state.holds.contains_key(&user) || self.outside.contains(&user) || self.has_no_drops(user, state) {
+                continue;
+            }
+            for b in self.reached(user, state, Borrows::new()) {
+                let (place, _) = self.borrowed(b);
+                let is_later = place.local > user && self.locals[place.local].has_end;
+                if is_later && !place.is_behind_reference() && self.reported.insert((b, place.local)) {
+                    self.outlives(b, &Place { local: place.local, path: vec![] }, Some(user));
+                }
             }
         }
     }
@@ -553,7 +606,7 @@ impl State {
 
 impl Place {
     /// `order.items` is in `order`, and in itself.
-    fn is_in(&self, other: &Place) -> bool {
+    pub fn is_in(&self, other: &Place) -> bool {
         self.local == other.local && self.path.starts_with(&other.path)
     }
 }
@@ -602,7 +655,7 @@ fn uses(act: &Act) -> Vec<usize> {
         }
         Act::Write(p) if p.is_behind_reference() => vec![p.local],
         Act::Hold { from, .. } => from.iter().map(of).collect(),
-        Act::Store { into, from } => from.iter().map(of).chain([*into]).collect(),
+        Act::Store { into: to, from } | Act::Give { to, from, .. } => from.iter().map(of).chain([*to]).collect(),
         Act::StoreAt { into, from } if into.is_behind_reference() => vec![*from, into.local],
         Act::StoreAt { from, .. } | Act::Use(from) | Act::Return(from) => vec![*from],
         Act::Write(_) | Act::Start(_) | Act::End(_) | Act::Wait(_) | Act::Nothing => vec![],

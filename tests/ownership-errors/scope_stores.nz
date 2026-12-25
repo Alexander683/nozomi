@@ -1,0 +1,66 @@
+/// A `Task.scope` can send borrows into a channel made before them.
+let async send_one (ch: &Channel<&String>) (text: &String) =
+  _ = await ch.send text
+
+let async sent () =
+  let ch: Channel<&String> = Channel.new 4
+  if ch.is_empty then
+    let text = "local"
+    await Task.scope fun _tasks ->
+      _ = await ch.send text
+  print ch.len
+
+let async spawned () =
+  let ch: Channel<&String> = Channel.new 4
+  if ch.is_empty then
+    let texts = ["a", "b"]
+    await Task.scope fun tasks ->
+      for text in texts
+        tasks.spawn (send_one ch text)
+  print ch.len
+
+let async inner_scope () =
+  let ch: Channel<&String> = Channel.new 4
+  if ch.is_empty then
+    let text = "local"
+    await Task.scope fun _tasks ->
+      await Task.scope fun inner ->
+        inner.spawn (send_one ch text)
+  print ch.len
+
+let async own_value () =
+  let ch: Channel<&String> = Channel.new 4
+  await Task.scope fun _tasks ->
+    let text = "local"
+    _ = ch.try_send text
+  print ch.len
+
+let async dropped () =
+  let ch: Channel<&String> = Channel.new 4
+  let text = "local"
+  await Task.scope fun _tasks ->
+    _ = ch.try_send text
+  drop text
+  print ch.len
+
+let async of_the_caller (ch: &Channel<&String>) =
+  let text = "local"
+  await Task.scope fun _tasks ->
+    _ = ch.try_send text
+
+let async pushed () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    await Task.scope fun _tasks -> all.push text
+  print all.len
+
+let async main () =
+  await sent
+  await spawned
+  await inner_scope
+  await own_value
+  await dropped
+  let ch: Channel<&String> = Channel.new 4
+  await of_the_caller ch
+  await pushed

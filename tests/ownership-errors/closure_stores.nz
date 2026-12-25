@@ -1,0 +1,162 @@
+/// What a closure stores in a variable around it is there from where the closure
+/// is made, whether it is called or not.
+struct Bag
+  items: Vector<&String>
+  last: &String?
+
+let push () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    let add = fun () -> all.push text
+    add ()
+  print all.len
+
+let assign () =
+  let first = "first"
+  let mut last = &first
+  if first.len > 2 then
+    let text = "local"
+    let set = fun () ->
+      last = &text
+    set ()
+  print last
+
+let fields () =
+  let mut bag = Bag { items: [], last: None }
+  if bag.items.is_empty then
+    let text = "local"
+    let add = fun () -> bag.items.push text
+    add ()
+    let other = "other"
+    let set = fun () ->
+      bag.last = Some &other
+    set ()
+  print "#{bag.items.len} #{bag.last:?}"
+
+let held () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    let texts = [&text]
+    let add = fun () -> all.push texts[0]
+    add ()
+  print all.len
+
+let nested () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    let outer = fun () ->
+      let inner = fun () -> all.push text
+      inner ()
+    outer ()
+  print all.len
+
+let passed () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    let sizes = [1, 2].map fun (n: u32) ->
+      all.push text
+      n + 1
+    print sizes.len
+  print all.len
+
+let parameter () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let names = ["a", "b"]
+    let sizes = names.map fun n ->
+      all.push n
+      n.len
+    print sizes.len
+  print all.len
+
+let in_turn () =
+  let mut from: Vector<&String> = []
+  let mut to: Vector<&String> = []
+  if from.is_empty then
+    let text = "local"
+    let step = fun () ->
+      for t in from
+        to.push t
+      from.push text
+    step ()
+    step ()
+  print to.len
+
+let never_called () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    let add = fun () -> all.push text
+    if text.len > 9 then add ()
+  print all.len
+
+let changed () =
+  let mut all: Vector<&String> = []
+  let mut text = "local"
+  let add = fun () -> all.push text
+  add ()
+  text.push '!'
+  print all.len
+
+let own_value () =
+  let mut all: Vector<&String> = []
+  let add = fun () ->
+    let text = "local"
+    all.push text
+  add ()
+
+let changed_inside () =
+  let mut all: Vector<&String> = []
+  let mut text = "local"
+  let add = fun () ->
+    text.push '!'
+    all.push text
+  add ()
+  print all.len
+
+let moved_inside () =
+  let mut all: Vector<&String> = []
+  let text = "local"
+  let add = move fun () ->
+    all.push text
+    print all.len
+  add ()
+
+let of_the_caller (all: &mut Vector<&String>) =
+  let text = "local"
+  let held = &text
+  let add = move fun () -> all.push held
+  add ()
+
+let keep (all: &mut Vector<&String>) (text: &String) =
+  let add = fun () -> all.push text
+  add ()
+
+let kept_by_a_call () =
+  let mut all: Vector<&String> = []
+  if all.is_empty then
+    let text = "local"
+    keep &mut all text
+  print all.len
+
+let main () =
+  push
+  assign
+  fields
+  held
+  nested
+  passed
+  parameter
+  in_turn
+  never_called
+  changed
+  own_value
+  changed_inside
+  moved_inside
+  let mut list: Vector<&String> = []
+  of_the_caller &mut list
+  kept_by_a_call

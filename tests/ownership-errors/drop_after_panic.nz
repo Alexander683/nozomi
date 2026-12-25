@@ -1,0 +1,65 @@
+/// A panic runs each `drop` too. So a value with one can't hold a shorter borrow,
+/// not even for a while.
+struct Noisy
+  name: &String
+
+impl Drop for Noisy
+  let drop &mut self = print self.name
+
+struct Size
+  of: usize
+
+struct Sized
+  size: &Size
+
+impl Drop for Sized
+  let drop &mut self = print self.size.of
+
+let replaced (first: &String) =
+  let mut one = Noisy { name: first }
+  if first.len > 2 then
+    let inner = "inner"
+    one = Noisy { name: inner }
+    print one.name
+    one = Noisy { name: first }
+
+let dropped (first: &String) =
+  let mut one = Noisy { name: first }
+  if first.len > 2 then
+    let inner = "inner"
+    one = Noisy { name: inner }
+    drop one
+
+let cleared () =
+  let mut all: Vector<Noisy> = []
+  if all.is_empty then
+    let inner = "inner"
+    all.push (Noisy { name: inner })
+    all = []
+  print all.len
+
+let by_a_closure (first: &String) =
+  let mut one = Noisy { name: first }
+  if first.len > 2 then
+    let inner = "inner"
+    let set = fun () ->
+      one = Noisy { name: inner }
+    set ()
+    one = Noisy { name: first }
+
+/// An `async` function has something to do at the end of every variable.
+let async waits (first: &Size) =
+  let mut one = Sized { size: first }
+  if first.of > 2 then
+    let inner = Size { of: 1 }
+    one = Sized { size: inner }
+    one = Sized { size: first }
+
+let async main () =
+  let first = "first"
+  replaced first
+  dropped first
+  cleared
+  by_a_closure first
+  let size = Size { of: 3 }
+  await waits size

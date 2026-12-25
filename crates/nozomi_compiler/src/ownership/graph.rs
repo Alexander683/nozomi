@@ -18,6 +18,12 @@ pub struct Local {
     pub is_part: bool,
     /// The parts of it with a `drop` that can still use what they hold.
     pub drops: Vec<Place>,
+    /// Do those use everything that it holds?
+    pub drops_all: bool,
+    /// Is something done with it at its end, also after a panic?
+    pub has_end: bool,
+    /// It holds what a closure is called with, as its parameter of this number.
+    pub given: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +97,12 @@ pub enum Act {
         into: Place,
         from: usize,
     },
+    /// The closure `to` is called with these, as its parameter `param`.
+    Give {
+        to: usize,
+        param: usize,
+        from: Vec<From>,
+    },
     Use(usize),
     /// Other tasks run here, while these may have a lock.
     Wait(Vec<usize>),
@@ -103,9 +115,29 @@ pub enum Act {
 pub struct Node {
     /// A borrow that `x.clone` makes, and where that expression ends.
     pub clone_until: Option<usize>,
+    /// Is it a step of a closure that is made here? The closure has its own
+    /// checks.
+    pub is_inside: bool,
     pub act: Act,
     pub span: Span,
     pub next: Vec<usize>,
+}
+
+/// What a closure uses of a variable around it.
+pub struct Capture {
+    how: How,
+    pub place: Place,
+    span: Span,
+    /// Does the closure have it, or a copy of it, instead of a borrow?
+    is_own: bool,
+    /// Can a borrow of it, made in the body, not last longer than a call?
+    pub is_short: bool,
+}
+
+pub struct Body {
+    pub nodes: Vec<Node>,
+    /// Nothing, if it isn't a closure.
+    pub captures: Vec<Capture>,
 }
 
 /// The steps of a function, and of each closure in it.
@@ -113,7 +145,8 @@ pub struct Graph {
     pub locals: Vec<Local>,
     /// Is there a `let count = &mut …`?
     pub keeps_mut_borrow: bool,
-    pub bodies: Vec<Vec<Node>>,
+    /// The function's own is the last one.
+    pub bodies: Vec<Body>,
     /// Stand-ins for what the parameters borrow, with the parameter's number
     /// and whether it is about the borrows inside its value.
     pub origins: Vec<(usize, usize, bool)>,
@@ -140,7 +173,7 @@ struct Builder<'a> {
     locals: Vec<Local>,
     keeps_mut_borrow: bool,
     names: HashMap<String, usize>,
-    bodies: Vec<Vec<Node>>,
+    bodies: Vec<Body>,
     nodes: Vec<Node>,
     /// The step before the next one.
     at: usize,
@@ -153,6 +186,12 @@ struct Builder<'a> {
     /// Does a value without a name, made here, live as long as the variable
     /// it is for? As in `let r = &make x`.
     lasts: bool,
+    is_async: bool,
+    /// For each step of a chain, what holds the borrows in its items.
+    items: HashMap<usize, usize>,
+    /// What the next closure is called with, for each parameter. Nothing, if
+    /// that isn't known yet.
+    given: Option<Vec<Vec<From>>>,
     /// Does it matter where borrows come from that the caller has?
     is_open: bool,
     origins: Vec<(usize, usize, bool)>,
@@ -181,13 +220,16 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
         loops: Vec::new(),
         lasting: Vec::new(),
         lasts: false,
+        is_async: f.is_async,
+        items: HashMap::new(),
+        given: None,
         is_open,
         origins: Vec::new(),
         errors: Vec::new(),
     };
     b.body(&f.params, &f.body);
     let nodes = std::mem::take(&mut b.nodes);
-    b.bodies.push(nodes);
+    b.bodies.push(Body { nodes, captures: Vec::new() });
     Graph {
         locals: b.locals,
         keeps_mut_borrow: b.keeps_mut_borrow,
@@ -206,11 +248,19 @@ fn is_simple(x: &Expr) -> bool {
     }
 }
 
+/// Is it written in the call itself?
+fn is_closure(x: &Expr) -> bool {
+    match &x.kind {
+        Kind::Ref(x) => is_closure(x),
+        kind => matches!(kind, Kind::Closure { .. }),
+    }
+}
+
 impl Builder<'_> {
     // ------------------------------------------------------------- steps
 
     fn add(&mut self, act: Act, span: &Span) -> usize {
-        self.nodes.push(Node { clone_until: None, act, span: span.clone(), next: Vec::new() });
+        self.nodes.push(Node { clone_until: None, is_inside: false, act, span: span.clone(), next: Vec::new() });
         self.nodes.len() - 1
     }
     fn then(&mut self, act: Act, span: &Span) {
@@ -330,6 +380,34 @@ impl Builder<'_> {
             _ => false,
         }
     }
+    /// To `rustc`, the parts of a tuple hold their borrows apart.
+    fn drop_uses_all(&self, ty: &Ty) -> bool {
+        let each = |t: &Ty| !self.holds(t) || self.drop_uses_all(t);
+        match ty {
+            Ty::Vector(t) | Ty::Option(t) => each(t),
+            Ty::Map(a, b) | Ty::Result(a, b) => each(a) && each(b),
+            Ty::Tuple(ts) => ts.iter().all(each),
+            Ty::Named(_, args) => {
+                let has_own = self.types.get(ty).is_some_and(|t| t.drop.is_some());
+                has_own || self.drop_uses(ty, &mut Vec::new()) && args.iter().all(each)
+            }
+            _ => false,
+        }
+    }
+    fn has_end(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Str | Ty::Vector(_) | Ty::Map(..) | Ty::Error => true,
+            Ty::Option(t) => self.has_end(t, seen),
+            Ty::Result(a, b) => self.has_end(a, seen) || self.has_end(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.has_end(t, seen)),
+            Ty::Named(..) if !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let has_own = self.types.get(ty).is_some_and(|t| t.drop.is_some());
+                has_own || self.fields(ty).iter().any(|f| f.boxed || self.has_end(&f.ty, seen))
+            }
+            _ => false,
+        }
+    }
     /// The type of what is in a place, if it's a variable or a field.
     fn type_of(&self, place: &Place) -> Option<Ty> {
         let mut ty = self.locals[place.local].ty.clone();
@@ -353,7 +431,10 @@ impl Builder<'_> {
         let moves = self.is_moved(ty);
         let mut drops = Vec::new();
         self.find_drops(ty, Place::of(self.locals.len()), &mut drops);
-        self.locals.push(Local { name, ty: ty.clone(), holds, moves, is_part: false, drops });
+        let drops_all = holds && self.drop_uses_all(ty);
+        let has_end = self.is_async || self.has_end(ty, &mut Vec::new());
+        let ty = ty.clone();
+        self.locals.push(Local { name, ty, holds, moves, is_part: false, drops, drops_all, has_end, given: None });
         self.locals.len() - 1
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
@@ -365,7 +446,17 @@ impl Builder<'_> {
         local
     }
     fn unnamed(&mut self) -> usize {
-        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false, drops: vec![] });
+        self.locals.push(Local {
+            name: None,
+            ty: Ty::Unit,
+            holds: true,
+            moves: false,
+            is_part: false,
+            drops: vec![],
+            drops_all: false,
+            has_end: false,
+            given: None,
+        });
         self.locals.len() - 1
     }
     /// A value that holds borrows for a while, and has no place of its own.
@@ -413,6 +504,9 @@ impl Builder<'_> {
         let is_open = std::mem::take(&mut self.is_open);
         for (i, (name, ty)) in params.iter().enumerate() {
             let local = self.declare(name, ty, &body.span);
+            if self.holds(ty) {
+                self.then(Act::Hold { to: local, from: vec![] }, &body.span);
+            }
             let is_kept = matches!(ty, Ty::Ref(of) | Ty::RefMut(of) if self.holds(of));
             if is_kept || self.spawns(ty) {
                 self.lasting.push(local);
@@ -516,6 +610,11 @@ impl Builder<'_> {
                 let values: Vec<_> = xs.iter().map(|x| self.value(x)).collect();
                 self.use_all(&values, span);
                 self.use_all(&[f], span);
+                for (param, value) in values.iter().enumerate() {
+                    if let (Some(to), Some(value)) = (f, value) {
+                        self.then(Act::Give { to, param, from: vec![From::Same(*value)] }, span);
+                    }
+                }
                 let mut same: Vec<_> = self.not_functions(xs, &values).into_iter().map(|v| From::Same(v.1)).collect();
                 if matches!(e.ty, Ty::Future(_)) {
                     // It runs later, with what the function has captured.
@@ -524,7 +623,7 @@ impl Builder<'_> {
                 self.holds(&e.ty).then(|| self.held(same, span))
             }
             Kind::Std(name, xs) => self.std(name, xs, e),
-            Kind::Closure { params, body, moves } => Some(self.closure(params, body, *moves, span)),
+            Kind::Closure { params, body, moves } => Some(self.closure(params, body, *moves, false, span)),
             Kind::Await(x) => {
                 let result = match &x.kind {
                     Kind::Call(name, xs) => self.call(name, xs, e),
@@ -545,7 +644,7 @@ impl Builder<'_> {
             Kind::Scope(name, body) => {
                 let Ty::Future(result) = &e.ty else { unreachable!() };
                 let error = if let Ty::Result(_, e) = &**result { e.clone() } else { Box::new(Ty::Unit) };
-                Some(self.closure(&[(name.clone(), Ty::Tasks(error))], body, false, span))
+                Some(self.closure(&[(name.clone(), Ty::Tasks(error))], body, false, true, span))
             }
             Kind::Keeping(values, _) => self.parts(values.iter().map(|v| &v.1), e, false),
             Kind::Tuple(xs) | Kind::Variant(_, xs) => self.parts(xs.iter(), e, lasts),
@@ -717,10 +816,15 @@ impl Builder<'_> {
     // ------------------------------------------------------------- calls
 
     /// Arguments, in the order that `rust.rs` works them out.
-    fn arguments(&mut self, xs: &[Expr]) -> Vec<Option<usize>> {
+    fn arguments(&mut self, name: &str, xs: &[Expr]) -> Vec<Option<usize>> {
         let is_early = xs.first().is_some_and(|x| matches!(x.kind, Kind::RefMut(_))) && !xs[1..].iter().all(is_simple);
         if !is_early {
-            return xs.iter().map(|x| self.value(x)).collect();
+            let mut values = Vec::new();
+            for x in xs {
+                self.given = is_closure(x).then(|| self.given_by(name, xs, &values));
+                values.push(self.value(x));
+            }
+            return values;
         }
         let mut values = vec![None];
         for x in &xs[1..] {
@@ -731,6 +835,44 @@ impl Builder<'_> {
         }
         values[0] = self.value(&xs[0]);
         values
+    }
+
+    /// What a call with these arguments gives to a closure, for each parameter.
+    /// The last ones all get the same.
+    fn given_by(&self, name: &str, xs: &[Expr], values: &[Option<usize>]) -> Vec<Vec<From>> {
+        let all = self.not_functions(xs, values).into_iter().map(|(x, v)| self.items_of(x, v)).collect();
+        match (name, values) {
+            // It makes the borrow itself.
+            ("steps.next", _) => vec![],
+            ("items.fold", [Some(items), _]) => vec![all, vec![self.items_of(&xs[0], *items)]],
+            _ => vec![all],
+        }
+    }
+    /// The borrows in the items of `x`: each one of a `&Vector<&String>` can last
+    /// longer than the Vector.
+    fn items_of(&self, x: &Expr, value: usize) -> From {
+        let is_borrow = |t: &Ty| matches!(t, Ty::Ref(_) | Ty::RefMut(_));
+        match (self.items.get(&value), &x.ty) {
+            (Some(items), _) => From::Same(*items),
+            (_, Ty::Ref(of) | Ty::RefMut(of)) => match &**of {
+                Ty::Vector(t) | Ty::Option(t) if is_borrow(t) => From::Inside(value),
+                Ty::Named(_, args) if args.iter().any(is_borrow) => From::Inside(value),
+                _ => From::Same(value),
+            },
+            _ => From::Same(value),
+        }
+    }
+    /// The same for a function that isn't written in the call itself.
+    fn give_functions(&mut self, name: &str, xs: &[Expr], values: &[Option<usize>], span: &Span) {
+        for (x, value) in xs.iter().zip(values) {
+            let (Ty::Fn(params, _), Some(to)) = (x.ty.strip(), *value) else { continue };
+            let given = self.given_by(name, xs, values);
+            for (param, _) in params.iter().enumerate() {
+                if let Some(from) = given.get(param).or(given.last()) {
+                    self.then(Act::Give { to, param, from: from.clone() }, span);
+                }
+            }
+        }
     }
 
     /// The arguments that a result can hold borrows of.
@@ -749,8 +891,9 @@ impl Builder<'_> {
         }
         let f = self.fns.get(name).copied();
         self.scope(false, |b| {
-            let values = b.arguments(xs);
+            let values = b.arguments(name, xs);
             b.use_all(&values, &e.span);
+            b.give_functions(name, xs, &values, &e.span);
             let given = b.not_functions(xs, &values);
             let is_generic = f.is_some_and(|f| !f.generics.is_empty());
             let lent = |&(i, inside): &(usize, bool)| {
@@ -792,13 +935,14 @@ impl Builder<'_> {
         let is_statement = matches!(name, "print" | "eprint" | "log" | "assert");
         self.scope(is_statement, |b| {
             let first = b.nodes.len();
-            let values = b.arguments(xs);
+            let values = b.arguments(name, xs);
             let is_of_part = |x: &Expr| is_lent_part(x) || matches!(&x.kind, Kind::Ref(p) if is_part(p));
             if name == "clone" && !is_of_part(&xs[0]) {
                 let borrow = b.nodes[first..].iter_mut().rfind(|n| matches!(n.act, Act::Borrow { .. }));
                 borrow.into_iter().for_each(|n| n.clone_until = Some(e.span.end));
             }
             b.use_all(&values, &e.span);
+            b.give_functions(name, xs, &values, &e.span);
             let given = b.not_functions(xs, &values);
             if matches!(name, "vector.insert" | "vector.append" | "replace") {
                 b.store(xs, &values, |_| name == "vector.append", &e.span);
@@ -812,7 +956,12 @@ impl Builder<'_> {
             // The steps of a chain keep all they use until the last one.
             if name.starts_with("steps.") || matches!(name, "items.copied" | "items.borrowed" | "items.owned") {
                 let from = values.iter().flatten().map(|v| From::Same(*v)).collect();
-                return Some(b.held(from, &e.span));
+                let steps = b.held(from, &e.span);
+                let of = if name.starts_with("steps.zip") { &given[..] } else { &given[..given.len().min(1)] };
+                let items = of.iter().map(|(x, v)| b.items_of(x, *v)).collect();
+                let items = b.held(items, &e.span);
+                b.items.insert(steps, items);
+                return Some(steps);
             }
             // The words of a text are copied if a borrow of them is in the way.
             if !b.holds(&e.ty) && !is_part(e) || name.starts_with("string.each_") {
@@ -852,15 +1001,19 @@ impl Builder<'_> {
 
     // ------------------------------------------------------------- closures
 
-    /// A closure borrows, or takes, what its body uses from outside.
-    fn closure(&mut self, params: &[(String, Ty)], body: &Expr, moves: bool, span: &Span) -> usize {
+    /// A closure borrows, or takes, what its body uses from outside. The body
+    /// of a `Task.scope` runs only `once`.
+    fn closure(&mut self, params: &[(String, Ty)], body: &Expr, moves: bool, once: bool, span: &Span) -> usize {
+        let given = self.given.take();
         let first = self.locals.len();
         let at = self.at;
         let nodes = std::mem::take(&mut self.nodes);
         let scopes = std::mem::take(&mut self.scopes);
         let loops = std::mem::take(&mut self.loops);
         let lasting = std::mem::take(&mut self.lasting);
+        let is_async = std::mem::replace(&mut self.is_async, once);
         self.body(params, body);
+        self.is_async = is_async;
         let inner = std::mem::replace(&mut self.nodes, nodes);
         self.scopes = scopes;
         self.loops = loops;
@@ -868,31 +1021,127 @@ impl Builder<'_> {
         self.at = at;
 
         let to = self.held(vec![], span);
-        for (how, place, span) in captures(&inner, first, moves) {
-            if self.spawns(&self.locals[place.local].ty) {
+        let mut captures = captures(&inner, first, moves);
+        for c in &mut captures {
+            if self.spawns(&self.locals[c.place.local].ty) {
                 // What it spawns could borrow from the function itself.
                 let message = "a `fun` or an inner scope can't use the tasks of the scope around it";
                 self.errors.push(CheckError {
                     help: Some("spawn them in a loop, or in the scope itself".into()),
-                    ..CheckError::new("unsupported", &span, message)
+                    ..CheckError::new("unsupported", &c.span, message)
                 });
             }
-            let holds = self.locals[place.local].holds;
-            let is_taken = how == How::Take || moves && self.type_of(&place).is_some_and(|t| self.is_moved(&t));
-            if holds && (is_taken || moves) {
-                self.then(Act::Load { to, place: place.clone() }, &span);
+            let ty = self.type_of(&c.place);
+            if moves && ty.as_ref().is_some_and(|t| self.is_moved(t)) {
+                c.how = How::Take;
             }
-            self.then(
-                match how {
-                    _ if is_taken => Act::Move(place),
-                    _ if moves => Act::Read(place),
-                    _ => Act::Borrow { to, place, mutable: how == How::Change, carries: holds },
-                },
-                &span,
-            );
+            c.is_own = moves || c.how == How::Take;
+            c.is_short = match once {
+                true => c.is_own && !matches!(ty, Some(Ty::RefMut(_))),
+                false => c.is_own || c.how == How::Change,
+            };
         }
-        self.bodies.push(inner);
+        for c in captures.iter().filter(|c| !c.is_own) {
+            let (place, mutable, carries) = (c.place.clone(), c.how == How::Change, self.locals[c.place.local].holds);
+            self.then(Act::Borrow { to, place, mutable, carries }, &c.span);
+        }
+        let params = self.given_params(params, given, to, span);
+        self.store_captured(&inner, first, &captures, &params, span);
+        for c in captures.iter().filter(|c| c.is_own) {
+            let place = c.place.clone();
+            if self.locals[place.local].holds {
+                self.then(Act::Load { to, place: place.clone() }, &c.span);
+            }
+            if c.how != How::Take {
+                self.then(Act::Read(place), &c.span);
+            } else if self.lasting.contains(&place.local) {
+                // The caller still has what the parameter leads to.
+                let from = self.load(place.clone(), &c.span);
+                self.then(Act::Move(place.clone()), &c.span);
+                self.then(Act::StoreAt { into: place, from }, &c.span);
+            } else {
+                self.then(Act::Move(place), &c.span);
+            }
+        }
+        self.bodies.push(Body { nodes: inner, captures });
         to
+    }
+
+    /// For each parameter of a closure that can hold borrows, what holds those
+    /// that it is called with.
+    fn given_params(
+        &mut self,
+        params: &[(String, Ty)],
+        given: Option<Vec<Vec<From>>>,
+        closure: usize,
+        span: &Span,
+    ) -> HashMap<usize, usize> {
+        let mut all = HashMap::new();
+        for (i, (name, ty)) in params.iter().enumerate() {
+            if !self.holds(ty) {
+                continue;
+            }
+            let holder = match &given {
+                Some(given) => self.held(given.get(i).or(given.last()).cloned().unwrap_or_default(), span),
+                None => {
+                    // Whoever has a borrow of this has what comes in later.
+                    let holder = self.unnamed();
+                    self.locals[holder].given = Some(i);
+                    for to in [holder, closure] {
+                        let place = Place::of(holder);
+                        self.then(Act::Borrow { to, place, mutable: false, carries: true }, span);
+                    }
+                    holder
+                }
+            };
+            all.insert(self.names[name], holder);
+        }
+        all
+    }
+
+    /// What the body stores in variables from outside, they can hold as soon as
+    /// the closure is made: nobody knows when it runs, or how often. So its
+    /// steps come here too, without those that only the closure's own checks
+    /// need. `params` says what holds the borrows that each parameter gets.
+    fn store_captured(
+        &mut self,
+        inner: &[Node],
+        first: usize,
+        captures: &[Capture],
+        params: &HashMap<usize, usize>,
+        span: &Span,
+    ) {
+        let stores = |act: &Act| matches!(act, Act::Store { .. } | Act::StoreAt { .. } | Act::Give { .. });
+        if !inner.iter().any(|n| stores(&n.act)) {
+            return;
+        }
+        self.then(Act::Nothing, span);
+        let start = self.at;
+        let end = self.add(Act::Nothing, span);
+        let offset = self.nodes.len();
+        for node in inner {
+            let mut next: Vec<usize> = node.next.iter().map(|n| n + offset).collect();
+            if stores(&node.act) {
+                next.push(end);
+            }
+            let act = match &node.act {
+                Act::Borrow { to, place, mutable, .. } if place.local < first => {
+                    captured_borrow(*to, place, *mutable, captures).unwrap_or(node.act.clone())
+                }
+                Act::Hold { to, from } if from.is_empty() && params.contains_key(to) => {
+                    Act::Hold { to: *to, from: vec![From::Same(params[to])] }
+                }
+                Act::Write(p) if p.local < first => Act::Nothing,
+                Act::Read(_) | Act::Move(_) | Act::Change(_) | Act::Use(_) | Act::Wait(_) | Act::Return(_) => {
+                    Act::Nothing
+                }
+                act => act.clone(),
+            };
+            self.nodes.push(Node { clone_until: None, is_inside: true, act, span: node.span.clone(), next });
+        }
+        self.nodes[start].next.extend([offset, end]);
+        self.nodes[end].next.push(start);
+        self.at = end;
     }
 
     // ------------------------------------------------------------- branches
@@ -1173,10 +1422,25 @@ enum How {
     Take,
 }
 
+/// The borrow that is made when the closure is, for one that its body makes of
+/// this place. Nothing, if that is the same one.
+fn captured_borrow(to: usize, place: &Place, mutable: bool, captures: &[Capture]) -> Option<Act> {
+    let c = captures.iter().find(|c| place.is_in(&c.place))?;
+    if c.is_own {
+        // The closure's own value can't be lent for longer, but what it leads to can.
+        let is_changed = mutable && place.is_behind_reference();
+        return (!is_changed).then(|| Act::Load { to, place: c.place.clone() });
+    }
+    let rest = &place.path[c.place.path.len()..];
+    let is_same = rest.iter().any(|s| matches!(s, Step::Deref(_)));
+    let (place, mutable) = (c.place.clone(), c.how == How::Change);
+    (!is_same).then_some(Act::Borrow { to, place, mutable, carries: true })
+}
+
 /// What a closure's body uses of the variables before `first`.
-fn captures(body: &[Node], first: usize, moves: bool) -> Vec<(How, Place, Span)> {
-    let mut all: Vec<(How, Place, Span)> = Vec::new();
-    for node in body {
+fn captures(body: &[Node], first: usize, moves: bool) -> Vec<Capture> {
+    let mut all: Vec<Capture> = Vec::new();
+    for node in body.iter().filter(|n| !n.is_inside) {
         let (how, place) = match &node.act {
             Act::Read(p) | Act::Load { place: p, .. } | Act::Borrow { place: p, mutable: false, .. } => (How::Look, p),
             Act::Borrow { place: p, .. } | Act::Write(p) | Act::Change(p) => (How::Change, p),
@@ -1193,15 +1457,16 @@ fn captures(body: &[Node], first: usize, moves: bool) -> Vec<(How, Place, Span)>
         }
         let mut how = how;
         // One borrow of `order` instead of one of it and one of `order.items`.
-        all.retain(|(other, p, _)| {
+        all.retain(|other| {
+            let p = &other.place;
             let overlaps = p.local == place.local && p.path.iter().zip(&place.path).all(|(a, b)| a == b);
             if overlaps {
                 place.path.truncate(p.path.len());
-                how = if *other > how { *other } else { how };
+                how = if other.how > how { other.how } else { how };
             }
             !overlaps
         });
-        all.push((how, place, node.span.clone()));
+        all.push(Capture { how, place, span: node.span.clone(), is_own: false, is_short: false });
     }
     all
 }

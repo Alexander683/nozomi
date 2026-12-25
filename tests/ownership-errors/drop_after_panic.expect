@@ -1,0 +1,5 @@
+22: error[borrow-outlives-value]: `inner` doesn't live long enough for this borrow
+30: error[borrow-outlives-value]: `inner` doesn't live long enough for this borrow
+37: error[borrow-outlives-value]: `inner` doesn't live long enough for this borrow
+46: error[borrow-outlives-value]: `inner` doesn't live long enough for this borrow
+55: error[borrow-outlives-value]: `inner` doesn't live long enough for this borrow

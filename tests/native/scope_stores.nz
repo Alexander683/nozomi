@@ -1,0 +1,49 @@
+// A scope that stores borrows in something made before it, when that is fine.
+
+struct Noisy
+  name: &String
+
+impl Drop for Noisy
+  let drop &mut self = print "dropped #{self.name}"
+
+let async send_one (ch: &Channel<&String>) (text: &String) =
+  _ = await ch.send text
+
+let async send_to (ch: &Channel<&String>) (text: &String) =
+  await Task.scope fun _tasks ->
+    _ = ch.try_send text
+
+let async main () =
+  let texts = ["a", "b"]
+  let mut changed = "c"
+  let ch: Channel<&String> = Channel.new 9
+  await Task.scope fun tasks ->
+    changed.push '!'
+    _ = await ch.send changed
+    for text in texts
+      tasks.spawn (send_one ch text)
+  await send_to ch texts[0]
+  print ch.len
+
+  let mut all: Vector<&String> = []
+  await Task.scope fun _tasks ->
+    if let Ok text = await ch.recv then all.push text
+  print "#{all:?}"
+
+  // Copies can outlive what they were made from.
+  let owned: Channel<String> = Channel.new 2
+  if owned.is_empty then
+    let local = "local"
+    await Task.scope fun _tasks ->
+      _ = owned.try_send local.clone
+  print "#{owned.try_recv:?}"
+
+  // The other value was made first, so it is there for the `drop`.
+  let first = "first"
+  let second = "second"
+  let mut one = Noisy { name: first }
+  let set = fun () ->
+    one = Noisy { name: second }
+  set ()
+  one = Noisy { name: first }
+  print one.name
