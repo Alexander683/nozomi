@@ -243,8 +243,43 @@ fn compile(
             errors.push(e);
         }
     }
+    if errors.is_empty() || errors.iter().any(|e| matches!(e.code, "backend" | "rust-crate")) {
+        let version = Command::new("rustc").arg("--version").output().map(|o| o.stdout).unwrap_or_default();
+        if let Some(problem) = unfit(&String::from_utf8_lossy(&version)) {
+            let refused: Vec<_> = errors.iter().map(|e| format!("\n  {}", e.message)).collect();
+            return Err(BuildError::Tool(problem + &refused.concat()));
+        }
+    }
     if errors.is_empty() {
         return Err(BuildError::Tool(format!("`rustc` failed:\n{text}")));
     }
     Ok((errors, borrowed))
+}
+
+/// The versions of `rustc` that the tests passed with, all of them 1.x.
+/// Unstable features may change in others.
+const TESTED: std::ops::RangeInclusive<u32> = 99..=102;
+
+/// Why a build may fail with this `rustc`, when the program is fine.
+fn unfit(version: &str) -> Option<String> {
+    let number = version.strip_prefix("rustc ")?.split([' ', '-']).next()?;
+    let minor: u32 = number.split('.').nth(1)?.parse().ok()?;
+    let (oldest, newest) = (TESTED.start(), TESTED.end());
+    if minor < *oldest {
+        Some(format!("`rustc` {number} is too old: Nozomi needs 1.{oldest} or newer (`rustup update`)"))
+    } else if minor > *newest {
+        Some(format!(
+            "this may be because `rustc` {number} is newer than Nozomi knows: try 1.{newest} (`rustup default 1.{newest}`)"
+        ))
+    } else {
+        None
+    }
+}
+
+#[test]
+fn says_when_rustc_does_not_fit() {
+    assert!(unfit("rustc 1.94.0-nightly (8d670b93d 2025-12-31)").unwrap().contains("1.94.0 is too old"));
+    assert!(unfit("rustc 1.110.0 (aaaaaaaaa 2028-01-01)").unwrap().contains("1.110.0 is newer"));
+    assert_eq!(unfit("rustc 1.100.1 (20ddd0171 2026-11-25)"), None);
+    assert_eq!(unfit(""), None);
 }
