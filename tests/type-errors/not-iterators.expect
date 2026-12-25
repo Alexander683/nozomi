@@ -1,0 +1,6 @@
+error[type-mismatch]: expected `Vector<_>`, found `{integer}`
+error[type-mismatch]: expected `Vector<_>`, found `String`
+error[type-mismatch]: expected `u32`, found `String`
+error[type-mismatch]: expected `Vector<u32>`, found `Vector<String>`
+error[type-mismatch]: expected `Vector<_>`, found `Map<String, u32>`
+error[type-mismatch]: a `Range<u32>` can't be changed, so it has no `reverse`

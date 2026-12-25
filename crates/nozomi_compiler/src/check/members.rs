@@ -93,6 +93,12 @@ impl<'a> Checker<'a> {
             return t;
         }
         let key = builtin_key(tn);
+        if tn == "Range" && changes_builtin("Vector", name) {
+            let s = self.show(&rt);
+            let e = self.error("type-mismatch", span, format!("a `{s}` can't be changed, so it has no `{name}`"));
+            e.help = Some("`.collect` makes a Vector of its items".into());
+            return Ty::Error;
+        }
         if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name, span)) {
             if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
                 self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
@@ -107,7 +113,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let st = self.sig(sig, span);
-            let Ty::Fn(params, ret) = st else { return st };
+            let Ty::Fn(mut params, ret) = st else { return st };
             // The receiver: a Range works as a Vector of its items.
             let recv = match (&rt, key) {
                 (Ty::Con(n, args), "Vector") if n == "Range" => Ty::Con("Vector".into(), args.clone()),
@@ -115,6 +121,11 @@ impl<'a> Checker<'a> {
             };
             let p0 = params[0].ty.clone();
             self.expect(&p0, &recv, span);
+            if let ("Vector", "zip" | "extend", Ty::Con(_, args)) = (key, name, &params.last().unwrap().ty) {
+                let given = self.fresh(Kind::Any, span);
+                self.deferred.push(Deferred::Items { given: given.clone(), elem: args[0].clone(), span: span.clone() });
+                params[1].ty = given;
+            }
             // What the interpreter needs to know about numbers.
             match (name, &ret) {
                 ("abs" | "pow" | "sum", _) => self.int_ops.push((span.clone(), (*ret).clone())),
@@ -181,7 +192,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn has_items(&self, t: &Ty) -> bool {
         match t {
-            Ty::Con(n, _) => self.has_method(n, "next") || self.has_method(n, "iter"),
+            Ty::Con(n, _) => n == "Range" || self.has_method(n, "next") || self.has_method(n, "iter"),
             Ty::Param(p) => self.with_supers(&self.params[*p as usize].bounds).iter().any(|b| b == "Iterator"),
             _ => false,
         }

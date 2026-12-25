@@ -869,6 +869,8 @@ pub fn items_max<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option
 pub fn items_min<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option<T> {
     it.reduce(|a, x| if order(&x, &a, at).is_lt() { x } else { a })
 }
+pub fn items_is_empty<T>(mut it: impl Iterator<Item = T>) -> bool { it.next().is_none() }
+pub fn items_contains<T: PartialEq>(mut it: impl Iterator<Item = T>, x: T) -> bool { it.any(|y| y == x) }
 pub fn items_first<T>(mut it: impl Iterator<Item = T>) -> Option<T> { it.next() }
 pub fn items_last<T>(mut it: impl DoubleEndedIterator<Item = T>) -> Option<T> { it.next_back() }
 pub fn items_get<T>(mut it: impl Iterator<Item = T>, i: usize) -> Option<T> { it.nth(i) }

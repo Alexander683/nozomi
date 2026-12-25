@@ -1,0 +1,58 @@
+use Nozomi.Deque
+
+struct Up
+  at: u32
+
+impl Iterator for Up
+  type Item = u32
+  let next &mut self =
+    self.at += 1
+    Some self.at
+
+struct Down
+  left: u32
+
+impl Iterator for Down
+  type Item = u32
+  let next &mut self =
+    if self.left == 0 then return None
+    self.left -= 1
+    Some self.left
+
+struct Team
+  names: Vector<String>
+
+impl Team
+  let iter &self : &Vector<String> = &self.names
+
+let pairs xs ys = xs.zip ys
+
+let number (names: &Vector<String>) more = names.zip more |> .map fun (n, m) -> "#{n}#{m}"
+
+let add_all<I: Iterator<Item = u32>> (xs: &mut Vector<u32>) (more: I) = xs.extend more
+
+let main () =
+  let names = ["a".clone, "b".clone, "c".clone]
+  for (name, n) in names.zip (Up { at: 0 })
+    print "#{name} #{n}"
+  let up = Up { at: 10 }
+  print (names.zip up |> .map (fun (name, n) -> "#{name}#{n + 1}") |> .join " ")
+  let team = Team { names: ["x".clone, "y".clone] }
+  print (names.zip team |> .map (fun (a, b) -> a.len + b.len) |> .sum)
+  let numbers: Vector<u32> = [1, 2]
+  print "#{pairs numbers [true, false]:?}"
+  print "#{number names numbers:?}"
+  let mut all: Vector<u32> = [1]
+  all.extend [2, 3]
+  let set: Set<u32> = [7, 8, 7] |> .to_set
+  all.extend set
+  let mut queue: Deque<u32> = Deque.new
+  queue.push_back 9
+  all.extend queue
+  all.extend (20..22)
+  all.extend (numbers.map fun n -> n * 100)
+  add_all (&mut all) (Down { left: 3 })
+  print "#{all:?}"
+  let five: u32 = 5
+  let shorter = (0..five).zip numbers
+  print "#{shorter:?}"

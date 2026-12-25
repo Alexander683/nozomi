@@ -454,7 +454,7 @@ impl<'a> Checker<'a> {
                     self.free_vars(idx, &mut locked);
                     self.free_vars(result, &mut locked);
                 }
-                Deferred::Iter { coll, elem, .. } => {
+                Deferred::Iter { coll, elem, .. } | Deferred::Items { given: coll, elem, .. } => {
                     self.free_vars(coll, &mut locked);
                     self.free_vars(elem, &mut locked);
                 }

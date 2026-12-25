@@ -1,4 +1,5 @@
 use Rust.shapes.first_token
+use Rust.shapes.lengths
 use Rust.shapes.odd_numbers
 
 let size (text: &String) = text.len
@@ -17,6 +18,11 @@ let main () =
     sum += n
   print "#{sum} #{odd_numbers.take 3:?}"
   print (odd_numbers.map (fun n -> n * n) |> .filter (fun n -> n > 20) |> .take 2 |> .sum)
+  let names = ["ada".clone, "bob".clone]
+  print "#{names.zip odd_numbers:?}"
+  let mut sizes = [names[0].len]
+  sizes.extend (lengths names)
+  print "#{sizes:?}"
 
   // What Rust lends isn't copied to be read.
   let text = "ada and bob"

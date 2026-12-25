@@ -241,6 +241,8 @@ impl<'a> Checker<'a> {
                 self.check_node(n);
             }
             self.solve(false);
+            self.settle_items(true);
+            self.solve(false);
             for &n in &group {
                 let t = self.node_ty[&n].ty.clone();
                 let s = self.generalize(&t);

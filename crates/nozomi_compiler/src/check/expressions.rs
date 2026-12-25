@@ -97,7 +97,13 @@ impl<'a> Checker<'a> {
                 let ft = self.infer(f);
                 let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
-                self.call(&ft, argv, span)
+                let t = self.call(&ft, argv, span);
+                if let (ExprKind::Field(_, name), [given]) = (&f.kind, args.as_slice()) {
+                    if matches!(name.as_str(), "zip" | "extend") {
+                        self.items_given(&f.span, &given.value.span);
+                    }
+                }
+                t
             }
             ExprKind::Binary(op, a, b) => self.binary(*op, a, b, span),
             ExprKind::Unary(op, a) => {

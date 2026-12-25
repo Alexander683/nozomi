@@ -1,0 +1,10 @@
+let main () =
+  let n: u32 = 6
+  let r = 0..n
+  print "#{r.take 2:?} #{(0..n).skip 4:?} #{(1..n).any fun x -> x == 3} #{(1..n).all fun x -> x > 1}"
+  print "#{(1..n).find fun x -> x > 2:?} #{(1..n).max:?} #{(1..n).min:?} #{(1..n).first:?} #{(1..n).last:?}"
+  print "#{(1..n).count} #{(1..n).len} #{(1..n).get 2:?} #{(1..n).contains 3} #{(1..n).contains n} #{(1..n).join "-"}"
+  print "#{(0..n).flat_map fun x -> [x, x]:?}"
+  print "#{(0..n).filter_map fun x -> if x % 2 == 0 then Some (x * 2) else None:?}"
+  print "#{(0..n).take_while fun x -> x < 3:?} #{(0..n).is_empty}"
+  print "#{(0..n).chunks 4:?} #{(0..n).windows 5:?}"

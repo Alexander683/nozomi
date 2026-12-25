@@ -868,11 +868,15 @@ impl<'a> Interp<'a> {
                     }
                 }
                 let callee = self.eval(f, env)?;
-                let is_zip = matches!(&callee, Value::Func(f) if matches!(&**f, Func::Builtin { name, .. } if name == "list.zip"));
+                let takes_items = matches!(&callee, Value::Func(f)
+                    if matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend")));
                 let mut argv = Vec::with_capacity(args.len());
                 for a in args {
-                    self.wants_steps = is_zip;
-                    let v = self.eval(&a.value, env)?.copied();
+                    self.wants_steps = takes_items;
+                    let mut v = self.eval(&a.value, env)?.copied();
+                    if takes_items && (self.has_method(&v, "next") || self.has_method(&v, "iter")) {
+                        v = Value::Steps(Steps::of(&self.items_of(v, &a.value.span)?, &a.value.span)?);
+                    }
                     argv.push((a.label.clone(), v));
                 }
                 // `x.pow 2` has its type at `x.pow`.
@@ -1529,8 +1533,10 @@ impl<'a> Interp<'a> {
             }
         }
         // An iterator has the methods of a Vector of its items (D264).
+        // So has a Range, if it doesn't have it itself.
         let is_own = !matches!(name, "clone" | "share" | "cmp" | "iter" | "next");
-        if is_own && (self.has_method(v, "next") || self.has_method(v, "iter")) {
+        let is_range = matches!(v, Value::Range(..)) && !builtins::is_range_method(name);
+        if is_own && (is_range || self.has_method(v, "next") || self.has_method(v, "iter")) {
             let items = self.items_of(v.clone(), span)?;
             let mut items = Value::Steps(Steps::of(&items, span)?);
             if !takes_steps(name) {

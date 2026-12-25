@@ -321,6 +321,11 @@ impl<'a> Lowerer<'a> {
                 let r = self.borrow(recv);
                 return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);
             }
+            "is_empty" => return std("items.is_empty", vec![self.items(recv, &t).0], ty),
+            "contains" if range => {
+                let x = self.arg_as(&a(0), &t);
+                return std("items.contains", vec![self.items(recv, &t).0, x], ty);
+            }
             // For `std/core/string.nz` only.
             "capacity" => {
                 let v = self.borrow(recv);
@@ -365,7 +370,14 @@ impl<'a> Lowerer<'a> {
                     "sort" if matches!(t, Ty::Int(_) | Ty::Char) => std("vector.sort_numbers", vec![v], Ty::Unit),
                     "sort" => std("vector.sort", vec![v], Ty::Unit),
                     "extend" => {
-                        let x = self.arg_as(&a(0), &vector(t));
+                        let more = match self.arg_type(&a(0)).strip() {
+                            Ty::Named(..) => {
+                                let x = self.arg(&a(0), None);
+                                Arg::Core(self.as_items(x))
+                            }
+                            _ => a(0),
+                        };
+                        let x = self.arg_as(&more, &vector(t));
                         let x = self.temp_mut(x);
                         self.core_vector("extend", vec![v, x], Ty::Unit, span)
                     }
@@ -430,6 +442,7 @@ impl<'a> Lowerer<'a> {
             }
             "zip" => {
                 let o = self.arg(&a(0), None);
+                let o = self.as_items(o);
                 let (Ty::Vector(u) | Ty::Range(u)) = o.ty.strip().clone() else { return self.no_std(name, span) };
                 let (other, oe) = self.items(o, &u);
                 let in_turn = is_lazy(&items) || is_lazy(&other);
@@ -501,6 +514,20 @@ impl<'a> Lowerer<'a> {
         let ty = Ty::Fn(vec![lent.clone()], bx(ret.clone()));
         let next = ex(Kind::Closure { params: vec![(walk, lent)], body: bx(body), moves: false }, ty, &span);
         Some(step("steps.next", vec![x, next], (**item).clone(), &span))
+    }
+
+    /// What an iterator gives, as a Vector. Another value stays as it is.
+    pub(super) fn as_items(&mut self, x: Expr) -> Expr {
+        if let (Some(RustTy::Iter(_)), Some((each, item))) = (x.from_rust(), lent_items(&x)) {
+            let (ty, span) = (x.ty.clone(), x.span.clone());
+            return collect(ex(Kind::Each(item, bx(each)), ty, &span));
+        }
+        let of = x.ty.strip().clone();
+        let Some(item) = self.rust_item(&of) else { return self.own_items(x.clone()).unwrap_or(x) };
+        let span = x.span.clone();
+        let x = self.own_as(x, &of);
+        let items = vector(self.taken(&item, &span));
+        collect(ex(Kind::Each(item, bx(x)), items, &span))
     }
 
     /// What the `iter` of a type gives.
