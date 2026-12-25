@@ -1,0 +1,36 @@
+trait Named
+  val name : &self -> String
+  default val loud : &self -> String
+
+  let loud &self = self.name.upper
+
+struct Cat
+  name: String
+  age: u32
+
+impl Named for Cat
+  let name &self = "cat"
+
+impl Cat
+  // One without a `self` is no method: it is `Cat.age`.
+  let age () : u32 = 3
+
+struct Dog
+  loud: bool
+
+impl Named for Dog
+  let name &self = "dog"
+
+struct Version deriving Ord, Clone
+  cmp: u32
+  clone: u32
+
+struct Walk
+  next: u32
+
+impl Iterator for Walk
+  type Item = u32
+
+  let next &mut self : u32? = None
+
+let main () = print "x"

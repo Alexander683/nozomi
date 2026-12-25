@@ -279,6 +279,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A field and a method with one name: `x.len` would be either (D310).
+    pub(super) fn check_field_names(&mut self, items: &[Stmt]) {
+        for item in items {
+            let Stmt::Struct(s) = item else { continue };
+            // A Rust type has the names it has.
+            if s.name.starts_with("Rust.") {
+                continue;
+            }
+            for (field, _) in &s.fields {
+                let is_it = |of: &String, f: &FnDef| *of == s.name && f.name == *field && f.receiver.is_some();
+                let own = self.method_defs.iter().find(|(of, f, _)| is_it(of, f)).map(|m| (m.1.span.clone(), None));
+                let traits = self.impls.get(&s.name).into_iter().flatten();
+                let has_it = |tr: &&String| match tr.as_str() {
+                    "Clone" | "Copy" => field == "clone",
+                    "Ord" => field == "cmp",
+                    tr => self.trait_val(tr, field).is_some_and(|v| v.receiver.is_some()),
+                };
+                let from_trait = || traits.into_iter().find(has_it).map(|tr| (s.span.clone(), Some(tr.clone())));
+                let Some((span, tr)) = own.or_else(from_trait) else { continue };
+                let of = crate::link::short_name(&s.name);
+                let from = tr.map(|tr| format!(" from `{}`", crate::link::short_name(&tr))).unwrap_or_default();
+                let message = format!("`{of}` has a field `{field}` and a method `{field}`{from}");
+                let e = self.error("field-method-clash", &span, message);
+                e.help = Some(format!("rename one of them: `x.{field}` could be either"));
+            }
+        }
+    }
+
     /// What a type can't both derive and have an `impl` for.
     fn check_derived(&mut self, imp: &ImplDef, tr: &str, of: &str) {
         if self.library.iter().any(|l| l.contains(&imp.span.start)) {

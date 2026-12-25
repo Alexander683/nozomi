@@ -646,7 +646,7 @@ impl<T> DoubleEndedIterator for Items<T> {
 impl std::ops::Deref for String {
     type Target = str;
     #[inline(always)]
-    fn deref(&self) -> &str { unsafe { std::str::from_utf8_unchecked(&self.f_bytes) } }
+    fn deref(&self) -> &str { unsafe { std::str::from_utf8_unchecked(&self.f_utf8) } }
 }
 impl Default for String { fn default() -> Self { String::new() } }
 /// `Folded` counts the length in, so nothing has to mark the end.
@@ -672,13 +672,13 @@ impl From<std::string::String> for String {
 const fn with_room(start: *mut u8, len: usize, room: usize) -> String {
     use std::marker::PhantomData as P;
     let block = super::Block { f_start: start_of(start), f_size: room, items: P };
-    String { f_bytes: Vector { f_block: block, f_count: len, items: P } }
+    String { f_utf8: Vector { f_block: block, f_count: len, items: P } }
 }
 
 /// The parts of a String for a loop, which come one at a time and stay where
 /// they are.
 pub fn string_each_char(text: &String) -> impl Iterator<Item = char> + '_ { text.as_str().chars() }
-pub fn string_each_byte(text: &String) -> impl Iterator<Item = u8> + '_ { text.f_bytes.iter().copied() }
+pub fn string_each_byte(text: &String) -> impl Iterator<Item = u8> + '_ { text.f_utf8.iter().copied() }
 pub fn string_each_word(text: &String) -> impl Iterator<Item = Lent<'_, String>> {
     let mut at = 0;
     std::iter::from_fn(move || {
@@ -749,10 +749,10 @@ pub fn lend_list<T>(x: &[T]) -> Lent<'_, Vector<T>> {
 pub fn text_from(text: std::string::String) -> String { text.into() }
 pub fn rust_text(text: String) -> std::string::String {
     // The bytes of a literal belong to the program.
-    if text.f_bytes.f_block.f_size == 0 { return std::string::String::from(&*text) }
+    if text.f_utf8.f_block.f_size == 0 { return std::string::String::from(&*text) }
     let mut text = text;
     // SAFETY: a Nozomi String is UTF-8.
-    unsafe { std::string::String::from_utf8_unchecked(rust_vec(std::mem::take(&mut text.f_bytes))) }
+    unsafe { std::string::String::from_utf8_unchecked(rust_vec(std::mem::take(&mut text.f_utf8))) }
 }
 pub fn vector_from<T>(items: Vec<T>) -> Vector<T> {
     use std::marker::PhantomData as P;

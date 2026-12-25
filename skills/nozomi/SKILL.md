@@ -518,6 +518,7 @@ value is marked with `!`, which isn't part of its name.
 | `5u32`, `x as u64` | `let n: u32 = 5`, `u64.from x` |
 | `&'a str`, `*x += 1` | `&String`, `x += 1` |
 | `let _ = f x` | `_ = f x` |
+| `let name &self` in a struct with a field `name` | another name: `cat.name` could be either |
 | `#[derive(Clone)]` | `struct Order deriving Clone` |
 | `let rec f x = …`, `let x = 1 in …` | `let f x = …`, and a new line |
 | `begin … end`, `x :: rest`, `fst p` | indentation, a loop, `p.0` |

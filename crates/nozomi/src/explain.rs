@@ -15,6 +15,7 @@ const PAGES: &[(&str, &str)] = &[
     ("changed-copy", include_str!("../explain/changed-copy.md")),
     ("data-race", include_str!("../explain/data-race.md")),
     ("duplicate-name", include_str!("../explain/duplicate-name.md")),
+    ("field-method-clash", include_str!("../explain/field-method-clash.md")),
     ("foreign-impl", include_str!("../explain/foreign-impl.md")),
     ("endless-type", include_str!("../explain/endless-type.md")),
     ("format-spec", include_str!("../explain/format-spec.md")),
