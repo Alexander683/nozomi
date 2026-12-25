@@ -139,7 +139,7 @@ pub enum NodeKind {
     Unsafe,
     /// `await expr` or a `.await` suffix.
     Await,
-    /// `try call` and its `else` label (D342).
+    /// `try call` and its `else` label.
     Try,
 
     // ---- types ----
@@ -147,9 +147,9 @@ pub enum NodeKind {
     Type,
     /// `&T` / `&mut T`.
     TypeRef,
-    /// `*mut T` / `*const T`: a raw pointer (D276).
+    /// `*mut T` / `*const T`: a raw pointer.
     TypePtr,
-    /// `{ log }`: the field view of a receiver (D85, D213).
+    /// `{ log }`: the field view of a receiver.
     FieldView,
     /// `[T]` / `[T; n]`.
     TypeArray,
@@ -157,7 +157,7 @@ pub enum NodeKind {
     TypeTuple,
     /// `A -> B`: the arrow chains a function type to the right.
     TypeArrow,
-    /// `T?`: an optional type (D170).
+    /// `T?`: an optional type.
     TypeOptional,
 
     // ---- patterns ----

@@ -1,4 +1,4 @@
-//! `await`, tasks, and what runs futures side by side (D285-D291).
+//! `await`, tasks, and what runs futures side by side.
 
 use super::*;
 
@@ -156,7 +156,7 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// `f &x` is `f x` (D256): both lend `x` itself.
+/// `f &x` is `f x`: both lend `x` itself.
 fn written_borrow(x: &mut Expr) {
     let Kind::Ref(value) = &mut x.kind else { return };
     if let Kind::Deref(again) = &mut value.kind {

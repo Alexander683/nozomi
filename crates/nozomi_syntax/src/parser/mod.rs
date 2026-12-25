@@ -97,7 +97,7 @@ struct Parser<'s> {
     /// statement in the tree, not an operand.
     statement_at: usize,
     /// The next `else` belongs to the `if` or `let` being parsed, not to a
-    /// `try` inside it (D342).
+    /// `try` inside it.
     else_taken: bool,
     /// Between the brackets of `xs[…]`, where a range needs no end.
     in_index: bool,

@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use super::*;
 use crate::tree::Tree;
 
-/// A read-only borrow is not written at the call
-/// (D256): `report order carrier`, `Response::json .Ok user`,
+/// A read-only borrow is not written at the call:
+/// `report order carrier`, `Response::json .Ok user`,
 /// `apply_discount &mut order 10` — `&mut` is always written, and a written
 /// `&` on a read-only argument is non-canonical. Every `Prefix` whose
 /// operator token is `&`, whose next non-trivia token is not `mut`, and which
@@ -57,7 +57,7 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
             continue;
         };
         // The operand is the next non-trivia child; `mut` after the `&` is
-        // the mutable borrow, which is always written (D256).
+        // the mutable borrow, which is always written.
         let Some(operand) = children
             .iter()
             .copied()
@@ -117,16 +117,16 @@ fn takes_anything(tree: &Tree) -> HashSet<&str> {
     names
 }
 
-/// Pass 0: `Box::new` around a recursive enum's payload is removed
-/// (D278). A recursive enum writes its allocation once, in the
+/// Pass 0: `Box::new` around a recursive enum's payload is removed.
+/// A recursive enum writes its allocation once, in the
 /// declaration: a payload declared `Box<Expr>` is built as
-/// `.Add left right` with no `Box::new` (D77's amendment). The guard is
+/// `.Add left right` with no `Box::new`. The guard is
 /// file-local, like `variant_path_removal`'s: the file must declare a
 /// recursive enum — an `EnumItem` whose `EnumVariant` carries the tokens
-/// `Box`, `<`, the enum's own name, `>` in a row (D182 payloads are flat
+/// `Box`, `<`, the enum's own name, `>` in a row (payloads are flat
 /// tokens inside the `EnumVariant`, no `Type` node) — and then every
 /// `Box::new` call in the file loses its `Box::new`, because the
-/// formatter cannot see which values are payloads (the D256 precedent:
+/// formatter cannot see which values are payloads (like other passes,
 /// the rule is syntactic). A comment or a line break in the gap between
 /// `new` and the argument keeps the author's spelling (the rewrite would
 /// eat it).
@@ -134,7 +134,7 @@ fn takes_anything(tree: &Tree) -> HashSet<&str> {
 /// `Box::new(x)` is already the juxtaposed `Box::new x`) and after
 /// `call_borrow_removal` (so `Box::new &x` is already `Box::new x`),
 /// and before `atom_paren_removal`, so `Box::new (5)` becomes `(5)` and
-/// then `5` (D210: parens around an atom go).
+/// then `5` (parens around an atom go).
 pub(super) fn box_new_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -252,8 +252,8 @@ pub(super) fn box_new_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: parentheses around an atom are removed (D210: "parentheses
-/// around an atom" is `non-canonical`): `let n = (42)` becomes
+/// Pass 0: parentheses around an atom are removed (they are
+/// `non-canonical`): `let n = (42)` becomes
 /// `let n = 42`, `(a.b)` becomes `a.b` and `(pool.share())` becomes
 /// `pool.share()`.
 ///
@@ -263,9 +263,9 @@ pub(super) fn box_new_removal(source: &str) -> String {
 /// literal token. A juxtaposed call inside the parens (`(foo x)`,
 /// `(Time::now ())`) has two children — the callee `Path` and its `Arg` —
 /// so it keeps them, as does every non-atom (`(-1)`, `(w + 1)`), empty
-/// `()` (D298) and `(+)`.
+/// `()` and `(+)`.
 ///
-/// Callee position keeps the parens too (D210: `(self.on_click) event`
+/// Callee position keeps the parens too (`(self.on_click) event`
 /// calls the closure in the field, and without the parens the dot would
 /// bind `on_click` as a method call). The guard is syntactic: the
 /// `Parens` sits inside a `Path` whose siblings include an `Arg` (the
@@ -357,7 +357,7 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
             continue;
         }
         // Callee position keeps the parens: a `Path` that holds the
-        // `Parens` has a sibling `Arg` (D210's `(self.on_click) event` —
+        // `Parens` has a sibling `Arg` (as in `(self.on_click) event` —
         // the parser wraps the parens in a `Path`, and the juxtaposed
         // argument is a sibling of that wrapper). The `Parens` itself may
         // also sit beside an `Arg` when its parent is not a `Path`.
@@ -387,7 +387,7 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
     apply_edits(source, edits)
 }
 
-/// Pass 0: `.iter()` removal (D264, D80/D275). Collections offer every
+/// Pass 0: `.iter()` removal. Collections offer every
 /// iterator method directly, so `.iter()` before them is
 /// non-canonical — `orders.iter().map(f)` becomes `orders.map(f)` — and
 /// `for … in` already borrows its place, so `.iter()` before a `for`
@@ -397,17 +397,14 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
 /// `.` and the name token, and a touching `()` opens an `Arg` inside that
 /// `Member`. The pass removes the whole `.iter()` when
 /// - the next token after the `()` is a `.` (the chain continues with an
-///   iterator method, D264), or
+///   iterator method), or
 /// - the `.iter()` call is the last element of a `Path` that is a direct
-///   child of a `ForStmt` (the `for`'s collection, D80/D275).
+///   child of a `ForStmt` (the `for`'s collection).
 ///
 /// A bare `xs.iter()` bound to a name or used as a value elsewhere stays
-/// as the author wrote it: the docs only spell the two removals above
-/// (D264: "writing `.iter()` before them is non-canonical"; D80/D275 list
-/// `for`). `.iter_mut()` before `for` is its own rewrite below; `.into_iter()`
-/// before `for` is still unowned (D275 implies `move place`, since a call
-/// result is consumed and `move place` consumes — the docs' machine-rewrite
-/// list only names `iter`/`iter_mut`, so it waits for its session).
+/// as the author wrote it: only the two removals above are part of the one
+/// spelling. `.iter_mut()` and `.into_iter()` before `for` have their own
+/// rewrites below.
 pub(super) fn iter_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -496,7 +493,7 @@ pub(super) fn iter_removal(source: &str) -> String {
     apply_edits(source, edits)
 }
 
-/// `.iter_mut()` before a `for` collection (D275).
+/// `.iter_mut()` before a `for` collection.
 ///
 /// `for x in xs` borrows the place, `for x in &mut xs` borrows it mutably,
 /// so `.iter_mut()` before a `for` collection becomes `&mut place`:
@@ -506,27 +503,25 @@ pub(super) fn iter_removal(source: &str) -> String {
 /// inserts `&mut ` touching the place's first token, so `&mut cart.items`
 /// keeps one touching spelling.
 ///
-/// Only the `for`-collection spelling is canonical: the docs' machine list
-/// says "`.iter_mut()` before `for` becomes `&mut place`" and gives no
-/// chain case (unlike `.iter()`, D264), so `xs.iter_mut().map(f)` and a
+/// Only the `for`-collection spelling is rewritten: there is no chain case
+/// (unlike `.iter()`), so `xs.iter_mut().map(f)` and a
 /// bare `xs.iter_mut()` keep their spelling.
 pub(super) fn iter_mut_removal(source: &str) -> String {
     member_call_removal(source, "iter_mut", "&mut ")
 }
 
-/// `.into_iter()` before a `for` collection (D275).
+/// `.into_iter()` before a `for` collection.
 ///
 /// `move place` consumes the place, so `.into_iter()` before a `for`
 /// collection becomes `move place`: `for item in orders.into_iter()` →
 /// `for item in move orders`. Same shape and the same `for`-only
-/// restriction as `iter_mut_removal` — the machine list gives `.into_iter()`
-/// only the `for` case, so `orders.into_iter().map(f)` and a bare
+/// restriction as `iter_mut_removal`, so `orders.into_iter().map(f)` and a bare
 /// `orders.into_iter()` keep their spelling.
 pub(super) fn into_iter_removal(source: &str) -> String {
     member_call_removal(source, "into_iter", "move ")
 }
 
-/// The shared walk for the two `for`-collection member removals (D275): a
+/// The shared walk for the two `for`-collection member removals: a
 /// `Member` named `method` whose only argument is an empty `()` and which is
 /// the last non-trivia child of a `Path` that is a direct child of a
 /// `ForStmt` gets the `.method()` removed and `insert` put touching the
@@ -573,7 +568,7 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
         let close = tree.node(*close);
 
         // The member is the last non-trivia child of a `Path` that is a
-        // direct child of a `ForStmt` (the `for`'s collection, D275).
+        // direct child of a `ForStmt` (the `for`'s collection).
         let parent = parent_of_node(tree, id);
         if parent == u32::MAX || tree.node(parent).kind != NodeKind::Path {
             continue;
@@ -600,7 +595,7 @@ pub(super) fn member_call_removal(source: &str, method: &str, insert: &str) -> S
     apply_edits(source, edits)
 }
 
-/// `match &x` becomes `match x` (D275/D78). A place
+/// `match &x` becomes `match x`. A place
 /// after `match` is borrowed, so the shared borrow `&` is redundant; `&mut`
 /// (the mutable borrow) and `move` (the consume) are the canonical spellings
 /// and stay. When the first non-trivia child after the `match` token of a
@@ -648,7 +643,7 @@ pub(super) fn match_borrow_removal(source: &str) -> String {
         }) else {
             continue; // a `*`, `-` or `!` prefix, not a borrow
         };
-        // `&mut place` borrows the place mutably (D275): the `mut` stays.
+        // `&mut place` borrows the place mutably: the `mut` stays.
         let mut_kept = pre_children
             .iter()
             .skip(amp_idx + 1)

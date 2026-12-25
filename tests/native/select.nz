@@ -1,4 +1,4 @@
-// `select` waits for the first of several events (D291).
+// `select` waits for the first of several events.
 
 let async sum_of (jobs: &Channel<u32>) (stop: &Channel<bool>) : Result<u32, Channel.Error> =
   let mut sum: u32 = 0

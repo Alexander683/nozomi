@@ -1,4 +1,4 @@
-//! Rust crates, for `use Rust.regex.Regex` (D308).
+//! Rust crates, for `use Rust.regex.Regex`.
 //!
 //! `package.toml` lists the crates. `cargo.rs` builds them and asks `rustdoc`
 //! what is in them, `docs.rs` reads its answer, and `import.rs` turns what the

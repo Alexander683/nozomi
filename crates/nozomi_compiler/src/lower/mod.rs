@@ -2,7 +2,7 @@
 //!
 //! - **Generics:** each function is copied once per set of argument types.
 //!   Only the functions of `std/core/vector.nz` stay generic.
-//! - **Borrow modes (D196):** a parameter without an annotation starts as a
+//! - **Borrow modes:** a parameter without an annotation starts as a
 //!   read-only borrow. When its body changes it, it becomes `&mut`; when its
 //!   body moves it, it is taken by value. The whole program is lowered again
 //!   until no mode changes.
@@ -498,7 +498,7 @@ fn diverges(e: &Expr) -> bool {
     matches!(e.kind, Kind::Return(_) | Kind::Break | Kind::Continue | Kind::Todo)
 }
 
-/// `[align][width][.precision][?|x]` (D315). A width such as `05` fills up with
+/// `[align][width][.precision][?|x]`. A width such as `05` fills up with
 /// zeros, which is the alignment `0`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spec {

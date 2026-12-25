@@ -3,7 +3,7 @@ let widen (bytes: &u8x4) = u32x4.from bytes
 
 let main () =
   let bytes = u8x4.load [250, 5, 128, 0] 0
-  // `nozomi fmt` removes this `&` outside of a text (D256).
+  // `nozomi fmt` removes this `&` outside of a text.
   print "#{u32x4.from &bytes:?} #{widen bytes:?}"
   let mut a = i32x4.all 1
   let b = i32x4.all 3

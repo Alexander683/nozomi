@@ -16,7 +16,7 @@ impl<'a> Lowerer<'a> {
         true
     }
 
-    /// A `move fun` takes the variables it uses, or copies them (D79).
+    /// A `move fun` takes the variables it uses, or copies them.
     pub(super) fn take_captures(&mut self, closure: &'a crate::ast::Expr) {
         let mut names = Vec::new();
         check::names_in(closure, &mut names);
@@ -357,7 +357,7 @@ impl<'a> Lowerer<'a> {
         let (ty, span) = (Ty::RefMut(bx(e.ty.clone())), e.span.clone());
         ex(Kind::RefMut(bx(e)), ty, &span)
     }
-    /// What `match` and `for` do with a place (D275): borrow it, or copy a
+    /// What `match` and `for` do with a place: borrow it, or copy a
     /// `Copy` value.
     pub(super) fn borrow_place(&mut self, e: Expr) -> Expr {
         if !is_place(&e) {

@@ -1,5 +1,5 @@
 
-// ---- `Net` (D123): sockets that don't block, and the system telling which
+// ---- `Net`: sockets that don't block, and the system telling which
 // of them can go on. `std/net.nz` holds a socket as a pointer to its `Socket`.
 
 use std::io;
@@ -146,7 +146,7 @@ pub fn net_message() -> String { PROBLEM.with(|p| p.borrow().1.clone().into()) }
 
 // ---- what `std/net.nz` calls
 
-/// All cores can share a listener (D127). Each of them has a `Socket` for it,
+/// All cores can share a listener. Each of them has a `Socket` for it,
 /// from the first time it accepts.
 struct Listener { socket: TcpListener, number: usize }
 thread_local! { static LISTENERS: RefCell<Vec<(usize, Rc<Socket>)>> = const { RefCell::new(Vec::new()) }; }

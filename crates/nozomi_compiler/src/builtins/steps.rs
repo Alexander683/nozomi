@@ -1,6 +1,5 @@
 //! The steps of a chain such as `xs.filter f |> .map g |> .sum`. As in a built
-//! program, each item goes through all of them before the next one starts
-//! (D264).
+//! program, each item goes through all of them before the next one starts.
 
 use super::{as_place, err, Span};
 use crate::eval::{Interp, R};

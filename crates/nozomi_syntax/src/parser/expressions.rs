@@ -99,7 +99,7 @@ impl Parser<'_> {
                 p.bump();
                 p.binary(prec + 1)
             })?;
-            // `>>` between functions is composition (D329); the run time
+            // `>>` between functions is composition; the run time
             // decides, since both read the same.
             lhs = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span: self.span_from(start) };
         }
@@ -167,7 +167,7 @@ impl Parser<'_> {
         })
     }
 
-    /// Does the next token start a juxtaposed argument (D169)?
+    /// Does the next token start a juxtaposed argument?
     pub(super) fn starts_arg(&self) -> bool {
         let t = self.peek();
         if t.touches {
@@ -221,7 +221,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `assert` takes the whole expression after it (D421).
+    /// `assert` takes the whole expression after it.
     fn assert_call(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         let callee = self.node(NodeKind::Path, |p| {
@@ -263,7 +263,7 @@ impl Parser<'_> {
             },
         )?;
         e = self.with_args(e, start)?;
-        // Leading-dot lines continue the chain on the result (D311, D335).
+        // Leading-dot lines continue the chain on the result.
         while self.at_leading_method() {
             e = self.node(NodeKind::Arg, |p| {
                 p.node(NodeKind::Path, |p| {
@@ -303,8 +303,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `.name` where an expression is expected: a function of one argument
-    /// (D320, D322).
+    /// `.name` where an expression is expected: a function of one argument.
     pub(super) fn at_shorthand(&self) -> bool {
         self.at_p(Punct::Dot) && self.peek_at(1).kind == K::Ident && !is_upper(self.text_of(self.peek_at(1)))
     }
@@ -355,7 +354,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `load("a").await` is `await load "a"` (D209).
+    /// `load("a").await` is `await load "a"`.
     fn late_await(&mut self, e: &Expr, start: usize) {
         let word = e.span.end..self.span_from(start).end;
         let before = self.toks[..self.pos].iter().rev().find(|t| t.span.end <= start);
@@ -370,7 +369,7 @@ impl Parser<'_> {
         self.mistake(word, "`await` comes first", "write `await load \"a\"`", edits);
     }
 
-    /// `log("hi")`: not canonical, and groups as if spaced (D333).
+    /// `log("hi")`: not canonical, and groups as if spaced.
     pub(super) fn paren_call(&mut self, e: Expr, start: usize) -> PResult<Expr> {
         let value = self.node(NodeKind::Arg, |p| p.with_else_taken(false, |p| p.group(true)))?;
         Ok(Expr { kind: ExprKind::Call(Box::new(e), vec![Arg { label: None, value }]), span: self.span_from(start) })
@@ -464,8 +463,8 @@ impl Parser<'_> {
         Ok(Expr { kind, span: self.span_from(start) })
     }
 
-    /// `try call`, `try call else "context"`, `try call else .Variant payload`
-    /// (D342). It takes the whole call to its right, as `await` does.
+    /// `try call`, `try call else "context"`, `try call else .Variant payload`.
+    /// It takes the whole call to its right, as `await` does.
     pub(super) fn try_expr(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         self.bump(); // try
@@ -615,7 +614,7 @@ impl Parser<'_> {
                     && self.peek_at(1).touches
                     && self.text_of(self.peek_at(1)).starts_with('"') =>
             {
-                // A tagged string: `sql"…"` (D316).
+                // A tagged string: `sql"…"`.
                 let tag = self.bump_text();
                 let t = self.bump();
                 let parts = self.string_parts(t.span.start + 1, t.span.end - 1, false)?;
@@ -648,7 +647,7 @@ impl Parser<'_> {
                 ExprKind::Todo
             }
             K::P(Punct::Question) if self.peek_at(1).kind == K::P(Punct::Question) => {
-                // `???`, a typed hole (D336).
+                // `???`, a typed hole.
                 while self.at_p(Punct::Question) {
                     self.bump();
                 }
@@ -923,7 +922,7 @@ impl Parser<'_> {
     }
 
     /// `( … )`: unit, an operator as a function, a group or a tuple. A
-    /// group holding `_` is a closure (D321).
+    /// group holding `_` is a closure.
     pub(super) fn group(&mut self, args: bool) -> PResult<Expr> {
         let start = self.peek().span.start;
         self.bump(); // (

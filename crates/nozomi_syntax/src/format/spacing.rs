@@ -7,7 +7,7 @@ use super::*;
 /// before taking the operator; whitespace trivia that preceded the operator
 /// lands inside the node, ahead of it), so the tree names the operator's role
 /// without the formatter re-deriving precedence: a `BinOp` operator always
-/// gets one space on both sides (D210), a `Prefix` operator keeps what the
+/// gets one space on both sides, a `Prefix` operator keeps what the
 /// author wrote.
 ///
 /// A gap is rewritten only when both neighbouring tokens sit on the same line
@@ -81,7 +81,7 @@ pub(super) fn operator_spacing(source: &str) -> String {
 }
 
 /// Pass 0: spacing in match arm heads, or-patterns, closures and type
-/// arrows (D141, D291, D182, D199/D215).
+/// arrows.
 ///
 /// An arm's structural tokens are direct token children of the `Arm` node:
 /// the `|` that opens it, the `when` guard keyword, the `<-` of a `select`
@@ -89,7 +89,7 @@ pub(super) fn operator_spacing(source: &str) -> String {
 /// the `->` before the body. Each gets one space on both sides, except the
 /// two halves of `<-`, which touch. The pattern, guard expression, channel
 /// expression and body are nodes of their own, so their inner spacing is
-/// other sessions' work.
+/// other passes' work.
 ///
 /// The same goes for **or-patterns**: a `|` inside a tuple pattern
 /// (`(.Hr | .Si | .At, [only])`) is a direct token child of the `OrPattern`
@@ -150,7 +150,7 @@ pub(super) fn arm_spacing(source: &str) -> String {
                 if prev.line == op.line {
                     let gap = &source[prev.range.end..op.range.start];
                     if gap.chars().all(|c| c == ' ' || c == '\t') {
-                        // The two halves of `<-` touch (D291); everything
+                        // The two halves of `<-` touch; everything
                         // else gets one space before it.
                         let before_is_channel = t == "-" && &source[prev.range.clone()] == "<";
                         let replacement = if before_is_channel { "" } else { " " };
@@ -187,7 +187,7 @@ pub(super) fn arm_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: spacing around commas (D145, D210). A comma gets no space before
+/// Pass 0: spacing around commas. A comma gets no space before
 /// it and exactly one space after it. Commas are self-describing tokens, so
 /// the pass works on the lexed tokens alone, with no tree.
 ///
@@ -232,14 +232,14 @@ pub(super) fn comma_spacing(source: &str) -> String {
 /// Pass 0: spacing around colons. The canonical spelling depends on the
 /// colon's role, and the tree names the role by the colon's parent — the
 /// colon is a direct token child of the node that owns it:
-/// - a `val` line (`val cost : &[u8] -> usize`, D199) and a definition's
-///   result annotation (`let subtotal (items: &[Item]) : Money =`, D212)
+/// - a `val` line (`val cost : &[u8] -> usize`) and a definition's
+///   result annotation (`let subtotal (items: &[Item]) : Money =`)
 ///   put **one space on both sides** of the colon;
 /// - a label's colon — `~port:u16` in a parameter list or a `val` line,
-///   `~port:6543` at a call (D158/D199/D216) — **touches on both sides**;
-/// - every other colon — a binding's type annotation (`let n: u32`, D44),
+///   `~port:6543` at a call — **touches on both sides**;
+/// - every other colon — a binding's type annotation (`let n: u32`),
 ///   a struct field, a struct-literal field, a parameter annotation
-///   (`(items: Type)`, D212), a `const` item and a generics bound
+///   (`(items: Type)`), a `const` item and a generics bound
 ///   (`<T: Bound>`) — gets **no space before it and exactly one space
 ///   after it**.
 ///
@@ -279,14 +279,14 @@ pub(super) fn colon_spacing(source: &str) -> String {
                 && lexed.tokens[index - 1].kind == TokenKind::Ident
                 && lexed.tokens[index - 2].kind == TokenKind::Punct(Punct::Tilde);
             let (before, after) = if is_label {
-                // `~port:u16` (D199), `~port:6543` (D158): both touch.
+                // `~port:u16`, `~port:6543`: both touch.
                 ("", "")
             } else {
                 match parent_kind {
-                    // `val name : type` (D199) and a definition's result
-                    // annotation after its parameters (D212).
+                    // `val name : type` and a definition's result
+                    // annotation after its parameters.
                     NodeKind::ValLine | NodeKind::Def => (" ", " "),
-                    // Everything else: `let n: u32` (D44), struct and
+                    // Everything else: `let n: u32`, struct and
                     // literal fields, parameter annotations, `const`,
                     // `<T: Bound>`.
                     _ => ("", " "),
@@ -317,21 +317,21 @@ pub(super) fn colon_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: spacing around `=` (D44, D216). Every `=` whose role the tree
+/// Pass 0: spacing around `=`. Every `=` whose role the tree
 /// names by its parent — the `=` is a direct token child of the owning
 /// node — gets exactly one space on both sides:
-/// - a binding's value (`let n = 5`, D44) — `LetStmt`;
+/// - a binding's value (`let n = 5`) — `LetStmt`;
 /// - a definition's body (`let f x = …`) — `Def`;
 /// - a `const` item's value — `ConstItem`;
 /// - a `type`/`distinct` alias — `TypeAlias`;
-/// - a labelled parameter's default (`~port:u16 = 5432`, D216; `~(workers
+/// - a labelled parameter's default (`~port:u16 = 5432`; `~(workers
 ///   = 4)`) — `LabeledParam`.
 ///
 /// An `AssignStmt`'s `=` (`x = y`, `count += 1`) belongs to the operator
 /// spacing pass already; `==` is its own token. The same constraints as
 /// the other spacing passes: a gap is rewritten only when both neighbouring
 /// tokens sit on the same line and the gap holds nothing but spaces and
-/// tabs — an `=` at the end of a line (D204: the line ends in `=` opens a
+/// tabs — an `=` at the end of a line (a line that ends in `=` opens a
 /// block) keeps its break, and a gap holding a comment keeps its bytes.
 pub(super) fn equals_spacing(source: &str) -> String {
     let parse = crate::parse(source);
@@ -383,7 +383,7 @@ pub(super) fn equals_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: spacing around braces (D198). Braces mean only named fields —
+/// Pass 0: spacing around braces. Braces mean only named fields —
 /// a block never uses `{` — and every named-field group gets exactly one
 /// space before a `{` that is not at the start of a line, one space after
 /// a `{` and one space before a `}`. This covers struct literals
@@ -391,7 +391,7 @@ pub(super) fn equals_spacing(source: &str) -> String {
 /// record patterns (`| .Rect { width, height }`), field views
 /// (`&mut self { log }`) and closure pattern parameters (`fun { x, .. }`).
 /// Braces are self-describing tokens, so the pass works on the lexed
-/// tokens alone, with no tree; `#{…}` is one lexer token (D302) and is
+/// tokens alone, with no tree; `#{…}` is one lexer token and is
 /// never touched.
 ///
 /// The same constraints as the other spacing passes: a gap is rewritten
@@ -446,7 +446,7 @@ pub(super) fn brace_spacing(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: spacing around path separators and dots (D210).
+/// Pass 0: spacing around path separators and dots.
 ///
 /// A path's `::` touches on both sides — `sqlite::sqlite3` is written
 /// touching everywhere, and the turbofish `::<T>` too. A dot touches
@@ -455,7 +455,7 @@ pub(super) fn brace_spacing(source: &str) -> String {
 /// what follows.
 ///
 /// The left side is the author's: `users.map .name` passes `.name` and
-/// `status: .Paid` names a variant (D320), so a space there has a meaning.
+/// `status: .Paid` names a variant, so a space there has a meaning.
 ///
 /// The same line-only constraints as the other spacing passes: a gap is
 /// rewritten only when both neighbouring tokens sit on the same line and
@@ -514,12 +514,12 @@ pub(super) fn dot_colon_spacing(source: &str) -> String {
 
 /// Pass 0: spacing around the `in`, `else` and `then` keywords.
 ///
-/// All get exactly one space on both sides: `for item in items` (D146),
-/// a `let … = … in` body opener (D202/D204), `if c then a else b` and
-/// `if c then` with the `then` alone (D204 — `then` is one of
+/// All get exactly one space on both sides: `for item in items`,
+/// a `let … = … in` body opener, `if c then a else b` and
+/// `if c then` with the `then` alone (`then` is one of
 /// the block-opening words). The same line-only constraints as the other
-/// spacing passes: an `in`, `else` or `then` at the end of a line (D204:
-/// it opens a block) keeps its break, and a gap holding a comment keeps
+/// spacing passes: an `in`, `else` or `then` at the end of a line (it
+/// opens a block) keeps its break, and a gap holding a comment keeps
 /// its bytes. A leading keyword on a line keeps its indent (the gap
 /// crosses the line).
 pub(super) fn keyword_spacing(source: &str) -> String {

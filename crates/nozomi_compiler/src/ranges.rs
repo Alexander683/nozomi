@@ -1,4 +1,4 @@
-//! Finds the arithmetic that can't overflow, which needs no check (D237).
+//! Finds the arithmetic that can't overflow, which needs no check.
 //!
 //! It goes through each function once, in the order the program runs, and
 //! keeps the least and the greatest value that each whole number can have:

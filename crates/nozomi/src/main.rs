@@ -14,8 +14,8 @@
 //! formats broken code too.
 //!
 //! `nozomi run <file.nz> [args…]` — run a program with the interpreter
-//! (`nozomi_compiler::eval`); the arguments after the file go to `main`
-//! (D317). `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
+//! (`nozomi_compiler::eval`); the arguments after the file go to
+//! `main`. `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
 //! the compiler's laid-out tokens. `run` type-checks first and refuses a
 //! program with type errors. A program that uses Rust crates or `par for` is
 //! built and run instead: the interpreter can't call Rust, and has one thread.
@@ -31,7 +31,7 @@
 //!
 //! `nozomi build <file.nz> [-o <program>] [--debug]` — compile a program to a
 //! native binary, next to the file unless `-o` names a place. It goes through
-//! Rust, so it needs `rustc` (D341). `--rust` prints the Rust instead.
+//! Rust, so it needs `rustc`. `--rust` prints the Rust instead.
 //!
 //! `nozomi test [file or folder…] [name…]` — run the functions with `#[test]`
 //! (`testing.rs`).
@@ -243,7 +243,7 @@ fn exit_code(ok: bool) -> ExitCode {
 }
 
 /// Print a draft of a module's `.nzi`. The one it has decides what is public,
-/// so `--all` must ask for the rest (D157).
+/// so `--all` must ask for the rest.
 fn interface_command(args: &[String]) -> ExitCode {
     let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
     let ([path], true) = (files.as_slice(), flags.iter().all(|f| *f == "--all")) else {

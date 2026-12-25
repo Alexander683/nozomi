@@ -99,7 +99,7 @@ impl std::fmt::Display for Ty {
             Ty::Atomic(t) => write!(f, "Atomic<{t}>"),
             Ty::Future(t) => write!(f, "async {t}"),
             Ty::Tasks(t) => write!(f, "Tasks<{t}>"),
-            // `&T?` is an option with a borrow inside (D140).
+            // `&T?` is an option with a borrow inside.
             Ty::Option(t) if matches!(**t, Ty::RefMut(_) | Ty::Fn(..)) => write!(f, "({t})?"),
             Ty::Option(t) => write!(f, "{t}?"),
             Ty::Result(t, e) => write!(f, "Result<{t}, {e}>"),
@@ -319,7 +319,7 @@ pub struct Field {
     pub name: String,
     pub ty: Ty,
     /// The type contains itself through this field, so all the fields of its
-    /// struct or variant are stored together, in one box (D278).
+    /// struct or variant are stored together, in one box.
     pub boxed: bool,
 }
 
@@ -346,7 +346,7 @@ pub struct Function {
     pub own_fields: OwnFields,
 }
 
-/// The fields of `self` that a call of a method borrows (D213).
+/// The fields of `self` that a call of a method borrows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OwnFields {
     /// The ones it uses.
@@ -536,7 +536,7 @@ pub enum Kind {
     Ref(Box<Expr>),
     RefMut(Box<Expr>),
 
-    /// Arithmetic on two numbers of one type; overflow traps (D75). `true`
+    /// Arithmetic on two numbers of one type; overflow traps. `true`
     /// when `ranges.rs` shows that it can't happen.
     Arith(BinOp, Box<Expr>, Box<Expr>, bool),
     /// Both operands are references.
@@ -632,7 +632,7 @@ pub struct Arm {
 }
 
 /// A pattern. How it binds follows from the matched value: a value is taken
-/// apart, a reference gives references (and copies of `Copy` values, D276).
+/// apart, a reference gives references (and copies of `Copy` values).
 #[derive(Debug, Clone)]
 pub enum Pat {
     Wild,

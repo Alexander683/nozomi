@@ -1,4 +1,4 @@
-// A `par for` that waits: each thread runs the tasks of its items (D123).
+// A `par for` that waits: each thread runs the tasks of its items.
 
 let async echo (socket: Net.TcpStream) : Result<(), Net.Error> =
   let mut buffer = []

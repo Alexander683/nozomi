@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Not a trait: the constraint on the `T` of an `Atomic<T>` (D343).
+/// Not a trait: the constraint on the `T` of an `Atomic<T>`.
 pub(super) const ATOMIC: &str = "atomic";
 
 pub const RACE_HELP: &str = "count in an `Atomic`, or change the item itself with `par for mut`";

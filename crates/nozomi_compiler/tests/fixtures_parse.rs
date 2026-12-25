@@ -15,7 +15,7 @@ fn doc_fixtures_parse_to_ast() {
     let mut failures = Vec::new();
     for path in &paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // The decision log keeps old syntax (D339's note).
+        // This one keeps old syntax on purpose.
         if name == "doc-decisions.nz" {
             continue;
         }

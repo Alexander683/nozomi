@@ -195,8 +195,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Nothing takes this value, so there shouldn't be one (D121).
-    /// A bare `next` that names nothing, in a loop: `continue` before D420.
+    /// Nothing takes this value, so there shouldn't be one.
+    /// A bare `next` that names nothing, in a loop: the old `continue`.
     pub(super) fn is_old_next(&mut self, e: &Expr) -> bool {
         let is_old = matches!(&e.kind, ExprKind::Name(n) if n == "next")
             && matches!(self.jumps, Jumps::InLoop | Jumps::InInnerLoop)
@@ -228,13 +228,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Is `m[k]` a place on a value of this type (D267)?
+    /// Is `m[k]` a place on a value of this type?
     pub(super) fn has_entries(&self, ty: &str) -> bool {
         ty == "Map" || self.sorted_map.as_deref() == Some(ty)
     }
 
     /// The type of an assignment target. `m[k]` is a place on a Map or a
-    /// SortedMap (D267), unlike a read.
+    /// SortedMap, unlike a read.
     pub(super) fn place(&mut self, target: &'a Expr) -> Ty {
         if let ExprKind::Index(base, idx) = &target.kind {
             let bt = self.infer(base);
@@ -263,7 +263,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type an assignment changes: `held += 1` on a `MutexGuard<i32>`
-    /// changes the `i32`, because a name stands for its place (D276).
+    /// changes the `i32`, because a name stands for its place.
     fn assigned(&mut self, target: Ty, op: Option<BinOp>, value: &Ty, span: &Span) -> Ty {
         if self.is_open(&target) {
             self.solve(false);
@@ -286,7 +286,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The receiver of a method that changes it: `m[k].push x` starts with
-    /// an empty Vector when `k` is new (D267).
+    /// an empty Vector when `k` is new.
     pub(super) fn entry(&mut self, e: &'a Expr) -> Ty {
         if let ExprKind::Index(base, idx) = &e.kind {
             let bt = self.infer(base);

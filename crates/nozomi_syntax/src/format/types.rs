@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// Rewrites **`Option<T>` → `T?`** (D140: "`T?` is the one
-/// spelling of `Option<T>`"). The rewrite finds every `Option` ident that
+/// Rewrites **`Option<T>` → `T?`**, the one spelling of an optional
+/// type. The rewrite finds every `Option` ident that
 /// opens a generics list in a type position and replaces `Option<inner>`
 /// with `inner?`. Two tree shapes carry the list: a `Generics` node after
 /// the `Option` token (annotations, `val` lines, fields, parameters, alias
@@ -14,7 +14,7 @@ use super::*;
 /// - the parent must be a type position. A declaration name (`struct
 ///   Option<T>`, `type Option<T> = …`, `let Option<T> x`) and an expression
 ///   path (`let y = Option<User>`, `use Option<User>`) keep their spelling —
-///   D140's rewrite is "Option<User> in a type".
+///   the rewrite is only for types.
 /// - `::` before `Option` makes it a path segment (`std::Option<User>`):
 ///   the segment keeps its path (see below).
 /// - the list must hold one argument: a top-level comma (`Option<A, B>`) is
@@ -23,8 +23,8 @@ use super::*;
 ///   rewrite would eat it); block comments are tokens until the lexer makes
 ///   them trivia, and survive inside the replacement.
 ///
-/// D140: "`?` applies to the whole type before it, so `&User?` is an
-/// optional reference, and a reference to an option is written `&(User?)`".
+/// `?` applies to the whole type before it, so `&User?` is an
+/// optional reference, and a reference to an option is written `&(User?)`.
 /// `&Option<User>` is a reference to an option, so under `&`/`*mut`/`*const`
 /// the replacement is parenthesised: `&(User?)`.
 ///
@@ -37,7 +37,7 @@ use super::*;
 /// `std::Option<User>` keeps its path — the rewrite replaces the
 /// `Option` ident with a suffix on its argument, which does not compose with
 /// a path segment (`std::User?` would read as the optional `std::User`, a
-/// different type). The docs spell only the bare `Option<User>`.
+/// different type). Only the bare `Option<User>` is rewritten.
 pub(super) fn optional_type_removal(source: &str) -> String {
     let mut current = source.to_string();
     for _ in 0..1000 {
@@ -70,7 +70,7 @@ pub(super) fn optional_type_round(source: &str) -> String {
             continue;
         }
         let parent_kind = tree.node(parent).kind;
-        // Type positions only (D140: "Option<User> in a type"). A
+        // Type positions only. A
         // declaration name (StructItem/EnumItem/TraitItem/ImplItem/
         // TypeAlias/DefName) and an expression path (Path — `let y =
         // Option<User>`, `use Option<User>`) keep their spelling.
@@ -91,7 +91,7 @@ pub(super) fn optional_type_round(source: &str) -> String {
         ) {
             continue;
         }
-        // D140: a reference to an option is `&(User?)`, so under `&`/`*mut`/
+        // A reference to an option is `&(User?)`, so under `&`/`*mut`/
         // `*const` the replacement is parenthesised and `?` binds to the
         // argument, not to the reference.
         let parenthesised = matches!(parent_kind, NodeKind::TypeRef | NodeKind::TypePtr);
@@ -265,13 +265,13 @@ pub(super) fn group_key(source: &str, tokens: &[Token], group: &[usize]) -> Opti
     }
 }
 
-/// `where` clause → angle brackets (D41/D215).
+/// `where` clause → angle brackets.
 ///
-/// D41 spells trait bounds inline only — `<T: Bound>` after the name
-/// (D215) — so a `where` clause is the non-canonical spelling, and the
+/// Trait bounds are inline only — `<T: Bound>` after the name — so a
+/// `where` clause is the non-canonical spelling, and the
 /// formatter moves it into the angle brackets: `let f x where T: Shape =`
 /// becomes `let f<T: Shape> x =`. The clause is the run of tokens after the
-/// `where` ident up to the `=` that opens the body (D204), or to the end of
+/// `where` ident up to the `=` that opens the body, or to the end of
 /// the `where` line (a `val` line or an item header ends there); the
 /// whitespace-only gap after the content is consumed, so the rewrite leaves
 /// no double space (`let f x =`). A `.where` member access, a `where::foo`
@@ -315,7 +315,7 @@ pub(super) fn where_clause_removal(source: &str) -> String {
         }
 
         // The clause content: the tokens after `where`, up to the `=` that
-        // opens the body (D204) or to the end of the `where` line. A bare
+        // opens the body or to the end of the `where` line. A bare
         // `where` with no bound stays.
         let mut depth = 0u32;
         let mut content: Vec<usize> = Vec::new();
@@ -504,7 +504,7 @@ pub(super) fn where_clause_removal(source: &str) -> String {
             let rebuilt = format!("<{}>", entries.join(", "));
             edits.push((tokens[lt].range.start, tokens[gt].range.end, rebuilt));
         } else {
-            // No generics list: `<content>` touches the name (D215).
+            // No generics list: `<content>` touches the name.
             edits.push((name_end, name_end, format!("<{}>", content_text)));
         }
 

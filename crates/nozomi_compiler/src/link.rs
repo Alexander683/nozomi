@@ -6,7 +6,7 @@
 //! name, so the checker and the backends see one flat program. Items of the
 //! main file keep their short names.
 //!
-//! `order.nzi` next to `order.nz` is the module's interface (D157): what it
+//! `order.nzi` next to `order.nz` is the module's interface: what it
 //! doesn't list is private. The types of a `val` line are copied onto the
 //! function it describes, so nothing after this file knows about them.
 //!
@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 const TEST: &str = "#[test]";
 
-/// The standard library. Modules marked `true` need no `use` (D423).
+/// The standard library. Modules marked `true` need no `use`.
 const STD: &[(&str, bool, &str, &str)] = &[
     ("Set", true, include_str!("../../../std/set.nz"), include_str!("../../../std/set.nzi")),
     ("Json", true, include_str!("../../../std/json.nz"), include_str!("../../../std/json.nzi")),
@@ -55,7 +55,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),
     ("SortedMap", false, include_str!("../../../std/sorted_map.nz"), include_str!("../../../std/sorted_map.nzi")),
 ];
-/// The names of library modules that need no module before them (D289).
+/// The names of library modules that need no module before them.
 const STD_NAMES: &[(&str, &str)] = &[("secs", "Time"), ("millis", "Time"), ("Duration", "Time"), ("Stopped", "Time")];
 /// Methods the standard library adds to the built-in types. A file is read
 /// when the program uses the name of one of its methods.
@@ -819,7 +819,7 @@ impl Linker {
     }
 
     /// The interface has a trait's `val` lines, and the source the bodies of
-    /// its default methods (D217).
+    /// its default methods.
     fn add_bodies(&mut self, file: &str, listed: &mut TraitDef, own: TraitDef) {
         for item in own.items {
             if let Stmt::Fns { .. } = item {

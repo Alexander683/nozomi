@@ -314,7 +314,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The value of a `match`: a place is borrowed, `&mut` and `move` do as
-    /// they say (D275).
+    /// they say.
     pub(super) fn subject(&mut self, e: E<'a>) -> Expr {
         if let ExprKind::Tuple(items) = &e.kind {
             let xs: Vec<Expr> = items.iter().map(|i| self.subject(i)).collect();
@@ -417,7 +417,7 @@ impl<'a> Lowerer<'a> {
                 ExprKind::Await(step) => (&**step, true),
                 _ => (awaiting, false),
             };
-            // `x |> f a` is `f x a` (D149).
+            // `x |> f a` is `f x a`.
             let (f, mut args): (E<'a>, Args<'a>) = match &step.kind {
                 ExprKind::Call(f, args) => (f, args.iter().map(|x| (x.label.clone(), Arg::Ast(&x.value))).collect()),
                 _ => (step, vec![]),
@@ -437,7 +437,7 @@ impl<'a> Lowerer<'a> {
             };
         }
         if matches!(op, BinOp::Shr | BinOp::Compose) && matches!(self.type_of(e), Ty::Fn(..)) {
-            // `f >> g` is `fun x -> g (f x)` (D322).
+            // `f >> g` is `fun x -> g (f x)`.
             let Ty::Fn(_, mid) = self.type_of(a) else { return unit(span) };
             return self.closure(e, want, |l, mut ps, ret| {
                 let m = l.apply(a, vec![(None, Arg::Core(ps.remove(0)))], Some((*mid).clone()), a, None);
@@ -529,7 +529,7 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Match(bx(x), vec![good_arm, bad_arm]), ok, span)
     }
 
-    /// `try` turns an error into the function's error type (D259).
+    /// `try` turns an error into the function's error type.
     pub(super) fn convert_error(&mut self, e: Expr, target: &Ty, span: &Span) -> Expr {
         if &e.ty == target {
             return e;

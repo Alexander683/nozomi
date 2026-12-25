@@ -1,4 +1,4 @@
-//! A method borrows only the fields of `self` that it uses (D213):
+//! A method borrows only the fields of `self` that it uses:
 //!
 //! ```text
 //! for order in self.orders

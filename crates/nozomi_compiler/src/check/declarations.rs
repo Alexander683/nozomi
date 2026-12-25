@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `assert` takes all that follows it (D403, D421), so a function of the
+    /// `assert` takes all that follows it, so a function of the
     /// program couldn't be given its arguments.
     pub(super) fn not_assert(&mut self, f: &FnDef) {
         if f.name.rsplit('.').next() == Some("assert") {
@@ -289,7 +289,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A field and a method with one name: `x.len` would be either (D310).
+    /// A field and a method with one name: `x.len` would be either.
     pub(super) fn check_field_names(&mut self, items: &[Stmt]) {
         for item in items {
             let Stmt::Struct(s) = item else { continue };

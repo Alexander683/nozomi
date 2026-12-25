@@ -11,7 +11,7 @@ fn dump(tree: &Tree, id: u32, depth: usize) {
 }
 
 /// Print the tree shapes of the constructs the tests cover. A debugging
-/// aid for the next session, and a lossless/no-error check of its own.
+/// aid, and a lossless/no-error check of its own.
 #[test]
 fn dump_trees() {
     for source in [
@@ -250,7 +250,7 @@ fn the_parser_goes_on_after_nesting_too_deep() {
     }
 }
 
-/// `then` and `continue` stay reserved (D420).
+/// `then` and `continue` stay reserved.
 #[test]
 fn a_reserved_word_is_not_a_name() {
     for (source, message) in [
@@ -264,7 +264,7 @@ fn a_reserved_word_is_not_a_name() {
     }
 }
 
-/// `distinct` is a word only right after `type Name =` (D420).
+/// `distinct` is a word only right after `type Name =`.
 #[test]
 fn distinct_is_contextual() {
     let (file, errors) =
@@ -281,7 +281,7 @@ fn distinct_is_contextual() {
     assert_eq!(is_distinct, [true, false]);
 }
 
-/// D421: what follows `assert` is one expression.
+/// What follows `assert` is one expression.
 #[test]
 fn assert_takes_a_whole_expression() {
     let asserted = |source: &str| {

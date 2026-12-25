@@ -1,10 +1,10 @@
-//! Other spellings of a construct become the one canonical spelling (D210).
+//! Other spellings of a construct become the one canonical spelling.
 
 use super::view::View;
 use super::*;
 use crate::tree::Tree;
 
-/// `unless` removal (D38). `unless` is not a keyword;
+/// `unless` removal. `unless` is not a keyword;
 /// `if !` is the one way to negate, so every ident `unless` becomes `if !`.
 /// A `.unless` member access (the token after a `.`) is a name, not the
 /// removed construct, and stays. The rewrite is a token-range edit, so it
@@ -51,7 +51,7 @@ pub(super) fn unless_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// `let _ = queue.pop` → `_ = queue.pop` (D121). A `let … in` stays.
+/// `let _ = queue.pop` → `_ = queue.pop`. A `let … in` stays.
 pub(super) fn discard_spelling(source: &str) -> String {
     let lexed = lex(source);
     let mut edits = Vec::new();
@@ -67,28 +67,27 @@ pub(super) fn discard_spelling(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// The closure rewrites (D183 and D185).
+/// The closure rewrites: `function` and `(+)`.
 ///
-/// D183: a closure whose whole body matches on its one parameter is
+/// A closure whose whole body matches on its one parameter is
 /// written `function` — `fun slot -> match slot with` → `function`, with
 /// the arms following indented below it (the indentation pass owns their
-/// width; `function` opens a block, D204). The scrutinee must be the
+/// width; `function` opens a block). The scrutinee must be the
 /// parameter itself (compared by token text, so a tuple or struct pattern
-/// matches too, D186), no arm may use its names (`function` has none), the
+/// matches too), no arm may use its names (`function` has none), the
 /// match must be the closure's whole body, and the
-/// first arm must start on its own line — the docs' canonical example is
+/// first arm must start on its own line — the canonical spelling is
 /// one arm per line, and `function` opens its block on the break. A
 /// `move fun` / `async fun` wraps this Closure in an outer one whose first
 /// token is `move` / `async`, so the outer is skipped and the inner still
-/// rewrites — `move function` / `async function`; no doc example spells
-/// those, so that is the simplest reading.
+/// rewrites, to `move function` / `async function`.
 ///
-/// D185: a closure that only applies an operator to its two parameters
+/// A closure that only applies an operator to its two parameters
 /// becomes the operator reference — `fun a b -> a + b` → `(+)`. The body
 /// must be exactly `param1 <op> param2`: the operands are the parameters
 /// themselves, in parameter order. A swapped pair (`fun a b -> b - a`)
 /// keeps its spelling — `(−)` takes its arguments in order and there is no
-/// currying to flip them (D145); a one-operand closure (`fun x -> x + 1`)
+/// currying to flip them; a one-operand closure (`fun x -> x + 1`)
 /// is not a single operator application either.
 ///
 /// A comment inside the rewritten span keeps the author's spelling (the
@@ -150,7 +149,7 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
         let params = &real[1..arrow_at];
         let body = &real[arrow_at + 1..];
 
-        // D183: `function`.
+        // `function`.
         if params.len() == 1
             && matches!(tree.node(params[0]).kind, NodeKind::Param | NodeKind::Params)
             && body.len() == 1
@@ -221,7 +220,7 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
             continue;
         }
 
-        // D185: `(op)`.
+        // `(op)`.
         let before = source[..tree.node(id).range.start].trim_end();
         if before.ends_with("move") || before.ends_with("async") {
             continue;
@@ -297,15 +296,15 @@ fn arm_uses(tree: &Tree, arm: u32, name: &str) -> bool {
 }
 
 /// The labelled `?` replaces `.map_err` / `.ok_or`
-/// (D259: `.map_err(E::V)?` and `.ok_or(E::V)?` are non-canonical; D62's
-/// combinator exception is amended accordingly, and D279 keeps `?`
-/// propagating or wrapping on its own).
+/// (`.map_err(E::V)?` and `.ok_or(E::V)?` are non-canonical, unlike the
+/// other combinators, and `?` still passes on or wraps an error on its
+/// own).
 ///
 /// The shape is the method-call one the removal passes already use: a
 /// `Member` named `map_err` or `ok_or` whose `Arg` is exactly `( path )`,
 /// where the inner path is `ident (:: ident)+` (at least one `::`, so the
 /// argument is a variant constructor, not a bare value). When that call
-/// ends the operand of a `try` with no label of its own (D342), the
+/// ends the operand of a `try` with no label of its own, the
 /// `.map_err(…)` is replaced by ` else .V`, with `V` the path's last
 /// segment: `try result.map_err(ShipError::Label)` becomes `try result
 /// else .Label`. Without a `try`, with an argument that is not an `E::V`
@@ -402,7 +401,7 @@ pub(super) fn labelled_try_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Wrapping methods become wrapping operators (D180).
+/// Wrapping methods become wrapping operators.
 /// `hash.wrapping_mul(31)` becomes `hash *% 31`; `wrapping_add` becomes
 /// `+%` and `wrapping_sub` becomes `-%`. The three operators are single
 /// lexer tokens, so the rewrite is textual: the `.name(` and the `)` come
@@ -470,7 +469,7 @@ pub(super) fn wrapping_op_removal(source: &str) -> String {
         // The call's argument, in one of two shapes:
         // - paren form: an `Arg` inside the `Member`, whose children are
         //   `(`, the argument's own `Arg` node(s) and raw `,` tokens, `)`;
-        // - juxtaposed form (D206): the `Arg` is a *sibling* of the
+        // - juxtaposed form: the `Arg` is a *sibling* of the
         //   `Member` under the enclosing `Path`.
         // One argument only: a paren call with two `Arg`s or a comma, or a
         // Path with two sibling `Arg`s, is soup and stays.
@@ -495,7 +494,7 @@ pub(super) fn wrapping_op_removal(source: &str) -> String {
                 (span, tree.node(*close).range.end)
             }
             None => {
-                // Juxtaposed form (D206): the `Arg` is a sibling of the
+                // Juxtaposed form: the `Arg` is a sibling of the
                 // `Path` (the enclosing node of the `Member`), not of it.
                 let path = parent_of_node(tree, id);
                 if path == u32::MAX || tree.node(path).kind != NodeKind::Path {
@@ -533,18 +532,17 @@ pub(super) fn wrapping_op_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// `*score = 0` on a binding becomes `score = 0`
-/// (D276).
+/// `*score = 0` on a binding becomes `score = 0`.
 ///
 /// A name bound through `&mut` stands for the place itself, so the `*` of an
 /// assignment to a bound name is removed: `*score = 0` and `*score += 1`
 /// become `score = 0` and `score += 1`, spaced spellings (`* score = 0`)
 /// included. The target must be a single identifier — `*self.score = 0` (a
-/// field: an explicit dereference of a reference value, D276) and a
+/// field: an explicit dereference of a reference value) and a
 /// parenthesised target keep their `*`, and a `*` that prefixes an
 /// expression (`let y = *x`) is never touched: `*` remains for reads.
 ///
-/// A write through a raw pointer keeps its `*` (D276). The formatter cannot
+/// A write through a raw pointer keeps its `*`. The formatter cannot
 /// see types, but such a write is always inside `unsafe`, so every `*x = …`
 /// there stays.
 pub(super) fn deref_assign_removal(source: &str) -> String {
@@ -620,7 +618,7 @@ pub(super) fn deref_assign_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Pass 0: a literal's type suffix moves to the binding (D44): types go on
+/// Pass 0: a literal's type suffix moves to the binding: types go on
 /// the binding (`let n: u32 = 0`) or come from context, and suffixes like
 /// `0_u32` don't exist canonically. The lexer keeps the suffix inside the Literal token
 /// (`0_u32` is one token), so this pass reads it from the token text. The
@@ -700,11 +698,10 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Rewrites **`.into()` → `Target::from x`** (D45:
-/// "`Target::from(x)` and `Target::try_from(x)` only. No `.into()`, no
-/// `as` casts"). A conversion always names its target, and the formatter can see
+/// Rewrites **`.into()` → `Target::from x`**: there is no `.into()` and no
+/// `as` cast. A conversion always names its target, and the formatter can see
 /// the target only where it is written: the type annotation of the binding
-/// or definition the `.into()` is the value of (D44: the type goes on the
+/// or definition the `.into()` is the value of (the type goes on the
 /// binding). The rewrite replaces the `.into()` member call with
 /// `Target::from `, written touching the operand: `let x: String =
 /// y.into()` → `let x: String = String::from y`.
@@ -714,10 +711,10 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 ///   (`LetStmt`), a definition or impl binding (`Def`, through its
 ///   `DefBody`) and a `const` item (`ConstItem`, whose annotation is a
 ///   `Type` node). A multi-line value — a deeper line after `=` opens a
-///   Block (D204) — keeps its spelling, like `literal_suffix_removal`.
+///   Block — keeps its spelling, like `literal_suffix_removal`.
 /// - the touching form (`y.into()`: the empty `()` is an `Arg` inside the
 ///   `Member`) and the juxtaposed spaced form (`y.into ()`: the `()` is an
-///   `Arg` sibling of the `Path`, D206 — `call_parens` leaves it alone,
+///   `Arg` sibling of the `Path` — `call_parens` leaves it alone,
 ///   because its `Arg` branch wants a `Path` parent).
 /// - an operand chain (`self.raw.into()` → `String::from self.raw`): the
 ///   insert goes before the operand's first non-trivia child (the node's own
@@ -733,8 +730,7 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 /// - the operand→dot gap and the `into`→`()` gap must be whitespace on one
 ///   line, and the `()` must hold only whitespace trivia: a comment keeps
 ///   the author's spelling (the rewrite would eat it).
-/// - `.try_from()` is not in the machine list: the docs spell no
-///   non-canonical form for it, so nothing rewrites it here.
+/// - `.try_from()` has no non-canonical form, so nothing rewrites it here.
 ///
 /// Every other `.into()` keeps its spelling: the formatter cannot see
 /// inference (`let x = y.into()`) or the type of a parameter
@@ -823,7 +819,7 @@ pub(super) fn into_removal(source: &str) -> String {
 
         // The owner of the value position: a statement binding (`LetStmt`),
         // a definition's body (`DefBody`, under a `Def`) or a `const` item's
-        // value (`ConstItem`). A multi-line value (a Block, D204) keeps its
+        // value (`ConstItem`). A multi-line value (a Block) keeps its
         // spelling, like `literal_suffix_removal`.
         let path_parent = parent_of_node(tree, path);
         let owner = if path_parent != u32::MAX && tree.node(path_parent).kind == NodeKind::DefBody {
@@ -860,7 +856,7 @@ pub(super) fn into_removal(source: &str) -> String {
         }
 
         // The deletion end: the touching form's `()` is inside the `Member`;
-        // the juxtaposed spaced form's empty `()` (D206) is the `Path`'s
+        // the juxtaposed spaced form's empty `()` is the `Path`'s
         // next non-trivia sibling.
         let deletion_end = match children.iter().copied().find(|&c| tree.node(c).kind == NodeKind::Arg) {
             Some(arg) => {
@@ -907,15 +903,15 @@ pub(super) fn into_removal(source: &str) -> String {
 }
 
 /// `Status::Pending` becomes `.Pending` wherever
-/// that resolves (D257). `.V` resolves to the one enum in scope that has
+/// that resolves. `.V` resolves to the one enum in scope that has
 /// a variant of that name; when two enums do, the error names both and the
 /// path picks one, so the path form is canonical there. The formatter
 /// cannot see the whole scope, so the guard is file-local: the enums
 /// declared in this file (an `enum` item's name is the token after the
 /// `enum` keyword; each `|` line's first token after `|` is a variant
-/// name, D182) go into a variant-name → enum-names map, and a path whose
+/// name) go into a variant-name → enum-names map, and a path whose
 /// non-trivia children are exactly the three tokens `E`, `::`, `V` — both
-/// names starting with a capital letter (PascalCase, D16/D182) — is
+/// names starting with a capital letter (PascalCase) — is
 /// rewritten to `.V` exactly when the map has one enum named `E` declaring
 /// `V`. The gap between the tokens must be whitespace on one line (the
 /// rewrite replaces `E::` with `.` and would eat a comment or a line
@@ -944,7 +940,7 @@ pub(super) fn variant_path_removal(source: &str) -> String {
             continue;
         };
         let name = text(&tree.node(name_id).range).to_string();
-        // Every `|` line under the enum names a variant (D182); the
+        // Every `|` line under the enum names a variant; the
         // variant's name is the token after the `|`.
         let mut vstack: Vec<u32> = vec![id];
         while let Some(vid) = vstack.pop() {
@@ -1007,12 +1003,11 @@ pub(super) fn variant_path_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// Rewrites **`.clone()` on an `Rc` → `.share()`** (D82:
-/// "`Rc` and `Arc` don't implement `Clone`, so `.clone()` always means a
-/// real copy" — on an `Rc`/`Arc` the increment is the reference-count
-/// `.share()`, and the machine list says `.clone()` on an `Rc` becomes
-/// `.share()`). The formatter cannot see types, so the guard is file-local
-/// on the D256/D278 precedent.
+/// Rewrites **`.clone()` on an `Rc` → `.share()`**:
+/// `Rc` and `Arc` don't implement `Clone`, so `.clone()` always means a
+/// real copy. On an `Rc`/`Arc` the increment is the reference-count
+/// `.share()`. The formatter cannot see types, so the guard is file-local,
+/// as in other passes.
 ///
 /// Pass 1 collects the names bound to an `Rc`/`Arc` in this file:
 /// - a binding whose annotation opens an `Rc` or `Arc` generics list
@@ -1025,7 +1020,7 @@ pub(super) fn variant_path_removal(source: &str) -> String {
 /// Pass 2 renames the `clone` token to `share` on a `Member` whose tokens
 /// are exactly `.` `clone`, whose empty `()` has one of the two shapes
 /// (`into_removal`'s: the touching form's `Arg` inside the `Member`, or
-/// the juxtaposed spaced form's empty `Arg` sibling of the `Path`, D206),
+/// the juxtaposed spaced form's empty `Arg` sibling of the `Path`),
 /// and whose `Path`'s first non-trivia child is a single Token whose text
 /// is one of the collected names, with the `Member` as the next
 /// non-trivia child — the receiver is exactly one such name. The rewrite is
@@ -1034,12 +1029,13 @@ pub(super) fn variant_path_removal(source: &str) -> String {
 /// member is left).
 ///
 /// Kept, with the reason: a `.clone()` on any other name — a deep copy is
-/// still `.clone()` (D81: `pixels.clone()`), and a file without an
+/// still `.clone()` (as in `pixels.clone()`), and a file without an
 /// `Rc`/`Arc` binding rewrites nothing; a receiver chain or field
 /// (`self.texture.clone()`, `make ().clone()`) — the formatter cannot see
 /// the field's type; a `.clone()` with an argument, a comment inside the
 /// `()`, or a non-whitespace gap between the member and its `()`; and a
-/// parameter type from the `.nzi` (`push (z.clone ())`) — D44's dependency.
+/// parameter type from the `.nzi` (`push (z.clone ())`), which this file
+/// doesn't show.
 ///
 /// A `.clone()` on a field or a chain keeps its spelling: the formatter cannot
 /// see the type of `self.texture`.
@@ -1171,7 +1167,7 @@ pub(super) fn rc_clone_removal(source: &str) -> String {
 
         // The empty `()`: inside the `Member` (the touching form) or the
         // `Path`'s next non-trivia sibling (the juxtaposed spaced form,
-        // D206 — `into_removal`'s two shapes).
+        // as in `into_removal`'s two shapes).
         let has_empty = match children.iter().copied().find(|&c| tree.node(c).kind == NodeKind::Arg) {
             Some(arg) => empty_arg(arg),
             None => {
@@ -1209,7 +1205,7 @@ pub(super) fn rc_clone_removal(source: &str) -> String {
     apply_edits(source, dedupe_by_range(edits))
 }
 
-/// **`in` only where it ends a name early** (D344): `in` stays when its body
+/// **`in` only where it ends a name early**: `in` stays when its body
 /// is the rest of the line or a deeper block. When the body is simply the
 /// lines that follow, a plain `let` means the same, so the `in` goes.
 pub(super) fn let_in_canonicalization(source: &str) -> String {
@@ -1263,14 +1259,14 @@ pub(super) fn let_in_canonicalization(source: &str) -> String {
 }
 
 /// Delete one `let … in`'s `in` token. When the `in` sits alone on its line
-/// (a multi-line binding, D206), the whole line goes; otherwise only the
+/// (a multi-line binding), the whole line goes; otherwise only the
 /// `in` and the whitespace run before it.
 pub(super) fn plan_in_removal(range: std::ops::Range<usize>, source: &str, edits: &mut Vec<(usize, usize, String)>) {
     let (in_start, in_end) = (range.start, range.end);
     let line_start = source[..in_start].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let line_end = source[in_end..].find('\n').map(|i| in_end + i).unwrap_or(source.len());
     // The `in` is alone on its line when only whitespace precedes it on the
-    // line (a multi-line binding's lone `in`, D206) and nothing but
+    // line (a multi-line binding's lone `in`) and nothing but
     // whitespace follows it.
     let alone = source[line_start..in_start].chars().all(|c| c == ' ' || c == '\t')
         && source[in_end..line_end].chars().all(|c| c == ' ' || c == '\t');

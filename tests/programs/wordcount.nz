@@ -1,5 +1,5 @@
-/// The syntax sketch's word counter, with `tally` and `top` written out:
-/// they belong to the standard library, which doesn't exist yet.
+/// A word counter, with `tally` and `top` written out in the program,
+/// as an example of what a program can write itself.
 let tally words =
   let mut counts: Map<String, u32> = Map.new
   for word in words

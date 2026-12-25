@@ -471,9 +471,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Generalise what the body left open (D211): plain type variables
+    /// Generalise what the body left open: plain type variables
     /// become type parameters. Number types and values still waiting on a
-    /// method call stay open, for the module's call sites to fix (D261).
+    /// method call stay open, for the module's call sites to fix.
     pub(super) fn generalize(&self, t: &Ty) -> Scheme {
         let mut fv = Vec::new();
         self.free_vars(t, &mut fv);

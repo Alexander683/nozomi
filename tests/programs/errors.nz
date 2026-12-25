@@ -1,5 +1,5 @@
 /// Results: `try` with and without a label, `fail`, `let … else`, `from`
-/// conversions and the implicit `Ok ()` (D342, D313, D279, D318).
+/// conversions and the implicit `Ok ()`.
 enum ParseError
   | Empty
   | NotANumber String

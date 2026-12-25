@@ -3,7 +3,7 @@
 use super::view::View;
 use super::*;
 
-/// `Status::Pending` is `Status.Pending`, and `fs::read` is `Fs.read` (D308).
+/// `Status::Pending` is `Status.Pending`, and `fs::read` is `Fs.read`.
 pub(super) fn path_dots(source: &str) -> String {
     let lexed = lex(source);
     let tokens = &lexed.tokens;
@@ -46,7 +46,7 @@ fn capitalised(name: &str) -> String {
     name.split('_').map(word).collect()
 }
 
-/// `for x in &mut xs` is `for mut x in xs` (D312).
+/// `for x in &mut xs` is `for mut x in xs`.
 pub(super) fn mutable_loops(source: &str) -> String {
     let view = View::new(source);
     let mut edits = Vec::new();
@@ -71,7 +71,7 @@ pub(super) fn mutable_loops(source: &str) -> String {
     apply_edits(source, edits)
 }
 
-/// `return Err e` is `fail e` (D313).
+/// `return Err e` is `fail e`.
 pub(super) fn fail_spelling(source: &str) -> String {
     let view = View::new(source);
     let mut edits = Vec::new();
@@ -92,7 +92,7 @@ pub(super) fn fail_spelling(source: &str) -> String {
     apply_edits(source, edits)
 }
 
-/// `#[derive(A, B)]` above a type is `deriving A, B` after its name (D314).
+/// `#[derive(A, B)]` above a type is `deriving A, B` after its name.
 pub(super) fn deriving_spelling(source: &str) -> String {
     let view = View::new(source);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
@@ -134,8 +134,8 @@ fn header_end(view: &View, item: u32) -> Option<usize> {
     kids.iter().take_while(is_header).last().and_then(|&c| view.span(c)).map(|s| s.1)
 }
 
-/// A last `Ok ()` after a statement goes: the function ends with it anyway
-/// (D318). After a call it stays, since the call could have a result. It also
+/// A last `Ok ()` after a statement goes: the function ends with it anyway.
+/// After a call it stays, since the call could have a result. It also
 /// stays where nothing can fail: only a `try` or a `fail` makes it needless.
 pub(super) fn needless_ok(source: &str) -> String {
     let view = View::new(source);

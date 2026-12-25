@@ -241,7 +241,7 @@ impl<'a> Lowerer<'a> {
         let x = self.tail(value, &v);
         let key = self.expr(key, None);
         match op {
-            // `m[k] += v`: the owned key is only made when it's new (D267).
+            // `m[k] += v`: the owned key is only made when it's new.
             Some(op) => {
                 let (m, key) = (self.borrow_mut(m), self.borrow(key));
                 let entry = self.map_entry(m, key, &v, span);

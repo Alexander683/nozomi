@@ -4,8 +4,8 @@ use super::*;
 use crate::builtins::steps::takes_steps;
 
 impl<'a> Checker<'a> {
-    /// `t.name`: a field, a method (called when it takes no arguments,
-    /// D310), or a tuple element.
+    /// `t.name`: a field, a method (called when it takes no arguments),
+    /// or a tuple element.
     pub(super) fn member(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {
         let rt = self.resolve(t);
         match &rt {
@@ -276,7 +276,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `team.map f`, where `team` is an `Iterator` or has an `iter` (D264).
+    /// `team.map f`, where `team` is an `Iterator` or has an `iter`.
     fn iterator_method(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
         if !self.has_items(t) || !self.is_iterator_method(name) {
             return None;

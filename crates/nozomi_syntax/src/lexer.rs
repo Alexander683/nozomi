@@ -3,7 +3,7 @@
 //! Every byte of the source is covered by exactly one token or one trivia
 //! span, which is what makes the syntax tree lossless. Whitespace and
 //! comments are trivia; they never reach the parser except as the gap
-//! information the spacing rules (D169) need.
+//! information the spacing rules need.
 
 /// A keyword of the language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,7 +421,7 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 self.lex_string(start)
             }
-            // D53: `r"…"` is a raw string literal (regexes, paths), one
+            // `r"…"` is a raw string literal (regexes, paths), one
             // token like any other string.
             Some(b'r') if self.peek_at(1) == Some(b'"') => {
                 self.bump();
@@ -463,7 +463,7 @@ impl<'a> Lexer<'a> {
         });
     }
 
-    /// `/* … */`, which can hold another one (D52).
+    /// `/* … */`, which can hold another one.
     fn lex_block_comment(&mut self, start: usize) {
         let opening = &self.source[start..];
         for (doc, line) in [("/**", "///"), ("/*!", "//!")] {
@@ -615,8 +615,8 @@ impl<'a> Lexer<'a> {
         }
         loop {
             match self.peek() {
-                // A `_` followed by a letter starts a type suffix (`0_u32`,
-                // D44); it is consumed below, after the whole number.
+                // A `_` followed by a letter starts a type suffix (`0_u32`);
+                // it is consumed below, after the whole number.
                 Some(b'_') if self.peek_at(1).is_some_and(|n| n.is_ascii_alphabetic()) => break,
                 Some(c) if c.is_ascii_hexdigit() || c == b'_' => {
                     self.bump();
@@ -661,7 +661,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Consume a type suffix (`_u32`), keeping it part of the Literal token
-    /// (D44: suffixes are accepted; the formatter moves them to the binding).
+    /// (suffixes are accepted; the formatter moves them to the binding).
     fn suffix(&mut self) {
         if self.suffix_ahead() {
             self.bump(); // the `_`
@@ -774,7 +774,7 @@ impl<'a> Lexer<'a> {
 
     /// Does the `<` just consumed open a generic list? Only when it touches
     /// the name before it — `Vector<T>`, `let largest<T: Shape>` — the
-    /// touching rule of D169. Everywhere else `<` compares.
+    /// same touching rule as for calls. Everywhere else `<` compares.
     fn opens_generics(&self, start: usize) -> bool {
         self.tokens.last().is_some_and(|prev| prev.kind == TokenKind::Ident && prev.range.end == start)
     }
@@ -853,7 +853,7 @@ mod tests {
         let lexed = lex("f x.len()");
         assert_lossless(&lexed);
         // A space is a gap, so `f` and `x` do not touch: after a space an
-        // argument is a new one (D169). Only `(` and `[` need the touching
+        // argument is a new one. Only `(` and `[` need the touching
         // rule, and a space there starts a new argument too.
         let touching = lexed.tokens[1].touches(&lexed.tokens[0]);
         assert!(!touching, "a space separates `f` from `x`");
@@ -870,10 +870,10 @@ mod tests {
     #[test]
     fn literals() {
         // The source has six literals: the count used to be 7, but each
-        // character literal is one token (D190).
+        // character literal is one token.
         assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 6]);
         assert_eq!(kinds("'a"), vec![TokenKind::Lifetime]);
-        // A type suffix (`0_u32`) is part of the literal token (D44: the
+        // A type suffix (`0_u32`) is part of the literal token (the
         // formatter moves the suffix to the binding).
         assert_eq!(kinds("0_u32"), vec![TokenKind::Literal]);
         assert_eq!(kinds("0.5_f64"), vec![TokenKind::Literal]);

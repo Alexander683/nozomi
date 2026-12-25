@@ -1,11 +1,11 @@
 //! The type checker.
 //!
-//! OCaml-style inference over a whole module (D87): types flow through
+//! OCaml-style inference over a whole module: types flow through
 //! each body, callees are checked before callers and a `rec` group
-//! together (D211). What a body leaves open is fixed by the module's call
-//! sites (D261): a number type, or a value a body only calls methods on.
+//! together. What a body leaves open is fixed by the module's call
+//! sites: a number type, or a value a body only calls methods on.
 //! Whatever is still open at the end is `annotation-needed`. Integer
-//! literals have no default type (D24).
+//! literals have no default type.
 //!
 //! Ownership isn't checked here: `rustc` does that for `nozomi build`.
 
@@ -152,7 +152,7 @@ const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Di
 #[derive(Clone)]
 struct Binding {
     scheme: Scheme,
-    /// A function defined with `()`: naming it calls it (D310).
+    /// A function defined with `()`: naming it calls it.
     auto_call: bool,
 }
 
@@ -261,7 +261,7 @@ enum Deferred {
         span: Span,
     },
     /// `try` without a label: the error converts into the function's error
-    /// type, directly or through a `from` variant (D259).
+    /// type, directly or through a `from` variant.
     Convert {
         from: Ty,
         to: Ty,
@@ -323,7 +323,7 @@ struct OnlyPattern<'a> {
 enum Jumps {
     OutsideLoops,
     InLoop,
-    /// Right in the body of a `par for`: no jump has a meaning (D100).
+    /// Right in the body of a `par for`: no jump has a meaning.
     InPar,
     /// In a loop inside that body: `break` and `continue` leave that loop.
     InInnerLoop,
@@ -386,7 +386,7 @@ pub struct Typed<'a> {
     /// the first parameter.
     pub fns: HashMap<*const FnDef, Ty>,
     pub free_fns: HashMap<String, &'a FnDef>,
-    /// The name of the library's `SortedMap`, whose entries are places (D267).
+    /// The name of the library's `SortedMap`, whose entries are places.
     /// The program may have a type of its own with that name.
     pub sorted_map: Option<String>,
     /// Methods by type name, with the trait they implement.
@@ -511,7 +511,7 @@ pub struct Checker<'a> {
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
     generics: Vec<HashMap<String, Ty>>,
-    /// `m[k].push x`: the type an entry starts as (D267).
+    /// `m[k].push x`: the type an entry starts as.
     map_entries: Vec<(Span, Ty)>,
     /// Calls with labels of what isn't known yet: the callee, the arguments.
     late_calls: Vec<(Ty, Vec<(Option<String>, Ty, Span)>)>,
@@ -777,7 +777,7 @@ impl<'a> Checker<'a> {
         self.errors.last_mut().unwrap()
     }
 
-    /// Can a `to` be made from a `t` (D45, D66)?
+    /// Can a `to` be made from a `t`?
     fn check_conversion(&mut self, span: &Span, to: &str, name: &str, t: &Ty) {
         let from = match self.resolve(t) {
             Ty::Con(from, _) => from,
@@ -848,7 +848,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        // Literals that don't fit their type (D44).
+        // Literals that don't fit their type.
         for (span, t) in std::mem::take(&mut self.ignored) {
             let t = self.resolve(&t);
             if t == unit() || matches!(t, Ty::Var(_) | Ty::Error) {
@@ -949,7 +949,7 @@ impl<'a> Checker<'a> {
                 e.help = Some(only.help.into());
             }
         }
-        // Numbers with no type (D24), reported once each.
+        // Numbers with no type, reported once each.
         let mut seen = HashSet::new();
         for v in 0..self.vars.len() {
             if self.vars[v].link.is_some() {
@@ -1016,12 +1016,12 @@ pub fn changes_builtin(ty: &str, name: &str) -> bool {
     }
 }
 
-/// The memory orderings an atomic operation can name (D131).
+/// The memory orderings an atomic operation can name.
 pub fn is_ordering(name: &str) -> bool {
     matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
 }
 
-/// Is every `from` also a `to` (D45)? `usize` has 64 bits, and a float rounds.
+/// Is every `from` also a `to`? `usize` has 64 bits, and a float rounds.
 fn always_fits(from: &str, to: &str) -> bool {
     let signed = |t: &str| t.starts_with('i');
     let bits = |t: &str| match t {

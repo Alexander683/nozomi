@@ -505,7 +505,7 @@ fn explain_last_shows_the_users_own_code() {
     assert!(page.contains("7 |   match s with") && page.contains("\n# non-exhaustive\n"), "{page}");
 }
 
-/// D423: the fix adds a `use` for each specialized collection, below the
+/// The fix adds a `use` for each specialized collection, below the
 /// comment that heads the file and before the `use` lines it has.
 #[test]
 fn fix_adds_each_missing_use() {
@@ -557,7 +557,7 @@ fn fix_adds_a_use_to_a_module() {
     assert!(is_good, "{err}");
 }
 
-/// `next` skipped a round before D420.
+/// `next` used to skip a round, as `continue` does now.
 #[test]
 fn fix_writes_continue_for_next_only_where_it_is_certain() {
     let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/");

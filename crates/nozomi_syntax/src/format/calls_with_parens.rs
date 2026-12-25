@@ -1,4 +1,4 @@
-//! `x.m(a, b)` is `x.m a b`, and `x.m()` is `x.m` (D309, D310).
+//! `x.m(a, b)` is `x.m a b`, and `x.m()` is `x.m`.
 
 use super::view::View;
 use super::*;

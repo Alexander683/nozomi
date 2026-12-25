@@ -205,7 +205,7 @@ impl Parser<'_> {
                 self.bump();
                 Ok(Stmt::Mod { name: self.ident()?, span: self.span_from(start) })
             }
-            // `unsafe let`, `unsafe val` (D345).
+            // `unsafe let`, `unsafe val`.
             K::Kw(Keyword::Unsafe) if matches!(self.peek_at(1).kind, K::Kw(Keyword::Let) | K::Kw(Keyword::Val)) => {
                 self.bump();
                 let mut stmt = self.statement()?;
@@ -259,7 +259,7 @@ impl Parser<'_> {
                 if let Some(op) = self.assign_op() {
                     let value = self.assignment()?;
                     if op.is_none() && matches!(&target.kind, ExprKind::Name(n) if n == "_") {
-                        // `_ = queue.pop` throws a result away (D121).
+                        // `_ = queue.pop` throws a result away.
                         let pat = Pat { kind: PatKind::Wild, span: target.span };
                         return Ok(Stmt::Let { pat, ty: None, value, else_: None, span: self.span_from(start) });
                     }
@@ -311,7 +311,7 @@ impl Parser<'_> {
         Ok(match word.as_str() {
             "return" => Stmt::Return { value, guard, span },
             "continue" => Stmt::Continue { guard, span, is_old: false },
-            // The spelling before D420: the checker says what it is now.
+            // The old spelling: the checker says what it is now.
             "next" => Stmt::Continue { guard, span, is_old: true },
             "break" => Stmt::Break { guard, span },
             _ => match value {
@@ -395,7 +395,7 @@ impl Parser<'_> {
 }
 
 /// A `next` that is all of a body stays a statement, so that the checker can
-/// tell it from an operand: it was `continue` before D420.
+/// tell it from an operand: it used to mean `continue`.
 pub(super) fn keep_next(e: Expr) -> Expr {
     match &e.kind {
         ExprKind::Name(n) if n == "next" => {

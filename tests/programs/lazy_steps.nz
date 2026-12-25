@@ -1,5 +1,5 @@
 //! The steps of a chain take turns: each item goes through all of them before
-//! the next one starts (D264).
+//! the next one starts.
 
 let seen (step: &String) (n: i64) =
   print "#{step}#{n}"

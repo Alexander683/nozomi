@@ -1,4 +1,4 @@
-//! Speed bench for the front end (M0's target is 5 million lines
+//! Speed bench for the front end (the target is 5 million lines
 //! per second per core). Reads every `.nz` fixture, concatenates them into
 //! one source and repeats it until the source is at least 1 million lines,
 //! then times the lexer, the parse the compiler does and the one the formatter

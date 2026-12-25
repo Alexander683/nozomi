@@ -3,7 +3,7 @@
 //! It is a list of small passes over the text ([`PASSES`]). Each one parses
 //! what the last one left, finds what it cares about in the tree, and edits
 //! the text there. It never changes what a program does, or which lines are
-//! nested (D204). Broken code is formatted too, as far as the parser
+//! nested. Broken code is formatted too, as far as the parser
 //! understands it.
 
 mod assert_parens;
@@ -34,22 +34,21 @@ use types::*;
 
 /// Format `source` canonically.
 ///
-/// Owns indentation (two spaces per block level, D198/D204), the spacing
-/// around operators (one space on both sides, D210), the canonical call
-/// spellings (D169/D210), match-arm head and or-pattern `|` spacing, comma
-/// spacing (no space before, one space after, D145), colon spacing
-/// (D44/D158/D199/D212) and `=` spacing (one space on both sides: binding
+/// Owns indentation (two spaces per block level), the spacing
+/// around operators (one space on both sides), the canonical call
+/// spellings, match-arm head and or-pattern `|` spacing, comma
+/// spacing (no space before, one space after), colon spacing
+/// and `=` spacing (one space on both sides: binding
 /// values, definition bodies, `const` items, type aliases and
-/// labelled-parameter defaults, D44/D216), brace spacing (one space
-/// around `{`/`}` named-field groups, D198), path and dot spacing
+/// labelled-parameter defaults), brace spacing (one space
+/// around `{`/`}` named-field groups), path and dot spacing
 /// (a dot touching what follows, a lower-case chain's
-/// left side touching, D210), `in`/`else`/`then` keyword spacing (one space
-/// on both sides) and type-arrow `->` spacing (one space on both sides,
-/// D199/D215), statement-`if` line breaking (one line when it fits in 80
-/// columns, two otherwise, D263/D307) and blank lines (a run of empty
+/// left side touching), `in`/`else`/`then` keyword spacing (one space
+/// on both sides) and type-arrow `->` spacing (one space on both sides),
+/// statement-`if` line breaking (one line when it fits in 80
+/// columns, two otherwise) and blank lines (a run of empty
 /// lines collapses to one). Everything else — continuation-line breaks and
-/// other spacing inside a line — is left as the author wrote it until a
-/// later session.
+/// other spacing inside a line — is left as the author wrote it.
 pub fn format(source: &str) -> String {
     format_report(source).0
 }

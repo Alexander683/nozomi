@@ -12,8 +12,8 @@
 //!
 //! The harness runs the iterations, counts failures, prints progress, and
 //! shows the first failure's source and reason. Failures do not stop the run:
-//! task 18 (24 hours without a crash) needs the count, and each crash found
-//! is fixed in its own session.
+//! a long run (24 hours without a crash) needs the count, and each crash found
+//! is fixed on its own.
 //!
 //! ```sh
 //! timeout 60 cargo run --release --example fuzz -- <seed> <iterations>
@@ -205,8 +205,8 @@ fn check(source: &str) -> Result<(), String> {
 }
 
 /// Shrink `source` while it still fails `check`: drop lines, then drop
-/// tokens within the remaining lines, until nothing more can go. Gives task
-/// 18's fix sessions a minimal reproducer instead of the raw soup.
+/// tokens within the remaining lines, until nothing more can go. Gives
+/// whoever fixes the crash a minimal reproducer instead of the raw soup.
 fn shrink(source: &str) -> String {
     let mut cur = source.to_string();
     let mut changed = true;
@@ -294,7 +294,7 @@ fn main() {
     let mut reasons: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut first_failure: Option<(String, String, String)> = None; // (which, reason, source)
                                                                     // A panic's reason is "…panicked…"; remember its source too, so the
-                                                                    // fix session gets a reproducer even when a later iteration panics.
+                                                                    // person fixing it gets a reproducer even when a later iteration panics.
     let mut first_panic: Option<(String, String)> = None; // (which, source)
     let progress_step = iters.div_ceil(10).max(1);
 

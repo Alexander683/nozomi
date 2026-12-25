@@ -48,7 +48,7 @@ pub struct Test {
     pub span: Span,
 }
 
-/// What a module's `.nzi` file leaves private about its types (D157). Names
+/// What a module's `.nzi` file leaves private about its types. Names
 /// of functions and types are settled before this, by `link.rs`.
 #[derive(Debug, Clone, Default)]
 pub struct Interface {
@@ -77,7 +77,7 @@ pub struct StructDef {
     pub fields: Vec<(String, Type)>,
     pub deriving: Vec<String>,
     pub attributes: Vec<String>,
-    /// It was `type UserId = distinct u64` (D57).
+    /// It was `type UserId = distinct u64`.
     pub is_distinct: bool,
     pub span: Span,
 }
@@ -95,7 +95,7 @@ pub struct EnumDef {
 pub struct VariantDef {
     pub name: String,
     pub payload: VariantPayload,
-    /// `| Read Io.Error from`: `?` converts into this variant (D259).
+    /// `| Read Io.Error from`: `?` converts into this variant.
     pub from: bool,
 }
 
@@ -137,8 +137,7 @@ pub struct FnDef {
     pub name: String,
     pub generics: Vec<String>,
     pub receiver: Option<Receiver>,
-    /// `let now () = …`: takes no arguments and is called by naming it
-    /// (D310).
+    /// `let now () = …`: takes no arguments and is called by naming it.
     pub unit_param: bool,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
@@ -150,7 +149,7 @@ pub struct FnDef {
     pub listed_self: Option<ListedSelf>,
 }
 
-/// `&mut self { log }`: the method borrows only these fields (D213).
+/// `&mut self { log }`: the method borrows only these fields.
 #[derive(Debug, Clone)]
 pub struct ListedSelf {
     /// `None` for `&mut self`, which borrows all of them.
@@ -180,7 +179,7 @@ pub struct TypeItem {
     pub span: Span,
 }
 
-/// A `val` line: a signature in an interface or a trait (D196, D217).
+/// A `val` line: a signature in an interface or a trait.
 #[derive(Debug, Clone)]
 pub struct ValDef {
     pub is_unsafe: bool,
@@ -315,7 +314,7 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// `par`: the items run on several threads (D100).
+    /// `par`: the items run on several threads.
     For {
         par: bool,
         /// `for mut`: the loop changes the items in their place.
@@ -345,7 +344,7 @@ pub enum Stmt {
         guard: Option<Expr>,
         span: Span,
     },
-    /// `fail e` returns `Err e` (D313).
+    /// `fail e` returns `Err e`.
     Fail {
         value: Expr,
         guard: Option<Expr>,
@@ -462,16 +461,16 @@ pub enum ExprKind {
     Float(f64, f32),
     Char(char),
     Str(Vec<StrPart>),
-    /// `sql"…"`, `re"…"` (D316): a tag function and a raw string.
+    /// `sql"…"`, `re"…"`: a tag function and a raw string.
     Tagged {
         tag: String,
         parts: Vec<StrPart>,
     },
     Bytes(Vec<u8>),
     Name(String),
-    /// `.Pending`: a variant whose enum comes from context (D257).
+    /// `.Pending`: a variant whose enum comes from context.
     Variant(String),
-    /// `a.b`: a field, a method (called when it takes no arguments, D310),
+    /// `a.b`: a field, a method (called when it takes no arguments),
     /// or an item of a module or type.
     Field(Box<Expr>, String),
     /// `f a b`

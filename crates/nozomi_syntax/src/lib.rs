@@ -47,7 +47,7 @@ mod tests {
         let parsed = parse(source);
         check(source);
         // End to end: the fixture must shape a real program, not just
-        // reconstruct its bytes. D204 layout plus the parser.
+        // reconstruct its bytes. Layout plus the parser.
         let root = parsed.tree.root;
         assert!(has_kind(&parsed.tree, root, tree::NodeKind::File));
         assert!(has_kind(&parsed.tree, root, tree::NodeKind::Def));

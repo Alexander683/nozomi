@@ -1,4 +1,4 @@
-/// `m[k] += v`, `m[k] = v` and `m[k].push x` on a SortedMap (D267).
+/// `m[k] += v`, `m[k] = v` and `m[k].push x` on a SortedMap.
 use Nozomi.SortedMap
 
 struct Totals

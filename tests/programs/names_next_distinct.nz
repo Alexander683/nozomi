@@ -1,4 +1,4 @@
-/// `next` and `distinct` are ordinary names, and `continue` skips a round (D420).
+/// `next` and `distinct` are ordinary names, and `continue` skips a round.
 type Id = distinct u32
 type Row = Vector<u32>
 

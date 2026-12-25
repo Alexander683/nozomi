@@ -1,5 +1,5 @@
 //! `type Row = Vector<u32>` is another name for a type, and
-//! `type UserId = distinct u64` a type of its own (D57). Both are gone after
+//! `type UserId = distinct u64` a type of its own. Both are gone after
 //! this: the first is replaced by what it stands for, and the second is a
 //! struct with one field:
 //!

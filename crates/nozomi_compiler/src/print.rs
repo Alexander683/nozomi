@@ -263,7 +263,7 @@ pub fn pat(p: &Pat) -> String {
     }
 }
 
-/// `&(T?)` is a borrow of an Option, and `&T?` an Option of a borrow (D140).
+/// `&(T?)` is a borrow of an Option, and `&T?` an Option of a borrow.
 pub(crate) fn behind_borrow(inner: String) -> String {
     if inner.ends_with('?') {
         format!("({inner})")

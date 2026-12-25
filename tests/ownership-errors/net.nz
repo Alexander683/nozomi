@@ -1,4 +1,4 @@
-/// A connection stays on the thread that made it. A listener doesn't (D127).
+/// A connection stays on the thread that made it. A listener doesn't.
 let async main () =
   let listener = Net.listen "127.0.0.1:0" |> .unwrap
   let stream = (await Net.connect listener.address).unwrap

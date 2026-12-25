@@ -1,10 +1,8 @@
 //! The tree-walking interpreter.
 //!
-//! It runs a parsed file directly, with values checked at run time. It is
-//! the walking skeleton of `nozomi run`: the type checker (M1), the borrow
-//! checker (M2) and the compile-time interpreter over the mid-level IR
-//! (M3) replace it piece by piece. Until then it trusts the program on
-//! borrows and types, and reports the mistakes it meets as run-time errors.
+//! It runs a parsed file directly, with values checked at run time. It trusts
+//! the program on borrows and types, which `nozomi run` checks first, and
+//! reports the mistakes it meets as run-time errors.
 
 use crate::arguments;
 use crate::ast::*;
@@ -84,7 +82,7 @@ struct Lent<'a> {
 const MAX_DEPTH: usize = 100_000;
 
 /// Run `file`: its top-level statements in order, then `main` if it has
-/// one, with `args` as the command line (D317). Returns the exit code.
+/// one, with `args` as the command line. Returns the exit code.
 pub fn run(file: &File, args: Vec<String>, out: Output) -> (Result<i32, RtError>, Output) {
     run_checked(file, args, out, crate::check::Facts::default())
 }
@@ -226,7 +224,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// `main`'s parameters are the command line (D317): positional
+    /// `main`'s parameters are the command line: positional
     /// parameters are arguments, labelled ones are `--flags`.
     fn main_args(&mut self, def: &'a FnDef, args: &[String]) -> Result<Vec<(Option<String>, Value<'a>)>, String> {
         let mut out = Vec::new();
@@ -435,7 +433,7 @@ impl<'a> Interp<'a> {
                 let rhs = self.eval(value, env)?.copied();
                 self.assign(target, *op, rhs, env, span)
             }
-            // `par for` may run its items in any order (D100), so in order is fine.
+            // `par for` may run its items in any order, so in order is fine.
             Stmt::For { par, mutable, pat, iter, body, span } => {
                 self.wants_steps = !par;
                 // `for x in &mut xs` is `for mut x in xs`.
@@ -697,7 +695,7 @@ impl<'a> Interp<'a> {
                         Ok(())
                     }
                     Value::Map(m) => {
-                        // `m[k] op= v` inserts the default first (D267).
+                        // `m[k] op= v` inserts the default first.
                         let Some(key) = i.key() else { return err(&idx.span, "this value can't be a map key") };
                         let old = m.borrow().get(&key).cloned();
                         let old = match (old, op) {
@@ -706,7 +704,7 @@ impl<'a> Interp<'a> {
                             (None, Some(_)) => builtins::zero_like(&rhs),
                         };
                         let new = combine(self, old)?;
-                        // The key is borrowed: the map builds its own (D267).
+                        // The key is borrowed: the map builds its own.
                         let own = if m.borrow().get(&key).is_some() { i } else { i.deep_clone() };
                         m.borrow_mut().insert(key, own, new);
                         Ok(())
@@ -750,7 +748,7 @@ impl<'a> Interp<'a> {
     // ------------------------------------------------------------- patterns
 
     /// Match `v` against `pat`, collecting bindings. `place` is where `v`
-    /// lives when it was reached through `&mut` (for D276 places).
+    /// lives when it was reached through `&mut`.
     pub fn match_pat(
         &mut self,
         pat: &'a Pat,
@@ -1192,7 +1190,7 @@ impl<'a> Interp<'a> {
     }
 
     /// `try` on an `Err` whose type a `from` variant names wraps it in that
-    /// variant (D259).
+    /// variant.
     fn convert_error(&self, e: Value<'a>) -> Value<'a> {
         let tname = e.type_name();
         for (ty, idx) in self.variants.values().flatten() {
@@ -1237,7 +1235,7 @@ impl<'a> Interp<'a> {
         match op {
             BinOp::Pipe => {
                 // `x |> f a` means `f x a`: the value becomes the first
-                // argument (D149). `x |> try f` applies, then `try` (D342).
+                // argument. `x |> try f` applies, then `try`.
                 let (lhs, at) = match &a.kind {
                     ExprKind::Ref { mutable: true, expr } => self.locate(expr, env)?,
                     _ => (self.eval(a, env)?, None),
@@ -1417,7 +1415,7 @@ impl<'a> Interp<'a> {
     fn lookup_name(&mut self, n: &str, span: &Span, env: &Env<'a>) -> R<'a, Value<'a>> {
         if let Some(slot) = env.lookup(n) {
             let v = slot.get();
-            // A function defined with `()` is called by naming it (D310).
+            // A function defined with `()` is called by naming it.
             if let Value::Func(f) = &v {
                 if let Func::User { def, .. } = &**f {
                     if def.unit_param && def.params.is_empty() && def.receiver.is_none() {
@@ -1607,7 +1605,7 @@ impl<'a> Interp<'a> {
     }
 
     /// The receiver of a method that changes it: `m[k].push x` adds an empty
-    /// Vector when `k` is new (D267).
+    /// Vector when `k` is new.
     fn entry(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
         let (ExprKind::Index(base, idx), Some(ty)) = (&e.kind, self.map_entries.get(&e.span).cloned()) else {
             return self.locate(e, env);
@@ -1756,8 +1754,8 @@ impl<'a> Interp<'a> {
         ty.is_some_and(|t| t.methods.borrow().contains_key(name))
     }
 
-    /// `v.name`: a field, a method (called now when it takes no arguments,
-    /// D310), or an item of a type.
+    /// `v.name`: a field, a method (called now when it takes no arguments),
+    /// or an item of a type.
     pub fn member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         match v {
             Value::Type(t) => return self.associated(t.clone(), name, span),
@@ -1815,7 +1813,7 @@ impl<'a> Interp<'a> {
                 return Ok(bound);
             }
         }
-        // An iterator has the methods of a Vector of its items (D264).
+        // An iterator has the methods of a Vector of its items.
         // So has a Range, if it doesn't have it itself.
         let is_own = !matches!(name, "clone" | "share" | "cmp" | "iter" | "next");
         let is_range = matches!(v, Value::Range(_)) && !builtins::is_range_method(name);
@@ -2129,7 +2127,7 @@ impl<'a> Interp<'a> {
                 self.lent.params.push((p.label.as_deref(), v.unwrap_or(Value::Unit)));
             }
         }
-        // D318: a fallible function whose body ends in a statement ends
+        // A fallible function whose body ends in a statement ends
         // with `Ok ()`. (The checker will decide this from the result type;
         // here a body that uses `try` or `fail` counts as fallible.)
         match result {

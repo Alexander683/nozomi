@@ -540,7 +540,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Something that `select` can wait for: it either happens or leaves
-    /// everything as it was (D291).
+    /// everything as it was.
     pub(super) fn is_event(&self, e: &Expr) -> bool {
         let f = if let ExprKind::Call(f, _) = &e.kind { f } else { e };
         match &f.kind {
@@ -655,7 +655,7 @@ impl<'a> Checker<'a> {
     pub(super) fn binary(&mut self, op: BinOp, a: &'a Expr, b: &'a Expr, span: &Span) -> Ty {
         use BinOp::*;
         if op == Pipe {
-            // `x |> f a` means `f x a` (D149); `x |> try await f` applies, then
+            // `x |> f a` means `f x a`; `x |> try await f` applies, then
             // awaits, then `try`.
             let lt = self.infer(a);
             let (awaiting, label) = match &b.kind {
@@ -738,7 +738,7 @@ impl<'a> Checker<'a> {
             }
             Shr | Compose => {
                 if let (Ty::Fn(..), _) | (_, Ty::Fn(..)) = (self.resolve(&lt), self.resolve(&rt)) {
-                    // `f >> g` is `fun x -> g (f x)` (D322).
+                    // `f >> g` is `fun x -> g (f x)`.
                     let x = self.fresh(Kind::Any, span);
                     let m = self.fresh(Kind::Any, span);
                     let r = self.fresh(Kind::Any, span);
@@ -794,7 +794,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `assert` has no message (D403).
+    /// `assert` has no message.
     fn no_message(&mut self, at: &Span, written: Option<Span>) {
         let e = self.error("type-mismatch", at, "`assert` has no message");
         e.help = Some("a failed one shows both sides of a comparison: say what it checks in a comment".into());
@@ -1076,7 +1076,7 @@ fn always_jumps(s: &Stmt) -> bool {
 }
 
 /// The `return`s that a function ends with: the last expression is the result
-/// anyway (D40).
+/// anyway.
 pub(super) fn last_returns<'a>(e: &'a Expr, out: &mut Vec<(&'a Span, Option<&'a Span>)>) {
     match &e.kind {
         ExprKind::Block(stmts) => match stmts.last() {

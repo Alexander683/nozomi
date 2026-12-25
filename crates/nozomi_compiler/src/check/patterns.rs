@@ -161,7 +161,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The payload types of variant `name` of the enum `t` is (or, if `t`
-    /// is unknown, the one enum that has such a variant, D257).
+    /// is unknown, the one enum that has such a variant).
     pub(super) fn variant_payload(
         &mut self,
         name: &str,
@@ -225,7 +225,7 @@ impl<'a> Checker<'a> {
         Some((i, &i.types[tn]))
     }
 
-    /// Only its own module sees inside an abstract struct (D55, D157).
+    /// Only its own module sees inside an abstract struct.
     pub(super) fn private_field(&mut self, tn: &str, field: &str, span: &Span) -> bool {
         let Some((i, listed)) = self.interface(tn, span) else { return false };
         if listed.fields || !self.structs.contains_key(tn) {

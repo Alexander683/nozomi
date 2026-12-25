@@ -1,5 +1,5 @@
 //! `nozomi build` on the same programs the interpreter runs: a native
-//! program must print exactly what the interpreter does (D244). And the
+//! program must print exactly what the interpreter does. And the
 //! programs in `tests/ownership-errors/` must fail to build with the errors
 //! in `x.expect`, one `line: error[code]: message` per line.
 //! `tests/rust-crates/` has the same for programs that use Rust crates.
@@ -268,7 +268,7 @@ fn programs_have_their_own_vector() {
 }
 
 /// `String` is `std/core/string.nz`, never Rust's, and a literal doesn't
-/// allocate (D268).
+/// allocate.
 #[test]
 fn programs_have_their_own_string() {
     for (path, rust) in all_generated() {

@@ -24,7 +24,7 @@ impl Parser<'_> {
     }
 
     /// A `?` is for the whole type before it, so `&T?` can be left out and
-    /// `&(T?)` can't (D140).
+    /// `&(T?)` can't.
     pub(super) fn ty_atom(&mut self) -> PResult<Type> {
         // `async T` is what a call of an `async` function gives.
         if self.eat_kw(Keyword::Async) {
@@ -71,7 +71,7 @@ impl Parser<'_> {
                 p.expect_p(Punct::RBracket)?;
                 Ok(if len.is_some() { Type::Array { elem, len } } else { Type::Slice(elem) })
             })?,
-            // `*mut T`, `*const T`: raw pointers (D276).
+            // `*mut T`, `*const T`: raw pointers.
             K::P(Punct::Star) => self.node(NodeKind::TypePtr, |p| {
                 p.bump();
                 let mutable = p.eat_kw(Keyword::Mut);

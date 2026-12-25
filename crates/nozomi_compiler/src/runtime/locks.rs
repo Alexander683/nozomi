@@ -1,5 +1,5 @@
 
-// ---- `Mutex` (D102): the lock that `std/mutex.nz` puts next to its value
+// ---- `Mutex`: the lock that `std/mutex.nz` puts next to its value
 
 /// It has no value of its own, so nothing has to live as long as a guard of
 /// Rust does.

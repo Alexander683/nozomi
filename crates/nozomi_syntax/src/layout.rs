@@ -1,4 +1,4 @@
-//! The layout pass (D204): physical lines become a token stream with
+//! The layout pass: physical lines become a token stream with
 //! NEWLINE, INDENT and DEDENT events.
 //!
 //! The rules:
@@ -8,7 +8,7 @@
 //! * A `for`, `while`, `par for`, `impl`, `trait`, `struct` or `enum` line
 //!   opens a block when the next line is deeper — unless it ends with a
 //!   binary operator, in which case it continues (a loop header is one
-//!   logical line, P2). `select` is an ident, not a keyword, but counts as
+//!   logical line). `select` is an ident, not a keyword, but counts as
 //!   such a header (its arms indent below it).
 //! * A line ending with `function` opens a block: its `| …` arms sit one
 //!   per line, indented.
@@ -172,7 +172,7 @@ impl<'a> Layout<'a> {
             return;
         }
         if deeper {
-            return; // the line above continues (D204)
+            return; // the line above continues
         }
         let blocks = self.blocks.len();
         self.close_blocks(prev, |column, depth, open| line.indent < column && depth >= open);
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn a_deeper_paren_is_one_more_argument() {
-        // D204: every deeper line that opens no block continues the line above.
+        // Every deeper line that opens no block continues the line above.
         let (events, _) = layout_of("let x = f a\n  (g b)\n");
         assert_eq!(shapes(&events), vec!["T", "T", "T", "T", "T", "T", "T", "T", "T", "NL"]);
     }
@@ -494,7 +494,7 @@ mod tests {
     fn chain_lines_continue_at_the_same_indent() {
         let (events, _) = layout_of("let x = orders\n  .filter(f)\n  .map(g)\n");
         // `let x = orders` (4) + `.filter(f)` (5) + `.map(g)` (5) = 14 tokens,
-        // one logical line (D204: `.method` lines continue the chain).
+        // one logical line (`.method` lines continue the chain).
         let mut expected = vec!["T"; 14];
         expected.push("NL");
         assert_eq!(shapes(&events), expected);

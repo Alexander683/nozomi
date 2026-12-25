@@ -1,5 +1,5 @@
-//! `select`, which waits for the first of several events and runs its arm
-//! (D291). It becomes what a program could write itself:
+//! `select`, which waits for the first of several events and runs its arm.
+//! It becomes what a program could write itself:
 //!
 //! ```text
 //! let (a, b) = await Intrinsics.select_2 jobs.recv (Time.sleep time)

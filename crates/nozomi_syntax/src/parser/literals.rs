@@ -34,7 +34,7 @@ impl Parser<'_> {
             let c = chars.next().unwrap_or('\0');
             return Ok(ExprKind::Char(c));
         }
-        // A number. Strip `_` separators and a type suffix (`0_u32`, D44).
+        // A number. Strip `_` separators and a type suffix (`0_u32`).
         let mut digits = String::new();
         let bytes: Vec<char> = text.chars().collect();
         let mut i = 0;
@@ -106,7 +106,7 @@ impl Parser<'_> {
 
     /// The text between a string's quotes, with `#{expr:spec}` holes. In a text
     /// over several lines, the indentation that its lines share isn't part of it,
-    /// and neither are the line breaks next to the quotes (D53).
+    /// and neither are the line breaks next to the quotes.
     pub(super) fn string_parts(&mut self, start: usize, end: usize, escapes: bool) -> PResult<Vec<StrPart>> {
         if end < start {
             return Err(()); // a lone quote

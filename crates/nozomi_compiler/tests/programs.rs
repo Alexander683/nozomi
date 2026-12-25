@@ -2,7 +2,7 @@
 //! interpreter and its output must equal `x.out`, or, for a program that
 //! must fail, its error message must equal `x.err`. `x.args` holds the
 //! command line. Every later stage (checker, Cranelift, LLVM) must pass
-//! the same corpus (D244). Every program must type-check first.
+//! the same corpus. Every program must type-check first.
 
 use nozomi_compiler::check::check_file_facts;
 use nozomi_compiler::eval::{run_checked, Output};

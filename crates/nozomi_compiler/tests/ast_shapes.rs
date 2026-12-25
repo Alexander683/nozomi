@@ -47,7 +47,7 @@ fn try_takes_the_whole_call() {
     );
 }
 
-/// D342: an `else` after `try` names the error, unless an `if` or a `let`
+/// An `else` after `try` names the error, unless an `if` or a `let`
 /// with a pattern that can fail is waiting for it.
 #[test]
 fn try_leaves_the_else_of_an_if_or_let() {

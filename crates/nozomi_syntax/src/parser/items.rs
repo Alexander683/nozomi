@@ -124,7 +124,7 @@ impl Parser<'_> {
         let generics = self.generic_names()?;
         let (bounds, _) = self.trait_list()?;
         let has_type = self.eat_p(Punct::Assign);
-        // `distinct` is a word only here (D420).
+        // `distinct` is a word only here.
         let is_distinct = has_type && self.at_ident_text("distinct");
         if is_distinct {
             self.bump();
@@ -527,7 +527,7 @@ impl Parser<'_> {
                     def.receiver = Some(Receiver::Value);
                 }
                 K::P(Punct::Tilde) => self.flat_node(NodeKind::LabeledParam, |p| p.labelled_param(&mut def))?,
-                // `(~top = 10)`, as D317 writes it.
+                // `(~top = 10)`, a label with a default.
                 K::P(Punct::LParen) if self.peek_at(1).kind == K::P(Punct::Tilde) => {
                     self.flat_node(NodeKind::Params, |p| p.labelled_param(&mut def))?
                 }

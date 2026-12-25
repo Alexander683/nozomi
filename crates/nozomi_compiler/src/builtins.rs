@@ -205,7 +205,7 @@ pub fn debug(v: &Value) -> String {
     }
 }
 
-/// `#{value:spec}` (D315)
+/// `#{value:spec}`
 pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, ty: Option<&str>, span: &Span) -> R<'a, String> {
     let Some(text) = spec else { return Ok(display(v)) };
     let Some(spec) = crate::lower::parse_spec(text) else {

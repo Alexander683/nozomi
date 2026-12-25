@@ -1,4 +1,4 @@
-/// Vectors and maps: push, index, `for mut`, `m[k] += v` (D267).
+/// Vectors and maps: push, index, `for mut`, `m[k] += v`.
 let main () =
   let mut xs: Vector<i64> = Vector.new
   for n in 0..5

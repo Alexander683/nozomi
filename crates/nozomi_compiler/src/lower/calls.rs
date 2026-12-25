@@ -113,7 +113,7 @@ impl<'a> Lowerer<'a> {
 
     /// `f args`, where `f` may be a function, a method, a variant or a
     /// function value. With no arguments this is also how a plain name or
-    /// field is read (D310). `site` is the expression whose type the
+    /// field is read. `site` is the expression whose type the
     /// checker recorded for the result; `hint` overrides it.
     pub(super) fn apply(&mut self, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
         let span = &site.span;
@@ -744,7 +744,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The key and value types of a Map or a SortedMap, whose entries are
-    /// places (D267).
+    /// places.
     pub(super) fn entries_of(&self, t: &Ty) -> Option<(Ty, Ty)> {
         match t.strip() {
             Ty::Map(k, v) => Some(((**k).clone(), (**v).clone())),
@@ -798,14 +798,14 @@ impl<'a> Lowerer<'a> {
         let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core String").0;
         ex(Kind::Call(self.generic(core.into(), def), args), ty, span)
     }
-    /// The place of `m[k]`, which starts out empty or 0 (D267).
+    /// The place of `m[k]`, which starts out empty or 0.
     pub(super) fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {
         let start = ex(Kind::Std("default", vec![]), v.clone(), span);
         deref(self.map_method("entry", vec![m, key, start], Ty::RefMut(bx(v.clone())), span))
     }
 
     /// `m[k].push x` changes the entry of `k`, and makes one first when there
-    /// is none (D267).
+    /// is none.
     pub(super) fn receiver(&mut self, e: E<'a>, name: &str) -> Expr {
         if let ExprKind::Index(base, idx) = &e.kind {
             let of = self.type_of(base);

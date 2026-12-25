@@ -92,7 +92,7 @@ fn what_it_cannot_do() {
     assert!(!is_good && out.starts_with("nowhere.nz: ") && out.contains("didn't run"), "{out}");
 }
 
-/// D421: without parentheses, a wrong comparison still shows both sides, and
+/// Without parentheses, a wrong comparison still shows both sides, and
 /// the text of the condition is all of it.
 #[test]
 fn a_wrong_assert_without_parentheses() {

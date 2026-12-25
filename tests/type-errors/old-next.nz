@@ -1,4 +1,4 @@
-/// `next` skipped a round before D420. That is `continue` now.
+/// `next` used to skip a round. That is `continue` now.
 let sum (limit: u32) : u32 =
   let mut total = 0
   for n in 0..limit

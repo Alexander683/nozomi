@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// The layout pass: a block is two spaces deeper than the line that opened it
-/// (D198, D204). A line that continues the one above moves with it, and
+/// The layout pass: a block is two spaces deeper than the line that opened it.
+/// A line that continues the one above moves with it, and
 /// comment lines take the place of the line below them.
 pub(super) fn indentation(source: &str) -> String {
     let lexed = lex(source);
@@ -24,7 +24,7 @@ pub(super) fn indentation(source: &str) -> String {
     for event in &layouted.events {
         match event.kind {
             EventKind::Indent => {
-                // A header may take several lines (D204: `while a &&`), and
+                // A header may take several lines (as in `while a &&`), and
                 // its body goes under the first. A closure's body goes under
                 // the line the closure starts on.
                 let own_line = |t: u32| lexed.tokens[t as usize].line as usize - 1;
@@ -121,7 +121,7 @@ pub(super) fn line_of(source: &str, byte: usize) -> usize {
     source[..byte].matches('\n').count() + 1
 }
 
-/// Pass 0: statement-`if` line breaking (D263/D307).
+/// Pass 0: statement-`if` line breaking.
 ///
 /// A statement-level `if` (an `IfStmt` whose parent is a `Block` or the
 /// `File`) with no `else` and a body of exactly one statement has one
@@ -210,7 +210,7 @@ pub(super) fn plan_statement_if(
     // The body child after `then`: an indented `Block` (the split spelling)
     // or a single inline expression (the one-line spelling). Its token span
     // covers the body however it is shaped — a juxtaposed call is a `Path`
-    // plus a sibling `Arg` (D206), so one statement can be several nodes.
+    // plus a sibling `Arg`, so one statement can be several nodes.
     let statement = children[then_at + 1];
     let Some((stmt_start, stmt_end)) = token_span(tree, statement) else {
         return;
@@ -258,7 +258,7 @@ pub(super) fn plan_statement_if(
         if width > 80 {
             // The gap between `then` and the body must be plain whitespace;
             // the new line's indent is fixed by the indentation pass (a
-            // deeper line after a `then` header opens a block, D204), so
+            // deeper line after a `then` header opens a block), so
             // any extra space here works — two per indent level keeps it
             // visibly deeper before that pass runs.
             let gap = &source[then_end..stmt_start];

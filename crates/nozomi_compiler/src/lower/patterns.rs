@@ -170,7 +170,7 @@ impl<'a> Lowerer<'a> {
         Pat::Struct(base.clone(), out)
     }
     pub(super) fn bind(&mut self, name: &str, mutable: bool, ty: &Ty) -> Pat {
-        // A `Copy` value seen through a shared borrow is copied (D276).
+        // A `Copy` value seen through a shared borrow is copied.
         let (ty, copy) = match ty {
             Ty::Ref(t) if self.is_copy(t) => ((**t).clone(), true),
             t => (t.clone(), false),

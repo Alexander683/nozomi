@@ -1,5 +1,5 @@
 /// Overflow checks that the compiler can leave out, next to ones that it must
-/// keep (D237). A debug build stops if it left out a wrong one.
+/// keep. A debug build stops if it left out a wrong one.
 let add_100 (n: &mut u8) =
   n += 100
 

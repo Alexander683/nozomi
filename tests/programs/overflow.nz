@@ -1,4 +1,4 @@
-/// Integer overflow traps, always (D75).
+/// Integer overflow traps, always.
 let main () =
   let mut n: i64 = 9223372036854775800
   let steps: u32 = 10

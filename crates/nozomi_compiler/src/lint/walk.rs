@@ -200,7 +200,7 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
         self.pat(p, if is_short && what != What::Fixed { What::Field } else { what }, None);
     }
 
-    /// `let rows = rows.len` hides a name with something else (D319).
+    /// `let rows = rows.len` hides a name with something else.
     fn check_hidden(&mut self, name: &str, span: &Span, ty: &str) {
         let Some(old) = self.find(name) else { return };
         let Some(before) = old.ty.clone().filter(|t| t != ty && is_known(t) && is_known(ty)) else { return };
@@ -423,7 +423,7 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
     }
 
     /// `| _ -> …` on an enum of this program: a variant that is new one day
-    /// would go there without a word (D187).
+    /// would go there without a word.
     fn check_wildcard(&mut self, value: &Expr, arms: &[Arm]) {
         let Some(crate::check::Ty::Con(name, _)) = self.typed.exprs.get(&(value as *const Expr)) else { return };
         let (Some(def), Some(last)) = (self.enums.get(name.as_str()), arms.last()) else { return };

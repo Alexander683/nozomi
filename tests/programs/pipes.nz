@@ -1,4 +1,4 @@
-/// `x |> f a` means `f x a` (D149); `|>` binds looser than arithmetic and
+/// `x |> f a` means `f x a`; `|>` binds looser than arithmetic and
 /// tighter than comparisons.
 let add_tax price rate = price + price * rate / 100
 let round_to n step = n / step * step

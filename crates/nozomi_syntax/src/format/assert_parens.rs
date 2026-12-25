@@ -1,4 +1,4 @@
-//! `assert (a == b)` is `assert a == b` (D421).
+//! `assert (a == b)` is `assert a == b`.
 
 use super::view::View;
 use super::*;
@@ -34,7 +34,7 @@ fn redundant<'a>(view: &View, source: &'a str, arg: u32) -> Option<&'a str> {
     (is_last && !inner.contains('\n') && reads_alone(inner)).then_some(inner)
 }
 
-/// A `_` that the parentheses make a function of (D321).
+/// A `_` that the parentheses make a function of.
 fn has_hole(view: &View, id: u32) -> bool {
     view.kids(id).into_iter().any(|c| {
         let is_group = matches!(view.node(c).kind, NodeKind::Parens | NodeKind::Tuple);

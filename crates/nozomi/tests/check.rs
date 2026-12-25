@@ -68,8 +68,8 @@ fn canonical_file_exits_zero_with_no_output() {
 #[test]
 fn non_canonical_file_exits_one_and_reports_regions() {
     // One `error[non-canonical]` line per changed region, naming the pass
-    // that rewrote it: `.iter()` before `for` (D80/D275) on line 1 and the
-    // literal suffix moving to the binding (D44) on line 3. Line 2 is
+    // that rewrote it: `.iter()` before `for` on line 1 and the
+    // literal suffix moving to the binding on line 3. Line 2 is
     // canonical, so it reports nothing.
     let path = fixture("check-noncanonical.nz");
     let (code, stdout, stderr) = check(&["check", "--canonical", &path]);

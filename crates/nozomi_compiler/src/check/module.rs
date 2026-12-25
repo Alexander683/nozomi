@@ -273,7 +273,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.read_families(&file.families);
-        // Function nodes: free functions and methods, callees first (D211).
+        // Function nodes: free functions and methods, callees first.
         let mut nodes: Vec<NodeId> = (0..self.free_fns.len()).map(NodeId::Free).collect();
         nodes.extend((0..self.method_defs.len()).map(NodeId::Method));
         nodes.extend((0..self.default_defs.len()).map(NodeId::Default));
@@ -579,7 +579,7 @@ impl<'a> Checker<'a> {
     /// Whether `ty` implements trait `tr`: None while the type is unknown.
     pub(super) fn implements(&self, ty: &Ty, tr: &str) -> Option<bool> {
         // `<` on its own: an order, maybe partial. Floats have one (only
-        // `==` is missing, D92); `sort` and `max` need `Ord`, which they don't.
+        // `==` is missing); `sort` and `max` need `Ord`, which they don't.
         if tr == "Compare" {
             let is_float = matches!(self.resolve(ty), Ty::Con(ref n, _) if FLOATS.contains(&n.as_str()))
                 || matches!(self.resolve(ty), Ty::Var(v) if matches!(self.vars[v as usize].kind, Kind::Float | Kind::Num));
@@ -929,7 +929,7 @@ impl<'a> Checker<'a> {
         self.ret.push(RetCtx { ret: ret.clone(), awaits });
         let body = self.infer(&def.body);
         self.no_last_return(&def.body);
-        // D318: a fallible body that ends in a statement ends with `Ok ()`.
+        // A fallible body that ends in a statement ends with `Ok ()`.
         if fallible && matches!(self.resolve(&body), Ty::Tuple(ref t) if t.is_empty()) {
             let e = self.fresh(Kind::Any, &def.span);
             let r = Ty::Con("Result".into(), vec![unit(), e]);

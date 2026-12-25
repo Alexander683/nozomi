@@ -1,5 +1,5 @@
 
-// ---- `async` (D285)
+// ---- `async`
 //
 // One thread runs all tasks. A task that waits is in `timers`, or a socket
 // knows it, and it is in the `Limits` that can stop it. What wakes it puts it
@@ -127,7 +127,7 @@ fn start_task(limits: Rc<Limits>, work: impl Future<Output = ()>) {
     wake(&Rc::new(Task { work, is_ready: Cell::new(false) }));
 }
 
-// ---- cancelling and deadlines (D288, D289)
+// ---- cancelling and deadlines
 
 /// Items that keep their number until they are taken out.
 struct Slots<T> { items: Vec<Option<T>>, free: Vec<usize> }
@@ -317,7 +317,7 @@ pub async fn waiters_wait(at: *mut u8) -> u8 {
     why
 }
 
-// ---- side by side (D290, D291)
+// ---- side by side
 
 /// The tasks of a `Task.scope`, which can fail with an `E`.
 pub struct Tasks<E> { all: Rc<Family<E>> }

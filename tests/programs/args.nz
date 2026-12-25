@@ -1,4 +1,4 @@
-/// `main`'s parameters are the command line (D317).
+/// `main`'s parameters are the command line.
 let main name ~(times: u32 = 2) ~(loud = false) =
   let greeting = if loud then "HELLO" else "hello"
   for _ in 0..times

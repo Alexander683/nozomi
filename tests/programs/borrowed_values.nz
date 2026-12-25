@@ -1,4 +1,4 @@
-/// A name bound through `&mut` stands for the place itself (D276).
+/// A name bound through `&mut` stands for the place itself.
 struct Barrel
   size: u32
 

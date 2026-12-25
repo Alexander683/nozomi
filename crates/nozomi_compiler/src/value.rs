@@ -1,9 +1,9 @@
 //! Run-time values of the interpreter.
 //!
 //! Aggregates live behind `Rc<RefCell<…>>`, so a borrow or a move shares
-//! them instead of copying. That is safe because the borrow checker (M2)
-//! will reject every program where the sharing could be seen; until it
-//! exists, the interpreter trusts the program. `Copy` structs are copied at
+//! them instead of copying. That is safe because the borrow checker
+//! rejects every program where the sharing could be seen, and the
+//! interpreter trusts it. `Copy` structs are copied at
 //! every binding site (`Value::copied`), so they behave as values.
 
 use crate::ast::{Arm, Expr, FnDef, Pat, Span};
@@ -44,7 +44,7 @@ impl<'a> Scope<'a> {
 
     fn find(&self, name: &str, seen: usize) -> Option<Slot<'a>> {
         let vars = self.vars.borrow();
-        // Latest first: a `let` shadows an earlier one (D319).
+        // Latest first: a `let` shadows an earlier one.
         if let Some((_, slot)) = vars[..seen.min(vars.len())].iter().rev().find(|(n, _)| n == name) {
             return Some(slot.clone());
         }
@@ -54,11 +54,11 @@ impl<'a> Scope<'a> {
 
 /// Where a name's value lives: its own cell, or a place inside an
 /// aggregate (`for mut x in xs`, `match &mut s with | .Failed n -> …`,
-/// D276: such a name stands for the place itself).
+/// such a name stands for the place itself).
 #[derive(Clone)]
 pub enum Slot<'a> {
     Own(Rc<RefCell<Value<'a>>>),
-    /// A `&mut` parameter: a new value goes into the one that was lent (D276).
+    /// A `&mut` parameter: a new value goes into the one that was lent.
     Lent(Rc<RefCell<Value<'a>>>),
     Place(Container<'a>, usize),
 }
@@ -289,7 +289,7 @@ impl IntType {
     }
 }
 
-/// An insertion-ordered map (D267).
+/// An insertion-ordered map.
 #[derive(Default)]
 pub struct MapData<'a> {
     pub entries: Vec<(Value<'a>, Value<'a>)>,

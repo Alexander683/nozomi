@@ -105,7 +105,3 @@ they must give. `crates/nozomi_compiler/tests` runs them. `native.rs` builds wha
 `crates/nozomi_syntax/tests/mutations.rs` break programs at random, and nothing may
 crash. `cargo run --release --example fuzz -- 1 10000` in `crates/nozomi_syntax` does
 that for longer.
-
-Some comments in the code have a number such as D213. It is the number of a decision
-in private design notes. The comment should say what matters without it. If it doesn't,
-ask in an issue.

@@ -1,7 +1,6 @@
 // What a program built by `nozomi build` needs at run time: traps, text,
 // the command line, and the Rust stand-ins for the standard library, as
-// `builtins.rs` has them for the interpreter. The owner's standard library
-// replaces the stand-ins.
+// `builtins.rs` has them for the interpreter.
 
 use super::{Items, String, Vector};
 use std::cell::Cell;
@@ -87,7 +86,7 @@ pub fn start(main: impl FnOnce() + Send + 'static) {
     }
 }
 
-// ---- the command line (D317)
+// ---- the command line
 
 /// For `Env.args`.
 static GIVEN: std::sync::OnceLock<Vec<std::string::String>> = std::sync::OnceLock::new();
@@ -740,7 +739,7 @@ impl Default for String { fn default() -> Self { String::new() } }
 /// `Folded` counts the length in, so nothing has to mark the end.
 impl Hash for String { fn hash<H: std::hash::Hasher>(&self, h: &mut H) { h.write(self.as_bytes()) } }
 
-/// A String that points at text it doesn't own (D268). It has no room, so it
+/// A String that points at text it doesn't own. It has no room, so it
 /// never writes to the text or frees it.
 #[inline(always)]
 pub const fn text(text: &str) -> String { with_room(text.as_ptr().cast_mut(), text.len(), 0) }
@@ -1276,7 +1275,7 @@ pub fn atomic_fetch_sub<T: AtomicInt>(a: &Atomic<T>, x: T, o: Order, at: &str) -
 }
 
 /// The hash of a map's key: each word is folded into a 128-bit product, as
-/// foldhash and wyhash do (D270).
+/// foldhash and wyhash do.
 pub fn hash<K: Hash>(key: &K, seed: u64) -> u64 {
     let mut h = Folded(seed);
     key.hash(&mut h);

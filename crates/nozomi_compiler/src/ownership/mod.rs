@@ -1,4 +1,4 @@
-//! Nozomi's own ownership checker (D341): no value is used after it was
+//! Nozomi's own ownership checker: no value is used after it was
 //! moved, and nothing is changed, moved or gone while it is borrowed.
 //!
 //! `graph.rs` writes a function of the typed core down as small steps

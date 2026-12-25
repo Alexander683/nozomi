@@ -3,7 +3,7 @@
 use super::*;
 
 /// The items of a step such as `.map f`, one by one: it does nothing until
-/// something asks for them. `items.collect` around it makes the Vector (D264).
+/// something asks for them. `items.collect` around it makes the Vector.
 fn step(name: &'static str, xs: Vec<Expr>, item: Ty, span: &Span) -> Expr {
     collect(ex(Kind::Std(name, xs), vector(item), span))
 }
