@@ -1,0 +1,89 @@
+// Many senders and receivers, a full channel, a closed one, and tasks that are
+// stopped while they wait.
+
+let async worker (jobs: &Channel<u32>) (done: &Channel<u32>) : Result<(), Channel.Error> =
+  while true
+    let Ok job = await jobs.recv else return Ok ()
+    try await done.send (job * job)
+
+let async make (jobs: &Channel<u32>) : Result<(), Channel.Error> =
+  for job in 1..=100
+    try await jobs.send job
+  jobs.close
+  Ok ()
+
+let async squares () : Result<u32, Channel.Error> =
+  let jobs: Channel<u32> = Channel.new 2
+  let done: Channel<u32> = Channel.new 100
+  try await Task.scope fun tasks ->
+    tasks.spawn (make jobs)
+    for _ in 0..5
+      tasks.spawn (worker jobs done)
+    Ok ()
+  done.close
+  let mut sum = 0
+  while true
+    let Ok n = await done.recv else break
+    sum += n
+  Ok sum
+
+let async takes_one (name: &str) (texts: &Channel<String>) (time: Duration) =
+  match await within time texts.recv with
+    | Ok text -> print "#{name} got #{text}"
+    | Err e -> print "#{name}: #{e}"
+
+struct Noisy
+  name: String
+
+impl Drop for Noisy
+  let drop &mut self = print "dropped #{self.name}"
+
+struct Job
+  name: String
+
+let async name_all (jobs: &Channel<&Job>) (names: &Channel<&str>) : Result<(), Channel.Error> =
+  while true
+    let Ok job = await jobs.recv else return Ok ()
+    try await names.send job.name
+
+/// Borrows can go through a channel too.
+let async lend () : Result<(), Channel.Error> =
+  let all = ["a", "b", "c"].map fun name -> Job { name }
+  let jobs: Channel<&Job> = Channel.new 2
+  let names: Channel<&str> = Channel.new 10
+  try await Task.scope fun tasks ->
+    for _ in 0..2
+      tasks.spawn (name_all jobs names)
+    for job in all
+      try await jobs.send job
+    jobs.close
+    Ok ()
+  print "#{names.len} #{names.try_recv:?}"
+  Ok ()
+
+let async main () =
+  print "#{await squares:?}"
+  print "#{await lend:?}"
+
+  let few: Channel<u32> = Channel.new 0
+  print "#{few.try_send 1:?} #{few.try_send 2:?} #{few.len} #{few.is_empty}"
+  few.close
+  print "#{few.try_send 3:?} #{await few.send 4:?} #{few.is_closed}"
+  print "#{await few.recv:?} #{await few.recv:?} #{few.try_recv:?}"
+
+  // The one that waited longest gets it. If its time is over, the next one does.
+  let texts: Channel<String> = Channel.new 1
+  await Task.scope fun tasks ->
+    tasks.spawn (takes_one "first" texts (millis 50))
+    tasks.spawn (takes_one "second" texts (secs 60))
+    tasks.spawn (takes_one "third" texts (secs 60))
+    _ = await Time.sleep (millis 150)
+    _ = await texts.send "one"
+    _ = await texts.send "two"
+
+  // What nobody received is dropped with the channel.
+  let left: Channel<Noisy> = Channel.new 5
+  for name in ["a", "b", "c"]
+    _ = left.try_send (Noisy { name: "#{name}" })
+  let first = left.try_recv.unwrap
+  print "took #{first.name}"

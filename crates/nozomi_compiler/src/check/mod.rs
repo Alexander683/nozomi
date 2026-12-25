@@ -474,6 +474,8 @@ pub struct Checker<'a> {
     is_scope: bool,
     /// The error type of each task scope whose result has none.
     calm_scopes: Vec<(Ty, Span)>,
+    /// What each `select` waits for.
+    events: Vec<&'a Expr>,
     /// How many values the variant about to be checked is given.
     variant_args: usize,
     jumps: Jumps,
@@ -599,6 +601,7 @@ impl<'a> Checker<'a> {
             is_scope: false,
             awaits_at_top: false,
             calm_scopes: Vec::new(),
+            events: Vec::new(),
             variant_args: 0,
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
@@ -774,6 +777,15 @@ impl<'a> Checker<'a> {
                 self.error("type-mismatch", &span, message).help = Some("end the scope with `Ok ()`".into());
             }
         }
+        for event in std::mem::take(&mut self.events) {
+            if !self.is_event(event) {
+                let message = "a `select` can't wait for this: it may be stopped halfway, and then work is lost";
+                self.error("type-mismatch", &event.span, message).help = Some(
+                    "it can wait for `recv`, `accept`, `read` and `Time.sleep`: do other work in a task that sends its result to a channel"
+                        .into(),
+                );
+            }
+        }
         for (span, n, t) in std::mem::take(&mut self.int_lits) {
             if let Ty::Con(name, _) = self.resolve(&t) {
                 if INTS.contains(&name.as_str()) {
@@ -814,9 +826,14 @@ impl<'a> Checker<'a> {
             }
             if let Some(w) = self.missing(&rows, std::slice::from_ref(&ty)) {
                 let tname = self.show(&ty);
-                let e = self.error("non-exhaustive", &m.span, format!("this {} doesn't cover every `{tname}`", m.what));
+                let (message, event) = match m.what.as_str() {
+                    "`select`" => (format!("the arms for this don't cover every `{tname}`"), " <- …"),
+                    what => (format!("this {what} doesn't cover every `{tname}`"), ""),
+                };
+                let e = self.error("non-exhaustive", &m.span, message);
                 e.label = Some(format!("not matched: `{}`", w[0]));
-                e.help = Some(format!("add the missing arm, with a typed hole for its result: `| {} -> ???`", w[0]));
+                e.help =
+                    Some(format!("add the missing arm, with a typed hole for its result: `| {}{event} -> ???`", w[0]));
             }
         }
         // Numbers with no type (D24), reported once each.

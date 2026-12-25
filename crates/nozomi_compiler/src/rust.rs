@@ -142,6 +142,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         w.out.push_str(THREADS);
     }
     let has_net = w.out.contains("nz::net_");
+    let has_tasks = has_tasks || w.out.contains("nz::waiters_");
     if has_tasks || has_net {
         w.out.push_str(TASKS);
     }

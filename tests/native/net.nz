@@ -74,7 +74,10 @@ let async run_all () : Result<(), Net.Error> =
   match Net.listen address with
     | Ok _ -> print "twice?"
     | Err e -> print e
-  print (show (await Net.connect "127.0.0.1:1"))
+  let mut refused: u32 = 0
+  for _ in 0..1000
+    if let Err (.Refused) = await Net.connect "127.0.0.1:1" then refused += 1
+  print "refused #{refused} times"
   print (show (await Net.connect "localhost"))
   print "#{Net.listen "127.0.0.1:99999":?}"
   let port = address.split ":" |> .last |> .unwrap_or ""

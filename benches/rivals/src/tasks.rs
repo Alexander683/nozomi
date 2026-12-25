@@ -3,13 +3,41 @@
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
 use tokio::task::{JoinSet, LocalSet};
 
-pub fn races() -> Vec<crate::Race> { vec![("echo", "tokio", echo), ("tasks", "tokio", tasks)] }
+pub fn races() -> Vec<crate::Race> {
+    vec![("channels", "tokio", channels), ("echo", "tokio", echo), ("tasks", "tokio", tasks)]
+}
 
 fn run(main: impl Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     LocalSet::new().block_on(&runtime, main);
+}
+
+fn channels() {
+    async fn send_all(numbers: mpsc::Sender<u64>, start: u64) {
+        for n in 0..100000 {
+            numbers.send(start + n).await.unwrap();
+        }
+    }
+    run(async {
+        let (to_small, mut small) = mpsc::channel(64);
+        let (to_large, mut large) = mpsc::channel(64);
+        for i in 0..4 {
+            tokio::task::spawn_local(send_all(to_small.clone(), i));
+            tokio::task::spawn_local(send_all(to_large.clone(), i * 1000000));
+        }
+        let mut sum = 0;
+        for _ in 0..800000 {
+            tokio::select! {
+                biased;
+                Some(n) = small.recv() => sum += n,
+                Some(n) = large.recv() => sum += n,
+            }
+        }
+        println!("{sum}");
+    });
 }
 
 fn echo() {

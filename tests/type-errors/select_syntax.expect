@@ -1,0 +1,2 @@
+error[syntax]: an arm of a `select` says what it waits for
+error[syntax]: only an arm of a `select` can wait for something with `<-`

@@ -1,0 +1,6 @@
+error[non-exhaustive]: the arms for this don't cover every `Result<u32, Channel.Error>`
+error[type-mismatch]: a `select` can't wait for this: it may be stopped halfway, and then work is lost
+error[type-mismatch]: a `select` can't wait for this: it may be stopped halfway, and then work is lost
+error[non-exhaustive]: the arms for this don't cover every `Result<u32, Channel.Error>`
+error[type-mismatch]: there is nothing to await: this is a `Result<(), u32>`
+error[await-outside-async]: this function can't `await`

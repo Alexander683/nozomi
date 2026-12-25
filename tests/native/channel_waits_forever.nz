@@ -1,0 +1,3 @@
+let async main () =
+  let jobs: Channel<u32> = Channel.new 2
+  print "#{await jobs.recv:?}"

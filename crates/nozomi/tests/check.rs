@@ -141,6 +141,11 @@ fn run_builds_what_it_has_to() {
         let path = entry.expect("a file").path();
         if path.extension().is_some_and(|e| e == "nz") {
             let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).arg("run").arg(&path).output().expect("run nozomi");
+            if let Ok(error) = std::fs::read_to_string(path.with_extension("err")) {
+                let errors = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success() && errors.contains(error.trim()), "{}: {errors}", path.display());
+                continue;
+            }
             let expected = std::fs::read_to_string(path.with_extension("out")).expect("the output it should have");
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{}", path.display());
         }

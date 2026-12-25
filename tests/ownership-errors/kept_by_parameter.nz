@@ -1,0 +1,20 @@
+/// What a function puts in something of its caller has to live longer than it.
+let fill (names: &mut Vector<&String>) =
+  let text = "local"
+  names.push text
+
+let fill_or_stop (names: &mut Vector<&String>) (stops: bool) : bool =
+  let text = "local"
+  names.push text
+  return false if stops
+  names.clear
+  true
+
+let add (names: &mut Vector<&String>) (name: &String) = names.push name
+
+let main () =
+  let name = "name"
+  let mut names: Vector<&String> = []
+  add &mut names name
+  fill &mut names
+  print "#{fill_or_stop &mut names true} #{names:?}"

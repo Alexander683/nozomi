@@ -474,6 +474,8 @@ impl<'a> Lowerer<'a> {
             ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
             ("Intrinsics", "now") => return std(Kind::Std("time.now", vec![])),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
+            ("Intrinsics", "turn") => return std(Kind::Std("turn", vec![])),
+            ("Intrinsics", "waiters_new") => return std(Kind::Std("waiters.new", vec![])),
             ("Intrinsics", "net_problem") => return std(Kind::Std("net.problem", vec![])),
             ("Intrinsics", "net_message") => return std(Kind::Std("net.message", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
@@ -503,10 +505,12 @@ impl<'a> Lowerer<'a> {
                 let nanos = self.arg_as(&args[0].1, &Ty::Int("u64"));
                 std(Kind::Std("time.sleep", vec![nanos]))
             }
-            ("Intrinsics", _) if let Some(call) = net_call(name) => {
+            ("Intrinsics", _) if let Some(call) = runtime_call(name) => {
                 let given: Vec<Expr> = args.iter().map(|a| self.arg(&a.1, None)).collect();
                 let as_needed = |x: Expr| match x.ty.strip().clone() {
                     pointer @ Ty::Ptr(..) => self.own_as(x, &pointer),
+                    Ty::Bool => self.take(x),
+                    future @ Ty::Future(_) => self.own_as(x, &future),
                     _ if call == "net.read" => self.borrow_mut(x),
                     _ => self.borrow(x),
                 };
@@ -810,9 +814,19 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// What the runtime has for `std/net.nz`.
-fn net_call(name: &str) -> Option<&'static str> {
+/// What the runtime has for `std/channel.nz` and `std/net.nz`.
+fn runtime_call(name: &str) -> Option<&'static str> {
     Some(match name {
+        "select_2" => "select_2",
+        "select_3" => "select_3",
+        "select_4" => "select_4",
+        "select_5" => "select_5",
+        "select_6" => "select_6",
+        "select_7" => "select_7",
+        "select_8" => "select_8",
+        "waiters_wait" => "waiters.wait",
+        "waiters_wake" => "waiters.wake",
+        "waiters_free" => "waiters.free",
         "net_listen" => "net.listen",
         "net_connect" => "net.connect",
         "net_accept" => "net.accept",

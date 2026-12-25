@@ -142,9 +142,10 @@ struct Builder<'a> {
     at: usize,
     scopes: Vec<Scope>,
     loops: Vec<Loop>,
-    /// The parameters whose tasks go on when the function returns. The body of
-    /// a `Task.scope` has its own as a parameter, and waits for them.
-    tasks: Vec<usize>,
+    /// The parameters that still have what they hold when the function returns, such
+    /// as a `&mut Vector<&String>`. The body of a `Task.scope` has its tasks as a
+    /// parameter, and waits for them.
+    lasting: Vec<usize>,
     /// Does a value without a name, made here, live as long as the variable
     /// it is for? As in `let r = &make x`.
     lasts: bool,
@@ -174,7 +175,7 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
         at: 0,
         scopes: Vec::new(),
         loops: Vec::new(),
-        tasks: Vec::new(),
+        lasting: Vec::new(),
         lasts: false,
         is_open,
         origins: Vec::new(),
@@ -227,7 +228,7 @@ impl Builder<'_> {
     fn holds_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
         match ty {
             Ty::Ref(_) | Ty::RefMut(_) | Ty::Fn(..) | Ty::Future(_) | Ty::Tasks(_) => true,
-            Ty::Vector(t) | Ty::Option(t) => self.holds_in(t, seen),
+            Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => self.holds_in(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
             Ty::Named(n, args) if n.starts_with("Rust.") => {
@@ -359,15 +360,17 @@ impl Builder<'_> {
         let is_open = std::mem::take(&mut self.is_open);
         for (i, (name, ty)) in params.iter().enumerate() {
             let local = self.declare(name, ty, &body.span);
-            if self.spawns(ty) {
-                self.tasks.push(local);
+            let is_kept = matches!(ty, Ty::Ref(of) | Ty::RefMut(of) if self.holds(of));
+            if is_kept || self.spawns(ty) {
+                self.lasting.push(local);
             }
-            if is_open && self.holds(ty) {
+            // A copy of a shared borrow leads to the same value.
+            if is_open && self.holds(ty) || is_kept && matches!(ty, Ty::Ref(_)) {
                 self.origin(i, local, ty, &body.span);
             }
         }
         let result = self.tail(body);
-        self.wait_for_tasks();
+        self.use_lasting();
         self.give_back(result, &last(body).span);
         self.then(Act::Nothing, &body.span);
         self.scopes.pop();
@@ -392,9 +395,9 @@ impl Builder<'_> {
             _ => borrow(param, inside, false),
         }
     }
-    fn wait_for_tasks(&mut self) {
-        for tasks in self.tasks.clone() {
-            self.then(Act::Use(tasks), &(0..0));
+    fn use_lasting(&mut self) {
+        for local in self.lasting.clone() {
+            self.then(Act::Use(local), &(0..0));
         }
     }
     fn give_back(&mut self, result: Option<usize>, span: &Span) {
@@ -524,10 +527,10 @@ impl Builder<'_> {
             }),
             Kind::Return(x) => {
                 let value = self.tail(x);
-                if !self.tasks.is_empty() {
-                    // What the tasks borrow has to be there until they end.
+                if !self.lasting.is_empty() {
+                    // What they hold has to be there after this.
                     self.leave(1);
-                    self.wait_for_tasks();
+                    self.use_lasting();
                 }
                 self.give_back(value, &last(x).span);
                 self.stop();
@@ -788,12 +791,12 @@ impl Builder<'_> {
         let nodes = std::mem::take(&mut self.nodes);
         let scopes = std::mem::take(&mut self.scopes);
         let loops = std::mem::take(&mut self.loops);
-        let tasks = std::mem::take(&mut self.tasks);
+        let lasting = std::mem::take(&mut self.lasting);
         self.body(params, body);
         let inner = std::mem::replace(&mut self.nodes, nodes);
         self.scopes = scopes;
         self.loops = loops;
-        self.tasks = tasks;
+        self.lasting = lasting;
         self.at = at;
 
         let to = self.held(vec![], span);

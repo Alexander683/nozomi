@@ -1,0 +1,91 @@
+//! `select`, which waits for the first of several events and runs its arm
+//! (D291). It becomes what a program could write itself:
+//!
+//! ```text
+//! let (a, b) = await Intrinsics.select_2 jobs.recv (Time.sleep time)
+//! match move a with
+//!   | Some a -> match move a with …the arms with `<- jobs.recv`
+//!   | None -> match b.unwrap with …the arms with `<- Time.sleep time`
+//! ```
+
+use super::*;
+
+/// The most events that the runtime can wait for at once.
+const MOST: usize = 8;
+
+/// The arms of one event, in which each kind of result has its arm.
+struct Event {
+    waits_for: Expr,
+    text: String,
+    arms: Vec<Arm>,
+}
+
+impl Parser<'_> {
+    /// After `select`.
+    pub(super) fn select(&mut self, start: usize) -> PResult<Expr> {
+        let mut events: Vec<Event> = Vec::new();
+        for (arm, waits_for) in self.node(NodeKind::Block, |p| p.arms_of(true))? {
+            let Some(waits_for) = waits_for else {
+                let help = "write `| job <- jobs.recv -> …`";
+                self.mistake(arm.pat.span.clone(), "an arm of a `select` says what it waits for", help, vec![]);
+                continue;
+            };
+            let text = self.src[waits_for.span.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
+            match events.iter_mut().find(|e| e.text == text) {
+                Some(event) => event.arms.push(arm),
+                None => events.push(Event { waits_for, text, arms: vec![arm] }),
+            }
+        }
+        let span = self.span_from(start);
+        if events.len() > MOST {
+            self.error(span.clone(), format!("a `select` can wait for at most {MOST} things"));
+            events.truncate(MOST);
+        }
+        Ok(waits_for_one(events, &span))
+    }
+}
+
+fn waits_for_one(events: Vec<Event>, span: &Span) -> Expr {
+    let e = |kind| Expr { kind, span: span.clone() };
+    let name = |i: usize| format!("_event{i}");
+    let the = |i| Box::new(e(ExprKind::Name(name(i))));
+    let taken = |i| Box::new(e(ExprKind::Move(the(i))));
+    let bind = |i| Pat { kind: PatKind::Bind { name: name(i), mutable: false }, span: span.clone() };
+    let variant =
+        |name: &str, args| Pat { kind: PatKind::Variant { name: name.into(), args, record: None }, span: span.clone() };
+    let count = events.len();
+    let (mut waits, arms): (Vec<Expr>, Vec<Vec<Arm>>) = events.into_iter().map(|e| (e.waits_for, e.arms)).unzip();
+    let spans: Vec<Span> = waits.iter().map(|event| event.span.clone()).collect();
+    // The span says which event it is when its arms don't cover everything.
+    let happened = |i: usize, scrutinee, arms| Expr {
+        kind: ExprKind::Match { scrutinee: Box::new(Expr { kind: scrutinee, span: spans[i].clone() }), arms },
+        span: spans[i].clone(),
+    };
+    let (pat, value) = match count {
+        0 => return e(ExprKind::Unit),
+        1 => (bind(0), waits.remove(0)),
+        _ => {
+            let intrinsics = e(ExprKind::Name("Intrinsics".into()));
+            let function = e(ExprKind::Field(Box::new(intrinsics), format!("select_{count}")));
+            let waits = waits.into_iter().map(|value| Arg { label: None, value }).collect();
+            let all = PatKind::Tuple((0..count).map(bind).collect());
+            (Pat { kind: all, span: span.clone() }, e(ExprKind::Call(Box::new(function), waits)))
+        }
+    };
+    let value = e(ExprKind::Await(Box::new(value)));
+    let mut whole = e(ExprKind::Unit);
+    for (i, arms) in arms.into_iter().enumerate().rev() {
+        if i + 1 == count {
+            let result = if count == 1 { ExprKind::Move(the(i)) } else { ExprKind::Field(the(i), "unwrap".into()) };
+            whole = happened(i, result, arms);
+            continue;
+        }
+        let arms = vec![
+            Arm { pat: variant("Some", vec![bind(i)]), guard: None, body: happened(i, ExprKind::Move(the(i)), arms) },
+            Arm { pat: variant("None", vec![]), guard: None, body: whole },
+        ];
+        whole = e(ExprKind::Match { scrutinee: taken(i), arms });
+    }
+    let wait = Stmt::Let { pat, ty: None, value, else_: None, span: span.clone() };
+    e(ExprKind::Block(vec![wait, Stmt::Expr(whole)]))
+}

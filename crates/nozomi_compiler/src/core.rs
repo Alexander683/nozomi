@@ -269,7 +269,7 @@ pub enum OwnFields {
 pub struct Lending {
     /// Where a returned borrow comes from.
     pub returned: BTreeSet<(usize, bool)>,
-    /// What stays in the value of a `&mut` parameter, which is the first
+    /// What stays in the value of a borrowed parameter, which is the first
     /// number: `all.push name`.
     pub kept: BTreeSet<(usize, usize, bool)>,
 }

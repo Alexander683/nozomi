@@ -516,6 +516,44 @@ task 2
 - All tasks share one thread: use `par for` for long calculations. A `fun` can't
   `await`, and an `async` method can't be called through a `dyn`.
 
+## Channels
+
+Tasks hand each other work through a `Channel`. It holds only so many items: `send`
+waits for room and `recv` for the next item. All tasks borrow the same one.
+
+```nozomi
+let async make (jobs: &Channel<u32>) : Result<(), Channel.Error> =
+  for job in 1..=3
+    try await jobs.send job
+  jobs.close
+  Ok ()
+
+let async work (jobs: &Channel<u32>) =
+  while true
+    select
+      | Ok job <- jobs.recv when job > 2 -> print "big job #{job}"
+      | Ok job <- jobs.recv -> print "job #{job}"
+      | Err _ <- jobs.recv -> break
+      | _ <- Time.sleep (secs 5) -> print "still waiting"
+
+let async main () =
+  let jobs = Channel.new 10
+  _ = await join (make jobs) (work jobs)
+```
+
+```text
+job 1
+job 2
+big job 3
+```
+
+- After `close`, `send` fails, and `recv` gives what is left and then an error.
+- `select` waits for the first of several events and runs its arm: `| pattern <- event`,
+  and a condition comes after the event (`when job > 2`). If several are ready, the
+  first arm wins. The arms of one event must cover all it can give.
+- An event is `recv`, `accept` or `read`, or a `Time.sleep`. The ones that lose have
+  taken nothing.
+
 ## Network
 
 `Net.listen` and `Net.connect` take an address with a port. What they give closes
@@ -617,7 +655,7 @@ types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 write a type for each `_`. A listed method borrows all of `self`, unless its line
 names the fields: `val note : &mut self { log } -> String -> ()`.
 
-`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Net`, `Fs` and `Io` need no `use`. `Deque`,
+`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Channel`, `Net`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
 `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
@@ -646,7 +684,7 @@ value is marked with `!`, which isn't part of its name.
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Deque`, `Heap`, `Json`, `List`, `Math`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
+`Channel`, `Deque`, `Heap`, `Json`, `List`, `Math`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
 
 ## Habits That Give Errors
 

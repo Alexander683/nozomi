@@ -12,6 +12,7 @@ mod expressions;
 mod items;
 mod literals;
 mod patterns;
+mod select;
 mod statements;
 #[cfg(test)]
 mod tests;

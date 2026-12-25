@@ -34,6 +34,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Math", true, include_str!("../../../std/math.nz"), include_str!("../../../std/math.nzi")),
     ("Random", true, include_str!("../../../std/random.nz"), include_str!("../../../std/random.nzi")),
     ("Time", true, include_str!("../../../std/time.nz"), include_str!("../../../std/time.nzi")),
+    ("Channel", true, include_str!("../../../std/channel.nz"), include_str!("../../../std/channel.nzi")),
     ("Net", true, include_str!("../../../std/net.nz"), include_str!("../../../std/net.nzi")),
     ("List", true, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
