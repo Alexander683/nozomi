@@ -1,0 +1,10 @@
+Some "Žofia" Some "=über=x" Some ""
+None None None None
+Some "" Some "Ž" Some ""
+Some "über=x" None
+Some ("Žofia", "über=x") None Some ("a", "")
+Some ("", "") Some ("", "ab")
+Some "fia=über=x" Some "Žofia=über=x" None Some ""
+Some "Žofia=über" Some "Žofia=über=x" None Some ""
+2 5
+ž É ß a 7

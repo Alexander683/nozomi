@@ -1,23 +1,12 @@
 //! Methods on `String` that need nothing but its other methods.
 
 impl String
-  let split_once &self (separator: String) =
-    let parts = self.split separator
-    return None if parts.len < 2
-    let before = parts[0].clone
-    let after = parts |> .skip 1 |> .join separator
-    Some (before, after)
+  let split_once &self (separator: &String) : (String, String)? =
+    let at = try self.find separator
+    Some (try self.get (0..at), try self.get ((at + separator.len)..self.len))
 
-  let strip_prefix &self (prefix: String) =
-    return None if !(self.starts_with prefix)
-    let mut rest = ""
-    for c in self.chars.skip prefix.chars.len
-      rest.push c
-    Some rest
+  let strip_prefix &self (prefix: &String) : String? =
+    if self.starts_with prefix then self.get (prefix.len..self.len) else None
 
-  let strip_suffix &self (suffix: String) =
-    return None if !(self.ends_with suffix)
-    let mut rest = ""
-    for c in self.chars.take (self.chars.len - suffix.chars.len)
-      rest.push c
-    Some rest
+  let strip_suffix &self (suffix: &String) : String? =
+    if self.ends_with suffix then self.get (0..self.len - suffix.len) else None

@@ -25,7 +25,7 @@ pub type Span = std::ops::Range<usize>;
 /// Every stand-in, for the owner's std planning (`nozomi stand-ins`).
 pub const STAND_INS: &[&str] = &[
     "print x", "eprint x", "log x", "drop x",
-    "String: len is_empty lower upper trim lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find",
+    "String: len is_empty lower upper trim lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find get",
     "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove split_off map filter fold any all find join zip sort_by sort_with extend take skip",
     "Map: len is_empty keys values clone get insert remove contains_key",
     "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_whitespace is_uppercase is_lowercase to_digit lower upper",
@@ -526,6 +526,8 @@ const ZERO_ARG: &[&str] = &[
     "res.is_ok",
     "res.is_err",
     "res.unwrap",
+    "range.start",
+    "range.end",
     "range.len",
     "range.collect",
     "range.iter",
@@ -609,6 +611,11 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
     Ok(Value::Func(Rc::new(Func::Builtin { name: full, recv: Some(v.clone()) })))
 }
 
+/// `ß` in upper case is two characters, which isn't a `char`.
+fn only(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    chars.next().filter(|_| chars.next().is_none())
+}
+
 pub fn is_range_method(name: &str) -> bool {
     let full = format!("range.{name}");
     ZERO_ARG.contains(&full.as_str()) || WITH_ARGS.contains(&full.as_str())
@@ -616,6 +623,7 @@ pub fn is_range_method(name: &str) -> bool {
 
 const WITH_ARGS: &[&str] = &[
     "any.cmp",
+    "str.get",
     "str.push_str",
     "str.push",
     "str.contains",
@@ -897,6 +905,12 @@ pub fn call<'a>(
         "str.find" => {
             Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64))))
         }
+        "str.get" => {
+            let (s, Value::Range(start, end)) = (as_str(&r, span)?, a(0)?) else {
+                return err(span, "`get` on a String takes a range");
+            };
+            Ok(Value::option(s.get(start as usize..end as usize).map(Value::str)))
+        }
         "String.from" => {
             let v = it.displayed(a(0)?, span)?;
             Ok(Value::str(display(&v)))
@@ -971,6 +985,10 @@ pub fn call<'a>(
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.collect" | "list.iter" => Ok(r),
+        "range.start" | "range.end" => {
+            let Value::Range(start, end) = r else { return err(span, "expected a range") };
+            Ok(Value::Int(if name == "range.start" { start } else { end }))
+        }
         "range.collect" | "range.iter" => Ok(Value::Steps(Steps::of(&r, span)?)),
         "list.len" => match &r {
             Value::List(l) => Ok(Value::Int(l.borrow().len() as i64)),
@@ -1253,8 +1271,8 @@ pub fn call<'a>(
                 "char.is_uppercase" => Value::Bool(c.is_uppercase()),
                 "char.is_lowercase" => Value::Bool(c.is_lowercase()),
                 "char.to_digit" => Value::option(c.to_digit(10).map(|d| Value::Int(d as i64))),
-                "char.lower" => Value::Char(c.to_ascii_lowercase()),
-                _ => Value::Char(c.to_ascii_uppercase()),
+                "char.lower" => Value::Char(only(c.to_lowercase()).unwrap_or(c)),
+                _ => Value::Char(only(c.to_uppercase()).unwrap_or(c)),
             })
         }
         n if n.ends_with(".truncate_from") => {

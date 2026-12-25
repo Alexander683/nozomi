@@ -93,6 +93,9 @@ impl<'a> Checker<'a> {
             return t;
         }
         let key = builtin_key(tn);
+        if let (Ty::Con(_, args), "Range", "start" | "end") = (&rt, tn.as_str(), name) {
+            return args[0].clone();
+        }
         if tn == "Range" && changes_builtin("Vector", name) {
             let s = self.show(&rt);
             let e = self.error("type-mismatch", span, format!("a `{s}` can't be changed, so it has no `{name}`"));
@@ -501,6 +504,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("String", "replace") => "String -> String -> String -> String",
         ("String", "repeat") => "String -> usize -> String",
         ("String", "find") => "String -> String -> usize?",
+        ("String", "get") => "String -> Range<usize> -> String?",
         ("Vector", "len" | "count") => "Vector<T> -> usize",
         ("Vector", "is_empty") => "Vector<T> -> bool",
         ("Vector", "pop" | "first" | "last") => "Vector<T> -> T?",

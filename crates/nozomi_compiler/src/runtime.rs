@@ -410,7 +410,7 @@ pub fn order<T: PartialOrd>(a: T, b: T, at: &str) -> Ordering {
 pub fn cmp<T: PartialOrd + ?Sized>(a: &T, b: &T) -> i32 { a.partial_cmp(b).map_or(0, |o| o as i32) }
 
 #[derive(Clone, Copy)]
-pub struct Range<T> { start: T, end: T }
+pub struct Range<T> { pub start: T, pub end: T }
 impl<T: Int> Range<T> {
     pub fn new(start: T, end: T, inclusive: bool, at: &str) -> Self {
         let end = match if inclusive { end.next() } else { Some(end) } {
@@ -792,8 +792,10 @@ pub fn char_is_whitespace(c: char) -> bool { c.is_whitespace() }
 pub fn char_is_uppercase(c: char) -> bool { c.is_uppercase() }
 pub fn char_is_lowercase(c: char) -> bool { c.is_lowercase() }
 pub fn char_to_digit(c: char) -> Option<u32> { c.to_digit(10) }
-pub fn char_lower(c: char) -> char { c.to_ascii_lowercase() }
-pub fn char_upper(c: char) -> char { c.to_ascii_uppercase() }
+pub fn char_lower(c: char) -> char { only(c.to_lowercase()).unwrap_or(c) }
+pub fn char_upper(c: char) -> char { only(c.to_uppercase()).unwrap_or(c) }
+/// `ß` in upper case is two characters, which isn't a `char`.
+fn only(mut chars: impl Iterator<Item = char>) -> Option<char> { chars.next().filter(|_| chars.next().is_none()) }
 
 #[inline(always)]
 pub fn index(i: usize, len: usize, at: &str) -> usize {

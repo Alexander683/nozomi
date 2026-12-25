@@ -52,7 +52,7 @@ impl<'a> Lowerer<'a> {
         }
         match &base {
             Ty::Str => {
-                // `r` reads, `m` changes, `c` is a char, `n` a usize.
+                // `r` reads, `m` changes, `c` is a char, `n` a usize, `p` a part.
                 let modes = match name {
                     "len" | "is_empty" | "trim" | "lines" | "words" | "chars" | "bytes" => "r",
                     "lower" | "upper" | "parse" => "r",
@@ -61,6 +61,7 @@ impl<'a> Lowerer<'a> {
                     "contains" | "starts_with" | "ends_with" | "split" | "find" => "rr",
                     "replace" => "rrr",
                     "repeat" => "rn",
+                    "get" => "rp",
                     _ => return self.no_std(name, span),
                 };
                 let mut xs = vec![if modes.starts_with('m') { self.borrow_mut(recv) } else { self.borrow(recv) }];
@@ -68,6 +69,7 @@ impl<'a> Lowerer<'a> {
                     let t = match m {
                         'c' => Ty::Char,
                         'n' => usize_.clone(),
+                        'p' => Ty::Range(bx(usize_.clone())),
                         _ => Ty::Str.by_ref(),
                     };
                     xs.push(self.arg_as(&a(i), &t));
@@ -309,6 +311,8 @@ impl<'a> Lowerer<'a> {
         let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
         let range = matches!(recv.ty.strip(), Ty::Range(_));
         match name {
+            "start" if range => return std("range.start", vec![recv], ty),
+            "end" if range => return std("range.end", vec![recv], ty),
             "iter" | "collect" if range => return collect(self.items(recv, &t).0),
             "iter" | "collect" => return recv,
             "len" | "count" if Self::one_by_one(&recv).is_some() => {
