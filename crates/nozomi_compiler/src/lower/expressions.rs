@@ -169,7 +169,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Array(items) => {
                 let elem = match want {
                     Some(Ty::Vector(t)) => (**t).clone(),
-                    _ => match self.type_of(e) {
+                    _ => match self.held_type(e) {
                         Ty::Vector(t) => *t,
                         _ => Ty::Unit,
                     },
@@ -182,7 +182,10 @@ impl<'a> Lowerer<'a> {
                 self.rust_record(name[0].strip_prefix('.'), fields, ty, span)
             }
             ExprKind::Struct { name, fields } => {
-                let ty = self.wanted(e, want).unwrap_or_else(|| self.type_of(e));
+                let ty = match want {
+                    Some(_) => self.wanted(e, want).unwrap_or_else(|| self.type_of(e)),
+                    None => self.held_type(e),
+                };
                 let vs = self.variants(&ty);
                 let variant = name[0].strip_prefix('.');
                 let Some(def) = vs.into_iter().find(|v| variant.is_none_or(|n| v.name == n)) else { return unit(span) };
@@ -305,7 +308,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn branch_type(&mut self, e: E<'a>, want: Option<&Ty>) -> Ty {
         match want {
             Some(t) => t.clone(),
-            None => self.type_of(e),
+            None => self.held_type(e),
         }
     }
 

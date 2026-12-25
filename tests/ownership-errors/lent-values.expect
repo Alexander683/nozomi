@@ -1,0 +1,3 @@
+5: error[borrow-conflict]: `a` is still borrowed, so it can't be changed or moved here
+11: error[borrow-conflict]: `a` is still borrowed, so it can't be changed or moved here
+17: error[borrow-conflict]: `a` is still borrowed, so it can't be changed or moved here

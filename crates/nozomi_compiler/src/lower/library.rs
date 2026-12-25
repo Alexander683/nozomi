@@ -276,7 +276,14 @@ impl<'a> Lowerer<'a> {
                             (Ty::Result(t, _), Ty::Result(u, _)) => (t, u),
                             _ => return self.no_std(name, span),
                         };
-                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![(**from).clone()], to.clone())));
+                        let to = self.held_result(&a(0), &[(**from).clone()], to);
+                        let ty = match (&base, name) {
+                            (Ty::Option(_), _) => option(to.clone()),
+                            (Ty::Result(_, e), "map") => Ty::Result(bx(to.clone()), e.clone()),
+                            (Ty::Result(t, _), _) => Ty::Result(t.clone(), bx(to.clone())),
+                            _ => unreachable!("an Option or a Result"),
+                        };
+                        let f = self.arg(&a(0), Some(&Ty::Fn(vec![(**from).clone()], bx(to))));
                         let n = match name {
                             "map" if is_option => "option.map",
                             "map" => "result.map",
@@ -443,8 +450,9 @@ impl<'a> Lowerer<'a> {
             }
             "map" => {
                 let Ty::Vector(u) = &ty else { return self.no_std(name, span) };
-                let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], u.clone())));
-                step("steps.map", vec![items, f], (**u).clone(), span)
+                let u = self.held_result(&a(0), &[elem.clone()], u);
+                let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], bx(u.clone()))));
+                step("steps.map", vec![items, f], u, span)
             }
             "filter" | "find" => {
                 let f = self.arg(&a(0), Some(&Ty::Fn(vec![looked_at], bx(Ty::Bool))));
@@ -460,6 +468,10 @@ impl<'a> Lowerer<'a> {
                 std(if name == "any" { "items.any" } else { "items.all" }, vec![items, f], Ty::Bool)
             }
             "fold" => {
+                let ty = match &a(0) {
+                    Arg::Ast(e) => self.held_type(e),
+                    _ => ty,
+                };
                 let init = self.arg_as(&a(0), &ty);
                 let f = self.arg(&a(1), Some(&Ty::Fn(vec![ty.clone(), elem], bx(ty.clone()))));
                 std("items.fold", vec![items, init, f], ty)

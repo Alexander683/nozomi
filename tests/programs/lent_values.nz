@@ -1,0 +1,78 @@
+struct Person
+  name: String
+  age: u32
+
+let oldest<T> (xs: &Vector<T>) (age: &T -> u32) : &T =
+  let mut best = 0
+  for i in 0..xs.len
+    if age xs[i] > age xs[best] then best = i
+  &xs[best]
+
+let join_all<T: Display> (xs: &Vector<T>) = xs.join "+"
+
+let pick<U> (n: u32) (make: &String -> U) (text: &String) : (U, u32) = (make text, n)
+
+let kept_param a b = if a.len > b.len then a else b
+
+struct Held<T>
+  item: T
+  count: u32
+
+enum Way<T>
+  | One T
+  | Many { items: Vector<T> }
+
+struct Note
+  text: &String
+
+let longer (a: &String) (b: &String) : &String = if a.len > b.len then a else b
+
+let main () =
+  let ann = Person { name: "ann".clone, age: 30 }
+  let bob = Person { name: "bob".clone, age: 40 }
+  let people = [&ann, &bob]
+  print (people.map (fun p -> &p.name) |> .join ", ")
+  let first = if ann.age > bob.age then &ann else &bob
+  print first.name
+  let by_match = match people.len with
+    | 2 -> Some &ann.name
+    | _ -> None
+  print "#{by_match:?}"
+  let (who, n) = pick 3 (fun t -> t) bob.name
+  print "#{who} #{n}"
+  let names = [ann.name.clone, bob.name.clone]
+  print (join_all [&names[0], &names[1]])
+  let found = names.filter_map fun n -> if n == "ann" then Some n else None
+  print "#{found:?}"
+  let pairs = names.map fun n -> (n, n.len)
+  for (n, len) in pairs
+    print "#{n}#{len}"
+  let longest = names.fold &names[0] fun a b -> if a.len >= b.len then a else b
+  print longest
+  print (oldest people fun p -> p.age).name
+  let picked = kept_param "a".clone "bcd".clone
+  print picked
+  let nested = [[&ann.name], [&bob.name, &ann.name]]
+  print "#{nested:?}"
+  let shown = names.get 0 |> .map fun n -> n
+  print "#{shown:?}"
+  let either = if n > 2 then Ok &ann.name else Err &bob
+  match either with
+    | Ok n -> print n
+    | Err p -> print p.age
+  let block =
+    let k = 1
+    &names[k]
+  print block
+  print people.len
+  let held = Held { item: &ann.name, count: 1 }
+  print held.item
+  let way = Way.One &ann.name
+  let many: Way<&String> = .Many { items: [&ann.name] }
+  for each in [way, many]
+    match each with
+      | .One t -> print t
+      | .Many { items } -> print items.len
+  let notes = [Note { text: &ann.name }]
+  print notes.len
+  print (longer ann.name "bobby")

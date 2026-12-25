@@ -17,6 +17,31 @@ pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a
     is_it.then_some((f, name, args))
 }
 
+/// Is one of `names` in this type?
+pub(super) fn mentions(t: &Type, names: &[String]) -> bool {
+    let any = |ts: &[Type]| ts.iter().any(|t| mentions(t, names));
+    match t {
+        Type::Path { segments, args } => matches!(segments.as_slice(), [n] if names.contains(n)) || any(args),
+        Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => {
+            mentions(inner, names)
+        }
+        Type::Array { elem, .. } => mentions(elem, names),
+        Type::Tuple(ts) => any(ts),
+        Type::Fn { params, ret } => any(params) || mentions(ret, names),
+        Type::Dyn(_) | Type::Infer => false,
+    }
+}
+/// Is this a value that can hold borrows because of what is written in it?
+fn is_made_here(e: E) -> bool {
+    match &e.kind {
+        ExprKind::Array(_) | ExprKind::Tuple(_) | ExprKind::If { .. } | ExprKind::IfLet { .. } => true,
+        ExprKind::Match { .. } | ExprKind::Block(_) => true,
+        ExprKind::Call(f, _) => matches!(&f.kind, ExprKind::Name(n) if matches!(n.as_str(), "Some" | "Ok" | "Err")),
+        ExprKind::Struct { .. } => true,
+        _ => false,
+    }
+}
+
 impl<'a> Lowerer<'a> {
     pub(super) fn arg(&mut self, a: &Arg<'a>, want: Option<&Ty>) -> Expr {
         let x = match a {
@@ -56,6 +81,9 @@ impl<'a> Lowerer<'a> {
         match a {
             Arg::Core(x) => x.ty.clone(),
             Arg::Ast(e) => {
+                if is_made_here(e) {
+                    return self.held_type(e);
+                }
                 let t = self.type_of(e);
                 if matches!(t, Ty::Vector(_) | Ty::Option(_) | Ty::Map(..) | Ty::Tuple(_))
                     && matches!(e.kind, ExprKind::Name(_))
@@ -75,6 +103,10 @@ impl<'a> Lowerer<'a> {
         let span = &site.span;
         let hint = hint.or_else(|| self.wanted(site, want));
         let result = |l: &mut Self| hint.clone().unwrap_or_else(|| l.type_of(site));
+        // A variant by itself: `Some &a` holds a borrow.
+        let is_whole = matches!(&site.kind, ExprKind::Call(called, _) if std::ptr::eq(&**called, f));
+        let is_alone = want.is_none() && hint.is_none() && is_whole;
+        let made = |l: &mut Self| if is_alone { l.held_type(site) } else { result(l) };
         match &f.kind {
             ExprKind::Name(n) => {
                 match self.lookup(n) {
@@ -107,7 +139,7 @@ impl<'a> Lowerer<'a> {
                 }
                 match n.as_str() {
                     "Some" | "None" | "Ok" | "Err" => {
-                        let t = result(self);
+                        let t = made(self);
                         self.variant(n, f, args, t, want, span)
                     }
                     "print" | "eprint" | "log" if !args.is_empty() => {
@@ -129,7 +161,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ExprKind::Variant(n) => {
-                let t = result(self);
+                let t = made(self);
                 self.variant(n, f, args, t, want, span)
             }
             ExprKind::Field(base, name) => {
@@ -140,7 +172,7 @@ impl<'a> Lowerer<'a> {
                         || tn == "Self";
                     if self.lookup(tn).is_none() && known {
                         let tn = if tn == "Self" { self.cx.self_name.clone().unwrap_or_default() } else { tn.clone() };
-                        let t = result(self);
+                        let t = if self.has_variant(&tn, name) { made(self) } else { result(self) };
                         return self.associated(&tn, name, f, args, t, want, span);
                     }
                 }
@@ -267,7 +299,15 @@ impl<'a> Lowerer<'a> {
         let first = actual.len();
         for (i, g) in given.iter().enumerate() {
             actual.push(match g {
-                Some(a) => self.arg_type(a),
+                Some(a) => match (self.arg_type(a), &def.params[i].ty) {
+                    (Ty::Fn(ps, ret), Some(Type::Fn { params, ret: written })) if mentions(written, &def.generics) => {
+                        let lent = |(t, p)| if matches!(t, &Type::Ref { .. }) { self.lent(p) } else { p };
+                        let ps: Vec<Ty> = params.iter().zip(ps).map(lent).collect();
+                        let ret = self.held_result(a, &ps, &ret);
+                        Ty::Fn(ps, bx(ret))
+                    }
+                    (t, _) => t,
+                },
                 None => {
                     // A default: its type is the parameter's.
                     self.ty_with(&ps[first + i].ty, &Subst::default())

@@ -1,0 +1,20 @@
+let escapes () =
+  let a = "a".clone
+  let all = [&a]
+  all
+
+/// One branch lends, and the other makes a new text.
+let mixed () =
+  let a = "a".clone
+  let x = if a.len > 1 then &a else "b".clone
+  print x
+
+let given () =
+  let words = ["a".clone]
+  let copies: Vector<String> = words.map fun word -> word
+  print copies.len
+
+let main () =
+  print "#{escapes:?}"
+  mixed
+  given

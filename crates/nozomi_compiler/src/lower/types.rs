@@ -192,14 +192,9 @@ impl<'a> Lowerer<'a> {
             raw = e
                 .variants
                 .iter()
-                .map(|v| match &v.payload {
-                    VariantPayload::None => (v.name.clone(), false, vec![]),
-                    VariantPayload::Tuple(ts) => {
-                        (v.name.clone(), false, ts.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect())
-                    }
-                    VariantPayload::Record(fs) => {
-                        (v.name.clone(), true, fs.iter().map(|(n, t)| (n.clone(), t)).collect())
-                    }
+                .map(|v| {
+                    let is_record = matches!(v.payload, VariantPayload::Record(_));
+                    (v.name.clone(), is_record, super::borrows::payload(&v.payload))
                 })
                 .collect();
         } else {
@@ -299,7 +294,7 @@ impl<'a> Lowerer<'a> {
             (check::Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).for_each(|(x, y)| self.learn_inside(x, y, s)),
             (check::Ty::Fn(ps, r), Ty::Fn(qs, q)) => {
                 ps.iter().zip(qs).for_each(|(p, q)| self.learn(&p.ty, q, s));
-                self.learn(r, q, s);
+                self.learn_inside(r, q, s);
             }
             _ => {}
         }

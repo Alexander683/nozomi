@@ -1,0 +1,30 @@
+let changed () =
+  let mut a = "a".clone
+  let b = "b".clone
+  let both = [&a, &b]
+  a.push 'c'
+  print "#{both:?}"
+
+let moved () =
+  let a = "a".clone
+  let kept = Some &a
+  let c = a
+  print "#{kept:?} #{c}"
+
+let picked () =
+  let mut a = "a".clone
+  let first = if a.len > 1 then &a else &a
+  a.push 'x'
+  print first
+
+let short_lived () =
+  let mut found = None
+  for word in ["a".clone, "b".clone]
+    found = Some word
+  print "#{found:?}"
+
+let main () =
+  changed
+  moved
+  picked
+  short_lived

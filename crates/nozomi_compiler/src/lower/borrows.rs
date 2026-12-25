@@ -117,3 +117,228 @@ pub(super) fn has_borrow(t: &Type) -> bool {
         _ => false,
     }
 }
+
+// ------------------------------------------------- without a written type
+
+impl<'a> Lowerer<'a> {
+    /// The type of `e` with the borrows that it holds: `[&a, &b]` is a
+    /// `Vector<&String>`.
+    pub(super) fn held_type(&mut self, e: E<'a>) -> Ty {
+        let plain = self.type_of(e);
+        if self.is_copy(&plain) || matches!(plain, Ty::Fn(..)) {
+            return plain;
+        }
+        let held = self.tried(|l| l.held(e)).unwrap_or(plain.clone());
+        filled(&held, &plain)
+    }
+
+    /// The same for what a closure gives, if it takes `params`.
+    pub(super) fn held_result(&mut self, f: &Arg<'a>, params: &[Ty], plain: &Ty) -> Ty {
+        let Arg::Ast(f) = f else { return plain.clone() };
+        if self.is_copy(plain) {
+            return plain.clone();
+        }
+        let held = self.tried(|l| {
+            l.cx.ret.push(plain.clone());
+            let held = l.scoped(|l| match &f.kind {
+                ExprKind::Closure { params: names, body, .. } => {
+                    names.iter().zip(params).for_each(|(p, t)| drop(l.pat(p, t)));
+                    l.held(body)
+                }
+                ExprKind::Function(arms) => l.held_arms(arms.iter().map(|a| (&a.pat, &a.body)), &params[0]),
+                _ => None,
+            });
+            l.cx.ret.pop();
+            held
+        });
+        filled(&held.unwrap_or(plain.clone()), plain)
+    }
+
+    /// Lowers something only to see its type.
+    fn tried(&mut self, f: impl FnOnce(&mut Self) -> Option<Ty>) -> Option<Ty> {
+        let (errors, warnings, jobs) = (self.errors.len(), self.warnings.len(), self.jobs.len());
+        let found = f(self).filter(|_| self.errors.len() == errors);
+        self.errors.truncate(errors);
+        self.warnings.truncate(warnings);
+        for job in self.jobs.split_off(jobs) {
+            self.names.remove(&job.key);
+        }
+        found
+    }
+
+    /// `Ty::Error` stands for a part that can be anything, like what is in a
+    /// `None`. There is no answer if one branch gives a borrow and another a
+    /// value.
+    fn held(&mut self, e: E<'a>) -> Option<Ty> {
+        let plain = self.type_of(e);
+        Some(match &e.kind {
+            ExprKind::Todo => Ty::Error,
+            ExprKind::Block(stmts) => {
+                let (last, before) = stmts.split_last()?;
+                let last = match last {
+                    ast::Stmt::Expr(e) => e,
+                    ast::Stmt::Return { guard: None, .. }
+                    | ast::Stmt::Fail { guard: None, .. }
+                    | ast::Stmt::Next { guard: None, .. }
+                    | ast::Stmt::Break { guard: None, .. } => return Some(Ty::Error),
+                    _ => return Some(plain),
+                };
+                return self.scoped(|l| {
+                    before.iter().for_each(|s| l.stmt(s, &mut Vec::new()));
+                    l.held(last)
+                });
+            }
+            _ if self.is_copy(&plain) => plain,
+            ExprKind::If { then, else_: Some(other), .. } => {
+                let (then, other) = (self.held(then)?, self.held(other)?);
+                same(&then, &other)?
+            }
+            ExprKind::IfLet { pat, value, then, else_: Some(other) } => {
+                let of = self.subject(value).ty;
+                let (then, other) = (self.held_arms([(pat, &**then)].into_iter(), &of)?, self.held(other)?);
+                same(&then, &other)?
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let of = self.subject(scrutinee).ty;
+                self.held_arms(arms.iter().map(|a| (&a.pat, &a.body)), &of)?
+            }
+            ExprKind::Array(items) => vector(self.held_all(items.iter())?),
+            ExprKind::Tuple(items) => Ty::Tuple(items.iter().map(|x| self.held(x)).collect::<Option<_>>()?),
+            ExprKind::Name(n) => match self.lookup(n) {
+                Some(Entry::Var(core)) => {
+                    let Var { ty, param, .. } = &self.cx.vars[&core];
+                    // The function decides whether it takes such a parameter.
+                    let is_plain = param.is_some() || matches!(ty, Ty::RefMut(_)) || self.cx.parts.contains(&core);
+                    if is_plain {
+                        plain
+                    } else {
+                        ty.clone()
+                    }
+                }
+                None if n == "None" => Ty::Option(bx(Ty::Error)),
+                _ => self.expr(e, None).ty,
+            },
+            ExprKind::Call(f, args) => match (&f.kind, args.as_slice(), &plain) {
+                (ExprKind::Name(n), [x], Ty::Option(_)) if n == "Some" => Ty::Option(bx(self.held(&x.value)?)),
+                (ExprKind::Name(n), [x], Ty::Result(..)) if n == "Ok" => {
+                    Ty::Result(bx(self.held(&x.value)?), bx(Ty::Error))
+                }
+                (ExprKind::Name(n), [x], Ty::Result(..)) if n == "Err" => {
+                    Ty::Result(bx(Ty::Error), bx(self.held(&x.value)?))
+                }
+                (ExprKind::Variant(n) | ExprKind::Field(_, n), xs, Ty::Named(of, _)) if self.has_variant(of, n) => {
+                    let given = xs.iter().enumerate().map(|(i, x)| (i.to_string(), &x.value)).collect();
+                    self.held_named(plain.clone(), n, given)?
+                }
+                _ => self.expr(e, None).ty,
+            },
+            ExprKind::Struct { name, fields } => {
+                let given = fields.iter().map(|(n, x)| (n.clone(), x)).collect();
+                self.held_named(plain, name.last()?.trim_start_matches('.'), given)?
+            }
+            ExprKind::RecordUpdate { .. } | ExprKind::Str(_) | ExprKind::Bytes(_) => plain,
+            _ => self.expr(e, None).ty,
+        })
+    }
+
+    pub(super) fn has_variant(&self, of: &str, name: &str) -> bool {
+        self.enums.get(of).is_some_and(|e| e.variants.iter().any(|v| v.name == name))
+    }
+
+    /// `Held { item: &a }` is a `Held<&String>`.
+    fn held_named(&mut self, plain: Ty, variant: &str, given: Vec<(String, E<'a>)>) -> Option<Ty> {
+        let Ty::Named(of, args) = &plain else { return Some(plain) };
+        let (generics, fields): (&'a [String], Vec<(String, &'a Type)>) =
+            match (self.structs.get(of), self.enums.get(of)) {
+                (Some(s), _) => (&s.generics, s.fields.iter().map(|(n, t)| (n.clone(), t)).collect()),
+                (_, Some(e)) => (&e.generics, payload(&e.variants.iter().find(|v| v.name == variant)?.payload)),
+                _ => return Some(plain),
+            };
+        if generics.is_empty() {
+            return Some(plain);
+        }
+        let mut found = vec![Ty::Error; args.len()];
+        for (name, x) in given {
+            let held = self.held(x)?;
+            let written = fields.iter().find(|f| f.0 == name)?.1;
+            find_args(written, &held, generics, &mut found)?;
+        }
+        let args = found.iter().zip(args).map(|(t, plain)| filled(t, plain)).collect();
+        Some(self.named(of, args))
+    }
+
+    fn held_all(&mut self, all: impl Iterator<Item = E<'a>>) -> Option<Ty> {
+        let mut found = Ty::Error;
+        for e in all {
+            found = same(&found, &self.held(e)?)?;
+        }
+        Some(found)
+    }
+    fn held_arms(&mut self, arms: impl Iterator<Item = (&'a APat, E<'a>)>, of: &Ty) -> Option<Ty> {
+        let mut found = Ty::Error;
+        for (pat, body) in arms {
+            let held = self.scoped(|l| {
+                let first = alternatives(pat).into_iter().next()?;
+                l.pat(&first, of);
+                l.held(body)
+            });
+            found = same(&found, &held?)?;
+        }
+        Some(found)
+    }
+}
+
+/// The fields of a variant, or the numbers of what is in it.
+pub(super) fn payload(p: &VariantPayload) -> Vec<(String, &Type)> {
+    match p {
+        VariantPayload::None => vec![],
+        VariantPayload::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| (i.to_string(), t)).collect(),
+        VariantPayload::Record(fs) => fs.iter().map(|(n, t)| (n.clone(), t)).collect(),
+    }
+}
+
+/// Finds the type arguments that make `t` from what is `written`.
+fn find_args(written: &Type, t: &Ty, generics: &[String], found: &mut [Ty]) -> Option<()> {
+    let (written, parts): (Vec<&Type>, Vec<&Ty>) = match (written, t) {
+        (Type::Path { segments, .. }, t) if segments.len() == 1 && generics.contains(&segments[0]) => {
+            let i = generics.iter().position(|g| *g == segments[0])?;
+            found[i] = same(&found[i], t)?;
+            return Some(());
+        }
+        (Type::Ref { inner, .. }, Ty::Ref(t) | Ty::RefMut(t)) => (vec![&**inner], vec![&**t]),
+        (Type::Option(w), Ty::Option(t)) => (vec![&**w], vec![&**t]),
+        (Type::Array { elem, .. }, Ty::Vector(t)) => (vec![&**elem], vec![&**t]),
+        (Type::Tuple(ws), Ty::Tuple(ts)) => (ws.iter().collect(), ts.iter().collect()),
+        (Type::Path { args, .. }, Ty::Vector(t) | Ty::Option(t)) => (args.iter().collect(), vec![&**t]),
+        (Type::Path { args, .. }, Ty::Map(a, b) | Ty::Result(a, b)) => (args.iter().collect(), vec![&**a, &**b]),
+        (Type::Path { args, .. }, Ty::Named(_, ts)) => (args.iter().collect(), ts.iter().collect()),
+        _ => return Some(()),
+    };
+    written.into_iter().zip(parts).try_for_each(|(w, t)| find_args(w, t, generics, found))
+}
+
+/// What two branches have in common.
+fn same(a: &Ty, b: &Ty) -> Option<Ty> {
+    let one = |a: &Ty, b: &Ty| Some(bx(same(a, b)?));
+    Some(match (a, b) {
+        (Ty::Error, t) | (t, Ty::Error) => t.clone(),
+        (Ty::Option(a), Ty::Option(b)) => Ty::Option(one(a, b)?),
+        (Ty::Vector(a), Ty::Vector(b)) => Ty::Vector(one(a, b)?),
+        (Ty::Result(a, b), Ty::Result(c, d)) => Ty::Result(one(a, c)?, one(b, d)?),
+        (Ty::Tuple(a), Ty::Tuple(b)) => Ty::Tuple(a.iter().zip(b).map(|(a, b)| same(a, b)).collect::<Option<_>>()?),
+        _ if a == b => a.clone(),
+        _ => return None,
+    })
+}
+/// With the parts of `plain` where nothing is known.
+fn filled(t: &Ty, plain: &Ty) -> Ty {
+    let one = |a: &Ty, b: &Ty| bx(filled(a, b));
+    match (t, plain) {
+        (Ty::Error, _) => plain.clone(),
+        (Ty::Option(a), Ty::Option(b)) => Ty::Option(one(a, b)),
+        (Ty::Vector(a), Ty::Vector(b)) => Ty::Vector(one(a, b)),
+        (Ty::Result(a, b), Ty::Result(c, d)) => Ty::Result(one(a, c), one(b, d)),
+        (Ty::Tuple(a), Ty::Tuple(b)) => Ty::Tuple(a.iter().zip(b).map(|(a, b)| filled(a, b)).collect()),
+        _ => t.clone(),
+    }
+}
