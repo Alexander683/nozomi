@@ -11,35 +11,36 @@ impl<T: Ord> Heap<T>
 
   let push &mut self item =
     self.items.push item
-    let mut i = self.items.len - 1
-    while i > 0
-      let parent = (i - 1) / 2
-      break if self.items[i] <= self.items[parent]
-      swap (&mut self.items) i parent
-      i = parent
+    self.rise (self.items.len - 1)
 
   let pop &mut self =
     return None if self.items.is_empty
     let last = self.items.len - 1
-    swap (&mut self.items) 0 last
+    self.items.swap 0 last
     let largest = self.items.pop
     self.sink
     largest
 
-  /// Moves the first item down to where it belongs.
+  /// Moves an item up to where it belongs.
+  let rise &mut self (start: usize) =
+    let mut i = start
+    while i > 0
+      let parent = (i - 1) / 2
+      break if self.items[i] <= self.items[parent]
+      self.items.swap i parent
+      i = parent
+
+  /// Moves the first item down to where it belongs. It came from the end, so
+  /// it is most likely small: it goes all the way down first, and then back up
+  /// a little, which takes fewer comparisons.
   let sink &mut self =
     let mut i = 0
-    while 2 * i + 1 < self.items.len
-      let left = 2 * i + 1
-      let right = left + 1
-      let mut child = left
-      if right < self.items.len && self.items[right] > self.items[left] then
-        child = right
-      break if self.items[child] <= self.items[i]
-      swap (&mut self.items) i child
+    let mut child = 1
+    while child < self.items.len
+      let other = child + 1
+      if other < self.items.len && self.items[other] > self.items[child] then
+        child = other
+      self.items.swap i child
       i = child
-
-let swap<T> (items: &mut Vector<T>) (i: usize) (j: usize) =
-  let item = items[i].clone
-  items[i] = items[j].clone
-  items[j] = item
+      child = 2 * i + 1
+    self.rise i
