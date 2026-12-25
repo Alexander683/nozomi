@@ -36,3 +36,10 @@ Zoo app apple fig pear é Some "é" true
 Ok 42 Err "`4x` is not a number"
 Some ("a", "b=c") Some "fix" Some "é"
 the doctor
+"é x é  \n" "\u{3000}  é x é"
+"" ""
+"" ""
+"é" "é"
+"a " "a"
+"a" " a"
+5

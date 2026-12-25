@@ -54,7 +54,9 @@ impl<'a> Lowerer<'a> {
             Ty::Str => {
                 // `r` reads, `m` changes, `c` is a char, `n` a usize, `p` a part.
                 let modes = match name {
-                    "len" | "is_empty" | "trim" | "lines" | "words" | "chars" | "bytes" => "r",
+                    "len" | "is_empty" | "trim" | "trim_start" | "trim_end" | "lines" | "words" | "chars" | "bytes" => {
+                        "r"
+                    }
                     "lower" | "upper" | "parse" => "r",
                     "push_str" => "mr",
                     "push" => "mc",
@@ -220,6 +222,7 @@ impl<'a> Lowerer<'a> {
                     (Ty::Float(_), "total_cmp") => "float.total_cmp",
                     (Ty::Char, "is_digit") => "char.is_digit",
                     (Ty::Char, "is_alphabetic") => "char.is_alphabetic",
+                    (Ty::Char, "is_alphanumeric") => "char.is_alphanumeric",
                     (Ty::Char, "is_whitespace") => "char.is_whitespace",
                     (Ty::Char, "is_uppercase") => "char.is_uppercase",
                     (Ty::Char, "is_lowercase") => "char.is_lowercase",

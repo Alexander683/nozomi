@@ -25,10 +25,10 @@ pub type Span = std::ops::Range<usize>;
 /// Every stand-in, for the owner's std planning (`nozomi stand-ins`).
 pub const STAND_INS: &[&str] = &[
     "print x", "eprint x", "log x", "drop x",
-    "String: len is_empty lower upper trim lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find get",
+    "String: len is_empty lower upper trim trim_start trim_end lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find get",
     "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove swap split_off map filter fold any all find join zip sort_by sort_with extend take skip",
     "Map: len is_empty keys values clone get insert remove contains_key",
-    "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_whitespace is_uppercase is_lowercase to_digit lower upper",
+    "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
     "Vector.new Vector.from Vector.filled Map.new String.new String.from, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
     "Fs.read Fs.write Io.read_line Io.read_all",
@@ -479,6 +479,8 @@ const ZERO_ARG: &[&str] = &[
     "str.lower",
     "str.upper",
     "str.trim",
+    "str.trim_start",
+    "str.trim_end",
     "str.lines",
     "str.words",
     "str.chars",
@@ -516,6 +518,7 @@ const ZERO_ARG: &[&str] = &[
     "float.round",
     "char.is_digit",
     "char.is_alphabetic",
+    "char.is_alphanumeric",
     "char.is_whitespace",
     "char.is_uppercase",
     "char.is_lowercase",
@@ -868,6 +871,8 @@ pub fn call<'a>(
         "str.lower" => Ok(Value::str(as_str(&r, span)?.to_lowercase())),
         "str.upper" => Ok(Value::str(as_str(&r, span)?.to_uppercase())),
         "str.trim" => Ok(Value::str(as_str(&r, span)?.trim())),
+        "str.trim_start" => Ok(Value::str(as_str(&r, span)?.trim_start())),
+        "str.trim_end" => Ok(Value::str(as_str(&r, span)?.trim_end())),
         "str.lines" => Ok(Value::list(as_str(&r, span)?.lines().map(Value::str).collect())),
         "str.words" => Ok(Value::list(as_str(&r, span)?.split_whitespace().map(Value::str).collect())),
         "str.chars" => Ok(Value::list(as_str(&r, span)?.chars().map(Value::Char).collect())),
@@ -1301,12 +1306,20 @@ pub fn call<'a>(
                 }),
             })
         }
-        "char.is_digit" | "char.is_alphabetic" | "char.is_whitespace" | "char.is_uppercase" | "char.is_lowercase"
-        | "char.to_digit" | "char.lower" | "char.upper" => {
+        "char.is_digit"
+        | "char.is_alphabetic"
+        | "char.is_alphanumeric"
+        | "char.is_whitespace"
+        | "char.is_uppercase"
+        | "char.is_lowercase"
+        | "char.to_digit"
+        | "char.lower"
+        | "char.upper" => {
             let Value::Char(c) = r else { return err(span, "expected a char") };
             Ok(match name {
                 "char.is_digit" => Value::Bool(c.is_ascii_digit()),
                 "char.is_alphabetic" => Value::Bool(c.is_alphabetic()),
+                "char.is_alphanumeric" => Value::Bool(c.is_alphanumeric()),
                 "char.is_whitespace" => Value::Bool(c.is_whitespace()),
                 "char.is_uppercase" => Value::Bool(c.is_uppercase()),
                 "char.is_lowercase" => Value::Bool(c.is_lowercase()),

@@ -67,3 +67,7 @@ let main () =
     | "" -> print "empty"
     | "Dr. Ada!" -> print "the doctor"
     | _ -> print "someone else"
+  for text in ["　  é x é  \n", " \t\n ", "", "é", "a ", " a"]
+    print "#{text.trim_start:?} #{text.trim_end:?}"
+    if text.trim_start.trim_end != text.trim then print "not the same"
+  print "#{"aZé5_ ٣-".chars.filter .is_alphanumeric |> .len}"
