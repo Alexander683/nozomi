@@ -1783,7 +1783,10 @@ impl<'a> Interp<'a> {
                     return err(span, format!("a `function` takes one argument, but {} were given", args.len()));
                 }
                 let v = args.into_iter().next().unwrap().1;
-                self.eval_arms(arms, &v, false, env, span)
+                match self.eval_arms(arms, &v, false, env, span) {
+                    Err(Ctrl::Return(v)) => Ok(v),
+                    other => other,
+                }
             }
             Func::Builtin { name, recv } => builtins::call(self, name, recv.clone(), args, span),
             Func::VariantCtor { ty, name, arity } => {

@@ -1,0 +1,11 @@
+// Arms that look at both ends of a Vector look at different items only from
+// length four on.
+let which (v: &Vector<bool>) =
+  match v with
+    | [] | [_] | [_, _] | [_, true, ..] | [.., false, _] -> print "ok"
+    | _ -> print "long"
+
+let main () =
+  which [true, false, true, false]
+  which [true, false, true]
+  which [false, true, true, true]

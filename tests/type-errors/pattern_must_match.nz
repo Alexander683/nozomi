@@ -1,0 +1,39 @@
+// A pattern that stands alone has to match every value.
+let param (Some x: u32?) = print x
+
+let without_else () =
+  let Some n: u32? = None
+  print n
+
+let else_goes_on () =
+  let Some n: u32? = None else print "oops"
+  print n
+
+let else_sometimes_goes_on (c: bool) =
+  let Some n: u32? = None else
+    if c then return
+  print n
+
+let else_with_a_loop_that_ends () =
+  let Some n: u32? = None else
+    while true
+      break
+  print n
+
+let closure () =
+  let f = fun (true, x) -> x
+  print (f (false, "bad"))
+
+let in_a_loop () =
+  let xs: Vector<u32?> = [Some 1, None]
+  for Some x in xs
+    print x
+
+let main () =
+  param None
+  without_else
+  else_goes_on
+  else_sometimes_goes_on true
+  else_with_a_loop_that_ends
+  closure
+  in_a_loop

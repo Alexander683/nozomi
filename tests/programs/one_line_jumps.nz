@@ -1,0 +1,23 @@
+// A jump with no value may stand before `else`, `)` or the next arm.
+let odd (n: u32) =
+  if n % 2 == 0 then return else print n
+  print "done"
+
+let main () =
+  let r: Range<u32> = 0..4
+  for i in r
+    if i == 1 then continue else print i
+  for i in r
+    if i < 2 then continue else break
+  for i in r
+    if i < 3 then
+      print (i + 10)
+    else
+      (break)
+  let xs: Vector<u32> = [1, 2, 3, 4]
+  for x in xs
+    match x with
+      | 1 -> continue | 2 -> print "two" | _ -> break
+    print "after"
+  odd 2
+  odd 3

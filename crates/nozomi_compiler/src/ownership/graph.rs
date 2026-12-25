@@ -179,6 +179,8 @@ struct Builder<'a> {
     at: usize,
     scopes: Vec<Scope>,
     loops: Vec<Loop>,
+    /// The `Kind::Inline` that a `return` here leaves: its end, and its value.
+    inline: Option<(Loop, Option<usize>)>,
     /// The parameters that still have what they hold when the function returns, such
     /// as a `&mut Vector<&String>`. The body of a `Task.scope` has its tasks as a
     /// parameter, and waits for them.
@@ -218,6 +220,7 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
         at: 0,
         scopes: Vec::new(),
         loops: Vec::new(),
+        inline: None,
         lasting: Vec::new(),
         lasts: false,
         is_async: f.is_async,
@@ -687,6 +690,14 @@ impl Builder<'_> {
             }),
             Kind::Return(x) => {
                 let value = self.tail(x);
+                if let Some((end, result)) = &self.inline {
+                    let (scopes, exit, result) = (end.scopes, end.exit, *result);
+                    self.hold_result(result, value, span);
+                    self.leave(scopes);
+                    self.go_to(exit);
+                    self.stop();
+                    return None;
+                }
                 if !self.lasting.is_empty() {
                     // What they hold has to be there after this.
                     self.leave(1);
@@ -704,6 +715,20 @@ impl Builder<'_> {
                 self.go_to(to);
                 self.stop();
                 None
+            }
+            Kind::Inline(body) => {
+                let exit = self.add(Act::Nothing, &(0..0));
+                let result = self.result(&e.ty);
+                let end = Loop { head: exit, exit, scopes: self.scopes.len() };
+                let outer = self.inline.replace((end, result));
+                self.scope(false, |b| {
+                    let value = b.tail(body);
+                    b.hold_result(result, value, span);
+                });
+                self.inline = outer;
+                self.go_to(exit);
+                self.at = exit;
+                result
             }
             Kind::Dyn(x) => self.value(x),
             Kind::Todo | Kind::Dispatch(..) => {
@@ -1010,6 +1035,7 @@ impl Builder<'_> {
         let nodes = std::mem::take(&mut self.nodes);
         let scopes = std::mem::take(&mut self.scopes);
         let loops = std::mem::take(&mut self.loops);
+        let inline = self.inline.take();
         let lasting = std::mem::take(&mut self.lasting);
         let is_async = std::mem::replace(&mut self.is_async, once);
         self.body(params, body);
@@ -1017,6 +1043,7 @@ impl Builder<'_> {
         let inner = std::mem::replace(&mut self.nodes, nodes);
         self.scopes = scopes;
         self.loops = loops;
+        self.inline = inline;
         self.lasting = lasting;
         self.at = at;
 

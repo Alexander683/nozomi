@@ -297,7 +297,7 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         let (word, value, guard) = self.node(NodeKind::Jump, |p| {
             let word = p.bump_text();
-            let value = if p.at_line_end() || p.at_kw(Keyword::If) { None } else { Some(p.expr()?) };
+            let value = if p.at_jump_end() { None } else { Some(p.expr()?) };
             let guard = if p.eat_kw(Keyword::If) { Some(p.node(NodeKind::Guard, |p| p.expr())?) } else { None };
             Ok((word, value, guard))
         })?;
@@ -322,6 +322,15 @@ impl Parser<'_> {
                 }
             },
         })
+    }
+
+    /// Nothing that could be the value of a jump.
+    fn at_jump_end(&self) -> bool {
+        use Punct::{Comma, Pipe, RBrace, RBracket, RParen};
+        self.at_line_end()
+            || self.at_kw(Keyword::If)
+            || self.at_kw(Keyword::Else)
+            || [RParen, RBracket, RBrace, Comma, Pipe].into_iter().any(|p| self.at_p(p))
     }
 
     pub(super) fn for_statement(&mut self) -> PResult<Stmt> {

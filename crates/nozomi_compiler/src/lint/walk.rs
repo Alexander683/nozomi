@@ -513,13 +513,14 @@ fn never_ends(s: &Stmt) -> bool {
     }
 }
 
-fn leaves(e: &Expr) -> bool {
+pub(crate) fn leaves(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Block(statements) => statements.iter().any(never_ends),
         ExprKind::If { then, else_: Some(other), .. } | ExprKind::IfLet { then, else_: Some(other), .. } => {
             leaves(then) && leaves(other)
         }
         ExprKind::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| leaves(&a.body)),
+        ExprKind::Unsafe(e) => leaves(e),
         _ => false,
     }
 }

@@ -1,0 +1,60 @@
+// Patterns that stand alone, and every way an `else` can leave the block.
+struct Size
+  width: u32
+  height: u32
+
+let pair ((a, b): (u32, u32)) = a + b
+
+let by_if (x: u32?) (c: bool) =
+  let Some n = x else
+    if c then
+      return
+    else
+      return
+  print n
+
+let by_match (x: u32?) (c: bool) =
+  let Some n = x else
+    match c with
+      | true -> return
+      | false ->
+        print "no"
+        return
+  print n
+
+let by_loop (x: u32?) =
+  let Some n = x else
+    while true
+      return
+  print n
+
+let in_a_loop (xs: Vector<u32?>) =
+  for x in xs
+    let Some n = x else continue
+    print n
+  for x in xs
+    let Some n = x else break
+    print n
+
+let failing (x: u32?) : Result<u32, Problem> =
+  let Some n = x else fail .Missing
+  Ok n
+
+enum Problem
+  | Missing
+
+let main () =
+  print (pair (1, 2))
+  by_if None true
+  by_if (Some 4) false
+  by_match None false
+  by_match (Some 5) false
+  by_loop None
+  by_loop (Some 6)
+  in_a_loop [Some 7, None, Some 8]
+  print "#{failing None:?}"
+  let sizes = [Size { width: 1, height: 2 }]
+  for { width, .. } in sizes
+    print width
+  let second = fun (_, y) -> y
+  print (second ("a", "b"))

@@ -1,0 +1,7 @@
+error[non-exhaustive]: this pattern doesn't always match
+error[non-exhaustive]: this pattern doesn't always match
+error[non-exhaustive]: the `else` of a `let … else` has to leave the block
+error[non-exhaustive]: the `else` of a `let … else` has to leave the block
+error[non-exhaustive]: the `else` of a `let … else` has to leave the block
+error[non-exhaustive]: this pattern doesn't always match
+error[non-exhaustive]: this pattern doesn't always match

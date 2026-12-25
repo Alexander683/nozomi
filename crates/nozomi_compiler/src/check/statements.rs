@@ -40,7 +40,17 @@ impl<'a> Checker<'a> {
                 let mut binds = Vec::new();
                 self.pat(pat, &vt, &mut binds);
                 if let Some(e) = else_ {
+                    let before = self.errors.len();
                     self.infer(e);
+                    // An error in it may be why, as with `next` for `continue`.
+                    if self.errors.len() == before && !crate::lint::leaves(e) && !is_todo(e) {
+                        let message = "the `else` of a `let … else` has to leave the block";
+                        let error = self.error("non-exhaustive", &e.span, message);
+                        error.help = Some("end it with `return`, `fail`, `continue` or `break`".into());
+                    }
+                } else {
+                    let help = "add an `else` that leaves the block, or use `match`";
+                    self.only_patterns.push(OnlyPattern { pat, ty: vt.clone(), help });
                 }
                 self.bind_all(binds, &pat.span);
             }
@@ -119,6 +129,8 @@ impl<'a> Checker<'a> {
                 self.scopes.push(HashMap::new());
                 let mut binds = Vec::new();
                 self.pat(pat, &elem, &mut binds);
+                let help = "give each item a name, and `match` it in the loop";
+                self.only_patterns.push(OnlyPattern { pat, ty: elem.clone(), help });
                 self.bind_all(binds, &pat.span);
                 if matches!(pat.kind, PatKind::Wild) {
                     self.never_seen.push(elem);
@@ -297,5 +309,13 @@ impl<'a> Checker<'a> {
             return t;
         }
         self.infer(e)
+    }
+}
+
+/// `...`, which stands for code that isn't written yet.
+fn is_todo(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Block(stmts) => matches!(stmts.last(), Some(Stmt::Expr(e)) if is_todo(e)),
+        kind => matches!(kind, ExprKind::Todo),
     }
 }

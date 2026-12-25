@@ -304,6 +304,13 @@ struct MatchRecord<'a> {
     what: String,
 }
 
+/// A pattern with no other arm to go to, so it has to match every value.
+struct OnlyPattern<'a> {
+    pat: &'a Pat,
+    ty: Ty,
+    help: &'static str,
+}
+
 /// What is around this code, for the jumps it can make.
 #[derive(Clone, Copy, PartialEq)]
 enum Jumps {
@@ -454,6 +461,7 @@ pub struct Checker<'a> {
     checked: HashSet<NodeId>,
     deferred: Vec<Deferred>,
     matches: Vec<MatchRecord<'a>>,
+    only_patterns: Vec<OnlyPattern<'a>>,
     holes: Vec<(Span, Ty)>,
     ret: Vec<RetCtx>,
     /// How many scopes were open where the `par for` around this code
@@ -660,6 +668,7 @@ impl<'a> Checker<'a> {
             checked: HashSet::new(),
             deferred: Vec::new(),
             matches: Vec::new(),
+            only_patterns: Vec::new(),
             holes: Vec::new(),
             ret: Vec::new(),
             self_ty: Vec::new(),
@@ -900,6 +909,18 @@ impl<'a> Checker<'a> {
                 e.label = Some(format!("not matched: `{}`", w[0]));
                 e.help =
                     Some(format!("add the missing arm, with a typed hole for its result: `| {}{event} -> ???`", w[0]));
+            }
+        }
+        for only in std::mem::take(&mut self.only_patterns) {
+            let ty = self.zonk(&only.ty);
+            if matches!(ty, Ty::Var(_) | Ty::Error) {
+                continue;
+            }
+            let rows: Vec<Vec<SPat>> = expand_or(&self.simplify(only.pat)).into_iter().map(|s| vec![s]).collect();
+            if let Some(w) = self.missing(&rows, std::slice::from_ref(&ty)) {
+                let e = self.error("non-exhaustive", &only.pat.span, "this pattern doesn't always match");
+                e.label = Some(format!("not matched: `{}`", w[0]));
+                e.help = Some(only.help.into());
             }
         }
         // Numbers with no type (D24), reported once each.

@@ -1,0 +1,98 @@
+// A `return`, `try` or `fail` in a closure that is called at once leaves only
+// the closure.
+enum Error
+  | Empty
+
+let parse (s: &String) : Result<u32, Error> =
+  fail Error.Empty if s == ""
+  Ok 7
+
+let outer (n: u32) =
+  let y = (fun x ->
+    return x if x > 0
+    0) n
+  y + 1
+
+let piped (n: u32) =
+  let y = n |> fun x ->
+    return x if x > 0
+    0
+  y + 1
+
+let in_a_loop (n: u32) =
+  let found = n |> fun x ->
+    let r: Range<u32> = 0..10
+    for i in r
+      continue if i < x
+      return i * 2
+    99
+  found + 1
+
+let nested (n: u32) =
+  let y = n |> fun x ->
+    let z = x |> fun w ->
+      return w + 10 if w > 1
+      w
+    return z if z > 5
+    z + 100
+  y + 1
+
+let words (s: String) =
+  let out = s |> fun w ->
+    return w.clone if w != ""
+    "none"
+  print out
+  print out.len
+
+let owned (names: Vector<String>) =
+  let first = names |> fun all ->
+    for name in all
+      return name.clone if name != ""
+    "nobody"
+  print first
+
+let tried (s: &String) =
+  let r = s |> fun t ->
+    let n = try parse t
+    fail Error.Empty if t == "x"
+    Ok (n + 1)
+  match r with
+    | Ok n -> print n
+    | Err _ -> print "failed"
+  print "after"
+
+let by_arms (n: u32) =
+  let y = n |> function
+    | 0 -> return 5
+    | m -> m
+  y + 1
+
+// A value moved on the way out is gone after the call, not after the function.
+let moved () =
+  let mut out: Vector<String> = []
+  let s = "moved".clone
+  let one: u32 = 1
+  let k = one |> fun x ->
+    if x > 0 then
+      out.push s
+      return 5
+    x
+  print "#{out:?} #{k}"
+
+let main () =
+  print (outer 1)
+  print (outer 0)
+  print (piped 1)
+  print (in_a_loop 3)
+  print (nested 2)
+  print (nested 0)
+  words "hi"
+  words ""
+  owned ["", "Ann"]
+  owned []
+  tried "a"
+  tried "x"
+  tried ""
+  print (by_arms 0)
+  print (by_arms 2)
+  moved

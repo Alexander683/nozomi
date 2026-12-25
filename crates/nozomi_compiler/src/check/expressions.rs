@@ -256,6 +256,8 @@ impl<'a> Checker<'a> {
                         }
                     };
                     self.pat(p, &t, &mut binds);
+                    let help = "take the value by a name and `match` it, or write a `function` with an arm for each case";
+                    self.only_patterns.push(OnlyPattern { pat: p, ty: t.clone(), help });
                     ps.push(t);
                 }
                 self.bind_all(binds, span);

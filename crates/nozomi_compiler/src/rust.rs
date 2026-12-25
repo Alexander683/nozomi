@@ -64,6 +64,8 @@ struct Printer<'a> {
     lent: Vec<(Span, Span)>,
     /// The labels of the loops around this code.
     loops: Vec<String>,
+    /// The label of the `Kind::Inline` that a `return` here leaves.
+    inline: Option<String>,
     /// The names that are a `&mut` here, and a variable in the program.
     behind: HashSet<String>,
     /// The Rust types that have an `impl` to show them.
@@ -97,6 +99,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         borrowed: HashSet::new(),
         lent: Vec::new(),
         loops: Vec::new(),
+        inline: None,
         behind: HashSet::new(),
         shown: HashSet::new(),
         async_calls: p.fns.iter().filter(|f| f.is_async).map(|f| (f.name.as_str(), HashSet::new())).collect(),
@@ -1245,9 +1248,9 @@ impl{args} nz::Show for {name}{args} {{
                     "async {{ let mut {name}: nz::Tasks<{error}> = nz::Tasks::new(); let limits = {name}.limits(); "
                 );
                 put!(self, "let result: {result} = nz::under(limits, async {{ ");
-                let loops = std::mem::take(&mut self.loops);
+                let (loops, inline) = (std::mem::take(&mut self.loops), self.inline.take());
                 self.expr(body);
-                self.loops = loops;
+                (self.loops, self.inline) = (loops, inline);
                 put!(self, " }}).await; {name}.{end}(result).await }}");
             }
             _ => self.expr(e),
@@ -1418,7 +1421,9 @@ impl{args} nz::Show for {name}{args} {{
                 let Ty::Fn(_, ret) = &e.ty else { unreachable!() };
                 let (ret, is_future) = (self.function_result(ret), matches!(**ret, Ty::Future(_)));
                 put!(self, "| -> {ret} {{ {}", if is_future { "nz::unbound(" } else { "" });
+                let inline = self.inline.take();
                 self.expr(body);
+                self.inline = inline;
                 put!(self, " {}}})", if is_future { ")" } else { "" });
             }
             Kind::Tuple(xs) => {
@@ -1572,8 +1577,19 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, "\n}}");
             }
             Kind::Return(x) => {
-                put!(self, "return ");
+                match &self.inline {
+                    Some(label) => put!(self, "break {label} "),
+                    None => put!(self, "return "),
+                }
                 self.expr(x);
+            }
+            Kind::Inline(body) => {
+                let label = self.fresh("'fun_");
+                let outer = self.inline.replace(label.clone());
+                put!(self, "{label}: {{ ");
+                self.expr(body);
+                put!(self, " }}");
+                self.inline = outer;
             }
             Kind::Break => put!(self, "break {}", self.loops.last().expect("a loop around `break`")),
             Kind::Continue => put!(self, "continue {}", self.loops.last().expect("a loop around `continue`")),

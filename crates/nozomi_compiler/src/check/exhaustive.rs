@@ -116,16 +116,22 @@ impl<'a> Checker<'a> {
             Ty::Tuple(items) if items.is_empty() => Some(vec![("()".into(), vec![])]),
             Ty::Tuple(items) => Some(vec![(format!("({})", items.len()), items.clone())]),
             Ty::Con(n, args) if n == "Vector" => {
-                // Lengths 0..=L, where L+1 stands for "L+1 or more".
-                let mut max = 0;
+                // Each length up to `top`, which also stands for every longer
+                // one: it is past the lengths that are written out, and there
+                // no start of one pattern overlaps the end of another.
+                let (mut written, mut before, mut after) = (0, 0, 0);
                 for p in column {
                     match p {
-                        SPat::Ctor(c, subs) if c.starts_with('[') => max = max.max(subs.len()),
-                        SPat::SliceRest(b, a) => max = max.max(b.len() + a.len()),
+                        SPat::Ctor(c, subs) if c.starts_with('[') => written = written.max(subs.len() + 1),
+                        SPat::SliceRest(b, a) => {
+                            written = written.max(b.len() + a.len() + 1);
+                            (before, after) = (before.max(b.len()), after.max(a.len()));
+                        }
                         _ => {}
                     }
                 }
-                Some((0..=max + 1).map(|k| (format!("[{k}]"), vec![args[0].clone(); k])).collect())
+                let top = written.max(before + after).max(1);
+                Some((0..=top).map(|k| (format!("[{k}]"), vec![args[0].clone(); k])).collect())
             }
             Ty::Con(n, args) if self.structs.contains_key(n) => {
                 let info = &self.structs[n];

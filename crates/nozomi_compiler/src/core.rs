@@ -307,7 +307,7 @@ impl Expr {
             Kind::Not(x) | Kind::Neg(x) | Kind::Dyn(x) | Kind::Return(x) | Kind::FromRust(_, x) | Kind::Each(_, x) => {
                 f(x)
             }
-            Kind::Closure { body, .. } | Kind::Scope(_, body) | Kind::Await(body) => f(body),
+            Kind::Closure { body, .. } | Kind::Scope(_, body) | Kind::Await(body) | Kind::Inline(body) => f(body),
             Kind::Keeping(values, x) => {
                 values.iter_mut().for_each(|v| f(&mut v.1));
                 f(x);
@@ -443,6 +443,9 @@ pub enum Kind {
     },
 
     Await(Box<Expr>),
+    /// The body of a closure that is called at once, with a `return` in it,
+    /// which leaves only this.
+    Inline(Box<Expr>),
     /// `Task.scope`: a future that runs this, where the name is its `Tasks`,
     /// and then waits for those. A `return` in it leaves only this.
     Scope(String, Box<Expr>),

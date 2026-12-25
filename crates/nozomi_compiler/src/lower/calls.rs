@@ -17,6 +17,19 @@ pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a
     is_it.then_some((f, name, args))
 }
 
+/// Is there a `return` in `e` that leaves what `e` is in?
+fn returns(e: &mut Expr) -> bool {
+    match e.kind {
+        Kind::Return(_) => true,
+        Kind::Closure { .. } | Kind::Scope(..) | Kind::Inline(_) => false,
+        _ => {
+            let mut found = false;
+            e.parts(&mut |x| found = found || returns(x));
+            found
+        }
+    }
+}
+
 /// Is one of `names` in this type?
 pub(super) fn mentions(t: &Type, names: &[String]) -> bool {
     let any = |ts: &[Type]| ts.iter().any(|t| mentions(t, names));
@@ -244,7 +257,10 @@ impl<'a> Lowerer<'a> {
                     }
                     *a = Arg::Core(x);
                 }
-                self.scoped(|l| {
+                // `x |> .m a` means `x.m a` (no closure): a `try` in `a` is
+                // the function's.
+                let is_closure = section(params, body).is_none();
+                self.called_at_once(&t, is_closure, span, |l| {
                     let mut stmts = Vec::new();
                     for (p, (_, a)) in params.iter().zip(&args) {
                         let x = l.arg(a, None);
@@ -262,7 +278,7 @@ impl<'a> Lowerer<'a> {
                 let t = result(self);
                 let x = self.arg(&args[0].1, None);
                 let x = self.borrow_place(x);
-                self.arms(x, false, arms, &t, span)
+                self.called_at_once(&t, true, span, |l| l.arms(x, false, arms, &t, span))
             }
             _ => {
                 let x = self.expr(f, None);
@@ -273,6 +289,28 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+    }
+
+    /// The body of a closure that is called at once, which gives a `t`. It is
+    /// no closure in Rust, so a `return` in it needs a block to leave.
+    fn called_at_once(
+        &mut self,
+        t: &Ty,
+        is_closure: bool,
+        span: &Span,
+        body: impl FnOnce(&mut Self) -> Expr,
+    ) -> Expr {
+        if !is_closure {
+            return self.scoped(body);
+        }
+        self.cx.ret.push(t.clone());
+        let mut b = self.scoped(body);
+        self.cx.ret.pop();
+        if !returns(&mut b) {
+            return b;
+        }
+        let b = self.own_as(b, t);
+        ex(Kind::Inline(bx(b)), t.clone(), span)
     }
 
     pub(super) fn call_value(&mut self, f: Expr, args: Args<'a>, span: &Span) -> Expr {
