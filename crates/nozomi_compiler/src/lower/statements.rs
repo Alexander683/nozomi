@@ -1,6 +1,5 @@
 //! Statements, loops and local functions.
 
-use super::borrows::has_borrow;
 use super::*;
 
 impl<'a> Lowerer<'a> {
@@ -52,12 +51,12 @@ impl<'a> Lowerer<'a> {
         match s {
             ast::Stmt::Let { pat, ty, value, else_, .. } => {
                 let x = match ty {
-                    Some(ty) if has_borrow(ty) => {
+                    Some(ty) => {
                         let found = self.type_of(value);
                         let want = self.with_borrows(ty, found);
                         self.tail(value, &want)
                     }
-                    _ => self.expr(value, None),
+                    None => self.expr(value, None),
                 };
                 let simple = matches!(pat.kind, PatKind::Bind { .. });
                 let value = if simple {

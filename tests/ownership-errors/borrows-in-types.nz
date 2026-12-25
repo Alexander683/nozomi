@@ -1,0 +1,20 @@
+let longs (words: &Vector<String>) : Vector<&String> = words.filter (fun w -> w.len > 1)
+
+let total (words: &Vector<String>) : usize = words.len
+
+let clear (words: &mut Vector<String>) =
+  words.clear
+
+let link (all: &mut Vector<(&String, &String)>) (a: &String) (b: &String) =
+  all.push (a, b)
+
+let main () =
+  let words = ["a", "bb"]
+  let own: Vector<String> = longs words
+  let first: String? = words.first
+  let mut some = longs words
+  print (total some)
+  clear &mut some
+  let mut links: Vector<(&String, String)> = []
+  link (&mut links) words[0] words[1]
+  print "#{own:?} #{first:?} #{links:?}"

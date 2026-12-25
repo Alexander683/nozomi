@@ -1,5 +1,6 @@
 //! Copies, moves and borrows.
 
+use super::borrows::without_borrows;
 use super::*;
 
 impl<'a> Lowerer<'a> {
@@ -180,11 +181,9 @@ impl<'a> Lowerer<'a> {
         if &e.ty == want || diverges(&e) {
             return self.take(e);
         }
-        if let Ty::Ref(_) = want {
-            return self.borrow(e);
-        }
-        if let Ty::RefMut(_) = want {
-            return self.borrow_mut(e);
+        if let Ty::Ref(_) | Ty::RefMut(_) = want {
+            let e = if let Ty::Ref(_) = want { self.borrow(e) } else { self.borrow_mut(e) };
+            return self.same_borrows(e, want);
         }
         if matches!(e.ty, Ty::Ref(_) | Ty::RefMut(_)) {
             return self.own_as(deref(e), want);
@@ -203,9 +202,26 @@ impl<'a> Lowerer<'a> {
             let r = self.borrow(e);
             return ex(Kind::Std("range.to_vector", vec![r]), want.clone(), &span);
         }
+        // What stands for an expression that already has an error.
+        if matches!(e.kind, Kind::Unit) {
+            return e;
+        }
+        let label = format!("this is a `{}`", e.ty);
         let err =
             self.error("move-out-of-borrow", &e.span, "this holds borrowed values, but owned ones are needed here");
+        err.label = Some(label);
         err.help = Some("copy them first, as in `.map (fun x -> x.clone)`".into());
+        e
+    }
+
+    /// `e` is a borrow, and what is in it must be borrowed as in `want`.
+    pub(super) fn same_borrows(&mut self, e: Expr, want: &Ty) -> Expr {
+        let (is, needed) = (e.ty.strip(), want.strip());
+        if is != needed && without_borrows(is) == without_borrows(needed) {
+            let message = format!("expected `{needed}`, found `{is}`");
+            self.error("type-mismatch", &e.span, message).help =
+                Some("a `&` inside a type counts too: copy what is in it, as in `.map (fun x -> x.clone)`, or write the same type in both places".into());
+        }
         e
     }
 

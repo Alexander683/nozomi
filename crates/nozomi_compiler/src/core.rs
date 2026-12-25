@@ -75,6 +75,41 @@ impl Ty {
     }
 }
 
+/// As a program writes it.
+impl std::fmt::Display for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let list = |ts: &[Ty]| ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ");
+        match self {
+            Ty::Unit => write!(f, "()"),
+            Ty::Bool => write!(f, "bool"),
+            Ty::Char => write!(f, "char"),
+            Ty::Int(n) | Ty::Float(n) => write!(f, "{n}"),
+            Ty::Lanes(of, n) => write!(f, "{of}x{n}"),
+            Ty::Str => write!(f, "String"),
+            Ty::Error => write!(f, "Error"),
+            Ty::Vector(t) => write!(f, "Vector<{t}>"),
+            Ty::Map(k, v) => write!(f, "Map<{k}, {v}>"),
+            Ty::Range(t) => write!(f, "Range<{t}>"),
+            Ty::Atomic(t) => write!(f, "Atomic<{t}>"),
+            // `&T?` is an option with a borrow inside (D140).
+            Ty::Option(t) if matches!(**t, Ty::RefMut(_) | Ty::Fn(..)) => write!(f, "({t})?"),
+            Ty::Option(t) => write!(f, "{t}?"),
+            Ty::Result(t, e) => write!(f, "Result<{t}, {e}>"),
+            Ty::Tuple(ts) => write!(f, "({})", list(ts)),
+            Ty::Named(n, ts) if ts.is_empty() => write!(f, "{}", crate::link::written_name(n)),
+            Ty::Named(n, ts) => write!(f, "{}<{}>", crate::link::written_name(n), list(ts)),
+            Ty::Fn(ps, r) => write!(f, "({}) -> {r}", list(ps)),
+            Ty::Ref(t) if matches!(**t, Ty::Option(_)) => write!(f, "&({t})"),
+            Ty::Ref(t) => write!(f, "&{t}"),
+            Ty::RefMut(t) if matches!(**t, Ty::Option(_)) => write!(f, "&mut ({t})"),
+            Ty::RefMut(t) => write!(f, "&mut {t}"),
+            Ty::Ptr(t, true) => write!(f, "MutPtr<{t}>"),
+            Ty::Ptr(t, false) => write!(f, "ConstPtr<{t}>"),
+            Ty::Param(p) => write!(f, "{p}"),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
     pub types: Vec<TypeDef>,
