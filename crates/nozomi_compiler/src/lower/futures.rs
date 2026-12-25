@@ -5,7 +5,7 @@ use super::*;
 /// The number at the end of a variable's name: a later variable has a larger
 /// one.
 pub(super) fn number(core: &str) -> usize {
-    core.rsplit_once('_').and_then(|p| p.1.parse().ok()).unwrap_or(0)
+    core.trim_end_matches('_').rsplit_once('_').and_then(|p| p.1.parse().ok()).unwrap_or(0)
 }
 
 impl<'a> Lowerer<'a> {

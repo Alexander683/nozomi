@@ -8,6 +8,7 @@ use nozomi_compiler::check::{builtin_signature, Ty};
 use nozomi_compiler::link::{short_name, written_name, ModuleScope, Sources, UseTarget, CORE_MAP, CORE_STRING, CORE_VECTOR};
 use nozomi_compiler::program::same_file;
 use nozomi_syntax::lexer::{lex, TokenKind};
+use nozomi_syntax::parser::is_made_up;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -708,8 +709,13 @@ fn walk_expr<'a>(
                 if let Some(def) = entry.fn_def {
                     return Some(Resolved::Fn { def, owner: None, at_span: e.span.clone() });
                 }
+                // `_` has a name that the parser made up, and so has `(+)`.
+                let written = if is_made_up(name) { analysis.sources.text(&e.span) } else { name };
+                if is_made_up(name) && written != "_" {
+                    return None;
+                }
                 return Some(Resolved::Local {
-                    name: entry.name.to_string(),
+                    name: written.to_string(),
                     mutable: entry.mutable,
                     def_span: entry.span.clone(),
                     ty: expr_type(analysis, e).cloned().or_else(|| entry.ty.clone()),
@@ -733,8 +739,9 @@ fn walk_expr<'a>(
             None
         }
         ExprKind::Field(base, member) => {
-            // Shorthand `.field` has `base.span == e.span` with `base = Name("_it")`: treat as member!
-            let is_shorthand = matches!(&base.kind, ExprKind::Name(n) if n == nozomi_syntax::parser::SHORTHAND);
+            // In the shorthand `.field`, the base stands where the field does: treat as member!
+            let is_shorthand = matches!(&base.kind, ExprKind::Name(n) if is_made_up(n))
+                && analysis.sources.text(&base.span) == member;
             if !is_shorthand && global < base.span.end && contains(&base.span, global) {
                 return walk_expr(analysis, idx, scope, file_range, file_text, offset, global, base, locals);
             }
@@ -869,7 +876,7 @@ fn walk_expr<'a>(
                 _ => &[],
             };
             for (i, p) in params.iter().enumerate() {
-                let is_short = matches!(&p.kind, PatKind::Bind { name, .. } if name == nozomi_syntax::parser::SHORTHAND);
+                let is_short = matches!(&p.kind, PatKind::Bind { name, .. } if is_made_up(name));
                 if !is_short && contains(&p.span, global) {
                     let pty = fn_params.get(i).map(|fp| fp.ty.clone());
                     return resolve_pat_at(p, pty, types.get(i).and_then(|t| t.as_ref()), global);

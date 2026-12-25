@@ -1,6 +1,7 @@
 //! Expressions, operators and closures.
 
 use super::*;
+use nozomi_syntax::parser::as_operator;
 
 impl<'a> Lowerer<'a> {
     /// A number, a bool or a char, by value.
@@ -18,12 +19,13 @@ impl<'a> Lowerer<'a> {
             ExprKind::Unit => unit(span),
             ExprKind::Bool(b) => ex(Kind::Bool(*b), Ty::Bool, span),
             ExprKind::Int(n) => ex(Kind::Int(*n), self.type_of(e), span),
-            ExprKind::Float(f) => {
+            ExprKind::Float(double, single) => {
                 let ty = match self.type_of(e) {
                     Ty::Unit => Ty::Float("f64"),
                     t => t,
                 };
-                ex(Kind::Float(*f), ty, span)
+                let f = if ty == Ty::Float("f32") { f64::from(*single) } else { *double };
+                ex(Kind::Float(f), ty, span)
             }
             ExprKind::Char(c) => ex(Kind::Char(*c), Ty::Char, span),
             ExprKind::Str(parts) => self.string(parts, span),
@@ -99,7 +101,9 @@ impl<'a> Lowerer<'a> {
                 self.as_dyn(x, to)
             }
             ExprKind::Unsafe(x) => self.expr(x, want),
-            ExprKind::Move(x) if matches!(x.kind, ExprKind::Closure { .. } | ExprKind::Function(_)) => {
+            ExprKind::Move(x)
+                if matches!(x.kind, ExprKind::Closure { .. } | ExprKind::Function(_)) && as_operator(x).is_none() =>
+            {
                 let outside = self.cx.copied.clone();
                 self.take_captures(x);
                 let mut x = self.expr(x, want);
@@ -248,11 +252,6 @@ impl<'a> Lowerer<'a> {
             ExprKind::Function(arms) => self.closure(e, want, |l, mut ps, ret| {
                 let subject = l.take(ps.remove(0));
                 l.arms(subject, false, arms, ret, span)
-            }),
-            ExprKind::OpRef(op) => self.closure(e, want, |l, mut ps, _| {
-                let b = ps.remove(1);
-                let a = ps.remove(0);
-                l.operate(*op, a, b, span)
             }),
             ExprKind::If { cond, then, else_ } => {
                 let ty = self.branch_type(e, want);

@@ -1,0 +1,80 @@
+// Written in other ways than `nozomi fmt` writes it, which may not change what
+// it does. Leave this file unformatted.
+struct Point
+  x: u8
+  y: u8
+
+struct Vote
+  unless: bool
+
+let zero (): u8 = 0
+let apply (zero: () -> u8): u8 = zero () + 1
+let unless (c: bool) (n: u8): u8 = if c then 0 else n
+let f where y: u8 = where + y
+
+let closures () =
+  let x = "a"
+  let lens = ["abc"].map fun x -> match x with
+    | _ -> x.len
+  let texts = ["abc", "d"].map fun x -> match x with
+    | "abc" -> "#{x}!"
+    | y -> "#{y}?"
+  let sums: Vector<u8> = [(1, 2), (3, 4)].map fun (a, b) -> match (a, b) with
+    | (1, c) -> a + c
+    | _ -> 0
+  let points = [Point { x: 1, y: 2 }].map fun x -> match x with
+    | Point { x: y } -> x.y + y
+  let guards: Vector<u8> = [1, 2].map fun x -> match x with
+    | y when x == 1 -> y + 9
+    | _ -> 0
+  let shadowed: Vector<u8> = [Some 1, None].map fun x -> match x with
+    | Some x -> x + 1
+    | None -> 0
+  print "#{x} #{lens:?} #{texts:?} #{sums:?} #{points:?} #{guards:?} #{shadowed:?}"
+
+let operators () =
+  let all = fun a b -> a && b
+  let any = fun a b -> a || b
+  let less: u8 -> u8 -> u8 = fun a b -> a -% b
+  print "#{(all true false)} #{(any true false)} #{(less 1 2)}"
+
+let numbers () =
+  let a: u32 = 0xdead_beef
+  let b: u8 = 0b1010_1010
+  let c: f64 = 1_f64
+  let d: f32 = 1.5_f32
+  print "#{a} #{b} #{c} #{(d + 2_f32)}"
+
+let names () =
+  let n: u8 = unless false 3
+  let vote = Vote { unless: true }
+  print "#{n} #{vote.unless} #{(f 1 2)} #{zero} #{(apply (fun () -> 5))}"
+
+let holes () =
+  let words = ["abc", "d"]
+  print "#{words:?}"
+  for n in words.map (_.len)
+    print n
+
+let loops () =
+  let mut xs: Vector<u8> = [1, 2]
+  for x in &mut xs
+    x += 1
+  for x in &mut xs
+    *x += 1
+  print "#{xs:?}"
+
+let last (n: u8): Result<(), String> =
+  let mut i = n
+  while i > 1
+    i -= 1
+  Ok ()
+
+let main () =
+  closures
+  operators
+  numbers
+  names
+  holes
+  loops
+  print "#{(last 3):?}"

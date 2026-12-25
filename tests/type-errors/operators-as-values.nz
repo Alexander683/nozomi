@@ -1,0 +1,10 @@
+// An operator as a value has the rules of `fun a b -> a + b`.
+let main () =
+  let same: f64 -> f64 -> bool = (==)
+  let same2: f64 -> f64 -> bool = fun a b -> a == b
+  let sum: f64 = [1.0, 2.0].fold 0.0 (+%)
+  let sum2: f64 = [1.0, 2.0].fold 0.0 (fun a b -> a +% b)
+  let moved: f64 = [1.0, 2.0].fold 0.0 (<<)
+  let moved2: f64 = [1.0, 2.0].fold 0.0 (fun a b -> a << b)
+  let less: bool -> bool -> bool = (-)
+  print "#{sum} #{sum2} #{moved} #{moved2}"

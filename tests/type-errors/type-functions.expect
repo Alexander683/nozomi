@@ -4,7 +4,7 @@ error[unsupported]: the enum `Level` can't derive `Default`
 error[missing-impl]: `Holder` can't derive `Default`, which `Plain` lacks
 error[duplicate-name]: `Twice` has `Default` twice
 error[missing-impl]: `T` has no function `default`
-error[type-mismatch]: `show` has a `self`: call it on a value
+error[type-mismatch]: expected `String`, found `T -> String`
 error[missing-impl]: `T` has no function `none`
 error[missing-impl]: `Plain` doesn't implement `Default`, which this call needs (`T: Default`)
 error[unknown-name]: `Plain.default` isn't defined

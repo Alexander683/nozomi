@@ -1676,9 +1676,11 @@ fn derive_attributes_become_deriving() {
 /// D318. After a call `Ok ()` stays: the call could have a result itself.
 #[test]
 fn a_needless_last_ok_goes() {
-    let body = |last: &str| format!("let f xs : Result<(), E> =\n  for x in xs\n    x += 1\n{last}");
+    let body = |last: &str| format!("let f xs : Result<(), E> =\n  for x in xs\n    try g x\n{last}");
     assert_eq!(format(&body("  Ok(())\n")), body(""));
     assert_eq!(format(&body("")), body(""));
+    let cannot_fail = "let f xs : Result<(), E> =\n  for x in xs\n    x += 1\n  Ok ()\n";
+    assert_eq!(format(cannot_fail), cannot_fail);
     let calls = "let f x : Result<(), E> =\n  g x\n  Ok ()\n";
     assert_eq!(format(calls), calls);
     let other = "let f xs : Result<i32, E> =\n  x = 1\n  Ok ()\n";
@@ -1771,4 +1773,98 @@ fn the_first_line_of_a_script_stays_as_it_is() {
         }
         assert_eq!(format(&format!("{first}\n\n\n\nlet a=1")), format!("{first}\n\nlet a = 1"));
     }
+}
+
+/// `function` has no name for its value, so an arm can't use one.
+#[test]
+fn a_closure_whose_arms_use_its_parameter_stays() {
+    for arms in [
+        "x -> match x with\n    | _ -> x.len\n",
+        "x -> match x with\n    | 1 when x > 0 -> 2\n    | _ -> 3\n",
+        "x -> match x with\n    | _ -> \"#{x}\"\n",
+        "x -> match x with\n    | _ -> 0..x\n",
+        "x -> match x with\n    | \"x\" -> x\n    | _ -> \"\"\n",
+        "x -> match x with\n    | Some x -> x\n    | None -> f x\n",
+        "x -> match x with\n    | P { x: y } -> x.y\n",
+        "(a, b) -> match (a, b) with\n    | (c, _) -> b + c\n",
+    ] {
+        let source = format!("let f xs =\n  xs.map fun {arms}");
+        assert_eq!(format(&source), source);
+    }
+    for arms in [
+        "    | Some x -> x + 1\n    | None -> 0\n",
+        "    | P { x: x } -> x\n",
+        "    | P -> p.x + max\n",
+        "    | y when y > 1 -> \"max\"\n",
+    ] {
+        let source = format!("let f xs =\n  xs.map fun x -> match x with\n{arms}");
+        assert_eq!(format(&source), format!("let f xs =\n  xs.map function\n{arms}"));
+    }
+}
+
+/// What the formatter writes for an operator has to be a value.
+#[test]
+fn every_operator_can_be_a_value() {
+    let all = "|| && == != < <= > >= ^ |> << >> + - +% -% * / % *%";
+    for op in all.split(' ') {
+        let formatted = format(&format!("let f = fun a b -> a {op} b\n"));
+        assert_eq!(formatted, format!("let f = ({op})\n"));
+        assert!(crate::parser::parse_file(&formatted).1.is_empty(), "{formatted}");
+        assert_eq!(format(&formatted), formatted);
+    }
+}
+
+/// `_.len` alone is no closure.
+#[test]
+fn the_parentheses_around_a_hole_stay() {
+    for source in ["let f xs = xs.map (_.len)\n", "let f xs = xs.map (_[0])\n", "let f xs = xs.map (g[_])\n"] {
+        assert_eq!(format(source), source);
+    }
+    assert_eq!(format("let f xs = xs.map(_.len)\n"), "let f xs = xs.map (_.len)\n");
+}
+
+/// Words that were spelled differently before are names too.
+#[test]
+fn names_like_old_spellings_stay() {
+    for source in [
+        "let unless c = !c\nlet main () =\n  print (unless true)\n",
+        "let f x unless = if unless then x else 0\n",
+        "let main () =\n  let unless = 3\n  print (unless + 1)\n",
+        "let f where y: u8 = where + y\n",
+        "let main () =\n  let total = f where x\n",
+        "let go () = 1\nlet call (go: () -> u8) = go ()\n",
+        "let go () = 1\nlet main () =\n  let go = fun () -> 2\n  print (go ())\n",
+    ] {
+        assert_eq!(format(source), source.replace("y: u8", "y : u8"));
+    }
+}
+
+#[test]
+fn digits_after_an_underscore_stay() {
+    let source = "let a = 0xdead_beef\nlet b = 0x_ff\nlet c = 0b1010_1010\n";
+    assert_eq!(format(source), source);
+    assert_eq!(format("let a = 0xff_u32\n"), "let a: u32 = 0xff\n");
+    // `1` would be an integer.
+    assert_eq!(format("let a = 1_f64\nlet b = x + 2_f32\n"), "let a: f64 = 1.0\nlet b = x + 2.0\n");
+    assert_eq!(format("let a = 1e3_f64\n"), "let a: f64 = 1e3\n");
+}
+
+/// In `A -> B?`, the `?` is only for the `B`.
+#[test]
+fn an_optional_function_has_parentheses() {
+    assert_becomes(&[
+        ("type F = Option<u8 -> u8>\n", "type F = (u8 -> u8)?\n"),
+        ("type F = Vector<Option<() -> u8>>\n", "type F = Vector<(() -> u8)?>\n"),
+        ("type F = Option<Vector<u8 -> u8>>\n", "type F = Vector<u8 -> u8>?\n"),
+        ("type F = &Option<u8 -> u8>\n", "type F = &((u8 -> u8)?)\n"),
+    ]);
+}
+
+#[test]
+fn a_wrapping_method_keeps_its_place() {
+    assert_becomes(&[
+        ("let x = 2 * a.wrapping_add(b)\n", "let x = 2 * (a +% b)\n"),
+        ("let x = a.wrapping_sub(b) * 2\n", "let x = (a -% b) * 2\n"),
+        ("let x = -a.wrapping_sub(1)\n", "let x = -(a -% 1)\n"),
+    ]);
 }

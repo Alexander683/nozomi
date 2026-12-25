@@ -6,7 +6,7 @@
 //! exists, the interpreter trusts the program. `Copy` structs are copied at
 //! every binding site (`Value::copied`), so they behave as values.
 
-use crate::ast::{Arm, BinOp, Expr, FnDef, Pat};
+use crate::ast::{Arm, Expr, FnDef, Pat, Span};
 use crate::Whole;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -229,7 +229,12 @@ pub enum Func<'a> {
         name: String,
         arity: usize,
     },
-    Op(BinOp),
+    /// `String.trim`: a method whose first argument is its receiver. The span
+    /// is where it is named.
+    Method {
+        name: String,
+        span: Span,
+    },
     Compose(Value<'a>, Value<'a>),
 }
 

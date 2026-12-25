@@ -1852,7 +1852,7 @@ impl Linker {
     fn expr(&mut self, e: &mut Expr) {
         let member = match &e.kind {
             ExprKind::Field(_, name) => name,
-            ExprKind::Binary(op, ..) | ExprKind::OpRef(op) => op.text(),
+            ExprKind::Binary(op, ..) => op.text(),
             ExprKind::Index(..) => INDEX,
             ExprKind::Unary(UnOp::Neg, _) => NEG,
             ExprKind::Unary(UnOp::Not, _) => NOT,
@@ -1894,12 +1894,11 @@ impl Linker {
             ExprKind::Unit
             | ExprKind::Bool(_)
             | ExprKind::Int(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float(..)
             | ExprKind::Char(_)
             | ExprKind::Bytes(_)
             | ExprKind::Name(_)
             | ExprKind::Variant(_)
-            | ExprKind::OpRef(_)
             | ExprKind::End
             | ExprKind::Todo => {}
             ExprKind::Str(parts) => self.parts(parts),

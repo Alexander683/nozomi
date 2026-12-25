@@ -17,11 +17,10 @@ fn expr<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
         ExprKind::Unit
         | ExprKind::Bool(_)
         | ExprKind::Int(_)
-        | ExprKind::Float(_)
+        | ExprKind::Float(..)
         | ExprKind::Char(_)
         | ExprKind::Bytes(_)
         | ExprKind::Variant(_)
-        | ExprKind::OpRef(_)
         | ExprKind::End
         | ExprKind::Todo => {}
         ExprKind::Str(parts) | ExprKind::Tagged { parts, .. } => {

@@ -1,0 +1,37 @@
+let applied (f: i32 -> i32 -> i32): i32 = f 17 5
+let compared (f: i32 -> i32 -> bool): bool = f 1 2
+let same (f: f64 -> f64 -> bool): bool = f 1.0 1.0
+let decided (f: bool -> bool -> bool): bool = f true false
+let moved (f: u8 -> u8 -> u8): u8 = f 6 3
+let texts (f: &String -> &String -> bool): bool = f "a" "a"
+
+let small () =
+  let xs: Vector<u8> = [255, 1]
+  print (xs.fold 0 (+%))
+  let minus: u8 -> u8 -> u8 = (-%)
+  let times: i8 -> i8 -> i8 = (*%)
+  print "#{(minus 1 2)} #{(times 100 2)} #{(times (-128) (-1))}"
+  print "#{(applied (+))} #{(applied (-))} #{(applied (*))} #{(applied (/))} #{(applied (%))}"
+  print "#{(applied (+%))} #{(applied (-%))} #{(applied (*%))}"
+
+let compare () =
+  print "#{(compared (==))} #{(compared (!=))} #{(compared (<))}"
+  print "#{(compared (<=))} #{(compared (>))} #{(compared (>=))}"
+  print "#{(same (<))} #{(same (<=))} #{(same (>))} #{(same (>=))}"
+  print (texts (==))
+
+let logic () =
+  let checks = [true, false, true]
+  print "#{(checks.fold true (&&))} #{(checks.fold false (||))}"
+  print "#{(decided (&&))} #{(decided (||))}"
+
+let bits () =
+  let flags: Vector<u8> = [1, 2]
+  print "#{(flags.fold 0 (||))} #{(flags.fold 3 (&&))}"
+  print "#{(moved (^))} #{(moved (<<))} #{(moved (>>))}"
+
+let main () =
+  small
+  compare
+  logic
+  bits

@@ -34,9 +34,8 @@ impl<'a> Lowerer<'a> {
     /// Check that a place can be moved out of.
     pub(super) fn need_own(&mut self, place: &Expr) {
         if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
-            let name = source_name(n).to_string();
-            let e =
-                self.error("use-after-move", &place.span, format!("every item of this `par for` would move `{name}`"));
+            let message = format!("every item of this `par for` would move {}", shown(n));
+            let e = self.error("use-after-move", &place.span, message);
             e.help = Some("copy it with `.clone`".into());
             e.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone");
             return;
@@ -58,8 +57,9 @@ impl<'a> Lowerer<'a> {
             }
         }
         let in_vector = matches!(e.kind, Kind::Index(..)) || is_part(e);
-        let has_name = root(place).is_some();
-        let name = root(place).map(source_name).unwrap_or("this").to_string();
+        let is_written = root(place).is_some_and(is_written);
+        let is_named = root(place).and_then(source_name).is_some();
+        let name = root(place).map_or("this value".into(), shown);
         let is_dyn_value = matches!(&place.ty, Ty::Named(n, _) if is_dyn(n));
         // Neither an `Atomic` nor a `&mut` has a `.clone` of its own value.
         let has_clone = !matches!(place.ty, Ty::Atomic(_)) && self.cloneable(&place.ty, &mut HashSet::new());
@@ -69,14 +69,16 @@ impl<'a> Lowerer<'a> {
             &place.span,
             if in_vector {
                 let what = if is_part(e) { "a part" } else { "an element" };
-                format!("this would move {what} out of `{name}`")
+                format!("this would move {what} out of {name}")
+            } else if is_named {
+                format!("{name} is borrowed here, so its value can't be moved")
             } else {
-                format!("`{name}` is borrowed here, so its value can't be moved")
+                "this value is borrowed here, so it can't be moved".into()
             },
         );
         err.label = Some("an owned value is needed here".into());
         if let Some(from) = &lent_from {
-            err.notes.push((from.clone(), format!("`{name}` is borrowed from here")));
+            err.notes.push((from.clone(), format!("{name} is borrowed from here")));
         }
         if is_dyn_value {
             err.help = Some("a `dyn` is only ever a borrow: take it as `&x`".into());
@@ -86,34 +88,36 @@ impl<'a> Lowerer<'a> {
             err.help = Some("it can't be copied: borrow it with `&`".into());
             return;
         }
-        err.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone").filter(|_| has_name);
+        err.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone").filter(|_| is_written);
         err.help = Some(if in_vector {
             "borrow it with `&` where a borrow is enough, or copy it with `.clone`".into()
         } else if lent_from.is_some() {
             "copy it with `.clone`, or take the value with `move` in the `match` or `for` that borrows it".into()
-        } else {
+        } else if is_written {
             "copy it with `.clone`".into()
+        } else {
+            "copy it in a closure that names it, as in `fun x -> f x.clone`".into()
         });
     }
 
     /// Check that a place can be changed.
     pub(super) fn need_mut(&mut self, place: &Expr) {
         if let Some(n) = root(place).filter(|n| self.cx.shared.contains(*n)) {
-            let name = source_name(n).to_string();
+            let name = shown(n);
             let e = self.error(
                 "data-race",
                 &place.span,
-                format!("`{name}` is shared by every thread of this `par for`, so it can't be changed here"),
+                format!("{name} is shared by every thread of this `par for`, so it can't be changed here"),
             );
             e.help = Some(check::RACE_HELP.into());
             return;
         }
         if let Some(n) = root(place).filter(|n| self.cx.copied.contains(*n)) {
-            let name = source_name(n).to_string();
+            let name = shown(n);
             let e = self.error(
                 "changed-copy",
                 &place.span,
-                format!("this `move fun` has its own copy of `{name}`, so a change wouldn't be seen outside"),
+                format!("this `move fun` has its own copy of {name}, so a change wouldn't be seen outside"),
             );
             e.help = Some("return the new value, or share it in an `Atomic`".into());
             return;
@@ -128,10 +132,10 @@ impl<'a> Lowerer<'a> {
                 if matches!(v.param, Some((_, true))) && self.upgrade(n, Mode::Mut) {
                     return;
                 }
-                let name = source_name(n).to_string();
+                let name = source_name(n).map(String::from);
                 let bound = self.bound.get(n).copied();
                 let is_copied_part = bound.is_some_and(|at| self.copied_parts.contains(&at));
-                let e = self.error("not-mutable", &place.span, format!("`{name}` can't be changed"));
+                let e = self.error("not-mutable", &place.span, format!("{} can't be changed", shown(n)));
                 if is_copied_part {
                     e.help = Some(
                         "it is a copy, so the value it comes from wouldn't change: use `match &mut` or `for mut`"
@@ -139,6 +143,10 @@ impl<'a> Lowerer<'a> {
                     );
                     return;
                 }
+                let Some(name) = name else {
+                    e.help = Some("give it a name that can change, as in `fun (mut x) -> …`".into());
+                    return;
+                };
                 e.help = Some(format!("bind it with `let mut {name}`"));
                 e.fix = bound.and_then(|at| Fix::insert(Applies::Machine, at, "mut "));
             }
@@ -168,7 +176,7 @@ impl<'a> Lowerer<'a> {
 
     /// `borrow` is a `&`, and something changes the value behind it.
     fn read_only(&mut self, borrow: &Expr) {
-        let name = root(borrow).map(source_name);
+        let name = root(borrow).and_then(source_name);
         let mut from = borrow;
         while let Kind::Deref(b) | Kind::RefMut(b) = &from.kind {
             from = b;

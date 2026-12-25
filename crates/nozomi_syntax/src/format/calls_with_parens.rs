@@ -25,7 +25,8 @@ struct Calls<'a> {
 }
 
 impl Calls<'_> {
-    /// Names with a `let name () = …` in this file: naming one calls it.
+    /// Names with a `let name () = …` in this file: naming one calls it. Not
+    /// if the file has something else of that name, which could be a closure.
     fn nullary_functions(&self) -> Vec<String> {
         let mut names = Vec::new();
         for params in self.view.all(NodeKind::Params) {
@@ -42,7 +43,14 @@ impl Calls<'_> {
                 names.push(self.view.text(around[at - 1]).to_string());
             }
         }
+        names.retain(|name| !self.names_a_value(name));
         names
+    }
+
+    /// Is this a parameter, a variable or another function too?
+    fn names_a_value(&self, name: &str) -> bool {
+        let count = |kind| self.view.all(kind).filter(|&c| words(self.view.text(c)).any(|n| n == name)).count();
+        count(NodeKind::Params) + count(NodeKind::Param) + count(NodeKind::Pattern) > 0 || count(NodeKind::DefName) > 1
     }
 
     /// The `(a, b)` of `f(a, b)`.
@@ -250,6 +258,10 @@ impl Calls<'_> {
         }
         let links = self.view.kids(value);
         let Some(&head) = links.first() else { return false };
+        // `(_.len)` is a closure, and `_.len` alone is not.
+        if words(self.view.text(value)).any(|w| w == "_") {
+            return false;
+        }
         let is_simple = matches!(
             self.view.node(head).kind,
             NodeKind::Token
@@ -277,4 +289,8 @@ impl Calls<'_> {
         self.view.is(last, NodeKind::Member)
             && self.view.kids(last).iter().any(|&c| self.view.is(c, NodeKind::Arg) && !self.is_empty(c))
     }
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
 }

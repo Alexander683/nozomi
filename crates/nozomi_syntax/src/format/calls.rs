@@ -351,7 +351,9 @@ pub(super) fn atom_paren_removal(source: &str) -> String {
         } else {
             false
         };
-        if !is_atom {
+        // The parentheses of `(_.len)` say where its closure starts.
+        let has_hole = || lex(text(&child.range)).tokens.iter().any(|t| t.text(text(&child.range)) == "_");
+        if !is_atom || has_hole() {
             continue;
         }
         // Callee position keeps the parens: a `Path` that holds the

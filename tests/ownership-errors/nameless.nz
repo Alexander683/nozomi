@@ -1,0 +1,12 @@
+// The parameters of `_`, `.name` and `(+)` have no name that an error can say.
+struct Order
+  name: String
+
+let consume (o: Order) : Vector<Order> = [o]
+
+let main () =
+  let orders = [Order { name: "a" }]
+  let some = orders.map (consume _)
+  let all = orders.map consume
+  let names = orders.map .name
+  print "#{some:?} #{all:?} #{names:?}"

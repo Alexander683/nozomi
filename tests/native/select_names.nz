@@ -1,0 +1,12 @@
+// `select` makes up names too, and two of its arms wait for the same event
+// only if they say the same.
+let async main () =
+  let c: Channel<u32> = Channel.new 1
+  let _event0: Result<u32, Channel.Error> = Ok 42
+  let event0 = "mine"
+  c.close
+  select
+    | _ <- c.recv -> print "#{_event0:?} #{event0}"
+  select
+    | _ <- Time.sleep (millis (30 * u64.from "  ".len)) -> print "two"
+    | _ <- Time.sleep (millis (30 * u64.from " ".len)) -> print "one"

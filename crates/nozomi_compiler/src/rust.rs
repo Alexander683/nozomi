@@ -18,6 +18,7 @@ macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 mod convert;
 
 const RUNTIME: &str = include_str!("runtime.rs");
+const ARGUMENTS: &str = include_str!("runtime/arguments.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
 const TEXT_LANES: &str = include_str!("runtime/text_lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
@@ -160,6 +161,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     let has_threads = w.out.contains("nz::par_");
     let has_tasks = w.out.contains("nz::run(") || !w.async_calls.is_empty() || w.out.contains("nz::Fut<");
     w.out.push_str(RUNTIME);
+    put!(w, "mod arguments {{\n{ARGUMENTS}}}\n");
     w.out.push_str(SMALL_BLOCKS);
     if has_threads || w.out.contains("nz::cores(") {
         w.out.push_str(THREADS);
@@ -1805,9 +1807,9 @@ impl{args} nz::Show for {name}{args} {{
             }
             "float.from" => {
                 let ty = self.ty(&e.ty);
-                put!(self, "(nz::Number::to_f64(");
+                put!(self, "nz::Number::to_{ty}(");
                 self.expr(&xs[0]);
-                put!(self, ") as {ty})");
+                put!(self, ")");
             }
             "map.keys" => self.method(&xs[0], ".iter().map(|e| e.0).collect::<Vector<_>>()"),
             "map.keys_copied" => self.method(&xs[0], ".iter().map(|e| *e.0).collect::<Vector<_>>()"),
@@ -2065,11 +2067,8 @@ pub fn translate_error(
     let span = place(primary).unwrap_or(0..0);
     // rustc names the variable: "borrow of moved value: `cart_12`".
     let name = message.split('`').nth(1).map(|n| n.trim_start_matches('*'));
-    // Names the compiler made up have no number after a `_`.
-    let name = name.filter(|n| n.rsplit_once('_').is_some_and(|(_, i)| i.parse::<u32>().is_ok()));
-    let name = name.map(|n| source_name(n).to_string());
-    let named =
-        |fallback: &str| name.as_ref().filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
+    let name = name.and_then(source_name);
+    let named = |fallback: &str| name.filter(|n| !n.is_empty()).map(|n| format!("`{n}`")).unwrap_or(fallback.into());
     let note = |needle: &str, text: &str| -> Vec<(Span, String)> {
         others
             .iter()

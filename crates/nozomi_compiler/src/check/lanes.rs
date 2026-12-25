@@ -65,7 +65,7 @@ impl<'a> Checker<'a> {
         Some(con(&name))
     }
 
-    pub(super) fn lanes_method(&mut self, ty: &str, name: &str, span: &Span) -> Option<Ty> {
+    pub(super) fn lanes_method(&mut self, ty: &str, name: &str, span: &Span) -> Option<(Vec<FnParam>, Ty)> {
         let sig = lanes::method(ty, name)?;
         let Ty::Fn(params, ret) = self.sig(&sig, span) else { unreachable!() };
         if let Some(need) = lanes::needs(ty, name) {
@@ -74,7 +74,7 @@ impl<'a> Checker<'a> {
         if let Some((of, _)) = lanes(ty) {
             self.int_ops.push((span.clone(), con(of)));
         }
-        Some(if params.len() == 1 { *ret } else { Ty::Fn(params[1..].to_vec(), ret) })
+        Some((params, *ret))
     }
 
     pub(super) fn lanes_function(&mut self, ty: &str, name: &str, span: &Span) -> Option<Ty> {

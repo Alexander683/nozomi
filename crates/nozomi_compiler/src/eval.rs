@@ -6,6 +6,7 @@
 //! (M3) replace it piece by piece. Until then it trusts the program on
 //! borrows and types, and reports the mistakes it meets as run-time errors.
 
+use crate::arguments;
 use crate::ast::*;
 use crate::builtins;
 use crate::builtins::steps::{takes_steps, Steps};
@@ -232,52 +233,21 @@ impl<'a> Interp<'a> {
         if def.unit_param || def.params.is_empty() {
             return Ok(out);
         }
-        let usage = || {
-            let mut u = String::from("usage: main");
-            for p in &def.params {
-                match (&p.label, &p.default) {
-                    (Some(l), Some(_)) => u.push_str(&format!(" [--{}]", l.replace('_', "-"))),
-                    (Some(l), None) => u.push_str(&format!(" --{} VALUE", l.replace('_', "-"))),
-                    (None, _) => u.push_str(&format!(" {}", crate::print::pat(&p.pat).to_uppercase())),
-                }
-            }
-            u.push('\n');
-            u
-        };
-        if args.iter().any(|a| a == "--help") {
-            return Err(usage());
-        }
         // A type that nothing fixes is text, as in a built program.
         let unknown = Ty::Tuple(Vec::new());
         let types: Vec<&Ty> = (0..def.params.len()).map(|i| self.main_types.get(i).unwrap_or(&unknown)).collect();
-        let mut positional: Vec<&String> = Vec::new();
-        let mut flags: HashMap<String, Option<String>> = HashMap::new();
-        let mut i = 0;
-        while i < args.len() {
-            let a = &args[i];
-            if let Some(name) = a.strip_prefix("--") {
-                let name = name.replace('-', "_");
-                let is_switch = def
-                    .params
-                    .iter()
-                    .zip(&types)
-                    .any(|(p, ty)| p.label.as_deref() == Some(name.as_str()) && is_named(ty, "bool"));
-                if is_switch {
-                    flags.insert(name, None);
-                } else {
-                    i += 1;
-                    flags.insert(name, Some(args.get(i).cloned().unwrap_or_default()));
-                }
-            } else {
-                positional.push(a);
-            }
-            i += 1;
-        }
-        let mut pos = positional.into_iter();
+        let names: Vec<String> =
+            def.params.iter().map(|p| p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat))).collect();
+        let is_switch = |p: &Param, ty: &Ty| p.label.is_some() && is_named(ty, "bool");
+        let parameters: Vec<_> = (def.params.iter().zip(&names).zip(&types))
+            .map(|((p, name), ty)| (name.as_str(), p.label.is_some(), p.default.is_some(), is_switch(p, ty)))
+            .collect();
+        let usage = || format!("{}\n", arguments::usage(&parameters));
+        let given = arguments::read(&parameters, args.to_vec()).map_err(|message| message + "\n")?;
+        let mut pos = given.positional.iter();
         let wrong = |m: String| format!("{m}\n{}", usage());
-        for (p, ty) in def.params.iter().zip(types) {
-            let name = || p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat));
-            let read = |text: &str, ty: &Ty| parse_arg(text, ty, &name).map_err(wrong);
+        for ((p, name), ty) in def.params.iter().zip(&names).zip(types) {
+            let read = |text: &str, ty: &Ty| parse_arg(text, ty, name).map_err(wrong);
             match &p.label {
                 None => match ty {
                     // A Vector takes the arguments that are left.
@@ -290,7 +260,7 @@ impl<'a> Interp<'a> {
                         out.push((None, read(text, ty)?));
                     }
                 },
-                Some(label) => match flags.get(label) {
+                Some(label) => match given.flags.iter().rev().find(|f| f.0 == *label).map(|f| &f.1) {
                     Some(None) => out.push((Some(label.clone()), Value::Bool(true))),
                     Some(Some(text)) => out.push((Some(label.clone()), read(text, ty)?)),
                     None if p.default.is_some() => {}
@@ -468,7 +438,11 @@ impl<'a> Interp<'a> {
             // `par for` may run its items in any order (D100), so in order is fine.
             Stmt::For { par, mutable, pat, iter, body, span } => {
                 self.wants_steps = !par;
-                self.exec_for(*mutable, pat, iter, body, env, span)
+                // `for x in &mut xs` is `for mut x in xs`.
+                match &iter.kind {
+                    ExprKind::Ref { mutable: true, expr } => self.exec_for(true, pat, expr, body, env, span),
+                    _ => self.exec_for(*mutable, pat, iter, body, env, span),
+                }
             }
             Stmt::While { cond, body, .. } => {
                 loop {
@@ -940,7 +914,8 @@ impl<'a> Interp<'a> {
             ExprKind::Unit => Ok(Value::Unit),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Int(n) => Ok(Value::whole(*n)),
-            ExprKind::Float(f) => Ok(Value::float(*f, self.singles.contains(&e.span))),
+            ExprKind::Float(_, f) if self.singles.contains(&e.span) => Ok(Value::Single(*f)),
+            ExprKind::Float(f, _) => Ok(Value::Float(*f)),
             ExprKind::Char(c) => Ok(Value::Char(*c)),
             ExprKind::Str(parts) => Ok(Value::str(self.interpolate(parts, env)?)),
             ExprKind::Tagged { tag, .. } => err(
@@ -974,8 +949,7 @@ impl<'a> Interp<'a> {
                     self.assert(&what.value, env)?;
                     return Ok(Value::Unit);
                 }
-                let takes_items = matches!(&callee, Value::Func(f)
-                    if matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend")));
+                let takes_items = takes_items(&callee);
                 let mut argv = Vec::with_capacity(args.len());
                 // Where the `&mut` arguments live.
                 let mut places = Vec::new();
@@ -987,8 +961,8 @@ impl<'a> Interp<'a> {
                     };
                     places.extend(at.map(|at| (i, at)));
                     let mut v = v.copied();
-                    if takes_items && (self.has_method(&v, "next") || self.has_method(&v, "iter")) {
-                        v = Value::Steps(Steps::of(&self.items_of(v, &a.value.span)?, &a.value.span)?);
+                    if takes_items {
+                        v = self.as_items(v, &a.value.span)?;
                     }
                     argv.push((a.label.clone(), v));
                 }
@@ -1070,7 +1044,6 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Struct(Rc::new(Obj { ty: o.ty.clone(), fields: RefCell::new(vals) })))
             }
-            ExprKind::OpRef(op) => Ok(Value::Func(Rc::new(Func::Op(*op)))),
             ExprKind::If { cond, then, else_ } => {
                 let c = self.eval(cond, env)?;
                 if self.truthy(&c, &cond.span)? {
@@ -1719,7 +1692,7 @@ impl<'a> Interp<'a> {
             ExprKind::Binary(op, a, b) if op.is_comparison() => {
                 let (a, b) = (self.eval(a, env)?, self.eval(b, env)?);
                 sides = format!("\n  left:  {}\n  right: {}", builtins::debug(&a), builtins::debug(&b));
-                self.apply(&Value::Func(Rc::new(Func::Op(*op))), vec![(None, a), (None, b)], &what.span)?
+                builtins::binop(self, *op, a, b, &what.span)?
             }
             _ => self.eval(what, env)?,
         };
@@ -1744,6 +1717,15 @@ impl<'a> Interp<'a> {
             items = self.call_member(&items, "iter", span)?;
         }
         Ok(items)
+    }
+
+    /// The items of an iterator as the steps of a chain, and any other value as
+    /// it is.
+    fn as_items(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
+        if !self.has_method(&v, "next") && !self.has_method(&v, "iter") {
+            return Ok(v);
+        }
+        Ok(Value::Steps(Steps::of(&self.items_of(v, span)?, span)?))
     }
 
     pub fn next_item(&mut self, walk: &mut Value<'a>, span: &Span) -> R<'a, Option<Value<'a>>> {
@@ -1850,14 +1832,14 @@ impl<'a> Interp<'a> {
 
     fn associated(&mut self, t: Rc<TypeInfo<'a>>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         let method = t.methods.borrow().get(name).copied();
-        if let Some(def) = method {
+        if let Some(def) = method.filter(|def| def.receiver.is_none()) {
             let f = Value::Func(Rc::new(Func::User {
                 def,
                 env: self.globals.clone(),
                 fallible: fn_is_fallible(def),
                 self_ty: Some(t.clone()),
             }));
-            if def.params.is_empty() && def.receiver.is_none() {
+            if def.params.is_empty() {
                 return self.apply(&f, vec![], span);
             }
             return Ok(f);
@@ -1879,7 +1861,12 @@ impl<'a> Interp<'a> {
                 })));
             }
         }
-        builtins::associated(self, &t.name, name, span)
+        if method.is_none() {
+            if let Some(found) = builtins::associated(self, &t.name, name, span)? {
+                return Ok(found);
+            }
+        }
+        Ok(Value::Func(Rc::new(Func::Method { name: name.to_string(), span: span.clone() })))
     }
 
     // ------------------------------------------------------------- calls
@@ -1927,7 +1914,7 @@ impl<'a> Interp<'a> {
             return err(span, "the call stack is too deep (more than 100,000 nested calls)");
         }
         let r = self.apply_inner(f.clone(), args, span);
-        if !matches!(&**f, Func::User { .. } | Func::Bound { .. }) {
+        if !matches!(&**f, Func::User { .. } | Func::Bound { .. } | Func::Method { .. }) {
             self.lent = Lent::default();
         }
         self.depth -= 1;
@@ -2006,18 +1993,27 @@ impl<'a> Interp<'a> {
                     field_names: None,
                 })))
             }
-            Func::Op(op) => {
-                if args.len() != 2 {
-                    return err(span, format!("`({})` takes two arguments", op.text()));
-                }
-                let mut it = args.into_iter();
-                let a = it.next().unwrap().1;
-                let b = it.next().unwrap().1;
-                if matches!(op, BinOp::Eq | BinOp::Ne) {
-                    let eq = builtins::values_eq(&a, &b, span)?;
-                    return Ok(Value::Bool(if *op == BinOp::Eq { eq } else { !eq }));
-                }
-                builtins::binop(self, *op, a, b, span)
+            Func::Method { name, span: named } => {
+                let mut args = args;
+                let recv = args.remove(0).1;
+                self.lent = Lent::default();
+                let method = self.member(&recv, name, named)?;
+                let r = if args.is_empty() {
+                    method
+                } else {
+                    // What the checker knows about its numbers is there.
+                    let at = if self.int_ops.contains_key(named) { named } else { span };
+                    if takes_items(&method) {
+                        for (_, v) in &mut args {
+                            *v = self.as_items(v.clone(), span)?;
+                        }
+                    }
+                    self.apply_step(&method, args, at)?
+                };
+                // Its receiver is the first argument here.
+                let left = self.lent.receiver.take().unwrap_or(recv);
+                self.lent.params.insert(0, (None, left));
+                Ok(r)
             }
             Func::Compose(g, h) => {
                 let mid = self.apply(g, args, span)?;
@@ -2147,6 +2143,12 @@ fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
     Value::Func(Rc::new(Func::VariantCtor { ty: None, name: name.to_string(), arity }))
 }
 
+/// `xs.zip` and `xs.extend`, which take the items of an iterator too.
+fn takes_items(f: &Value) -> bool {
+    let Value::Func(f) = f else { return false };
+    matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend"))
+}
+
 /// The name, the method and the call in the second half of `x |> .method args`.
 fn section(step: &Expr) -> Option<(&str, &str, &Expr)> {
     let ExprKind::Closure { params, body, .. } = &step.kind else { return None };
@@ -2231,7 +2233,7 @@ fn is_named(ty: &Ty, name: &str) -> bool {
 }
 
 /// One argument of the command line as a value of `main`'s parameter.
-fn parse_arg<'a>(text: &str, ty: &Ty, name: &dyn Fn() -> String) -> Result<Value<'a>, String> {
+fn parse_arg<'a>(text: &str, ty: &Ty, name: &str) -> Result<Value<'a>, String> {
     let not = |what: &str| format!("`{text}` is not {what}");
     match ty {
         Ty::Con(n, _) if INTS.contains(&n.as_str()) => {
@@ -2244,11 +2246,11 @@ fn parse_arg<'a>(text: &str, ty: &Ty, name: &dyn Fn() -> String) -> Result<Value
             "f32" => text.parse().map(Value::Single).map_err(|_| not("a number")),
             "bool" => text.parse().map(Value::Bool).map_err(|_| not("`true` or `false`")),
             "char" => text.parse().map(Value::Char).map_err(|_| not("a character")),
-            _ => Err(format!("the command line can't give `main` its `{}`", name())),
+            _ => Err(format!("the command line can't give `main` its `{name}`")),
         },
         Ty::Tuple(parts) if parts.is_empty() => Ok(Value::str(text)),
         Ty::Var(_) | Ty::Error => Ok(Value::str(text)),
-        _ => Err(format!("the command line can't give `main` its `{}`", name())),
+        _ => Err(format!("the command line can't give `main` its `{name}`")),
     }
 }
 

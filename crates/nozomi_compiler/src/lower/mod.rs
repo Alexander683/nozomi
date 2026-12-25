@@ -40,6 +40,7 @@ use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use futures::number;
+use nozomi_syntax::parser::is_made_up;
 use parts::copied;
 use patterns::{alternatives, is_looked_at};
 use rust_calls::{is_rust, lent_items, starts_in_rust};
@@ -392,9 +393,22 @@ fn root(e: &Expr) -> Option<&str> {
         _ => None,
     }
 }
-/// `count_12` was `count` in the source.
-pub fn source_name(core: &str) -> &str {
-    core.rsplit_once('_').map(|p| p.0).unwrap_or(core)
+/// `count_12` was `count` in the source. A name that isn't from there ends with
+/// a `_`: `arg_12_`.
+pub fn source_name(core: &str) -> Option<&str> {
+    let (name, number) = core.rsplit_once('_')?;
+    number.parse::<usize>().is_ok().then_some(name)
+}
+
+/// What a message calls a variable.
+fn shown(core: &str) -> String {
+    source_name(core).map_or("this value".into(), |name| format!("`{name}`"))
+}
+
+/// Is there something in the source that stands for just this variable: its
+/// name, a `_`, or the start of a `.name`?
+fn is_written(core: &str) -> bool {
+    source_name(core).is_some() || core.starts_with("it_") || core.starts_with(|c: char| c.is_ascii_digit())
 }
 
 impl<'a> Lowerer<'a> {
@@ -416,9 +430,14 @@ impl<'a> Lowerer<'a> {
         let e = self.error("unsupported", span, message);
         e.help = runs.then(|| "`nozomi run` can still run this program".into());
     }
+    /// A name for something that has none in the source.
     fn fresh(&mut self, base: &str) -> String {
+        format!("{}_", self.fresh_for(base))
+    }
+    /// A name for what the source calls `name`.
+    fn fresh_for(&mut self, name: &str) -> String {
         self.counter += 1;
-        format!("{}_{}", base.replace('.', "_"), self.counter)
+        format!("{}_{}", name.replace('.', "_"), self.counter)
     }
 }
 

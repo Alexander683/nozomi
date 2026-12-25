@@ -40,6 +40,10 @@ pub fn line_col(source: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// How the interpreter and built programs read their arguments.
+#[path = "runtime/arguments.rs"]
+pub mod arguments;
+
 /// What the interpreter and built programs ask of the system.
 #[path = "runtime/system.rs"]
 pub mod system;

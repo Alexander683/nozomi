@@ -13,14 +13,17 @@ use super::*;
 /// The most events that the runtime can wait for at once.
 const MOST: usize = 8;
 
+/// What the names for the results of the events start with.
+pub const EVENT: &str = " event";
+
 /// The arms of one event, in which each kind of result has its arm.
-struct Event {
+struct Event<'s> {
     waits_for: Expr,
-    text: String,
+    words: Vec<(bool, &'s str)>,
     arms: Vec<Arm>,
 }
 
-impl Parser<'_> {
+impl<'s> Parser<'s> {
     /// After `select`.
     pub(super) fn select(&mut self, start: usize) -> PResult<Expr> {
         let mut events: Vec<Event> = Vec::new();
@@ -30,10 +33,10 @@ impl Parser<'_> {
                 self.mistake(arm.pat.span.clone(), "an arm of a `select` says what it waits for", help, vec![]);
                 continue;
             };
-            let text = self.src[waits_for.span.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
-            match events.iter_mut().find(|e| e.text == text) {
+            let words = self.words_in(&waits_for.span);
+            match events.iter_mut().find(|e| e.words == words) {
                 Some(event) => event.arms.push(arm),
-                None => events.push(Event { waits_for, text, arms: vec![arm] }),
+                None => events.push(Event { waits_for, words, arms: vec![arm] }),
             }
         }
         let span = self.span_from(start);
@@ -43,11 +46,19 @@ impl Parser<'_> {
         }
         Ok(waits_for_one(events, &span))
     }
+
+    /// The tokens in `span`, and which ones touch the one before: `f -x` isn't
+    /// `f - x`.
+    fn words_in(&self, span: &Span) -> Vec<(bool, &'s str)> {
+        let tokens = self.toks.iter().filter(|t| span.start <= t.span.start && t.span.start < span.end);
+        let tokens = tokens.filter(|t| !is_layout(t.kind));
+        tokens.map(|t| (t.touches && t.span.start > span.start, self.text_of(t))).collect()
+    }
 }
 
 fn waits_for_one(events: Vec<Event>, span: &Span) -> Expr {
     let e = |kind| Expr { kind, span: span.clone() };
-    let name = |i: usize| format!("_event{i}");
+    let name = |i: usize| format!("{EVENT}{i}");
     let the = |i| Box::new(e(ExprKind::Name(name(i))));
     let taken = |i| Box::new(e(ExprKind::Move(the(i))));
     let bind = |i| Pat { kind: PatKind::Bind { name: name(i), mutable: false }, span: span.clone() };

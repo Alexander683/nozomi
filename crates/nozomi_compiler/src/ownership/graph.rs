@@ -3,6 +3,7 @@
 use super::CheckError;
 use crate::ast::Span;
 use crate::core::*;
+use crate::lower::source_name;
 use std::collections::{HashMap, HashSet};
 
 /// A variable, or a value that has no name.
@@ -441,8 +442,7 @@ impl Builder<'_> {
         self.locals.len() - 1
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
-        let source = name.rsplit_once('_').map_or(name, |p| p.0).to_string();
-        let local = self.local(Some(source), ty);
+        let local = self.local(source_name(name).map(String::from), ty);
         self.names.insert(name.to_string(), local);
         self.scopes.last_mut().unwrap().locals.push(local);
         self.then(Act::Start(local), span);

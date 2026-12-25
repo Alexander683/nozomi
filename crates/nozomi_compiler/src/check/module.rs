@@ -324,6 +324,7 @@ impl<'a> Checker<'a> {
             self.solve(false);
             self.settle_items(true);
             self.solve(false);
+            self.settle_logic();
             for &n in &group {
                 let t = self.node_ty[&n].ty.clone();
                 let s = self.generalize(&t);
@@ -532,15 +533,17 @@ impl<'a> Checker<'a> {
 
     /// A function without `self` that a trait's `val` line gives the type `of`.
     pub(super) fn val_function(&mut self, v: &'a ValDef, of: &Ty, span: &Span) -> Ty {
-        if v.receiver.is_some() {
-            self.error("type-mismatch", span, format!("`{}` has a `self`: call it on a value", v.name));
-            return Ty::Error;
-        }
         let t = self.val_of(v, of, span);
         if matches!(&t, Ty::Fn(params, _) if params.is_empty()) {
             return self.call(&t, vec![], span);
         }
         t
+    }
+
+    /// How many types a type with this name holds.
+    pub(super) fn arity(&self, name: &str) -> usize {
+        let own = self.structs.get(name).map(|s| s.params.len());
+        own.or_else(|| self.enums.get(name).map(|e| e.params.len())).unwrap_or_else(|| builtin_arity(name))
     }
 
     /// The type of a trait's `val` line for the type `of`.
@@ -781,12 +784,7 @@ impl<'a> Checker<'a> {
             NodeId::Default(i) => self.trait_self[&self.default_defs[i].0].clone(),
             NodeId::Method(i) => {
                 let tname = self.method_defs[i].0.clone();
-                let nparams = self
-                    .structs
-                    .get(&tname)
-                    .map(|s| s.params.len())
-                    .or_else(|| self.enums.get(&tname).map(|e| e.params.len()))
-                    .unwrap_or_else(|| builtin_arity(&tname));
+                let nparams = self.arity(&tname);
                 let names = self.impl_params(i);
                 let imp = self.method_impls[i];
                 let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };

@@ -459,7 +459,7 @@ pub enum ExprKind {
     Unit,
     Bool(bool),
     Int(Whole),
-    Float(f64),
+    Float(f64, f32),
     Char(char),
     Str(Vec<StrPart>),
     /// `sql"…"`, `re"…"` (D316): a tag function and a raw string.
@@ -499,7 +499,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         fields: Vec<(String, Expr)>,
     },
-    /// `fun x (y: u32) -> …`: `types` has one entry per parameter.
+    /// `fun x (y: u32) -> …`: `types` has one entry per parameter. `.name`,
+    /// `_ + 1` and `(+)` are closures too.
     Closure {
         params: Vec<Pat>,
         types: Vec<Option<Type>>,
@@ -508,8 +509,6 @@ pub enum ExprKind {
     },
     /// `function | pat -> … | pat -> …`
     Function(Vec<Arm>),
-    /// `(+)`
-    OpRef(BinOp),
     If {
         cond: Box<Expr>,
         then: Box<Expr>,

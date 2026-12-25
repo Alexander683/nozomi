@@ -1,0 +1,49 @@
+// `T.f x y` is `x.f y`.
+trait Shape
+  val area : &self -> u32
+  val twice : &self -> u32
+  let twice &self = self.area * 2
+  val plus : &self -> u32 -> u32
+  let plus &self (n: u32) = self.area + n
+
+struct Square deriving Eq, Ord
+  side: u32
+
+impl Shape for Square
+  let area &self = self.side * self.side
+
+impl Square
+  let grow &mut self (n: u32) =
+    self.side = self.side + n
+
+let numbers () =
+  let n: i8 = -5
+  print "#{(i8.abs n)} #{(i8.pow n 2)} #{(f32.sqrt 2.0)}"
+  let one: Result<u8, String> = String.parse "256"
+  let all: Vector<Result<u8, String>> = ["256", "-1", "7"].map String.parse
+  print "#{one:?} #{all:?}"
+
+let collections () =
+  let xs: Vector<u32> = []
+  let xss: Vector<Vector<u32>> = [[], [1, 2]]
+  print "#{(Vector.sum xs)} #{(xss.map Vector.sum):?}"
+  let mut m: Map<String, u32> = Map.new
+  m["a"] = 1
+  let options: Vector<u32?> = [Some 1, None]
+  print "#{(Map.len m)} #{(options.map Option.is_some):?} #{("AbC".chars.map char.lower):?}"
+  let mut ys: Vector<u32> = [3, 1, 2]
+  Vector.sort &mut ys
+  Vector.push &mut ys 9
+  print "#{ys:?} #{(Vector.zip ys ["a", "b"]):?}"
+
+let own () =
+  let mut s = Square { side: 3 }
+  print "#{(Square.area s)} #{(Square.twice s)} #{(Square.plus s 4)}"
+  Square.grow &mut s 2
+  let t = Square.clone s
+  print "#{(Square.plus s 4)} #{(Square.cmp s t)}"
+
+let main () =
+  numbers
+  collections
+  own

@@ -6,6 +6,7 @@ use crate::ast::*;
 use crate::check::{CheckError, Typed};
 use crate::fix::{Applies, Fix};
 use crate::link::short_name;
+use nozomi_syntax::parser::is_made_up;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,7 +121,8 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
         self.scopes.push(Vec::new());
         f(self);
         for l in self.scopes.pop().unwrap_or_default() {
-            if l.is_used || l.what == What::Fixed || l.name.starts_with('_') || l.name == "self" {
+            if l.is_used || l.what == What::Fixed || l.name.starts_with('_') || is_made_up(&l.name) || l.name == "self"
+            {
                 continue;
             }
             let name = &l.name;
@@ -393,11 +395,10 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
             ExprKind::Unit
             | ExprKind::Bool(_)
             | ExprKind::Int(_)
-            | ExprKind::Float(_)
+            | ExprKind::Float(..)
             | ExprKind::Char(_)
             | ExprKind::Bytes(_)
             | ExprKind::Variant(_)
-            | ExprKind::OpRef(_)
             | ExprKind::End
             | ExprKind::Todo => {}
         }

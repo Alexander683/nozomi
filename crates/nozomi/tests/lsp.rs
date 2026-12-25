@@ -898,3 +898,38 @@ fn a_script_with_a_line_for_the_system() {
     assert!(diags.contains("has no `red_dir`") && diags.contains("(\"line\", Int(2))"), "{diags}");
     assert_eq!(c.shutdown_and_exit(), 0);
 }
+
+/// The parser makes up names for the parameters of `_ + 1`, `.name` and `(+)`.
+#[test]
+fn made_up_names_are_not_shown() {
+    let dir = workspace("made-up-names");
+    let path = dir.join("main.nz");
+    let source = "\
+struct User
+  name: String
+
+let main () =
+  let xs: Vector<u8> = [1, 2]
+  print \"#{(xs.map (_ + 1)):?}\"
+  print (xs.fold 0 (+))
+  print \"#{([User { name: \"a\" }].map .name):?}\"
+";
+    std::fs::write(&path, source).unwrap();
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&path);
+    c.did_open(&uri, 1, source);
+    let diags = c.next_diagnostics_for(&uri);
+    assert!(diags.is_empty(), "{diags:?}");
+    for (line, columns) in [(5, 18..26), (6, 19..22), (7, 38..44)] {
+        for column in columns {
+            for method in ["textDocument/hover", "textDocument/completion", "textDocument/definition"] {
+                let answer = format!("{:?}", c.call(method, td_pos(&uri, line, column)));
+                for name in ["\" 0", "\" it", " left", " right", "let  "] {
+                    assert!(!answer.contains(name), "{method} at {line}:{column} shows `{name}`: {answer}");
+                }
+            }
+        }
+    }
+    assert_eq!(c.shutdown_and_exit(), 0);
+}

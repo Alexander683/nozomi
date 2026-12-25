@@ -716,26 +716,26 @@ fn entropy() -> u32 {
     std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
 }
 
-/// `Type.name` for a built-in type.
-pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) -> R<'a, Value<'a>> {
+/// `Type.name` for a built-in type, unless it is a method.
+pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) -> R<'a, Option<Value<'a>>> {
     if INTS.contains(&ty) && matches!(name, "MIN" | "MAX") {
         let (lo, hi) = int_range(ty);
-        return Ok(Value::whole(if name == "MIN" { lo } else { hi }));
+        return Ok(Some(Value::whole(if name == "MIN" { lo } else { hi })));
     }
     if matches!(ty, "f32" | "f64") && name == "PI" {
-        return Ok(Value::float(std::f64::consts::PI, ty == "f32"));
+        return Ok(Some(Value::float(std::f64::consts::PI, ty == "f32")));
     }
     let full = match (ty, name) {
         (_, "all" | "load" | "from") if lanes(ty).is_some() => format!("{ty}.{name}"),
-        ("Vector", "new" | "default") => return Ok(Value::list(vec![])),
-        ("Option", "default") => return Ok(Value::none()),
-        ("bool", "default") => return Ok(Value::Bool(false)),
-        ("char", "default") => return Ok(Value::Char('\0')),
-        ("f32" | "f64", "default") => return Ok(Value::float(0.0, ty == "f32")),
-        (_, "default") if INTS.contains(&ty) => return Ok(Value::whole(0)),
-        ("Map", "new" | "default") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
-        ("String", "new" | "default") => return Ok(Value::str("")),
-        ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
+        ("Vector", "new" | "default") => return Ok(Some(Value::list(vec![]))),
+        ("Option", "default") => return Ok(Some(Value::none())),
+        ("bool", "default") => return Ok(Some(Value::Bool(false))),
+        ("char", "default") => return Ok(Some(Value::Char('\0'))),
+        ("f32" | "f64", "default") => return Ok(Some(Value::float(0.0, ty == "f32"))),
+        (_, "default") if INTS.contains(&ty) => return Ok(Some(Value::whole(0))),
+        ("Map", "new" | "default") => return Ok(Some(Value::Map(Rc::new(RefCell::new(MapData::default()))))),
+        ("String", "new" | "default") => return Ok(Some(Value::str(""))),
+        ("Ptr", "null" | "null_mut") => return Ok(Some(Value::Ptr(None, 0))),
         ("Ptr", "from_mut" | "from_ref") => format!("Ptr.{name}"),
         (
             "Intrinsics",
@@ -743,45 +743,21 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ) => {
             format!("Intrinsics.{name}")
         }
-        ("Intrinsics", "now") => return Ok(Value::Int(nanos_since_start())),
-        ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
-        ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span),
+        ("Intrinsics", "now") => return Ok(Some(Value::Int(nanos_since_start()))),
+        ("Intrinsics", "entropy") => return Ok(Some(Value::Int(entropy() as i64))),
+        ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span).map(Some),
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from" | "from_utf8") => format!("String.{name}"),
         ("Atomic", "new") => "Atomic.new".to_string(),
-        ("Intrinsics", _) if tools::NO_ARGUMENTS.contains(&name) => return tools::call(it, name, &[], span),
+        ("Intrinsics", _) if tools::NO_ARGUMENTS.contains(&name) => return tools::call(it, name, &[], span).map(Some),
         ("Intrinsics", _) if tools::NAMES.contains(&name) => format!("Intrinsics.{name}"),
         (t, "from" | "try_from") if INTS.contains(&t) || matches!(t, "f32" | "f64" | "char") => {
             format!("{t}.{name}")
         }
         (t, "truncate_from") if INTS.contains(&t) => format!("{t}.{name}"),
-        ("String", m)
-            if ZERO_ARG.contains(&format!("str.{m}").as_str()) || WITH_ARGS.contains(&format!("str.{m}").as_str()) =>
-        {
-            format!("str.{m}")
-        }
-        ("Vector", m)
-            if ZERO_ARG.contains(&format!("list.{m}").as_str())
-                || WITH_ARGS.contains(&format!("list.{m}").as_str()) =>
-        {
-            format!("list.{m}")
-        }
-        ("f32" | "f64", m)
-            if WITH_ARGS.contains(&format!("float.{m}").as_str())
-                || ZERO_ARG.contains(&format!("float.{m}").as_str()) =>
-        {
-            format!("float.{m}")
-        }
-        _ => {
-            return err(
-                span,
-                format!(
-                "`{ty}.{name}` isn't available in the interpreter yet (the standard library is still to be written)"
-            ),
-            )
-        }
+        _ => return Ok(None),
     };
-    Ok(Value::Func(Rc::new(Func::Builtin { name: full, recv: None })))
+    Ok(Some(Value::Func(Rc::new(Func::Builtin { name: full, recv: None }))))
 }
 
 fn arg<'a>(args: &[(Option<String>, Value<'a>)], i: usize, name: &str, span: &Span) -> R<'a, Value<'a>> {
@@ -834,23 +810,9 @@ pub fn call<'a>(
     it: &mut Interp<'a>,
     name: &str,
     recv: Option<Value<'a>>,
-    mut args: Vec<(Option<String>, Value<'a>)>,
+    args: Vec<(Option<String>, Value<'a>)>,
     span: &Span,
 ) -> R<'a, Value<'a>> {
-    let needs_recv = ["str.", "list.", "map.", "atomic.", "ptr.", "int.", "float.", "opt.", "res.", "range.", "any."]
-        .iter()
-        .any(|p| name.starts_with(p))
-        || (name.starts_with("char.") && !name.ends_with("from"));
-    let recv = match recv {
-        Some(r) => Some(r),
-        None if needs_recv => {
-            if args.is_empty() {
-                return err(span, format!("`{name}` needs a value to work on"));
-            }
-            Some(args.remove(0).1)
-        }
-        None => None,
-    };
     let r = recv.clone().unwrap_or(Value::Unit);
     if let (Value::Lanes(l), Some(name)) = (&r, name.strip_prefix("lanes.")) {
         return lanes::method(it, l, name, args, span);
@@ -1403,10 +1365,11 @@ pub fn call<'a>(
             let v = a(0)?;
             let try_ = n.ends_with(".try_from");
             if matches!(ty, "f32" | "f64") {
-                let n = v.as_float().or_else(|| v.as_whole().map(Whole::to_f64));
-                return match n {
-                    Some(n) => Ok(Value::float(n, ty == "f32")),
-                    None => err(span, format!("`{ty}.from` can't take a {}", v.type_name())),
+                return match (v.as_float(), v.as_whole()) {
+                    (Some(n), _) => Ok(Value::float(n, ty == "f32")),
+                    (_, Some(n)) if ty == "f32" => Ok(Value::Single(n.to_f32())),
+                    (_, Some(n)) => Ok(Value::Float(n.to_f64())),
+                    _ => err(span, format!("`{ty}.from` can't take a {}", v.type_name())),
                 };
             }
             if ty == "char" {

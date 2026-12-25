@@ -1,6 +1,7 @@
 //! A compact S-expression view of the AST, for tests and `nozomi ast`.
 
 use crate::ast::*;
+use nozomi_syntax::parser::as_operator;
 
 pub fn file(f: &File) -> String {
     f.items.iter().map(stmt).collect::<Vec<_>>().join("\n")
@@ -90,12 +91,12 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Unit => "()".into(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
-        ExprKind::Float(f) => format!("{f:?}"),
+        ExprKind::Float(f, _) => format!("{f:?}"),
         ExprKind::Char(c) => format!("{c:?}"),
         ExprKind::Str(parts) => strparts(parts),
         ExprKind::Tagged { tag, parts } => format!("{tag}{}", strparts(parts)),
         ExprKind::Bytes(b) => format!("b{:?}", String::from_utf8_lossy(b)),
-        ExprKind::Name(n) => n.clone(),
+        ExprKind::Name(n) => name(n),
         ExprKind::Variant(n) => format!(".{n}"),
         ExprKind::Field(a, n) => format!("(. {} {n})", expr(a)),
         ExprKind::Call(f, args) => {
@@ -138,6 +139,9 @@ pub fn expr(e: &Expr) -> String {
             fields.iter().map(|(n, v)| format!("{n}: {}", expr(v))).collect::<Vec<_>>().join(", ")
         ),
         ExprKind::Closure { params, unit, body, .. } => {
+            if let Some(op) = as_operator(e) {
+                return format!("({})", op.text());
+            }
             let mut ps: Vec<String> = params.iter().map(pat).collect();
             if *unit {
                 ps.insert(0, "()".into());
@@ -145,7 +149,6 @@ pub fn expr(e: &Expr) -> String {
             format!("(fun [{}] {})", ps.join(" "), expr(body))
         }
         ExprKind::Function(arms_) => format!("(function {})", arms(arms_)),
-        ExprKind::OpRef(op) => format!("({})", op.text()),
         ExprKind::If { cond, then, else_ } => match else_ {
             Some(e) => format!("(if {} {} {})", expr(cond), expr(then), expr(e)),
             None => format!("(if {} {})", expr(cond), expr(then)),
@@ -171,6 +174,11 @@ pub fn expr(e: &Expr) -> String {
         }
         ExprKind::Todo => "???".into(),
     }
+}
+
+/// A name that the parser made up starts with a space.
+fn name(n: &str) -> String {
+    n.replace(' ', "_")
 }
 
 fn strparts(parts: &[StrPart]) -> String {
@@ -207,10 +215,11 @@ pub fn pat(p: &Pat) -> String {
     match &p.kind {
         PatKind::Wild => "_".into(),
         PatKind::Bind { name, mutable } => {
+            let name = self::name(name);
             if *mutable {
                 format!("mut {name}")
             } else {
-                name.clone()
+                name
             }
         }
         PatKind::Lit(e) => expr(e),

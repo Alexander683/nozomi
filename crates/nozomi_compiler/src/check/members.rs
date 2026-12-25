@@ -99,10 +99,6 @@ impl<'a> Checker<'a> {
                 return self.val_member(v, &rt, span);
             }
         }
-        if let Some(t) = self.lanes_method(tn, name, span) {
-            return t;
-        }
-        let key = builtin_key(tn);
         if let (Ty::Con(_, args), "Range", "start" | "end") = (&rt, tn.as_str(), name) {
             return args[0].clone();
         }
@@ -112,78 +108,10 @@ impl<'a> Checker<'a> {
             e.help = Some("`.collect` makes a Vector of its items".into());
             return Ty::Error;
         }
-        if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name, span)) {
-            if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
-                self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
-            }
-            if let (Ty::Con(_, args), "Vector") = (&rt, key) {
-                match name {
-                    "fill_next" => self.need_unsafe(span, "calling `fill_next`"),
-                    "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
-                    "contains" => self.need(&args[0], "Eq", span),
-                    "join" => self.need(&args[0], "Display", span),
-                    _ => {}
-                }
-            }
-            let st = self.sig(sig, span);
-            let Ty::Fn(mut params, ret) = st else { return st };
-            // The receiver: a Range works as a Vector of its items.
-            let recv = match (&rt, key) {
-                (Ty::Con(n, args), "Vector") if n == "Range" => Ty::Con("Vector".into(), args.clone()),
-                _ => rt.clone(),
-            };
-            let p0 = params[0].ty.clone();
-            self.expect(&p0, &recv, span);
-            if let ("Vector", "zip" | "extend", Ty::Con(_, args)) = (key, name, &params.last().unwrap().ty) {
-                let given = self.fresh(Kind::Any, span);
-                self.deferred.push(Deferred::Items { given: given.clone(), elem: args[0].clone(), span: span.clone() });
-                params[1].ty = given;
-            }
-            // What the interpreter needs to know about numbers.
-            match (name, &ret) {
-                ("abs" | "pow" | "sum", _) => self.int_ops.push((span.clone(), (*ret).clone())),
-                ("parse", t) => {
-                    if let Ty::Con(_, parts) = &**t {
-                        self.int_ops.push((span.clone(), parts[0].clone()));
-                    }
-                }
-                _ => {}
-            }
-            if name == "sum" {
-                self.require_kind(&ret, Kind::Num, span, "`sum`");
-            }
-            if let ("sort_by", Some(FnParam { ty: Ty::Fn(_, by), .. })) = (name, params.get(1)) {
-                self.need(by, "Ord", span);
-            }
-            if let ("Tasks", Ty::Con(_, error), Ty::Con(_, child)) = (key, &p0, &params.last().unwrap().ty) {
-                // The error of a task that is on its own is only logged.
-                let own = self.fresh(Kind::Any, span);
-                let error = if name == "spawn" { error[0].clone() } else { own };
-                self.deferred.push(Deferred::Spawn { child: child[0].clone(), error, span: span.clone() });
-            }
-            if key == "Atomic" && name.starts_with("fetch_") {
-                self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
-            }
-            let rest: Vec<FnParam> = params[1..].to_vec();
-            if rest.is_empty() {
-                return *ret;
-            }
-            return Ty::Fn(rest, ret);
+        if let Some((params, ret)) = self.known_method(&rt, tn, name, span) {
+            return if params.len() == 1 { ret } else { Ty::Fn(params[1..].to_vec(), ret.into()) };
         }
         let foreign = tn.starts_with("Rust.");
-        if (name == "clone" || name == "share") && tn != "Atomic" && !is_dyn(tn) {
-            if foreign && self.implements(&rt, "Clone") == Some(false) {
-                self.error(
-                    "missing-impl",
-                    span,
-                    format!("a `{tn}` can't be copied: Rust's `Clone` isn't there for it"),
-                );
-            }
-            return rt;
-        }
-        if name == "cmp" && !foreign && !is_dyn(tn) && lanes(tn).is_none() {
-            return self.cmp(rt, span);
-        }
         // What `Deref` leads to.
         let refused = self.refused.is_some_and(|r| r.contains_key(&format!("{tn}.{name}")));
         if foreign && !refused {
@@ -226,6 +154,112 @@ impl<'a> Checker<'a> {
         Ty::Error
     }
 
+    /// A method that the language or its library gives `rt`, whose name is `tn`.
+    /// The receiver is the first parameter. What `x.name` and `T.name` share.
+    fn known_method(&mut self, rt: &Ty, tn: &str, name: &str, span: &Span) -> Option<(Vec<FnParam>, Ty)> {
+        if let Some(found) = self.lanes_method(tn, name, span) {
+            return Some(found);
+        }
+        let key = builtin_key(tn);
+        if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name, span)) {
+            if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
+                self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
+            }
+            if let (Ty::Con(_, args), "Vector") = (rt, key) {
+                match name {
+                    "fill_next" => self.need_unsafe(span, "calling `fill_next`"),
+                    "sort" | "max" | "min" => self.need(&args[0], "Ord", span),
+                    "contains" => self.need(&args[0], "Eq", span),
+                    "join" => self.need(&args[0], "Display", span),
+                    _ => {}
+                }
+            }
+            let Ty::Fn(mut params, ret) = self.sig(sig, span) else { return None };
+            // The receiver: a Range works as a Vector of its items.
+            let recv = match (rt, key) {
+                (Ty::Con(n, args), "Vector") if n == "Range" => Ty::Con("Vector".into(), args.clone()),
+                _ => rt.clone(),
+            };
+            let p0 = params[0].ty.clone();
+            self.expect(&p0, &recv, span);
+            if let ("Vector", "zip" | "extend", Ty::Con(_, args)) = (key, name, &params.last().unwrap().ty) {
+                let given = self.fresh(Kind::Any, span);
+                self.deferred.push(Deferred::Items { given: given.clone(), elem: args[0].clone(), span: span.clone() });
+                params[1].ty = given;
+            }
+            // What the interpreter needs to know about numbers.
+            match (name, &ret) {
+                ("abs" | "pow" | "sum", _) => self.int_ops.push((span.clone(), (*ret).clone())),
+                ("parse", t) => {
+                    if let Ty::Con(_, parts) = &**t {
+                        self.int_ops.push((span.clone(), parts[0].clone()));
+                    }
+                }
+                _ => {}
+            }
+            if name == "sum" {
+                self.require_kind(&ret, Kind::Num, span, "`sum`");
+            }
+            if let ("sort_by", Some(FnParam { ty: Ty::Fn(_, by), .. })) = (name, params.get(1)) {
+                self.need(by, "Ord", span);
+            }
+            if let ("Tasks", Ty::Con(_, error), Ty::Con(_, child)) = (key, &p0, &params.last().unwrap().ty) {
+                // The error of a task that is on its own is only logged.
+                let own = self.fresh(Kind::Any, span);
+                let error = if name == "spawn" { error[0].clone() } else { own };
+                self.deferred.push(Deferred::Spawn { child: child[0].clone(), error, span: span.clone() });
+            }
+            if key == "Atomic" && name.starts_with("fetch_") {
+                self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
+            }
+            return Some((params, *ret));
+        }
+        let this = FnParam { label: None, ty: rt.clone(), optional: false };
+        let foreign = tn.starts_with("Rust.");
+        if (name == "clone" || name == "share") && tn != "Atomic" && !is_dyn(tn) {
+            if foreign && self.implements(rt, "Clone") == Some(false) {
+                self.error(
+                    "missing-impl",
+                    span,
+                    format!("a `{tn}` can't be copied: Rust's `Clone` isn't there for it"),
+                );
+            }
+            return Some((vec![this], rt.clone()));
+        }
+        if name == "cmp" && !foreign && !is_dyn(tn) && lanes(tn).is_none() {
+            self.need(rt, "Ord", span);
+            return Some((vec![this.clone(), this], con("i32")));
+        }
+        None
+    }
+
+    /// `String.trim`, `i8.abs`: a method as a function.
+    fn method_of_type(&mut self, tn: &str, name: &str, span: &Span) -> Option<Ty> {
+        if tn.starts_with("Rust.") {
+            return None;
+        }
+        let count = if matches!(tn, "Atomic" | "Tasks") { 1 } else { self.arity(tn) };
+        let args = (0..count).map(|_| self.fresh(Kind::Any, span)).collect();
+        let of = Ty::Con(tn.to_string(), args);
+        if let Some((params, ret)) = self.known_method(&of, tn, name, span) {
+            return Some(Ty::Fn(params, ret.into()));
+        }
+        // An iterator has the methods of a Vector of its items.
+        if !self.has_items(&of) || !self.is_iterator_method(name) {
+            return None;
+        }
+        let items = self.elem_type(&of, span);
+        let id = self.methods.get("Vector").and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id);
+        let found = match id {
+            Some(id) => Some(self.node_scheme_ty(id, span)),
+            None => self.method_of_type("Vector", name, span),
+        };
+        let Some(Ty::Fn(mut params, ret)) = found else { return None };
+        self.expect(&params[0].ty, &Ty::Con("Vector".into(), vec![items]), span);
+        params[0].ty = of;
+        Some(Ty::Fn(params, ret))
+    }
+
     pub(super) fn has_items(&self, t: &Ty) -> bool {
         match t {
             Ty::Con(n, _) => n == "Range" || self.has_method(n, "next") || self.has_method(n, "iter"),
@@ -234,13 +268,17 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `team.map f`, where `team` is an `Iterator` or has an `iter` (D264).
-    fn iterator_method(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
-        let is_iterators = match self.methods.get("Vector").and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
+    /// Does an iterator have this method of a Vector?
+    fn is_iterator_method(&self, name: &str) -> bool {
+        match self.methods.get("Vector").and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
             Some((_, id)) => self.node_def(*id).receiver == Some(Receiver::Ref),
             None => takes_steps(name) && !matches!(name, "len" | "get" | "iter"),
-        };
-        if !self.has_items(t) || !is_iterators {
+        }
+    }
+
+    /// `team.map f`, where `team` is an `Iterator` or has an `iter` (D264).
+    fn iterator_method(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
+        if !self.has_items(t) || !self.is_iterator_method(name) {
             return None;
         }
         let items = Ty::Con("Vector".into(), vec![self.elem_type(t, span)]);
@@ -342,10 +380,8 @@ impl<'a> Checker<'a> {
         }
         // One that the `impl` leaves to the trait.
         for tr in self.impls.get(&tn).cloned().unwrap_or_default() {
-            if let Some(v) = self.trait_val(&tr, name).filter(|v| v.receiver.is_none()) {
-                let args =
-                    self.structs.get(&tn).map(|s| s.params.len()).or(self.enums.get(&tn).map(|e| e.params.len()));
-                let args = (0..args.unwrap_or(0)).map(|_| self.fresh(Kind::Any, span)).collect();
+            if let Some(v) = self.trait_val(&tr, name) {
+                let args = (0..self.arity(&tn)).map(|_| self.fresh(Kind::Any, span)).collect();
                 return self.val_function(v, &Ty::Con(tn, args), span);
             }
         }
@@ -376,10 +412,8 @@ impl<'a> Checker<'a> {
             }
             return t;
         }
-        // `String.trim`, `Vector.len`: a method as a function value.
-        let key = builtin_key(&tn);
-        if let Some(sig) = builtin_method(key, name) {
-            return self.sig(sig, span);
+        if let Some(t) = self.method_of_type(&tn, name, span) {
+            return t;
         }
         match self.refused.and_then(|r| r.get(&format!("{tn}.{name}"))) {
             Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),

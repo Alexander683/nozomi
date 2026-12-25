@@ -5,7 +5,7 @@ use super::types::builtin_name;
 use super::*;
 
 /// The `.name args` of `x |> .name args`, which the parser writes as a
-/// function of `_it`.
+/// function.
 pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a str, &'a [ast::Arg])> {
     let [APat { kind: PatKind::Bind { name: it, .. }, .. }] = params else { return None };
     let (f, args): (E<'a>, &'a [ast::Arg]) = match &body.kind {
@@ -13,7 +13,7 @@ pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a
         _ => (body, &[]),
     };
     let ExprKind::Field(base, name) = &f.kind else { return None };
-    let is_it = it.starts_with('_') && matches!(&base.kind, ExprKind::Name(n) if n == it);
+    let is_it = is_made_up(it) && matches!(&base.kind, ExprKind::Name(n) if n == it);
     is_it.then_some((f, name, args))
 }
 
@@ -157,7 +157,7 @@ impl<'a> Lowerer<'a> {
                     Some(Entry::Var(core)) => {
                         let x = self.local(&core, &f.span);
                         if self.cx.shared.contains(&core) {
-                            self.no_threads(&format!("`{}`", source_name(&core)), &x.ty, &f.span);
+                            self.no_threads(&shown(&core), &x.ty, &f.span);
                         }
                         return if args.is_empty() { x } else { self.call_value(x, args, span) };
                     }

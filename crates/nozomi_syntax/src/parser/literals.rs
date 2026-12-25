@@ -52,19 +52,16 @@ impl Parser<'_> {
         };
         i += skip;
         let mut float = false;
+        let suffix = suffix_start(text);
         while i < bytes.len() {
             let c = bytes[i];
-            if c == '_' {
-                if i + 1 < bytes.len()
-                    && bytes[i + 1].is_ascii_alphabetic()
-                    && (radix != 16 || !bytes[i + 1].is_ascii_hexdigit() || bytes[i + 1] == 'u' || bytes[i + 1] == 'i')
-                {
-                    // suffix
-                    if bytes[i + 1] == 'f' {
-                        float = true;
-                    }
-                    break;
+            if Some(i) == suffix {
+                if bytes[i + 1] == 'f' {
+                    float = true;
                 }
+                break;
+            }
+            if c == '_' {
                 i += 1;
                 continue;
             }
@@ -87,9 +84,10 @@ impl Parser<'_> {
             break;
         }
         if float {
-            match digits.parse::<f64>() {
-                Ok(f) => Ok(ExprKind::Float(f)),
-                Err(_) => {
+            // Each from the text: an `f64` made into an `f32` is rounded twice.
+            match (digits.parse(), digits.parse()) {
+                (Ok(double), Ok(single)) => Ok(ExprKind::Float(double, single)),
+                _ => {
                     self.error(t.span.clone(), format!("`{text}` is not a number"));
                     Err(())
                 }
@@ -270,4 +268,13 @@ fn unescape(s: &str) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+/// Where the `_u32` of `0_u32` starts. The `_` of `1_000` and of `0xdead_beef`
+/// is between two digits.
+pub(crate) fn suffix_start(number: &str) -> Option<usize> {
+    let bytes = number.as_bytes();
+    let is_hex = number.starts_with("0x") || number.starts_with("0X");
+    let is_suffix = |c: &u8| c.is_ascii_alphabetic() && !(is_hex && c.is_ascii_hexdigit());
+    (0..bytes.len()).find(|&i| bytes[i] == b'_' && bytes.get(i + 1).is_some_and(is_suffix))
 }

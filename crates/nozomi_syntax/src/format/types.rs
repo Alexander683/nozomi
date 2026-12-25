@@ -203,6 +203,22 @@ pub(super) fn optional_type_round(source: &str) -> String {
         if inner_text.is_empty() {
             continue;
         }
+        // `Option<A -> B>` is `(A -> B)?`: the `?` is only for the `B` of `A -> B?`.
+        let parenthesised_inner = {
+            let tokens = lex(&inner_text).tokens;
+            let is_async = tokens.first().is_some_and(|t| t.kind == TokenKind::Keyword(Keyword::Async));
+            let mut depth = 0;
+            is_async
+                || tokens.iter().any(|t| {
+                    match t.kind {
+                        TokenKind::Punct(Punct::Lt | Punct::LParen | Punct::LBracket) => depth += 1,
+                        TokenKind::Punct(Punct::Gt | Punct::RParen | Punct::RBracket) => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0 && t.kind == TokenKind::Punct(Punct::Arrow)
+                })
+        };
+        let inner_text = if parenthesised_inner { format!("({inner_text})") } else { inner_text };
         let replacement = if parenthesised { format!("({inner_text}?)") } else { format!("{inner_text}?") };
         edits.push((tree.node(id).range.start, tree.node(gt).range.end, replacement));
     }
@@ -291,8 +307,10 @@ pub(super) fn where_clause_removal(source: &str) -> String {
         {
             continue;
         }
-        // A bound starts with a name: `where: String` is a field.
-        if tokens.get(index + 1).is_some_and(|t| !t.text(source).starts_with(char::is_alphabetic)) {
+        // `let f where y = …` has a parameter called `where`.
+        let is_bound = |t: &Token| t.text(source).starts_with(char::is_uppercase);
+        let has_colon = tokens.get(index + 2).is_some_and(|t| t.kind == TokenKind::Punct(Punct::Colon));
+        if !has_colon || !tokens.get(index + 1).is_some_and(is_bound) {
             continue;
         }
 

@@ -92,58 +92,32 @@ pub fn start(main: impl FnOnce() + Send + 'static) {
 /// For `Env.args`.
 static GIVEN: std::sync::OnceLock<Vec<std::string::String>> = std::sync::OnceLock::new();
 pub struct Args {
-    spec: &'static [(&'static str, bool, bool, bool)],
+    spec: &'static [arguments::Parameter<'static>],
     positional: std::vec::IntoIter<std::string::String>,
     flags: Vec<(std::string::String, Option<std::string::String>)>,
 }
-fn usage(spec: &[(&str, bool, bool, bool)]) -> std::string::String {
-    let mut u = std::string::String::from("usage: main");
-    for (name, flag, default, _) in spec {
-        let dashed = name.replace('_', "-");
-        u.push_str(&match (flag, default) {
-            (true, true) => format!(" [--{dashed}]"),
-            (true, false) => format!(" --{dashed} VALUE"),
-            _ => format!(" {}", name.to_uppercase()),
-        });
-    }
-    u
-}
 impl Args {
-    pub fn read(spec: &'static [(&'static str, bool, bool, bool)]) -> Args {
+    pub fn read(spec: &'static [arguments::Parameter<'static>]) -> Args {
         let all: Result<Vec<_>, _> = std::env::args_os().skip(1).map(|arg| arg.into_string()).collect();
         let all = all.unwrap_or_else(|arg| {
             eprintln!("error: the argument {arg:?} isn't valid UTF-8");
             std::process::exit(2)
         });
         _ = GIVEN.set(all.clone());
-        let mut a = Args { spec, positional: vec![].into_iter(), flags: vec![] };
-        if spec.is_empty() {
-            return a;
-        }
-        if all.iter().any(|a| a == "--help") {
-            a.stop("");
-        }
-        let mut positional = vec![];
-        let mut it = all.into_iter();
-        while let Some(x) = it.next() {
-            match x.strip_prefix("--") {
-                Some(name) => {
-                    let name = name.replace('-', "_");
-                    let switch = spec.iter().any(|s| s.0 == name && s.3);
-                    let value = if switch { None } else { Some(it.next().unwrap_or_default()) };
-                    a.flags.push((name, value));
-                }
-                None => positional.push(x),
+        let given = match arguments::read(spec, if spec.is_empty() { vec![] } else { all }) {
+            Ok(given) => given,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(2)
             }
-        }
-        a.positional = positional.into_iter();
-        a
+        };
+        Args { spec, positional: given.positional.into_iter(), flags: given.flags }
     }
     fn stop(&self, message: &str) -> ! {
         if !message.is_empty() {
             eprintln!("{message}");
         }
-        eprintln!("{}", usage(self.spec));
+        eprintln!("{}", arguments::usage(self.spec));
         std::process::exit(2)
     }
     fn parse<T: FromArg>(&self, text: &str) -> T {
@@ -331,6 +305,7 @@ floats!(f32 f64);
 pub trait Number: Copy {
     fn to_int<T: Int>(self) -> Option<T>;
     fn truncate<T: Int>(self) -> Option<T> { self.to_int() }
+    fn to_f32(self) -> f32;
     fn to_f64(self) -> f64;
     fn text(self) -> std::string::String;
 }
@@ -338,6 +313,7 @@ macro_rules! numbers { ($($t:ident)*) => { $(
     impl Number for $t {
         fn truncate<T: Int>(self) -> Option<T> { Some(T::cut(self as u128)) }
         fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
+        fn to_f32(self) -> f32 { self as f32 }
         fn to_f64(self) -> f64 { self as f64 }
         fn text(self) -> std::string::String { self.to_string() }
     }
@@ -352,6 +328,7 @@ macro_rules! float_numbers { ($($t:ident)*) => { $(
             else if n < 0.0 && n >= i128::MIN as f64 { T::narrow(n as i128) }
             else { None }
         }
+        fn to_f32(self) -> f32 { self as f32 }
         fn to_f64(self) -> f64 { self as f64 }
         fn text(self) -> std::string::String { self.to_string() }
     }
@@ -360,16 +337,19 @@ float_numbers!(f32 f64);
 impl Number for u128 {
     fn truncate<T: Int>(self) -> Option<T> { Some(T::cut(self)) }
     fn to_int<T: Int>(self) -> Option<T> { T::narrow_unsigned(self) }
+    fn to_f32(self) -> f32 { self as f32 }
     fn to_f64(self) -> f64 { self as f64 }
     fn text(self) -> std::string::String { self.to_string() }
 }
 impl Number for char {
     fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
+    fn to_f32(self) -> f32 { self as u32 as f32 }
     fn to_f64(self) -> f64 { self as u32 as f64 }
     fn text(self) -> std::string::String { (self as u32).to_string() }
 }
 impl Number for bool {
     fn to_int<T: Int>(self) -> Option<T> { T::narrow(self as i128) }
+    fn to_f32(self) -> f32 { self as u8 as f32 }
     fn to_f64(self) -> f64 { self as u8 as f64 }
     fn text(self) -> std::string::String { (self as u8).to_string() }
 }

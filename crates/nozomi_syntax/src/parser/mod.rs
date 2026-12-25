@@ -24,7 +24,9 @@ use crate::lexer::{Keyword, Lexed, Punct};
 use crate::tree::{Builder, NodeKind, ParseError};
 use tokens::{layout, layout_lexed, Tok, K};
 
-pub use expressions::SHORTHAND;
+pub use expressions::{as_operator, is_made_up};
+pub(crate) use literals::suffix_start;
+pub use select::EVENT;
 pub use tokens::debug_tokens;
 
 pub fn parse_file(source: &str) -> (File, Vec<ParseError>) {

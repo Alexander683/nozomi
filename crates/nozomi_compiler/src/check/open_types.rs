@@ -82,9 +82,7 @@ pub fn open_types(
 
 /// `.name` and `_ + 1` are closures without a written parameter.
 pub(super) fn is_shorthand(p: &Pat) -> bool {
-    let PatKind::Bind { name, .. } = &p.kind else { return false };
-    let is_hole = |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit());
-    name == nozomi_syntax::parser::SHORTHAND || name.strip_prefix('_').is_some_and(is_hole)
+    matches!(&p.kind, PatKind::Bind { name, .. } if is_made_up(name))
 }
 
 fn is_number_like(ty: &Ty) -> bool {

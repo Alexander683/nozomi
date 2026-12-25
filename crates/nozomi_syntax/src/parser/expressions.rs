@@ -118,7 +118,7 @@ impl Parser<'_> {
                 match (op, inner.kind) {
                     // A negative literal stays a literal.
                     (K::P(Punct::Minus), ExprKind::Int(n)) => ExprKind::Int(-n),
-                    (K::P(Punct::Minus), ExprKind::Float(f)) => ExprKind::Float(-f),
+                    (K::P(Punct::Minus), ExprKind::Float(double, single)) => ExprKind::Float(-double, -single),
                     (op, kind) => {
                         let op = match op {
                             K::P(Punct::Minus) => UnOp::Neg,
@@ -930,8 +930,10 @@ impl Parser<'_> {
         if self.eat_p(Punct::RParen) {
             return Ok(Expr { kind: ExprKind::Unit, span: self.span_from(start) });
         }
-        if let Some(op) = self.op_ref() {
-            return Ok(Expr { kind: ExprKind::OpRef(op), span: self.span_from(start) });
+        if let (Some((op, _)), K::P(Punct::RParen)) = (self.binop(), self.peek_at(1).kind) {
+            self.bump();
+            self.bump();
+            return Ok(operator(op, self.span_from(start)));
         }
         // Between the parentheses of `f(a, b)` each value is an argument.
         let item = |p: &mut Self| {
@@ -1004,44 +1006,49 @@ impl Parser<'_> {
         }
         NodeKind::Parens
     }
+}
 
-    pub(super) fn op_ref(&mut self) -> Option<BinOp> {
-        let op = match self.kind() {
-            K::P(Punct::Plus) => BinOp::Add,
-            K::P(Punct::Minus) => BinOp::Sub,
-            K::P(Punct::Star) => BinOp::Mul,
-            K::P(Punct::Slash) => BinOp::Div,
-            K::P(Punct::Percent) => BinOp::Rem,
-            K::P(Punct::EqEq) => BinOp::Eq,
-            K::P(Punct::NotEq) => BinOp::Ne,
-            K::P(Punct::Lt) => BinOp::Lt,
-            K::P(Punct::LtEq) => BinOp::Le,
-            K::P(Punct::Gt) => BinOp::Gt,
-            K::P(Punct::GtEq) => BinOp::Ge,
-            K::P(Punct::DoubleAmp) => BinOp::And,
-            K::P(Punct::Caret) => BinOp::Xor,
-            K::P(Punct::StarPercent) => BinOp::WrapMul,
-            K::P(Punct::PlusPercent) => BinOp::WrapAdd,
-            _ => return None,
-        };
-        if self.peek_at(1).kind != K::P(Punct::RParen) {
-            return None;
-        }
-        self.bump();
-        self.bump();
-        Some(op)
+const OPERANDS: [&str; 2] = [" left", " right"];
+
+/// The `+` of a closure that was written `(+)`.
+pub fn as_operator(e: &Expr) -> Option<BinOp> {
+    let ExprKind::Closure { body, .. } = &e.kind else { return None };
+    match &body.kind {
+        ExprKind::Binary(op, left, _) if matches!(&left.kind, ExprKind::Name(n) if n == OPERANDS[0]) => Some(*op),
+        _ => None,
     }
 }
 
+/// `(+)` is `fun a b -> a + b`.
+fn operator(op: BinOp, span: Span) -> Expr {
+    let names = OPERANDS;
+    let e = |kind| Expr { kind, span: span.clone() };
+    let [left, right] = names.map(|name| Box::new(e(ExprKind::Name(name.into()))));
+    let params =
+        names.map(|name| Pat { kind: PatKind::Bind { name: name.into(), mutable: false }, span: span.clone() });
+    e(ExprKind::Closure {
+        params: params.into(),
+        types: vec![None, None],
+        unit: false,
+        body: Box::new(e(ExprKind::Binary(op, left, right))),
+    })
+}
+
+/// Is this a name that the parser made up? Those start with a space, so a
+/// program can't have them.
+pub fn is_made_up(name: &str) -> bool {
+    name.starts_with(' ')
+}
+
 /// The name a `.name` shorthand binds its argument to.
-pub const SHORTHAND: &str = "_it";
+const SHORTHAND: &str = " it";
 
 /// Replace each `_` in a group (not inside a nested closure or group) by a
 /// numbered parameter name.
 fn number_holes(e: &mut Expr, holes: &mut Vec<String>) {
     match &mut e.kind {
         ExprKind::Name(n) if n == "_" => {
-            let name = format!("_{}", holes.len());
+            let name = format!(" {}", holes.len());
             holes.push(name.clone());
             *n = name;
         }

@@ -1,0 +1,18 @@
+// The parser makes up names for `_`, `.name`, `(+)` and `select`. None of
+// them is one that a program can have.
+struct User
+  name: String
+
+let main () =
+  let _0: i64 = 10
+  let _1: i64 = 20
+  let n: i64 = 2
+  print "#{((_ + _0) n)} #{((_ * _ + _1) n n)}"
+  let _it = "it"
+  let it = "that"
+  print "#{([User { name: "a" }].map .name):?} #{_it} #{it}"
+  let left: i64 = 1
+  let right: i64 = 2
+  let _left: i64 = 3
+  let minus: i64 -> i64 -> i64 = (-)
+  print "#{(minus 9 4)} #{left} #{right} #{_left}"

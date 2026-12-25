@@ -1,0 +1,11 @@
+// The nearest `f32`, and not the one nearest to the nearest `f64`.
+let main () =
+  let n: u64 = 9007199791611905
+  let read: Result<f32, String> = "9007199791611905".parse
+  let written: f32 = 9007199791611905.0
+  let below: i64 = -9007199791611905
+  print (u64.truncate_from (f32.from n))
+  print (u64.truncate_from read.unwrap)
+  print (u64.truncate_from written)
+  print (i64.truncate_from (f32.from below))
+  print (u64.truncate_from (f64.from n))

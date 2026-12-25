@@ -16,6 +16,7 @@
 use super::CheckError;
 use crate::ast::Span;
 use crate::core::*;
+use crate::lower::source_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a method does with `self`.
@@ -45,7 +46,7 @@ fn version(name: &str) -> String {
 /// `Shop` for a method that takes a `&Shop` or a `&mut Shop`.
 fn self_of(f: &Function) -> Option<(&str, &Ty)> {
     match f.params.first() {
-        Some((name, Ty::Ref(of) | Ty::RefMut(of))) if name.starts_with("self_") && f.generics.is_empty() => {
+        Some((name, Ty::Ref(of) | Ty::RefMut(of))) if source_name(name) == Some("self") && f.generics.is_empty() => {
             matches!(**of, Ty::Named(..)).then_some((name, of))
         }
         _ => None,

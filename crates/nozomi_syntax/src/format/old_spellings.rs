@@ -135,7 +135,8 @@ fn header_end(view: &View, item: u32) -> Option<usize> {
 }
 
 /// A last `Ok ()` after a statement goes: the function ends with it anyway
-/// (D318). After a call it stays, since the call could have a result.
+/// (D318). After a call it stays, since the call could have a result. It also
+/// stays where nothing can fail: only a `try` or a `fail` makes it needless.
 pub(super) fn needless_ok(source: &str) -> String {
     let view = View::new(source);
     let mut edits = Vec::new();
@@ -151,7 +152,7 @@ pub(super) fn needless_ok(source: &str) -> String {
             view.node(before).kind,
             NodeKind::ForStmt | NodeKind::WhileStmt | NodeKind::AssignStmt | NodeKind::Jump
         );
-        if !ends_in_statement || view.text(ok) != "Ok" || view.text(unit) != "()" {
+        if !ends_in_statement || !can_fail(&view, body) || view.text(ok) != "Ok" || view.text(unit) != "()" {
             continue;
         }
         let (start, end) = (view.span(before).unwrap().1, view.span(unit).unwrap().1);
@@ -160,4 +161,16 @@ pub(super) fn needless_ok(source: &str) -> String {
         }
     }
     apply_edits(source, edits)
+}
+
+/// Is there a `try` or a `fail` in this body, outside its closures?
+fn can_fail(view: &View, body: u32) -> bool {
+    let is_function = |id| matches!(view.node(id).kind, NodeKind::Closure | NodeKind::Def | NodeKind::SelectStmt);
+    let leaves = |id: u32| view.is(id, NodeKind::Try) || view.tokens(&view.kids(id)).first() == Some(&"fail");
+    let kids = view.kids(body);
+    kids.into_iter().any(|id| match view.node(id).kind {
+        NodeKind::Token => false,
+        NodeKind::Try | NodeKind::Jump if leaves(id) => true,
+        _ => !is_function(id) && can_fail(view, id),
+    })
 }

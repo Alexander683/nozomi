@@ -1,0 +1,17 @@
+// `T.area a` is `a.area`, also for a type that the caller chooses.
+trait Shape
+  val area : &self -> u32
+
+struct Square
+  side: u32
+
+impl Shape for Square
+  let area &self = self.side * self.side
+
+let sum_of<T: Shape> (a: T) (b: T) : u32 = T.area a + b.area
+
+let areas<T: Shape> (all: Vector<T>) : Vector<u32> = all.map T.area
+
+let main () =
+  print (sum_of (Square { side: 2 }) (Square { side: 5 }))
+  print "#{(areas [Square { side: 2 }, Square { side: 3 }]):?}"

@@ -43,7 +43,7 @@ use names::*;
 pub use members::builtin_signature;
 pub use names::{names_in, names_in_fn};
 pub(crate) use names::{refs_expr, refs_stmt};
-use nozomi_syntax::parser::parse_type;
+use nozomi_syntax::parser::{is_made_up, parse_type, EVENT};
 use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
 use par_for::*;
@@ -245,6 +245,12 @@ enum Deferred {
     Items {
         given: Ty,
         elem: Ty,
+        span: Span,
+    },
+    /// Both sides of an `&&` or `||`: a `bool` or an integer. It is a `bool`
+    /// when the function doesn't say.
+    Logic {
+        sides: Ty,
         span: Span,
     },
     /// A variant that several enums have: where it is used decides.
@@ -1013,21 +1019,6 @@ pub fn changes_builtin(ty: &str, name: &str) -> bool {
 /// The memory orderings an atomic operation can name (D131).
 pub fn is_ordering(name: &str) -> bool {
     matches!(name, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst")
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut cur = vec![i; b.len() + 1];
-        for j in 1..=b.len() {
-            let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
-            cur[j] = sub.min(prev[j] + 1).min(cur[j - 1] + 1);
-        }
-        prev = cur;
-    }
-    prev[b.len()]
 }
 
 /// Is every `from` also a `to` (D45)? `usize` has 64 bits, and a float rounds.

@@ -1,0 +1,14 @@
+// `T.f x` has the rules of `x.f`.
+let main () =
+  let n: f64 = 2.0
+  let whole: u32 = 2
+  let size: u8 = 1
+  print (f32.sqrt n)
+  print (f32.sqrt whole)
+  print (i8.abs size)
+  let total: u32 = Vector.sum ["a"]
+  print (["a"].sum)
+  print "#{([["a"]].map Vector.sum):?}"
+  print (Vector.contains [1.0] 1.0)
+  print (u8.nothing size)
+  print total

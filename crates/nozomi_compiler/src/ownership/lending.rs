@@ -7,6 +7,7 @@
 use super::{flow, graph};
 use crate::ast::Span;
 use crate::core::*;
+use crate::lower::source_name;
 
 /// Fills in `Function::lending`.
 pub fn find(p: &mut Program, library: &[Span]) {
@@ -48,7 +49,8 @@ pub fn find(p: &mut Program, library: &[Span]) {
         if p.holds(&f.ret) && f.lending.returned.is_empty() {
             // It comes out of a closure or a method of a `dyn`.
             let all = holding(p, f);
-            let is_method = matches!(f.params.first(), Some((n, Ty::Ref(_) | Ty::RefMut(_))) if n.starts_with("self_"));
+            let is_method =
+                matches!(f.params.first(), Some((n, Ty::Ref(_) | Ty::RefMut(_))) if source_name(n) == Some("self"));
             let returned = all.into_iter().filter(|(i, _)| *i == 0 || !is_method).collect();
             p.fns[i].lending.returned = returned;
         }
@@ -66,7 +68,7 @@ fn points(p: &Program, t: &Ty) -> bool {
 fn kept_behind_pointer(p: &Program, f: &Function) -> Vec<(usize, usize, bool)> {
     let Some((this, Ty::Ref(of))) = f.params.first() else { return Vec::new() };
     let Ty::Named(_, stored) = &**of else { return Vec::new() };
-    if !this.starts_with("self_") || !points(p, of) {
+    if source_name(this) != Some("self") || !points(p, of) {
         return Vec::new();
     }
     let is_kept = |t: &Ty| p.holds(t) && stored.contains(t);

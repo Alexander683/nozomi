@@ -1,6 +1,8 @@
 //! Other spellings of a construct become the one canonical spelling (D210).
 
+use super::view::View;
 use super::*;
+use crate::tree::Tree;
 
 /// `unless` removal (D38). `unless` is not a keyword;
 /// `if !` is the one way to negate, so every ident `unless` becomes `if !`.
@@ -8,7 +10,20 @@ use super::*;
 /// removed construct, and stays. The rewrite is a token-range edit, so it
 /// works on broken code too; the original gap between `unless` and its
 /// condition is kept, giving `if !cond` when the author wrote `unless cond`.
+///
+/// A file that gives the name `unless` to something of its own keeps it.
 pub(super) fn unless_removal(source: &str) -> String {
+    if !source.contains("unless") {
+        return source.to_string();
+    }
+    let view = View::new(source);
+    let is_name = |id| {
+        let parent = view.parent(id).map(|p| view.node(p).kind);
+        view.token(id) == "unless" && !matches!(parent, Some(NodeKind::Path | NodeKind::Member | NodeKind::Error))
+    };
+    if view.all(NodeKind::Token).any(is_name) {
+        return source.to_string();
+    }
     let lexed = lex(source);
     let mut edits: Vec<(usize, usize, &'static str)> = Vec::new();
     for (index, token) in lexed.tokens.iter().enumerate() {
@@ -59,7 +74,8 @@ pub(super) fn discard_spelling(source: &str) -> String {
 /// the arms following indented below it (the indentation pass owns their
 /// width; `function` opens a block, D204). The scrutinee must be the
 /// parameter itself (compared by token text, so a tuple or struct pattern
-/// matches too, D186), the match must be the closure's whole body, and the
+/// matches too, D186), no arm may use its names (`function` has none), the
+/// match must be the closure's whole body, and the
 /// first arm must start on its own line — the docs' canonical example is
 /// one arm per line, and `function` opens its block on the break. A
 /// `move fun` / `async fun` wraps this Closure in an outer one whose first
@@ -185,6 +201,11 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
             if token_text(params[0]) != token_text(scrutinee[0]) {
                 continue;
             }
+            let param = &source[tree.node(params[0]).range.clone()];
+            let names: Vec<Token> = lex(param).tokens.into_iter().filter(|t| t.kind == TokenKind::Ident).collect();
+            if arms.iter().any(|&arm| names.iter().any(|name| arm_uses(tree, arm, name.text(param)))) {
+                continue;
+            }
             // One arm per line: the first arm starts below the `with` line.
             let with_tok = tree.node(match_children[with_at]);
             let Some(arm_span) = token_span(tree, arms[0]) else { continue };
@@ -248,6 +269,31 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
         }
     }
     apply_edits(source, dedupe_by_range(edits))
+}
+
+/// Can this arm mean the `name` from outside it? Not if its pattern gives that
+/// name to something. Every word counts, also in a string, which can have a
+/// `#{name}`.
+fn arm_uses(tree: &Tree, arm: u32, name: &str) -> bool {
+    let text = |id: u32| &tree.source[tree.node(id).range.clone()];
+    let is_new = |id: u32| {
+        let tokens = lex(text(id)).tokens;
+        let is_punct = |i: usize, punct| tokens.get(i).is_some_and(|t| t.kind == TokenKind::Punct(punct));
+        // `{ name: other }` only reads the field.
+        let is_field = |i: usize| is_punct(i + 1, Punct::Colon) || (i > 0 && is_punct(i - 1, Punct::Dot));
+        tokens.iter().enumerate().any(|(i, t)| t.text(text(id)) == name && !is_field(i))
+    };
+    let is_used = |id: u32| {
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        text(id).match_indices(name).any(|(at, _)| {
+            let (before, after) = (&text(id)[..at], &text(id)[at + name.len()..]);
+            let is_field = before.ends_with('.') && !before.ends_with("..");
+            !before.ends_with(is_word) && !after.starts_with(is_word) && !is_field
+        })
+    };
+    let (patterns, rest): (Vec<u32>, Vec<u32>) =
+        tree.child_ids(arm).iter().partition(|&&c| tree.node(c).kind == NodeKind::Pattern);
+    !patterns.into_iter().any(is_new) && rest.into_iter().any(is_used)
 }
 
 /// The labelled `?` replaces `.map_err` / `.ok_or`
@@ -469,7 +515,20 @@ pub(super) fn wrapping_op_removal(source: &str) -> String {
             }
         };
         let arg_text = &source[arg_span.0..arg_span.1];
-        edits.push((tree.node(tokens[0]).range.start, end, format!(" {op} {arg_text}")));
+        // `2 * a.wrapping_add(b)` is `2 * (a +% b)`.
+        let path = parent_of_node(tree, id);
+        let around = parent_of_node(tree, path);
+        let is_operand = around != u32::MAX
+            && (matches!(tree.node(around).kind, NodeKind::BinOp | NodeKind::Prefix)
+                || tree.child_ids(around).iter().any(|&c| tree.node(c).kind == NodeKind::BinOp));
+        let is_last = token_span(tree, path).is_some_and(|(_, last)| last <= end);
+        let mut close = "";
+        if is_operand && is_last {
+            let start = token_span(tree, path).unwrap().0;
+            edits.push((start, start, "(".to_string()));
+            close = ")";
+        }
+        edits.push((tree.node(tokens[0]).range.start, end, format!(" {op} {arg_text}{close}")));
     }
     apply_edits(source, dedupe_by_range(edits))
 }
@@ -565,9 +624,8 @@ pub(super) fn deref_assign_removal(source: &str) -> String {
 /// the binding (`let n: u32 = 0`) or come from context, and suffixes like
 /// `0_u32` don't exist canonically (the second `check --canonical` example
 /// in `toolchain.md`). The lexer keeps the suffix inside the Literal token
-/// (`0_u32` is one token), so this pass reads it from the token text: a
-/// `_` followed by an ASCII letter is the suffix (`1_000` and `0b0000_1111`
-/// are digit separators, `_`-then-digit). The suffix is deleted everywhere;
+/// (`0_u32` is one token), so this pass reads it from the token text. The
+/// suffix is deleted everywhere;
 /// when the literal is the direct value of a `let` binding with no type
 /// annotation, `: type` is inserted after the pattern (`let mut count =
 /// 0_u32` → `let mut count: u32 = 0`). When the binding already has an
@@ -596,12 +654,7 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
             continue;
         }
         let text = &tree.source[range.clone()];
-        // Its `_`-then-letter suffix, if any. `1_000` and `0b0000_1111`
-        // are digit separators (`_`-then-digit) and never match.
-        let suffix = (0..text.len()).find(|&i| {
-            text.as_bytes()[i] == b'_' && text.as_bytes().get(i + 1).is_some_and(|n| n.is_ascii_alphabetic())
-        });
-        let Some(suffix) = suffix else {
+        let Some(suffix) = crate::parser::suffix_start(text) else {
             continue;
         };
         let type_name = &text[suffix + 1..];
@@ -639,8 +692,10 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
                 }
             }
         }
-        // Delete `_suffix`; the digits stay.
-        edits.push((range.start + suffix, range.end, String::new()));
+        // Delete `_suffix`; the digits stay. `1_f64` is `1.0`: a `1` is whole.
+        let is_whole = !text[..suffix].contains(['.', 'e', 'E']);
+        let point = if type_name.starts_with('f') && is_whole { ".0" } else { "" };
+        edits.push((range.start + suffix, range.end, point.to_string()));
     }
 
     apply_edits(source, dedupe_by_range(edits))

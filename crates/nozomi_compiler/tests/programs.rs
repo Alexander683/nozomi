@@ -7,11 +7,13 @@
 use nozomi_compiler::check::check_file_facts;
 use nozomi_compiler::eval::{run_checked, Output};
 use nozomi_compiler::link::{link, Linked};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-fn run_program(path: &std::path::Path) -> Result<(), String> {
-    let source = std::fs::read_to_string(path).unwrap();
+/// Runs a program, after `change` has had its way with the text.
+fn run_program(path: &std::path::Path, change: fn(&str) -> String) -> Result<(), String> {
+    let source = change(&std::fs::read_to_string(path).unwrap());
     let Linked { file, sources, errors, .. } = link(&path.to_string_lossy(), &source);
     if !errors.is_empty() {
         let lines: Vec<String> = errors
@@ -47,6 +49,7 @@ fn run_program(path: &std::path::Path) -> Result<(), String> {
             .unwrap()
     });
     let Output::Capture(out) = out else { unreachable!() };
+    let out = out.replace(&format!("{}/", root.display()), "");
     match (result, std::fs::read_to_string(path.with_extension("err"))) {
         (Err(e), Ok(expected)) => {
             if e.msg.trim() == expected.trim() {
@@ -72,17 +75,13 @@ fn run_program(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
-#[test]
-fn programs_run_and_print_what_they_should() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/programs");
-    let mut paths: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "nz"))
-        .collect();
-    // A program in several files is a folder with a `main.nz`.
-    let modules = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/modules");
-    paths.extend(std::fs::read_dir(modules).unwrap().map(|e| e.unwrap().path().join("main.nz")).filter(|p| p.exists()));
+fn programs_in(dir: &str) -> Vec<PathBuf> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(dir);
+    let entries = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    entries.filter(|p| p.extension().is_some_and(|e| e == "nz")).collect()
+}
+
+fn run_all(mut paths: Vec<PathBuf>, change: fn(&str) -> String) {
     paths.sort();
     assert!(!paths.is_empty());
     // A few at a time.
@@ -92,7 +91,7 @@ fn programs_run_and_print_what_they_should() {
         for _ in 0..8 {
             s.spawn(|| {
                 while let Some(p) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(msg) = run_program(p) {
+                    if let Err(msg) = run_program(p, change) {
                         failures.lock().unwrap().push(format!("== {}\n{msg}", p.display()));
                     }
                 }
@@ -102,4 +101,21 @@ fn programs_run_and_print_what_they_should() {
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
     assert!(failures.is_empty(), "{} of {} programs failed:\n{}", failures.len(), paths.len(), failures.join("\n"));
+}
+
+#[test]
+fn programs_run_and_print_what_they_should() {
+    let mut paths = programs_in("tests/programs");
+    // A program in several files is a folder with a `main.nz`.
+    let modules = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/modules");
+    paths.extend(std::fs::read_dir(modules).unwrap().map(|e| e.unwrap().path().join("main.nz")).filter(|p| p.exists()));
+    run_all(paths, str::to_string);
+}
+
+/// `nozomi fmt` never changes what a program does.
+#[test]
+fn formatted_programs_print_the_same() {
+    let mut paths = programs_in("tests/programs");
+    paths.extend(programs_in("examples"));
+    run_all(paths, nozomi_syntax::format::format);
 }

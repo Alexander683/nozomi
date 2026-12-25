@@ -20,7 +20,7 @@ impl<'a> Checker<'a> {
                 self.int_lits.push((span.clone(), *n, v.clone()));
                 v
             }
-            ExprKind::Float(_) => {
+            ExprKind::Float(..) => {
                 let t = self.fresh(Kind::Float, span);
                 self.int_ops.push((span.clone(), t.clone()));
                 t
@@ -283,24 +283,6 @@ impl<'a> Checker<'a> {
                 self.arms(arms, &p, &r, span, "`function`");
                 fn_ty(vec![p], r)
             }
-            ExprKind::OpRef(op) => {
-                let a = match std::mem::take(&mut self.closure_params).into_iter().next() {
-                    Some(a) => a,
-                    None => self.fresh(Kind::Any, span),
-                };
-                if let Some(t) = self.lanes_operator(*op, &a, &a, span) {
-                    return fn_ty(vec![a.clone(), a], t);
-                }
-                match op {
-                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        fn_ty(vec![a.clone(), a], con("bool"))
-                    }
-                    _ => {
-                        self.require_kind(&a, Kind::Num, span, &format!("`({})`", op.text()));
-                        fn_ty(vec![a.clone(), a.clone()], a)
-                    }
-                }
-            }
             ExprKind::If { cond, then, else_ } => {
                 let c = self.infer(cond);
                 self.expect(&con("bool"), &c, &cond.span);
@@ -390,7 +372,7 @@ impl<'a> Checker<'a> {
     /// The types of a call's arguments. Closures come last: by then the other
     /// arguments may have told what the closures take.
     fn arguments(&mut self, f: &Ty, piped: Option<(&Ty, &Span)>, args: &'a [Arg]) -> Vec<(Option<String>, Ty, Span)> {
-        let is_closure = |a: &Arg| matches!(a.value.kind, ExprKind::Closure { .. } | ExprKind::OpRef(_));
+        let is_closure = |a: &Arg| matches!(a.value.kind, ExprKind::Closure { .. });
         let mut types: Vec<Option<Ty>> = args.iter().map(|a| (!is_closure(a)).then(|| self.infer(&a.value))).collect();
         if args.iter().any(is_closure) {
             if self.is_open(f) {
@@ -435,9 +417,9 @@ impl<'a> Checker<'a> {
     fn is_plain(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Name(n) => self.lookup(n).is_some_and(|b| !b.auto_call),
-            ExprKind::Unit | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_) => true,
+            ExprKind::Unit | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Float(..) | ExprKind::Char(_) => true,
             ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
-            ExprKind::Unary(UnOp::Neg, of) => matches!(of.kind, ExprKind::Int(_) | ExprKind::Float(_)),
+            ExprKind::Unary(UnOp::Neg, of) => matches!(of.kind, ExprKind::Int(_) | ExprKind::Float(..)),
             _ => false,
         }
     }
@@ -774,8 +756,13 @@ impl<'a> Checker<'a> {
                 }
             }
             And | Or => {
-                if matches!(self.resolve(&lt), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
+                let is_open = |t: &Ty| matches!(t, Ty::Var(_));
+                let (left, right) = (self.resolve(&lt), self.resolve(&rt));
+                if is_open(&left) || is_int(&left) {
                     self.expect(&lt, &rt, &b.span);
+                    if is_open(&left) && is_open(&right) {
+                        self.deferred.push(Deferred::Logic { sides: lt.clone(), span: span.clone() });
+                    }
                     return lt;
                 }
                 self.expect(&con("bool"), &lt, &a.span);
@@ -1043,7 +1030,8 @@ impl<'a> Checker<'a> {
 
     /// The name in scope closest to `n`, if one is a typo away.
     pub(super) fn nearest_name(&self, n: &str) -> Option<String> {
-        nearest(n, self.scopes.iter().flat_map(|s| s.keys().map(String::as_str))).map(String::from)
+        let names = self.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
+        nearest(n, names.filter(|name| !is_made_up(name))).map(String::from)
     }
 
     pub(super) fn lookup_is_global(&self, n: &str) -> bool {
@@ -1116,11 +1104,15 @@ pub(super) fn last_expr_span(e: &Expr) -> Span {
     e.span.clone()
 }
 
+pub(super) fn is_int(t: &Ty) -> bool {
+    matches!(t, Ty::Con(n, _) if INTS.contains(&n.as_str()))
+}
+
 /// Is this the result of an event of a `select`? The parser names those.
 fn is_event_result(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Move(of) | ExprKind::Field(of, _) => is_event_result(of),
-        ExprKind::Name(name) => name.starts_with("_event"),
+        ExprKind::Name(name) => name.starts_with(EVENT),
         _ => false,
     }
 }

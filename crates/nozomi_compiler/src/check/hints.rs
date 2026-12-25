@@ -1,7 +1,8 @@
 //! What someone most likely meant by a method or function that isn't there.
 
 use super::members::{builtin_key, builtin_method};
-use super::{edit_distance, Checker, Ty, INTS};
+use super::{Checker, Ty, INTS};
+use crate::arguments::distance;
 
 /// Methods of built-in types, which have no list.
 const BUILT_IN: &str =
@@ -189,7 +190,7 @@ impl Checker<'_> {
 /// The name closest to `name`, if one is a typo away.
 pub(super) fn nearest<'n>(name: &str, names: impl Iterator<Item = &'n str>) -> Option<&'n str> {
     names
-        .map(|other| (edit_distance(name, other), other))
+        .map(|other| (distance(name, other), other))
         .filter(|(distance, _)| *distance <= 2 && distance * 2 <= name.len())
         .min()
         .map(|(_, other)| other)

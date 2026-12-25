@@ -112,7 +112,7 @@ fn native_programs_print_what_the_interpreter_does() {
 /// A program's arguments are read alike, also when they are wrong.
 #[test]
 fn arguments_are_read_as_the_interpreter_reads_them() {
-    let programs: [(&str, &[&[&str]]); 3] = [
+    let programs: [(&str, &[&[&str]]); 6] = [
         (
             "let main ~(n: u8 = 2) ~(on: bool = false) = print \"#{n} #{on}\"",
             &[&[], &["--n", "7", "--on"], &["--n", "256"], &["--n"], &["--help"]],
@@ -122,6 +122,29 @@ fn arguments_are_read_as_the_interpreter_reads_them() {
             "let main (s: &str) (xs: Vector<i8>) = print \"#{s} #{xs:?}\"",
             &[&["a", "1", "-128"], &["a", "128"], &["a"]],
         ),
+        (
+            "let main (word: String) ~(loud: bool = false) ~(max_n: i8 = 1) = print \"#{word} #{loud} #{max_n}\"",
+            &[
+                &["hi", "--lowd"],
+                &["--lowd", "hi"],
+                &["hi", "--max-n", "-3", "--loud"],
+                &["hi", "--max_n", "3", "--max-n", "4"],
+                &["hi", "--max-n"],
+                &["hi", "--max-n=3"],
+                &["hi", "--mx-n=3"],
+                &["hi", "--loud", "--nothing-like-it"],
+                &["-5"],
+                &["--", "--lowd"],
+                &["--loud", "--", "--", "--help"],
+                &["hi", "--lowd", "--help"],
+                &["--"],
+            ],
+        ),
+        (
+            "let main (words: Vector<String>) = print \"#{words:?}\"",
+            &[&["x", "--", "y", "z"], &["--", "y"], &["--"], &["x", "-y"], &["x", "--y"], &["--", "x", "--", "--y"]],
+        ),
+        ("let main (n: i32) = print n", &[&["-5"], &["--", "-5"], &["--5"]]),
     ];
     let work = std::env::temp_dir().join(format!("nozomi-test-{}-arguments", std::process::id()));
     for (source, calls) in programs {
@@ -144,6 +167,31 @@ fn arguments_are_read_as_the_interpreter_reads_them() {
         }
     }
     let _ = std::fs::remove_dir_all(&work);
+}
+
+/// What the program says about its arguments, for a wrong one.
+#[test]
+fn a_wrong_flag_is_named() {
+    let source = "let main (word: String) ~(loud: bool = false) ~(max_n: u8 = 1) = print \"#{word} #{loud} #{max_n}\"";
+    let Linked { file, .. } = link("main.nz", source);
+    let (_, facts) = check_file_facts(&file);
+    let usage = "usage: main WORD [--loud] [--max-n]\n";
+    for (args, code, said) in [
+        ("hi --loud", 0, "hi true 1\n".to_string()),
+        ("--lowd hi", 2, format!("there is no flag `--lowd`: did you mean `--loud`?\n{usage}")),
+        ("hi --colour", 2, format!("there is no flag `--colour`\n{usage}")),
+        ("hi --max-n=4", 2, format!("there is no flag `--max-n=4`: did you mean `--max-n 4`?\n{usage}")),
+        ("hi --max-n", 2, format!("`--max-n` needs a value\n{usage}")),
+        ("-- --lowd", 0, "--lowd false 1\n".to_string()),
+        ("hi --help", 2, usage.to_string()),
+    ] {
+        let args = args.split(' ').map(String::from).collect();
+        let (result, Output::Capture(out)) = run_checked(&file, args, Output::Capture(String::new()), facts.clone())
+        else {
+            unreachable!()
+        };
+        assert_eq!((result.unwrap(), out), (code, said));
+    }
 }
 
 /// The README's programs.

@@ -20,6 +20,7 @@ impl<'a> Checker<'a> {
         if !final_pass {
             return;
         }
+        self.settle_logic();
         // A number with a point is an `f64`, if nothing says otherwise.
         let floats: Vec<(Ty, Span)> = self
             .deferred
@@ -117,7 +118,11 @@ impl<'a> Checker<'a> {
                         self.error("missing-impl", &span, format!("Rust has no `{name}` for {of}"));
                     }
                 }
-                Deferred::Impl { .. } | Deferred::Item { .. } | Deferred::Items { .. } | Deferred::Scope { .. } => {}
+                Deferred::Impl { .. }
+                | Deferred::Item { .. }
+                | Deferred::Items { .. }
+                | Deferred::Logic { .. }
+                | Deferred::Scope { .. } => {}
             }
         }
     }
@@ -146,6 +151,20 @@ impl<'a> Checker<'a> {
                 left => self.deferred.extend(left),
             }
         }
+    }
+
+    /// An `&&` or `||` between values that nothing says the type of is one
+    /// between `bool`s.
+    pub(super) fn settle_logic(&mut self) {
+        let (logic, others) =
+            std::mem::take(&mut self.deferred).into_iter().partition(|d| matches!(d, Deferred::Logic { .. }));
+        self.deferred = others;
+        for d in logic {
+            if let Some(Deferred::Logic { sides, span }) = self.try_deferred(d) {
+                self.expect(&con("bool"), &sides, &span);
+            }
+        }
+        self.solve(false);
     }
 
     /// Try to settle one deferred constraint; give it back if its type is
@@ -267,6 +286,14 @@ impl<'a> Checker<'a> {
                     None
                 }
             },
+            Deferred::Logic { sides, span } => {
+                match self.resolve(&sides) {
+                    Ty::Var(_) => return Some(Deferred::Logic { sides, span }),
+                    t if is_int(&t) => {}
+                    _ => self.expect(&con("bool"), &sides, &span),
+                }
+                None
+            }
             Deferred::Items { given, elem, span } => {
                 let found = self.resolve(&given);
                 let elem = match &found {
