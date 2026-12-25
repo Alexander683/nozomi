@@ -649,13 +649,16 @@ impl Builder<'_> {
             if matches!(name, "vector.insert" | "vector.append" | "replace") {
                 b.store(xs, &values, |_| name == "vector.append", &e.span);
             }
+            // The steps of a chain keep all they use until the last one.
+            if name.starts_with("steps.") || matches!(name, "items.copied" | "items.borrowed" | "items.owned") {
+                let from = values.iter().flatten().map(|v| From::Same(*v)).collect();
+                return Some(b.held(from, &e.span));
+            }
             // The words of a text are copied if a borrow of them is in the way.
             if !b.holds(&e.ty) && !is_part(e) || name.starts_with("string.each_") {
                 return None;
             }
-            let lends = is_part(e)
-                || is_lent_part(e)
-                || matches!(name, "map.keys" | "map.values" | "items.borrowed" | "option.lent");
+            let lends = is_part(e) || is_lent_part(e) || matches!(name, "map.keys" | "map.values" | "option.lent");
             let from = given.iter().map(|(x, v)| if lends { From::Same(*v) } else { inside(x, *v) }).collect();
             Some(b.held(from, &e.span))
         })

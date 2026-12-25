@@ -268,7 +268,8 @@ impl<'a> Lowerer<'a> {
         let mut x = match &iter.kind {
             ExprKind::Move(_) => self.take(x),
             _ if in_place && is_place(&x) => self.borrow_mut(x),
-            _ => self.borrow_place(x),
+            _ if par => self.borrow_place(x),
+            _ => super::library::lazy(self.borrow_place(x)),
         };
         while let Some(items) = self.items_of(&x, out) {
             if in_place || matches!(iter.kind, ExprKind::Move(_)) {

@@ -872,10 +872,40 @@ pub fn items_min<T: PartialOrd>(it: impl Iterator<Item = T>, at: &str) -> Option
 pub fn items_first<T>(mut it: impl Iterator<Item = T>) -> Option<T> { it.next() }
 pub fn items_last<T>(mut it: impl DoubleEndedIterator<Item = T>) -> Option<T> { it.next_back() }
 pub fn items_get<T>(mut it: impl Iterator<Item = T>, i: usize) -> Option<T> { it.nth(i) }
-pub fn items_enumerate<T>(it: impl Iterator<Item = T>) -> Vector<(usize, T)> { it.enumerate().collect() }
-pub fn items_take<T>(it: impl Iterator<Item = T>, n: usize) -> Vector<T> { it.take(n).collect() }
-pub fn items_skip<T>(it: impl Iterator<Item = T>, n: usize) -> Vector<T> { it.skip(n).collect() }
-pub fn items_zip<T, U>(a: impl Iterator<Item = T>, b: impl Iterator<Item = U>) -> Vector<(T, U)> { a.zip(b).collect() }
+// The steps of a chain. They do nothing until something asks for an item. Their
+// types have a name, so Rust knows that dropping one doesn't use what it borrows.
+use std::iter::{Enumerate, Filter, Map as Mapped, Skip, Take, Zip};
+pub fn steps_map<I: Iterator, U, F: FnMut(I::Item) -> U>(it: I, f: F) -> Mapped<I, F> { it.map(f) }
+pub fn steps_filter<I: Iterator, F: FnMut(&I::Item) -> bool>(it: I, f: F) -> Filter<I, F> { it.filter(f) }
+pub fn steps_filter_copied<I: Iterator<Item: Copy>, F: FnMut(I::Item) -> bool>(it: I, f: F) -> FilterCopied<I, F> { FilterCopied(it, f) }
+pub fn steps_enumerate<I: Iterator>(it: I) -> Enumerate<I> { it.enumerate() }
+pub fn steps_take<I: Iterator>(it: I, n: usize) -> Take<I> { it.take(n) }
+pub fn steps_skip<I: Iterator>(it: I, n: usize) -> Skip<I> { it.skip(n) }
+pub fn steps_zip<A: Iterator, B: Iterator>(a: A, b: B) -> Zip<A, B> { a.zip(b) }
+pub fn steps_zip_in_turn<A: Iterator, B: Iterator>(a: A, b: B) -> InTurn<A, B> { InTurn(a, b) }
+pub fn items_collect<T>(it: impl Iterator<Item = T>) -> Vector<T> { it.collect() }
+
+pub struct FilterCopied<I, F>(I, F);
+impl<I: Iterator<Item: Copy>, F: FnMut(I::Item) -> bool> Iterator for FilterCopied<I, F> {
+    type Item = I::Item;
+    #[inline]
+    fn next(&mut self) -> Option<I::Item> { let f = &mut self.1; self.0.find(|x| f(*x)) }
+    #[inline]
+    fn fold<A, G: FnMut(A, I::Item) -> A>(mut self, start: A, mut add: G) -> A {
+        self.0.fold(start, |all, x| if (self.1)(x) { add(all, x) } else { all })
+    }
+}
+/// Rust's `zip` may leave out the last `next` of the longer one, and the steps
+/// before it can print.
+pub struct InTurn<A, B>(A, B);
+impl<A: Iterator, B: Iterator> Iterator for InTurn<A, B> {
+    type Item = (A::Item, B::Item);
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> { Some((self.0.next()?, self.1.next()?)) }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.0.size_hint().0.min(self.1.size_hint().0), None) }
+}
+/// All the steps run for every item, where `items_last` starts at the end.
+pub fn steps_last<T>(it: impl Iterator<Item = T>) -> Option<T> { it.last() }
 pub fn items_join<T: Show>(it: impl Iterator<Item = T>, sep: &String) -> String {
     let mut s = String::new();
     for (i, x) in it.enumerate() {
@@ -884,9 +914,6 @@ pub fn items_join<T: Show>(it: impl Iterator<Item = T>, sep: &String) -> String 
     }
     s
 }
-pub fn items_map<T, U>(it: impl Iterator<Item = T>, f: impl FnMut(T) -> U) -> Vector<U> { it.map(f).collect() }
-pub fn items_filter<T>(it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Vector<T> { it.filter(f).collect() }
-pub fn items_filter_copied<T: Copy>(it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Vector<T> { it.filter(|x| f(*x)).collect() }
 pub fn items_find<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(&T) -> bool) -> Option<T> { it.find(f) }
 pub fn items_find_copied<T: Copy>(mut it: impl Iterator<Item = T>, mut f: impl FnMut(T) -> bool) -> Option<T> { it.find(|x| f(*x)) }
 pub fn items_any<T>(mut it: impl Iterator<Item = T>, f: impl FnMut(T) -> bool) -> bool { it.any(f) }

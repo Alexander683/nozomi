@@ -325,6 +325,9 @@ differences:
 - `xs[i]` stops the program when `i` doesn't exist; `xs.get i` gives an Option.
 - `xs[2..5]` is a place inside `xs`: `sum xs[2..5]` and `let part = &xs[2..5]` copy
   nothing. A part can only be read, and needs a name to be kept in something.
+- The steps of a chain are lazy: in `xs.map f |> .filter g |> .first`, each item goes
+  through all steps before the next one starts, and no Vector is made in between. A
+  name for a step, `let ys = xs.map f`, makes it a Vector.
 - A closure captures by borrow, and `move fun` takes what it uses.
 
 ```nozomi
