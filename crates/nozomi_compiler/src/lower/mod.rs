@@ -19,6 +19,7 @@ mod functions;
 mod library;
 mod lints;
 mod ownership;
+mod parts;
 mod patterns;
 mod rust_calls;
 mod statements;
@@ -34,6 +35,7 @@ use crate::dyn_traits::{dyn_type, is_dyn};
 use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
+use parts::copied;
 use patterns::alternatives;
 use rust_calls::{is_rust, lent_items, starts_in_rust};
 use std::collections::{HashMap, HashSet};
@@ -291,7 +293,7 @@ fn is_place(e: &Expr) -> bool {
     match &e.kind {
         Kind::Local(_) | Kind::Deref(_) => true,
         Kind::Field(b, ..) | Kind::Index(b, _) => is_place(b),
-        _ => false,
+        _ => is_part(e),
     }
 }
 fn deref(e: Expr) -> Expr {
@@ -313,6 +315,7 @@ fn root(e: &Expr) -> Option<&str> {
     match &e.kind {
         Kind::Local(n) => Some(n),
         Kind::Field(b, ..) | Kind::Index(b, _) | Kind::Deref(b) | Kind::Ref(b) | Kind::RefMut(b) => root(b),
+        Kind::Std(_, xs) if is_part(e) || is_lent_part(e) => root(&xs[0]),
         _ => None,
     }
 }

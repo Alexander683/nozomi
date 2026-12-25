@@ -245,6 +245,15 @@ pub struct Lending {
     pub kept: BTreeSet<(usize, usize, bool)>,
 }
 
+/// `xs[2..5]`: a place inside `xs`, as `xs[2]` is.
+pub fn is_part(e: &Expr) -> bool {
+    matches!(e.kind, Kind::Std("vector.part" | "vector.part_from", _))
+}
+/// A borrow of one whose items can be borrowed for longer.
+pub fn is_lent_part(e: &Expr) -> bool {
+    matches!(e.kind, Kind::Std("vector.lent" | "vector.lent_from", _))
+}
+
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: Kind,

@@ -57,14 +57,15 @@ impl<'a> Lowerer<'a> {
                 _ => break,
             }
         }
-        let in_vector = matches!(e.kind, Kind::Index(..));
+        let in_vector = matches!(e.kind, Kind::Index(..)) || is_part(e);
         let has_name = root(place).is_some();
         let name = root(place).map(source_name).unwrap_or("this").to_string();
         let err = self.error(
             "move-out-of-borrow",
             &place.span,
             if in_vector {
-                format!("this would move an element out of `{name}`")
+                let what = if is_part(e) { "a part" } else { "an element" };
+                format!("this would move {what} out of `{name}`")
             } else {
                 format!("`{name}` is borrowed here, so its value can't be moved")
             },
@@ -121,6 +122,10 @@ impl<'a> Lowerer<'a> {
                 e.fix = bound.and_then(|at| Fix::insert(Applies::Machine, at, "mut "));
             }
             Kind::Field(b, ..) | Kind::Index(b, _) => self.need_mut(b),
+            _ if is_part(place) || matches!(&place.kind, Kind::Deref(b) if is_lent_part(b)) => {
+                let e = self.error("not-mutable", &place.span, "a part of a Vector can only be read");
+                e.help = Some("change the items one by one, as in `for i in 2..5` with `xs[i] = …`".into());
+            }
             Kind::Deref(b) => {
                 if matches!(b.ty, Ty::RefMut(_)) {
                     return;
@@ -159,6 +164,9 @@ impl<'a> Lowerer<'a> {
         }
         if matches!(ty, Ty::RefMut(_)) {
             return self.take(deref(e));
+        }
+        if matches!(&ty, Ty::Vector(t) if is_part(&e) && self.is_copy(t)) {
+            return copied(e);
         }
         self.need_own(&e);
         ex(Kind::Move(bx(e)), ty, &span)

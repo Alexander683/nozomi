@@ -1547,6 +1547,12 @@ impl{args} nz::Show for {name}{args} {{
                         | "vector.split_off"
                         | "vector.slice"
                         | "vector.slice_from"
+                        | "vector.cut"
+                        | "vector.cut_from"
+                        | "vector.part"
+                        | "vector.part_from"
+                        | "vector.lent"
+                        | "vector.lent_from"
                         | "vector.append"
                         | "lanes.load"
                         | "lanes.store"
@@ -1570,7 +1576,17 @@ impl{args} nz::Show for {name}{args} {{
                         | "result.expect"
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
-                self.call(&f, xs, traps.then_some(&e.span));
+                // A part is a place, and its header is what is lent.
+                let around = match n {
+                    "vector.part" | "vector.part_from" => "(*",
+                    "vector.lent" | "vector.lent_from" => "nz::lend(&",
+                    _ => "",
+                };
+                put!(self, "{around}");
+                self.call(&f.replace("lent", "part"), xs, traps.then_some(&e.span));
+                if !around.is_empty() {
+                    put!(self, ")");
+                }
             }
         }
     }

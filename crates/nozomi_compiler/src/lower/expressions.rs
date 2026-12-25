@@ -122,10 +122,10 @@ impl<'a> Lowerer<'a> {
                     return self.rust_index(b, i, false, span);
                 }
                 let b = deref_all(b);
-                if let (ExprKind::Range { start, end, .. }, Ty::Vector(t)) = (&idx.kind, b.ty.clone()) {
-                    if matches!(end.kind, ExprKind::End) && self.is_copy(&t) {
-                        let (b, start) = (self.borrow(b), self.scalar(start));
-                        return ex(Kind::Std("vector.slice_from", vec![b, start]), Ty::Vector(t), span);
+                if let (ExprKind::Range { start, end, .. }, Ty::Vector(_)) = (&idx.kind, b.ty.clone()) {
+                    if matches!(end.kind, ExprKind::End) {
+                        let start = self.scalar(start);
+                        return self.part_of(b, start, true, span);
                     }
                 }
                 let i = self.scalar(idx);
@@ -138,12 +138,9 @@ impl<'a> Lowerer<'a> {
                     return unit(span);
                 };
                 if let Ty::Range(_) = i.ty {
-                    if !self.is_copy(&t) {
-                        self.unsupported(span, "a slice of values that can't be copied");
-                    }
-                    let b = self.borrow(b);
-                    return ex(Kind::Std("vector.slice", vec![b, i]), Ty::Vector(t), span);
+                    return self.part_of(b, i, false, span);
                 }
+                let b = if is_part(&b) { deref(self.borrow_items(b)) } else { b };
                 if is_place(&b) {
                     return ex(Kind::Index(bx(b), bx(i)), *t, span);
                 }

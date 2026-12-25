@@ -319,6 +319,7 @@ impl<'a> Lowerer<'a> {
                 t => self.own_as(x, &t),
             });
         }
+        self.lend_parts(&mut out, &ret);
         ex(Kind::Call(name, out), ret, span)
     }
 
@@ -658,7 +659,12 @@ impl<'a> Lowerer<'a> {
         if args.is_empty() && matches!(t, Ty::Fn(..)) {
             return self.function_value(f, want);
         }
-        self.std_method(recv, name, args, t, span)
+        let mut x = self.std_method(recv, name, args, t, span);
+        let ty = x.ty.clone();
+        if let Kind::Std(_, args) | Kind::Call(_, args) = &mut x.kind {
+            self.lend_parts(args, &ty);
+        }
+        x
     }
 
     /// A method of a type, or one that a trait of the type gives it.

@@ -323,6 +323,8 @@ differences:
 - `for x in xs` borrows. `for x in move xs` takes the items out.
 - Text in quotes is a `String`, and there is no `&str`.
 - `xs[i]` stops the program when `i` doesn't exist; `xs.get i` gives an Option.
+- `xs[2..5]` is a place inside `xs`: `sum xs[2..5]` and `let part = &xs[2..5]` copy
+  nothing. A part can only be read, and needs a name to be kept in something.
 - A closure captures by borrow, and `move fun` takes what it uses.
 
 ```nozomi

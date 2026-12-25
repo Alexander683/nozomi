@@ -785,14 +785,55 @@ pub fn vector_split_off<T>(v: &mut Vector<T>, i: usize, at: &str) -> Vector<T> {
     if i > v.len() { trap(&format!("index {i} is out of bounds for length {}", v.len()), at) }
     super::vector_split_off(v, i)
 }
-pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
-    if r.start > r.end || r.end > v.len() {
-        trap(&format!("the range {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at)
+#[inline(always)]
+fn is_inside(r: &Range<usize>, len: usize, at: &str) {
+    if r.start > r.end || r.end > len {
+        trap(&format!("the range {}..{} is out of bounds for length {len}", r.start, r.end), at)
     }
+}
+pub fn vector_cut<T>(mut v: Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
+    is_inside(&r, v.len(), at);
+    drop(super::vector_split_off(&mut v, r.end));
+    if r.start == 0 { v } else { super::vector_split_off(&mut v, r.start) }
+}
+pub fn vector_cut_from<T>(v: Vector<T>, start: usize, at: &str) -> Vector<T> {
+    let end = v.len();
+    vector_cut(v, Range { start, end }, at)
+}
+pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
+    is_inside(&r, v.len(), at);
     super::vector_slice(v, r.start, r.end)
 }
 pub fn vector_slice_from<T: Copy>(v: &Vector<T>, start: usize, at: &str) -> Vector<T> {
     vector_slice(v, Range { start, end: v.len() }, at)
+}
+/// The items of a part, with a header that makes them a Vector to read. The
+/// block isn't its own, so it isn't freed.
+pub(super) struct Part<'a, T>(std::mem::ManuallyDrop<Vector<T>>, std::marker::PhantomData<&'a T>);
+impl<T> std::ops::Deref for Part<'_, T> {
+    type Target = Vector<T>;
+    #[inline(always)]
+    fn deref(&self) -> &Vector<T> { &self.0 }
+}
+#[inline(always)]
+pub(super) fn vector_part<'a, T>(v: &'a Vector<T>, r: Range<usize>, at: &str) -> Part<'a, T> {
+    is_inside(&r, v.len(), at);
+    let mut part: Vector<T> = Vector::default();
+    // SAFETY: the items from `start` on are in the block of `v`.
+    part.f_block.f_start = start_of(unsafe { v.as_ptr().cast_mut().add(r.start) });
+    (part.f_block.f_size, part.f_count) = (r.end - r.start, r.end - r.start);
+    Part(std::mem::ManuallyDrop::new(part), std::marker::PhantomData)
+}
+#[inline(always)]
+pub(super) fn vector_part_from<'a, T>(v: &'a Vector<T>, start: usize, at: &str) -> Part<'a, T> {
+    vector_part(v, Range { start, end: v.len() }, at)
+}
+/// The compiler only writes this where what comes out can't have the borrow
+/// of the header in it, by its type.
+#[inline(always)]
+pub(super) fn lend<'a, T>(part: &Part<'a, T>) -> &'a Vector<T> {
+    // SAFETY: the header lasts longer than the call it is an argument of.
+    unsafe { &*std::ptr::from_ref::<Vector<T>>(part) }
 }
 pub fn vector_append<T: Copy>(v: &mut Vector<T>, from: &Vector<T>, start: usize, end: usize, at: &str) {
     let items = from.get(start..end).unwrap_or_else(|| trap("these items aren't in the Vector", at));

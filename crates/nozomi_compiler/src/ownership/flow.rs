@@ -433,7 +433,11 @@ impl<'a> Flow<'a> {
     }
     fn too_short(&self, place: &Place, span: &Span) -> CheckError {
         let message = format!("{} doesn't live long enough for this borrow", self.name(place));
-        CheckError::new("borrow-outlives-value", span, message)
+        let mut e = CheckError::new("borrow-outlives-value", span, message);
+        if self.locals[place.local].is_part {
+            e.help = Some("give the part a name first, as in `let part = &xs[1..]`, or copy it with `.clone`".into());
+        }
+        e
     }
 
     fn conflict(&mut self, i: usize, borrow: usize, place: &Place, how: Use) {
@@ -462,7 +466,10 @@ impl<'a> Flow<'a> {
 
     /// `order.items`, as far as it has names.
     fn name(&self, place: &Place) -> String {
-        let Some(name) = &self.locals[place.local].name else { return "this value".into() };
+        let local = &self.locals[place.local];
+        let Some(name) = &local.name else {
+            return if local.is_part { "this part of a Vector" } else { "this value" }.into();
+        };
         let mut name = name.clone();
         for step in &place.path {
             match step {

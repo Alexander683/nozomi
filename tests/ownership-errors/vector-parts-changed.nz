@@ -1,0 +1,6 @@
+let main () =
+  let mut words = ["a", "bcd", "ef"]
+  let own = words[1..]
+  words[1..].sort
+  words[1..][0] = "z"
+  print own.len

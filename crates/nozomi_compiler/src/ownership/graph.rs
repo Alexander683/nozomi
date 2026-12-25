@@ -13,6 +13,8 @@ pub struct Local {
     pub holds: bool,
     /// Is it moved, and not copied?
     pub moves: bool,
+    /// The header of a part of a Vector.
+    pub is_part: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -256,7 +258,7 @@ impl Builder<'_> {
     fn local(&mut self, name: Option<String>, ty: &Ty) -> usize {
         let holds = self.holds(ty);
         let moves = self.is_moved(ty);
-        self.locals.push(Local { name, ty: ty.clone(), holds, moves });
+        self.locals.push(Local { name, ty: ty.clone(), holds, moves, is_part: false });
         self.locals.len() - 1
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
@@ -269,7 +271,7 @@ impl Builder<'_> {
     }
     /// A value that holds borrows for a while, and has no place of its own.
     fn held(&mut self, from: Vec<From>, span: &Span) -> usize {
-        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
+        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
         let to = self.locals.len() - 1;
         self.then(Act::Hold { to, from }, span);
         to
@@ -281,6 +283,7 @@ impl Builder<'_> {
         scope.expect("a function has a scope").locals.push(local);
         self.then(Act::Start(local), span);
         if let Some(value) = value {
+            self.locals[local].holds = true;
             self.then(Act::Hold { to: local, from: vec![From::Same(value)] }, span);
         }
         local
@@ -324,7 +327,7 @@ impl Builder<'_> {
     /// Lets a parameter start with a borrow of something outside.
     fn origin(&mut self, i: usize, param: usize, ty: &Ty, span: &Span) {
         let mut outside = |inside| {
-            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
+            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
             self.origins.push((self.locals.len() - 1, i, inside));
             self.locals.len() - 1
         };
@@ -521,7 +524,9 @@ impl Builder<'_> {
             _ => {
                 let lasts = self.lasts;
                 let value = self.value(e);
-                Place::of(self.temporary(value, &e.ty, &e.span, lasts))
+                let local = self.temporary(value, &e.ty, &e.span, lasts);
+                self.locals[local].is_part = is_part(e);
+                Place::of(local)
             }
         }
     }
@@ -531,7 +536,7 @@ impl Builder<'_> {
         let place = self.place(p);
         self.lasts = false;
         let to = self.held(vec![], span);
-        let carries = self.holds(&p.ty);
+        let carries = self.holds(&p.ty) || is_part(p);
         self.then(Act::Borrow { to, place, mutable, carries }, span);
         to
     }
@@ -634,7 +639,8 @@ impl Builder<'_> {
         self.scope(is_statement, |b| {
             let first = b.nodes.len();
             let values = b.arguments(xs);
-            if name == "clone" {
+            let is_of_part = |x: &Expr| is_lent_part(x) || matches!(&x.kind, Kind::Ref(p) if is_part(p));
+            if name == "clone" && !is_of_part(&xs[0]) {
                 let borrow = b.nodes[first..].iter_mut().rfind(|n| matches!(n.act, Act::Borrow { .. }));
                 borrow.into_iter().for_each(|n| n.clone_until = Some(e.span.end));
             }
@@ -644,10 +650,12 @@ impl Builder<'_> {
                 b.store(xs, &values, |_| name == "vector.append", &e.span);
             }
             // The words of a text are copied if a borrow of them is in the way.
-            if !b.holds(&e.ty) || name.starts_with("string.each_") {
+            if !b.holds(&e.ty) && !is_part(e) || name.starts_with("string.each_") {
                 return None;
             }
-            let lends = matches!(name, "map.keys" | "map.values" | "items.borrowed" | "option.lent");
+            let lends = is_part(e)
+                || is_lent_part(e)
+                || matches!(name, "map.keys" | "map.values" | "items.borrowed" | "option.lent");
             let from = given.iter().map(|(x, v)| if lends { From::Same(*v) } else { inside(x, *v) }).collect();
             Some(b.held(from, &e.span))
         })
@@ -707,7 +715,7 @@ impl Builder<'_> {
     /// What holds the result of a branch, whichever is taken.
     fn result(&mut self, ty: &Ty) -> Option<usize> {
         self.holds(ty).then(|| {
-            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false });
+            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
             self.locals.len() - 1
         })
     }
