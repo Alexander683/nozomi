@@ -12,6 +12,7 @@
 //! What this can't compile yet is an `unsupported` error, never wrong code.
 
 mod borrows;
+pub(crate) use borrows::has_borrow;
 mod calls;
 pub(crate) use calls::section;
 mod dyn_values;

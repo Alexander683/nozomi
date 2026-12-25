@@ -107,7 +107,7 @@ pub(super) fn borrows_in(t: &Ty) -> Type {
     }
 }
 
-pub(super) fn has_borrow(t: &Type) -> bool {
+pub(crate) fn has_borrow(t: &Type) -> bool {
     match t {
         Type::Ref { .. } => true,
         Type::Option(t) | Type::Slice(t) => has_borrow(t),

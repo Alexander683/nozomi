@@ -130,6 +130,9 @@ struct TraitInfo<'a> {
     types: Vec<&'a TypeItem>,
 }
 
+/// The traits that the compiler can write for a type.
+const DERIVABLE: [&str; 7] = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Default"];
+
 /// The place of a line that isn't in the program.
 const NOWHERE: Span = 0..0;
 
@@ -342,6 +345,9 @@ pub struct Checker<'a> {
     traits: HashMap<String, TraitInfo<'a>>,
     /// Type name -> the traits it implements (impls and `deriving`).
     impls: HashMap<String, Vec<String>>,
+    /// `impl<T: Show> Show for Held<T>`: for (`Held`, `Show`), what each type
+    /// argument has to have.
+    conditions: HashMap<(String, String), Vec<Vec<String>>>,
     /// Top-level `val` lines by function name.
     vals: HashMap<String, &'a ValDef>,
     /// Trait default methods: (trait, def).
@@ -504,6 +510,7 @@ impl<'a> Checker<'a> {
             params: Vec::new(),
             traits: HashMap::new(),
             impls: HashMap::new(),
+            conditions: HashMap::new(),
             vals: HashMap::new(),
             default_defs: Vec::new(),
             trait_self: HashMap::new(),

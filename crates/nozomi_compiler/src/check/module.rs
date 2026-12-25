@@ -96,22 +96,53 @@ impl<'a> Checker<'a> {
     /// Do the types that structs and enums hold exist?
     fn check_fields(&mut self, items: &'a [Stmt]) {
         for item in items {
-            let (generics, types, span): (_, Vec<&Type>, _) = match item {
-                Stmt::Struct(s) => (&s.generics, s.fields.iter().map(|f| &f.1).collect(), &s.span),
+            let (name, deriving, generics, types, span): (_, _, _, Vec<&Type>, _) = match item {
+                Stmt::Struct(s) => {
+                    (&s.name, &s.deriving, &s.generics, s.fields.iter().map(|f| &f.1).collect(), &s.span)
+                }
                 Stmt::Enum(e) => {
                     let types = e.variants.iter().flat_map(|v| match &v.payload {
                         VariantPayload::None => vec![],
                         VariantPayload::Tuple(types) => types.iter().collect(),
                         VariantPayload::Record(fields) => fields.iter().map(|f| &f.1).collect(),
                     });
-                    (&e.generics, types.collect(), &e.span)
+                    (&e.name, &e.deriving, &e.generics, types.collect(), &e.span)
                 }
                 _ => continue,
             };
+            let (deriving, others): (Vec<&String>, Vec<_>) =
+                deriving.iter().partition(|tr| DERIVABLE.contains(&tr.as_str()));
+            let is_rust = name.starts_with("Rust.");
+            for tr in others.into_iter().filter(|_| !is_rust) {
+                let e = self.error("unsupported", span, format!("`{tr}` can't be derived"));
+                e.help = Some(format!("a type can derive {}", list(&DERIVABLE)));
+            }
             let params = generics.iter().map(|g| (g.clone(), Ty::Error)).collect();
             for t in types {
-                self.conv_type(t, &params, span);
+                let ty = self.conv_type(t, &params, span);
+                if !is_rust {
+                    self.check_part(name, &deriving, t, &ty, span);
+                }
             }
+        }
+    }
+
+    /// A type can derive a trait only when each of its parts has it.
+    fn check_part(&mut self, name: &str, deriving: &[&String], t: &Type, ty: &Ty, span: &Span) {
+        match (t, ty) {
+            (Type::Option(t), Ty::Con(_, args)) => return self.check_part(name, deriving, t, &args[0], span),
+            (Type::Tuple(ts), Ty::Tuple(tys)) => {
+                return ts.iter().zip(tys).for_each(|(t, ty)| self.check_part(name, deriving, t, ty, span));
+            }
+            _ => {}
+        }
+        // A borrow can be copied, whatever it points to.
+        let is_borrow = |tr: &str| matches!(tr, "Copy" | "Clone") && crate::lower::has_borrow(t);
+        let lacks = |tr: &&&String| !is_borrow(tr) && self.implements(ty, tr) == Some(false);
+        let missing: Vec<String> = deriving.iter().filter(lacks).map(|tr| format!("`{tr}`")).collect();
+        if !missing.is_empty() {
+            let (part, missing) = (self.show(ty), list(&missing));
+            self.error("missing-impl", span, format!("`{name}` can't derive {missing}, which `{part}` lacks"));
         }
     }
 
@@ -300,6 +331,9 @@ impl<'a> Checker<'a> {
                     let tr = imp.trait_name.as_ref().and_then(crate::eval::type_last_name);
                     if let Some(t) = &tr {
                         self.impls.entry(tname.clone()).or_default().push(t.clone());
+                        let of = |arg: &String| imp.bounds.iter().find(|b| b.param == *arg);
+                        let bounds = impl_args(imp).map(|a| of(&a).map_or(vec![], |b| b.traits.clone())).collect();
+                        self.conditions.insert((tname.clone(), t.clone()), bounds);
                     }
                     self.impl_defs.push(imp);
                     for it in &imp.items {
@@ -437,21 +471,14 @@ impl<'a> Checker<'a> {
                 || matches!(self.resolve(ty), Ty::Var(v) if matches!(self.vars[v as usize].kind, Kind::Float | Kind::Num));
             return if is_float { Some(true) } else { self.implements(ty, "Ord") };
         }
-        let all = |c: &Self, args: &[Ty]| -> Option<bool> {
-            let mut unknown = false;
-            for a in args {
-                match c.implements(a, tr) {
-                    Some(false) => return Some(false),
-                    None => unknown = true,
-                    Some(true) => {}
-                }
-            }
-            if unknown {
-                None
-            } else {
-                Some(true)
-            }
+        let every = |answers: &mut dyn Iterator<Item = Option<bool>>| {
+            answers.fold(Some(true), |all, one| match (all, one) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (None, _) | (_, None) => None,
+                _ => Some(true),
+            })
         };
+        let all = |c: &Self, args: &[Ty]| every(&mut args.iter().map(|a| c.implements(a, tr)));
         let int_traits = ["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default"];
         let float_traits = ["Copy", "Clone", "Debug", "Display", "Default"];
         if tr == ATOMIC {
@@ -498,8 +525,16 @@ impl<'a> Checker<'a> {
             Ty::Con(n, args) => {
                 let n = n.as_str();
                 let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
+                if has(tr) {
+                    let Some(bounds) = self.conditions.get(&(n.into(), tr.into())) else {
+                        return if n.starts_with("Rust.") { Some(true) } else { all(self, &args) };
+                    };
+                    let fits =
+                        |(a, bounds): (_, &Vec<String>)| every(&mut bounds.iter().map(|tr| self.implements(a, tr)));
+                    return every(&mut args.iter().zip(bounds).map(fits));
+                }
                 if self.is_own_trait(tr) {
-                    return Some(has(tr));
+                    return Some(false);
                 }
                 if INTS.contains(&n) || n == "bool" || n == "char" {
                     Some(int_traits.contains(&tr))
@@ -515,17 +550,35 @@ impl<'a> Checker<'a> {
                         _ => all(self, &args),
                     }
                 } else if is_dyn(n) {
-                    Some(tr == "Debug" || has(tr))
+                    Some(tr == "Debug")
                 } else if n == "Atomic" {
                     Some(tr == "Debug")
                 } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
-                    Some(tr == "Debug" || has(tr) || (tr == "Clone" && has("Copy")))
+                    match tr {
+                        "Debug" => Some(true),
+                        "Clone" if has("Copy") => self.implements(ty, "Copy"),
+                        _ => Some(false),
+                    }
                 } else {
                     // A type the checker doesn't know yet (`Io.Error`).
                     Some(true)
                 }
             }
         }
+    }
+
+    /// The type argument that keeps `ty` from having `tr`, and what it lacks.
+    fn missing_in(&self, ty: &Ty, tr: &str) -> Option<(Ty, String)> {
+        let Ty::Con(n, args) = ty else { return None };
+        if !self.impls.get(n)?.iter().any(|t| t == tr) {
+            return None;
+        }
+        let derived = vec![vec![tr.to_string()]; args.len()];
+        let bounds = self.conditions.get(&(n.clone(), tr.to_string())).unwrap_or(&derived);
+        let needs = args.iter().zip(bounds).flat_map(|(a, traits)| traits.iter().map(move |tr| (a, tr)));
+        let (arg, tr) = needs.into_iter().find(|(a, tr)| self.implements(a, tr) == Some(false))?;
+        let arg = self.resolve(arg);
+        Some(self.missing_in(&arg, tr).unwrap_or((arg, tr.clone())))
     }
 
     pub(super) fn impl_error(&mut self, ty: &Ty, tr: &str, span: &Span, param: Option<u32>) {
@@ -548,6 +601,13 @@ impl<'a> Checker<'a> {
         let is_float = matches!(&rt, Ty::Con(n, _) if FLOATS.contains(&n.as_str()))
             || matches!(&rt, Ty::Var(v) if self.vars[*v as usize].kind == Kind::Float);
         let is_param = matches!(rt, Ty::Param(_));
+        // `Held<Plain>` would have it if `Plain` had what the `impl` asks.
+        if let Some((part, needed)) = self.missing_in(&rt, tr) {
+            let (part, message) = (self.show(&part), format!("`{t}` doesn't implement `{tr}`"));
+            let e = self.error("missing-impl", span, message);
+            e.help = Some(format!("it would if `{part}` implemented `{needed}`"));
+            return;
+        }
         if let Some(p) = param {
             let pname = self.params[p as usize].name.clone();
             let e = self.error(
@@ -845,4 +905,13 @@ fn elsewhere(name: &str) -> Option<&'static str> {
         "void" | "unit" => "()",
         _ => return None,
     })
+}
+
+/// `Eq, Ord and Hash`
+fn list(names: &[impl AsRef<str>]) -> String {
+    let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
+    match names.split_last() {
+        Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        _ => names.concat(),
+    }
 }

@@ -1,0 +1,42 @@
+trait Show
+  val show : &self -> String
+
+struct Plain
+  x: i32
+
+struct Two deriving Eq, Hash
+  plain: Plain
+  part: f64
+
+enum Many deriving Copy
+  | One String
+  | Two { pair: (i32, Plain)? }
+
+struct Odd deriving Show, Display
+  x: i32
+
+struct Note deriving Copy
+  text: &String
+
+struct Pair<T> deriving Eq
+  item: T
+
+struct Held<T>
+  item: T
+
+impl Show for i32
+  let show &self = "number"
+
+impl<T: Show> Show for Held<T>
+  let show &self = "held #{self.item.show}"
+
+let shout<T: Show> (x: &T) = print x.show
+
+let same<T: Eq> (a: &T) (b: &T) = a == b
+
+let main () =
+  let n: i32 = 1
+  shout (Held { item: Held { item: n } })
+  shout (Held { item: Held { item: Plain { x: 1 } } })
+  let pair = Pair { item: Plain { x: 1 } }
+  print (same pair pair)
