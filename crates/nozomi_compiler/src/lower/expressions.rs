@@ -354,23 +354,24 @@ impl<'a> Lowerer<'a> {
     /// A borrow of something with a built-in text form: a type with its own
     /// `Display` is turned into a string first.
     pub(super) fn displayed(&mut self, x: Expr) -> Expr {
-        if let Ty::Named(n, _) = x.ty.strip().clone() {
-            let def = self
-                .t
-                .methods
-                .get(&n)
-                .and_then(|ms| ms.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display")))
-                .map(|m| m.0);
-            if let Some(def) = def {
-                let span = x.span.clone();
-                let t = x.ty.strip().clone();
-                let (name, _, ret) = self.instance(def, Some(n), None, vec![t], None);
-                let arg = self.borrow(x);
-                let s = ex(Kind::Call(name, vec![arg]), ret, &span);
-                return self.borrow(s);
-            }
-        }
-        self.borrow(x)
+        let Some(fmt) = self.own_display(&x.ty) else { return self.borrow(x) };
+        let text = self.shown_by(fmt, x);
+        self.borrow(text)
+    }
+
+    /// The `fmt` of a type's own `Display`.
+    pub(super) fn own_display(&mut self, t: &Ty) -> Option<(String, Ty)> {
+        let Ty::Named(n, _) = t.strip() else { return None };
+        let methods = self.t.methods.get(n)?;
+        let def = methods.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display"))?.0;
+        let (name, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.strip().clone()], None);
+        Some((name, ret))
+    }
+
+    pub(super) fn shown_by(&mut self, (fmt, text): (String, Ty), x: Expr) -> Expr {
+        let span = x.span.clone();
+        let arg = self.borrow(x);
+        ex(Kind::Call(fmt, vec![arg]), text, &span)
     }
 
     // ------------------------------------------------------------- operators

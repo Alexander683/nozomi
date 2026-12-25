@@ -1,0 +1,407 @@
+---
+name: nozomi
+description: Write, fix or review code in Nozomi (`.nz` files), a language that compiles to native code. It has Rust's ownership and OCaml's syntax. Read this before writing any Nozomi, because habits from Rust and OCaml give errors.
+---
+
+# Writing Nozomi
+
+Nozomi reads like OCaml and Ruby, and works like Rust: one owner for each
+value, borrows with `&` and `&mut`, traits, generics, `Option` and `Result`, no
+garbage collector and no exceptions. If you don't know how something works, it
+most likely works as in Rust, with the spelling below.
+
+## How to Work
+
+1. Write the program.
+2. `nozomi check file.nz`: every error and warning. `--json` gives a line of
+   JSON for each.
+3. `nozomi fix file.nz`: makes the fixes that need no decision.
+4. `nozomi explain code`: more about one error, such as `use-after-move`.
+5. `nozomi run file.nz`, or `nozomi build file.nz` for a fast program.
+6. `nozomi fmt file.nz`: there is one spelling for everything, and this knows it.
+
+Write `???` where you don't know what to put: the error says which type fits
+there. `nozomi types file.nz` shows every type that was inferred.
+
+## A Whole Program
+
+```nozomi
+/// Why an order can't be read.
+enum Problem
+  | Empty
+  | BadPrice String
+
+struct Order deriving Clone, Debug
+  name: String
+  price: u32
+
+impl Order
+  let parse (line: &String) : Result<Self, Problem> =
+    fail .Empty if line.trim.is_empty
+    let (name, price) = line.split_once "=" |> .unwrap_or (line.clone, "0")
+    let Ok price = price.parse else fail .BadPrice price
+    Ok Self { name, price }
+
+  let is_big &self = self.price > 100
+
+impl Display for Order
+  let fmt &self = "#{self.name} for #{self.price}"
+
+let read_all text =
+  let mut orders = Vector.new
+  for line in text.lines
+    orders.push (try Order.parse line)
+  Ok orders
+
+let main () =
+  for text in ["tea=5\nlamp=250", "tea=x"]
+    match read_all text with
+      | Ok orders ->
+        for order in orders.filter .is_big
+          print order
+        print "#{orders.len} orders, #{orders.map .price |> .sum} in total"
+      | Err .Empty -> print "an empty line"
+      | Err (.BadPrice price) -> print "#{price:?} isn't a price"
+```
+
+```text
+lamp for 250
+2 orders, 255 in total
+"x" isn't a price
+```
+
+## Functions and Calls
+
+- `let` defines everything. Blocks are indented by 2 spaces, and the last line
+  is the result. There are no braces, semicolons or `return` at the end.
+- A call is `f a b`. Put parentheses around an argument that is a call itself:
+  `f (g a) b`.
+- A function without arguments is `let greet () = …`, and is called by its name:
+  `greet`. The same goes for methods: `xs.len`, `text.trim`.
+- Types can mostly be left out. Numbers have no suffix and no default type: if
+  nothing says which one it is, write `let n: u32 = 5`. Floats are `f64`.
+- `~name` is a named argument, `~(name = 3)` has a default.
+
+```nozomi
+let area width height : u32 = width * height
+
+let greet name ~(greeting = "Hello") = "#{greeting}, #{name}!"
+
+let twice<T> (f: T -> T) x = f (f x)
+
+let main () =
+  print (area 3 4)
+  print (greet "Ada")
+  print (greet "Ada" ~greeting:"Hi")
+  print (twice (fun n -> n * 3) (area 1 2))
+```
+
+```text
+12
+Hello, Ada!
+Hi, Ada!
+18
+```
+
+After a call, use `|>` to go on with its result: `text.split "," |> .len`. In a
+chain over several lines, each line starts with its `.method`.
+
+Short ways to write a function: `.name` is `fun x -> x.name`, `_ * 2` is
+`fun x -> x * 2`, `(+)` adds, and `f >> g` is first `f`, then `g`.
+
+```nozomi
+let main () =
+  let words = "the cat and the bird".split " "
+  let lengths =
+    words
+      .filter (_ != "the")
+      .map .len
+  print "#{lengths:?}, #{lengths.fold 0 (+)} letters"
+  print "#{words.enumerate.map (fun (i, word) -> "#{i}#{word}") |> .join " "}"
+  let shout = String.trim >> String.upper
+  print (shout " hey ")
+```
+
+```text
+[3, 3, 4], 10 letters
+0the 1cat 2and 3the 4bird
+HEY
+```
+
+## Text
+
+`"#{x}"` puts a value in text, and needs `Display`. `#{x:?}` shows any value.
+Formats are as in Rust: `#{n:>5}`, `#{price:.2}`. Raw text is `r"\d+"`.
+
+Text can span lines. The indentation that its lines share isn't part of it, and
+neither are the line breaks next to the quotes.
+
+```nozomi
+let main () =
+  let price = 3.14159
+  let names = ["Ada", "Bob"]
+  print "#{price:.2} #{names:?} #{names.join " and "}"
+  let text =
+    "
+    Dear Ada,
+      hello
+    "
+  print text
+```
+
+```text
+3.14 ["Ada", "Bob"] Ada and Bob
+Dear Ada,
+  hello
+```
+
+## Conditions and Loops
+
+`if … then … else` gives a value. `next` goes on with the next round and `break`
+stops, and both can take an `if` behind them, like `return` and `fail`.
+
+```nozomi
+let first_even (numbers: &Vector<u32>) =
+  for n in numbers
+    return Some n if n % 2 == 0
+  None
+
+let main () =
+  let mut total: u32 = 0
+  for n in 0..10
+    next if n == 3
+    break if n > 5
+    total += n
+  let size = if total > 10 then "big" else "small"
+  print "#{total} is #{size}"
+  while total > 5
+    total /= 2
+  let mut scores: Vector<u32> = [1, 3, 8]
+  for mut score in scores
+    score *= 10
+  print "#{total} #{scores:?} #{first_even scores:?}"
+```
+
+```text
+12 is big
+3 [10, 30, 80] Some 10
+```
+
+The bits are `&&`, `||`, `^`, `!`, `<<` and `>>` on numbers, the same operators
+as for `bool`.
+
+## Types, `match` and Traits
+
+```nozomi
+enum Shape
+  | Circle f64
+  | Box { width: f64, height: f64 }
+  | Point
+
+trait HasArea
+  val area : &self -> f64
+  default val describe : &self -> String
+  let describe &self = "area #{self.area:.1}"
+
+impl HasArea for Shape
+  let area &self =
+    match self with
+      | .Circle radius -> f64.PI * radius * radius
+      | .Box { width, height } -> width * height
+      | .Point -> 0.0
+
+struct Field deriving Clone, Debug, Eq
+  side: f64
+  name: String
+
+impl HasArea for Field
+  let area &self = self.side * self.side
+
+let largest<T: HasArea> (shapes: &Vector<T>) = shapes.map .area |> .fold 0.0 f64.max
+
+let total (shapes: &[&dyn HasArea]) =
+  let mut sum = 0.0
+  for shape in shapes
+    sum += shape.area
+  sum
+
+let main () =
+  let shapes: Vector<Shape> = [.Circle 1.0, .Box { width: 2.0, height: 3.0 }, .Point]
+  print "#{largest shapes} #{shapes[0].describe}"
+  let field = Field { side: 2.0, name: "north" }
+  let bigger = { field with side: 3.0 }
+  print "#{bigger:?} #{total [dyn &shapes[1], dyn &bigger]}"
+```
+
+```text
+6.0 area 3.1
+Field { side: 3.0, name: "north" } 15.0
+```
+
+- Patterns: `| 0 -> …`, `| n when n > 9 -> …`, `| "a" | "b" -> …`, `| (x, _) -> …`,
+  `| Some (.Circle r) -> …`, `| _ -> …`. Every case must be covered, and an arm
+  that can't match is an error.
+- `if let Some x = place then …` and `let Some x = place else return` take one
+  case.
+
+## Ownership
+
+As in Rust, a value moves when it is passed on, and `&` or `&mut` borrows it. The
+differences:
+
+- `text.len` and `sum xs` borrow by themselves when the parameter is a `&`. You
+  write only `&mut`: `fill &mut xs`.
+- There are no lifetimes to write, no `*` to read a borrow, and no `ref`. A name
+  bound through `&mut` is the place itself: `x += 1` changes it.
+- `for x in xs` borrows. `for x in move xs` takes the items out.
+- Text in quotes is a `String`, and there is no `&str`.
+- `xs[i]` stops the program when `i` doesn't exist; `xs.get i` gives an Option.
+- A closure captures by borrow, and `move fun` takes what it uses.
+
+```nozomi
+struct Counter
+  counts: Map<String, u32>
+
+impl Counter
+  let new () = Self { counts: Map.new }
+
+  let add &mut self (word: String) =
+    self.counts[word] += 1
+
+let add_all (counter: &mut Counter) text =
+  for word in text.words
+    counter.add word
+
+let main () =
+  let mut counter = Counter.new
+  add_all (&mut counter) "to be or not to be"
+  let mut words = Vector.new
+  for (word, count) in move counter.counts
+    words.push "#{word}#{count}"
+  words.sort
+  print words.len
+  print "#{words:?}"
+```
+
+```text
+4
+["be2", "not1", "or1", "to2"]
+```
+
+`map[key] += 1` starts at 0, and `map[key]` stops the program when nothing is
+there.
+
+## Errors
+
+- `try x` gives what is in an `Ok` or `Some`, or returns the `Err` or `None`.
+- `try x else error` returns `error` instead.
+- `fail error` returns `Err error`.
+- `.unwrap` and `.expect "why"` stop the program.
+- Ignoring a `Result`, or any other value, is an error. `_ = x` ignores it.
+
+## Threads
+
+`par for` runs a loop on every core. The compiler refuses a data race.
+
+```nozomi
+let main () =
+  let squares: Atomic<u64> = Atomic.new 0
+  par for n in 0..1000
+    _ = squares.fetch_add (n * n) .Relaxed
+  let mut numbers: Vector<u32> = [1, 2, 3]
+  par for mut n in numbers
+    n *= 2
+  print "#{squares.load .Relaxed} #{numbers:?}"
+```
+
+```text
+332833500 [2, 4, 6]
+```
+
+## Files, Modules and Crates
+
+A file is either a script, with statements at the top level, or it has a `main`.
+The arguments of `main` come from the command line: `let main path ~(top = 3)`
+runs as `nozomi run words.nz notes.txt --top 5`. For a list, write
+`let main (args: Vector<String>) = …`.
+
+A module is a file in the same folder. This one is `shapes.nz`:
+
+```nozomi shapes.nz
+let double (n: u32) = n * 2
+
+struct Square
+  side: u32
+```
+
+The program names it with `mod`, and can `use` what is in it:
+
+```nozomi
+mod Shapes
+
+use Crate.Shapes.Square
+
+let main () =
+  let square = Square { side: 4 }
+  print (Shapes.double square.side)
+```
+
+```text
+8
+```
+
+Everything in it is public, unless there is a `shapes.nzi` with the public
+types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
+
+`Set`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`, `Heap` and
+`Block` do: `use Nozomi.Heap`. For a Rust crate, list it under `[rust]` in
+`package.toml`, and write `use Rust.regex.Regex`. Rust's own library is there
+without that, as in `use Rust.std.time.Instant`.
+
+## Library
+
+Arguments follow the name. `T?` is an `Option<T>`. A method that changes its
+value is marked with `!`, which isn't part of its name.
+
+| Type | What it has |
+| --- | --- |
+| `String` | `len` (bytes), `is_empty`, `trim`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
+| `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `extend ys`!, `clear`!, `truncate n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
+| `Map<K, V>` | `len`, `is_empty`, `get k`, `contains_key k`, `insert k v`!, `remove k`!, `keys`, `values`, `to_vector`, `top n`, `retain f`!, `clear`!. It keeps the order in which things were added |
+| `Set<T>` | `from xs`, `len`, `contains x`, `insert x`!, `remove x`!, `union s`, `intersection s`, `difference s`, `to_vector` |
+| `Option<T>` | `is_some`, `is_none`, `unwrap`, `unwrap_or x`, `unwrap_or_else f`, `expect why`, `map f`, `and_then f`, `or other`, `ok_or error` |
+| `Result<T, E>` | `is_ok`, `is_err`, `unwrap`, `unwrap_or x`, `expect why`, `map f`, `map_err f` |
+| Whole numbers | `abs`, `pow n`, `min n`, `max n`, `u32.from x` (always fits), `u8.try_from x` (a Result), `u8.truncate_from x`, `u32.MAX`, `+%` wraps around |
+| Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `f64.from n`, `f64.PI` |
+| `char` | `is_digit`, `is_alphabetic`, `is_whitespace`, `is_uppercase`, `is_lowercase`, `to_digit`, `lower`, `upper` |
+| `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_line` (an Option) |
+
+`nozomi guide Json` shows the types and the docs of a library module: `Block`,
+`Deque`, `Heap`, `Json`, `Math`, `Random` or `Set`.
+
+## Habits That Give Errors
+
+| Not | But |
+| --- | --- |
+| `fn f(x: u32) -> u32 { … }` | `let f (x: u32) : u32 = …` |
+| `f(a, b)`, `xs.len()` | `f a b`, `xs.len` |
+| `f a.g b` for `f (a.g b)` | write the parentheses |
+| `text.find "a" ?? 0`, `x?` | `text.find "a" \|> .unwrap_or 0`, `try x` |
+| `println!("{x}")`, `format!("{x}")` | `print "#{x}"`, `"#{x}"` |
+| `a + b` for text | `"#{a}#{b}"`, or `text.push_str b` |
+| `vec![1, 2]`, `HashMap::new()` | `[1, 2]`, `Map.new` |
+| `Shape::Circle(r) => …` | `\| .Circle r -> …` |
+| `\|x\| x + 1` | `fun x -> x + 1` or `_ + 1` |
+| `continue` | `next` |
+| `5u32`, `x as u64` | `let n: u32 = 5`, `u64.from x` |
+| `&'a str`, `*x += 1` | `&String`, `x += 1` |
+| `let _ = f x` | `_ = f x` |
+| `#[derive(Clone)]` | `struct Order deriving Clone` |
+| `let rec f x = …`, `let x = 1 in …` | `let f x = …`, and a new line |
+| `begin … end`, `x :: rest`, `fst p` | indentation, a loop, `p.0` |
+| `a & b`, `a \| b` on numbers | `a && b`, `a \|\| b` |
+| `a <> b`, `not x` | `a != b`, `!x` |
+| `loop { … }`, `xs[1..]` | `while true`, `xs[1..xs.len]` |
+| `x.iter().map(f).collect()` | `x.map f` |
+
+There is no `panic`, `assert`, macro, `unsafe impl`, async or garbage collection.

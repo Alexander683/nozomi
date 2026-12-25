@@ -1,0 +1,53 @@
+//! Every example in the guide for AI is right: it has no error or warning, is
+//! formatted, and prints the text that follows it.
+
+use std::path::Path;
+use std::process::Command;
+
+fn nozomi(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+/// What follows each "```", and the lines up to the next one.
+fn blocks(guide: &str) -> Vec<(&str, &str)> {
+    let mut parts = guide.split("\n```");
+    parts.next();
+    parts.step_by(2).map(|part| part.split_once('\n').unwrap()).collect()
+}
+
+#[test]
+fn every_example_works() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("guide");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (is_good, guide) = nozomi(&["guide"]);
+    assert!(is_good && guide.starts_with("# "));
+    let blocks = blocks(&guide);
+    let mut programs = 0;
+    for (i, (kind, code)) in blocks.iter().enumerate() {
+        // A module that the next program uses.
+        if let Some(name) = kind.strip_prefix("nozomi ") {
+            std::fs::write(folder.join(name), format!("{code}\n")).unwrap();
+        }
+        if *kind != "nozomi" {
+            continue;
+        }
+        let file = folder.join(format!("{i}.nz"));
+        std::fs::write(&file, format!("{code}\n")).unwrap();
+        let path = file.to_str().unwrap();
+        assert_eq!(nozomi(&["lint", path]), (true, String::new()), "{code}");
+        assert_eq!(nozomi(&["check", "--canonical", path]), (true, String::new()), "{code}");
+        let (after, expected) = blocks[i + 1];
+        assert_eq!(after, "text", "the output follows: {code}");
+        assert_eq!(nozomi(&["run", path]).1.trim_end(), expected, "{code}");
+        programs += 1;
+    }
+    assert!(programs >= 9);
+}
+
+#[test]
+fn a_module_of_the_library() {
+    assert!(nozomi(&["guide", "Json"]).1.contains("val parse : String"));
+    let (is_good, out) = nozomi(&["guide", "Vector"]);
+    assert!(!is_good && out.contains("Set, Json"), "{out}");
+}

@@ -820,19 +820,19 @@ pub fn call<'a>(
     match name {
         // ---- prelude
         "print" => {
-            let v = a(0)?;
+            let v = it.displayed(a(0)?, span)?;
             let s = format!("{}\n", display(&v));
             it.write_out(&s);
             Ok(Value::Unit)
         }
         "eprint" => {
-            let v = a(0)?;
+            let v = it.displayed(a(0)?, span)?;
             let s = format!("{}\n", display(&v));
             it.write_err(&s);
             Ok(Value::Unit)
         }
         "log" => {
-            let v = a(0)?;
+            let v = it.displayed(a(0)?, span)?;
             let s = format!("[log] {}\n", display(&v));
             it.write_err(&s);
             Ok(Value::Unit)
@@ -902,7 +902,7 @@ pub fn call<'a>(
             Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64))))
         }
         "String.from" => {
-            let v = a(0)?;
+            let v = it.displayed(a(0)?, span)?;
             Ok(Value::str(display(&v)))
         }
 
@@ -1150,7 +1150,11 @@ pub fn call<'a>(
         }
         "list.join" => {
             let sep = as_str(&a(0)?, span)?;
-            Ok(Value::str(items_of(&r, span)?.iter().map(display).collect::<Vec<_>>().join(&sep)))
+            let mut texts = Vec::new();
+            for item in items_of(&r, span)? {
+                texts.push(display(&it.displayed(item, span)?));
+            }
+            Ok(Value::str(texts.join(&sep)))
         }
         "list.zip" => {
             let other = items_of(&a(0)?, span)?;
@@ -1379,7 +1383,7 @@ pub fn call<'a>(
         }
         "Fs.write" => {
             let path = as_str(&a(0)?, span)?;
-            let data = display(&a(1)?);
+            let data = display(&it.displayed(a(1)?, span)?);
             Ok(match std::fs::write(&path, data) {
                 Ok(()) => Value::ok(Value::Unit),
                 Err(e) => Value::err(Value::str(e.to_string())),
