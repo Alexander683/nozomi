@@ -60,6 +60,7 @@ impl<'a> Checker<'a> {
             Stmt::Struct(s) => Some((&s.name, &s.span)),
             Stmt::Enum(e) => Some((&e.name, &e.span)),
             Stmt::Trait(t) => Some((&t.name, &t.span)),
+            Stmt::Type(t) => Some((&t.name, &t.span)),
             _ => None,
         });
         self.once("in this file", types);

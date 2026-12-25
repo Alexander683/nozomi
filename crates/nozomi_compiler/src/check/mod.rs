@@ -79,7 +79,7 @@ fn fn_ty(params: Vec<Ty>, ret: Ty) -> Ty {
 
 pub(crate) const INTS: &[&str] =
     &["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "usize", "isize"];
-const FLOATS: &[&str] = &["f32", "f64"];
+pub(crate) const FLOATS: &[&str] = &["f32", "f64"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -169,6 +169,7 @@ impl CheckError {
 struct StructInfo<'a> {
     params: Vec<String>,
     fields: Vec<(String, &'a Type)>,
+    is_distinct: bool,
 }
 
 struct VariantSig {
@@ -443,7 +444,9 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
         }
     }
     let mut errors = c.errors;
-    errors.iter_mut().for_each(|e| e.notes.retain(|n| n.0 != NOWHERE));
+    // What the library's code says doesn't help.
+    let is_shown = |at: &Span| *at != NOWHERE && !file.library.iter().any(|part| part.contains(&at.start));
+    errors.iter_mut().for_each(|e| e.notes.retain(|n| is_shown(&n.0)));
     errors.sort_by_key(|e| e.span.start);
     (errors, facts, typed, found)
 }
@@ -614,6 +617,7 @@ impl<'a> Checker<'a> {
             _ if is_float && INTS.contains(&to) => Some(format!(
                 "`{to}.truncate_from x` drops what is after the point; `{to}.truncate_from x.round` rounds"
             )),
+            _ if self.wraps(t).is_some() => Some("what is in it is `.value`".into()),
             "String" => Some("`.parse` reads a number from text".into()),
             _ => None,
         };
@@ -693,6 +697,9 @@ impl<'a> Checker<'a> {
             let kind = self.vars[v].kind;
             if matches!(kind, Kind::Int | Kind::Num) && seen.insert(v) {
                 let span = self.vars[v].born_at.clone();
+                if self.errors.iter().any(|e| e.span == span) {
+                    continue;
+                }
                 let e = self.error("annotation-needed", &span, "the type of this number isn't known");
                 e.label = Some("integers have no default type (D24)".into());
                 e.help = Some(

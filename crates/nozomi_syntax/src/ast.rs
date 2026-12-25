@@ -53,6 +53,8 @@ pub struct StructDef {
     pub fields: Vec<(String, Type)>,
     pub deriving: Vec<String>,
     pub attributes: Vec<String>,
+    /// It was `type UserId = distinct u64` (D57).
+    pub is_distinct: bool,
     pub span: Span,
 }
 

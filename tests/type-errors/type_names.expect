@@ -1,0 +1,6 @@
+error[unknown-type]: `Loop` stands for itself
+error[unknown-type]: `Again` stands for itself
+error[syntax]: `type Nothing` needs a type
+error[foreign-impl]: `Name` is only another name for a type, so it can't have its own methods
+error[type-mismatch]: `Row` needs a type, but has 0
+error[syntax]: a type or trait goes at the top level of the file

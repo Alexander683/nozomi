@@ -367,6 +367,24 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
     })
 }
 
+fn compare_in_order<'a>(a: &[Value<'a>], b: &[Value<'a>], span: &Span) -> R<'a, Ordering> {
+    for (x, y) in a.iter().zip(b) {
+        let order = compare(x, y, span)?;
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+    }
+    Ok(a.len().cmp(&b.len()))
+}
+
+/// Where a variant stands in its enum.
+fn variant_place(v: &VariantVal) -> Option<usize> {
+    match v.ty.as_ref().map(|t| &t.kind) {
+        Some(TypeKind::Enum { variants }) => variants.iter().position(|other| other.name == v.name),
+        _ => ["None", "Some", "Ok", "Err"].iter().position(|name| *name == v.name),
+    }
+}
+
 pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering> {
     Ok(match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
@@ -380,25 +398,13 @@ pub fn compare<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, Ordering>
         (Value::Char(x), Value::Char(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Str(x), Value::Str(y)) => x.borrow().as_str().cmp(y.borrow().as_str()),
-        (Value::Tuple(x), Value::Tuple(y)) => {
-            for (p, q) in x.iter().zip(y.iter()) {
-                let o = compare(p, q, span)?;
-                if o != Ordering::Equal {
-                    return Ok(o);
-                }
-            }
-            x.len().cmp(&y.len())
-        }
-        (Value::List(x), Value::List(y)) => {
-            let (x, y) = (x.borrow(), y.borrow());
-            for (p, q) in x.iter().zip(y.iter()) {
-                let o = compare(p, q, span)?;
-                if o != Ordering::Equal {
-                    return Ok(o);
-                }
-            }
-            x.len().cmp(&y.len())
-        }
+        (Value::Tuple(x), Value::Tuple(y)) => compare_in_order(x, y, span)?,
+        (Value::List(x), Value::List(y)) => compare_in_order(&x.borrow(), &y.borrow(), span)?,
+        (Value::Struct(x), Value::Struct(y)) => compare_in_order(&x.fields.borrow(), &y.fields.borrow(), span)?,
+        (Value::Variant(x), Value::Variant(y)) => match variant_place(x).cmp(&variant_place(y)) {
+            Ordering::Equal => compare_in_order(&x.fields.borrow(), &y.fields.borrow(), span)?,
+            order => order,
+        },
         (x, y) => return err(span, format!("can't order a {} and a {}", x.type_name(), y.type_name())),
     })
 }

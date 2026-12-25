@@ -1,0 +1,16 @@
+type UserId = distinct u64
+type OrderId = distinct u64
+type Name = String
+type Name = u32
+
+let find (id: UserId) = id.value
+
+let main () =
+  let order = OrderId.from 3
+  print (find order)
+  print (find 4)
+  print (order + 1)
+  let number: u64 = order
+  print (u64.from order)
+  let plain: OrderId = OrderId.from "a"
+  print (UserId.from 3 == order)

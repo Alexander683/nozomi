@@ -241,6 +241,9 @@ Field { side: 3.0, name: "north" } 15.0
 - Patterns: `| 0 -> …`, `| n when n > 9 -> …`, `| "a" | "b" -> …`, `| (x, _) -> …`,
   `| Some (.Circle r) -> …`, `| _ -> …`. Every case must be covered, and an arm
   that can't match is an error.
+- `type Row = Vector<u32>` is another name for a type. `type UserId = distinct u64`
+  is a type of its own, which can't be mixed up with an `OrderId`: make one with
+  `UserId.from 5`, and `id.value` is the number in it.
 - `if let Some x = place then …` and `let Some x = place else return` take one
   case.
 
