@@ -1,0 +1,161 @@
+//! `nozomi new`, `nozomi init`, and the commands that need no file in a project.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// An empty folder that is in no git repository.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("nozomi-project-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    folder.canonicalize().unwrap()
+}
+
+/// Did it end well, and what did it print?
+fn nozomi(folder: &Path, args: &[&str]) -> (bool, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nozomi"));
+    command.args(args).current_dir(folder);
+    // Whatever git settings there are, they aren't the test's.
+    command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    command.env("GIT_CEILING_DIRECTORIES", std::env::temp_dir().canonicalize().unwrap());
+    command.env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_TEMPLATE_DIR");
+    let out = command.output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+fn ok(text: &str) -> (bool, String) {
+    (true, text.to_string())
+}
+
+fn read(path: PathBuf) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_new_project_runs_and_is_clean() {
+    let here = folder("new");
+    assert_eq!(nozomi(&here, &["new", "my-shop"]), ok("made the project `my-shop`\n"));
+    let shop = here.join("my-shop");
+    let manifest = "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2026\"\n";
+    assert_eq!(read(shop.join("package.toml")), manifest);
+    assert_eq!(read(shop.join(".gitignore")), "/target\n");
+    if Command::new("git").arg("--version").output().is_ok() {
+        assert!(shop.join(".git").is_dir());
+    }
+    let main = read(shop.join("src/main.nz"));
+    assert_eq!(nozomi(&shop, &["run"]), ok("Hello, world!\n"));
+    assert_eq!(nozomi(&shop, &["check"]), ok(""));
+    assert_eq!(nozomi(&shop, &["lint", "--pedantic"]), ok(""));
+    assert_eq!(nozomi(&shop, &["fmt"]), ok(""));
+    assert_eq!(read(shop.join("src/main.nz")), main);
+    for start in [shop.clone(), shop.join("src")] {
+        assert_eq!(nozomi(&start, &["test"]), ok("1 test passed\n"));
+        assert_eq!(nozomi(&start, &["run"]), ok("Hello, world!\n"));
+    }
+    assert_eq!(nozomi(&shop, &["build"]), ok("built target/release/my-shop\n"));
+    assert_eq!(nozomi(&shop.join("src"), &["build", "--debug"]), ok("built ../target/debug/my-shop\n"));
+    for built in ["target/release/my-shop", "target/debug/my-shop"] {
+        assert_eq!(Command::new(shop.join(built)).output().unwrap().stdout, b"Hello, world!\n");
+    }
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn a_project_with_modules_and_arguments() {
+    let here = folder("modules");
+    nozomi(&here, &["new", "tool"]);
+    let tool = here.join("tool");
+    let write = |file: &str, text: &str| fs::write(tool.join(file), text).unwrap();
+    let main =
+        "mod Order\n\nlet main (args: Vector<String>) =\n  print (Order.twice 2)\n  for a in args\n    print a\n";
+    write("src/main.nz", main);
+    write("src/order.nz", "let twice (n: u32) = n * 2\n");
+    write("other.nz", "print \"other\"\n");
+    assert_eq!(nozomi(&tool, &["run", "a", "b"]), ok("4\na\nb\n"));
+    assert_eq!(nozomi(&tool, &["run", "--", "x.nz"]), ok("4\nx.nz\n"));
+    assert_eq!(nozomi(&tool.join("src"), &["run", "a"]), ok("4\na\n"));
+    assert_eq!(nozomi(&tool, &["run", "other.nz"]), ok("other\n"));
+    assert_eq!(nozomi(&tool.join("src"), &["run", "../other.nz"]), ok("other\n"));
+    write("src/order.nz", "let twice (n: u32) =\n    n * 2\n");
+    assert_eq!(nozomi(&tool.join("src"), &["fmt"]), ok(""));
+    assert_eq!(read(tool.join("src/order.nz")), "let twice (n: u32) =\n  n * 2\n");
+    write("other.nz", "let main () =\n  let unused = 1\n  print \"other\"\n");
+    assert!(nozomi(&tool, &["check"]).0);
+    let (linted, said) = nozomi(&tool, &["lint"]);
+    assert!(!linted && said.contains("other.nz:2:"), "{said}");
+    fs::remove_file(tool.join("src/main.nz")).unwrap();
+    let (ran, said) = nozomi(&tool, &["run"]);
+    assert!(!ran && said.starts_with("error: there is no `src/main.nz`\n"), "{said}");
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn init_overwrites_nothing() {
+    let here = folder("init");
+    let old = here.join("old");
+    fs::create_dir_all(old.join("src")).unwrap();
+    fs::write(old.join("src/main.nz"), "print 1\n").unwrap();
+    fs::write(old.join(".gitignore"), "logs\n").unwrap();
+    let said = "made the project `old`\n\
+                `src/main.nz` was there already, and is as it was\n\
+                `.gitignore` was there already, and is as it was\n\
+                add `/target` to `.gitignore`: that is where the programs go\n";
+    assert_eq!(nozomi(&old, &["init"]), ok(said));
+    assert_eq!(read(old.join("src/main.nz")), "print 1\n");
+    assert_eq!(read(old.join(".gitignore")), "logs\n");
+    assert!(old.join("package.toml").is_file());
+    let (done, said) = nozomi(&old, &["init"]);
+    assert!(done && said.starts_with("`package.toml` was there already"), "{said}");
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn init_makes_a_name_from_the_folder() {
+    let here = folder("init-name");
+    let shop = here.join("My Shop.v2");
+    fs::create_dir(&shop).unwrap();
+    assert_eq!(nozomi(&shop, &["init"]), ok("made the project `my-shop-v2`\n"));
+    assert!(read(shop.join("package.toml")).contains("name = \"my-shop-v2\""));
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn names_and_folders_that_are_refused() {
+    let here = folder("names");
+    for name in ["My App", "é", "..", "a/b", "1x", "-x", "Shop", "match", "rust", ""] {
+        let (made, said) = nozomi(&here, &["new", name]);
+        let start = format!("error: `{name}` can't be the name of a project\n   = help: ");
+        assert!(!made && said.starts_with(&start), "{said}");
+    }
+    assert_eq!(fs::read_dir(&here).unwrap().count(), 0);
+    fs::create_dir(here.join("taken")).unwrap();
+    let (made, said) = nozomi(&here, &["new", "taken"]);
+    assert!(!made && said.starts_with("error: `taken` is there already\n"), "{said}");
+    assert_eq!(fs::read_dir(here.join("taken")).unwrap().count(), 0);
+    fs::create_dir(here.join("1é")).unwrap();
+    assert!(!nozomi(&here.join("1é"), &["init"]).0);
+    assert_eq!(fs::read_dir(here.join("1é")).unwrap().count(), 0);
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn no_git_repository_inside_another() {
+    let here = folder("git");
+    if Command::new("git").arg("--version").output().is_ok() {
+        nozomi(&here, &["new", "outer"]);
+        nozomi(&here.join("outer"), &["new", "inner"]);
+        assert!(!here.join("outer/inner/.git").exists());
+    }
+    let _ = fs::remove_dir_all(here);
+}
+
+#[test]
+fn outside_a_project_a_file_is_needed() {
+    let here = folder("outside");
+    for command in ["run", "build", "check", "lint", "fmt"] {
+        let (done, said) = nozomi(&here, &[command]);
+        assert!(!done && said.contains("`nozomi new <name>`"), "{said}");
+    }
+    let _ = fs::remove_dir_all(here);
+}

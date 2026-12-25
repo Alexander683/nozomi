@@ -16,8 +16,8 @@ pub fn main_file_with(file: &Path, open: &HashMap<PathBuf, String>) -> Option<Pa
     find(file, open, &mut Vec::new())
 }
 
-/// The files in a folder, and in those inside it, that have tests.
-pub fn files_with_tests(folder: &Path) -> Vec<PathBuf> {
+/// The `.nz` and `.nzi` files in a folder, and in those inside it.
+pub fn source_files(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut inside: Vec<PathBuf> =
         std::fs::read_dir(folder).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
@@ -27,15 +27,20 @@ pub fn files_with_tests(folder: &Path) -> Vec<PathBuf> {
         if path.is_dir() {
             let is_other = name.starts_with('.') || ["target", "node_modules"].contains(&&*name);
             if !is_other && !path.is_symlink() {
-                found.extend(files_with_tests(&path));
+                found.extend(source_files(&path));
             }
         } else if name.ends_with(".nz") || name.ends_with(".nzi") {
-            let has_tests = |text: String| text.contains("#[test]") || crate::link::has_examples(&text);
-            if std::fs::read_to_string(&path).is_ok_and(has_tests) {
-                found.push(path.with_extension("nz"));
-            }
+            found.push(path);
         }
     }
+    found
+}
+
+/// The files in a folder, and in those inside it, that have tests.
+pub fn files_with_tests(folder: &Path) -> Vec<PathBuf> {
+    let has_tests = |text: String| text.contains("#[test]") || crate::link::has_examples(&text);
+    let files = source_files(folder).into_iter().filter(|f| std::fs::read_to_string(f).is_ok_and(has_tests));
+    let mut found: Vec<PathBuf> = files.map(|f| f.with_extension("nz")).collect();
     found.dedup();
     found
 }

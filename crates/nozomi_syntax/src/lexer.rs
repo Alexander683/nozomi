@@ -82,7 +82,7 @@ impl Keyword {
         }
     }
 
-    fn of(text: &str) -> Option<Keyword> {
+    pub fn of(text: &str) -> Option<Keyword> {
         use Keyword::*;
         Some(match text {
             "let" => Let,

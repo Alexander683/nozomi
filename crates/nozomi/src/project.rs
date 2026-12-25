@@ -1,0 +1,194 @@
+//! A project is a folder with a `package.toml`: `nozomi new` and `nozomi init`
+//! make one, and inside it commands need no file.
+
+use nozomi_compiler::program::source_files;
+use nozomi_syntax::lexer::Keyword;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+const MAIN: &str = "\
+let greeting name = \"Hello, #{name}!\"
+
+#[test]
+let greets_by_name () = assert greeting \"Ada\" == \"Hello, Ada!\"
+
+let main () = print (greeting \"world\")
+";
+
+pub fn new_command(args: &[String]) -> ExitCode {
+    let [name] = args else {
+        eprintln!("usage: nozomi new <name>");
+        return ExitCode::FAILURE;
+    };
+    if let Err(code) = check_name(name, "choose another") {
+        return code;
+    }
+    let folder = Path::new(name);
+    if folder.symlink_metadata().is_ok() {
+        eprintln!("error: `{name}` is there already\n   = help: `nozomi init`, inside a folder, makes a project of it");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = fs::create_dir(folder) {
+        eprintln!("error: cannot make `{name}`: {e}");
+        return ExitCode::FAILURE;
+    }
+    fill(folder, name)
+}
+
+pub fn init_command(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        eprintln!("usage: nozomi init");
+        return ExitCode::FAILURE;
+    }
+    let here = std::env::current_dir().ok();
+    let name = name_for(&here.as_deref().and_then(Path::file_name).unwrap_or_default().to_string_lossy());
+    // A `package.toml` that is there has its own name.
+    if !Path::new("package.toml").exists() {
+        if let Err(code) = check_name(&name, "the folder's name is the project's: rename the folder") {
+            return code;
+        }
+    }
+    fill(Path::new(""), &name)
+}
+
+/// A folder's name as one for a project: `My Shop` gives `my-shop`.
+fn name_for(folder: &str) -> String {
+    let small = folder.trim().to_lowercase();
+    small.chars().map(|c| if c.is_whitespace() || c == '.' { '-' } else { c }).collect()
+}
+
+fn check_name(name: &str, instead: &str) -> Result<(), ExitCode> {
+    let is_allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_';
+    let help = if !name.starts_with(|c: char| c.is_ascii_lowercase()) || !name.chars().all(is_allowed) {
+        "use small letters `a` to `z`, digits, `-` and `_`, starting with a letter, as in `my-shop`".to_string()
+    } else if Keyword::of(name).is_some() || ["crate", "mod", "nozomi", "rust", "self"].contains(&name) {
+        format!("`{name}` is a word of Nozomi: {instead}")
+    } else {
+        return Ok(());
+    };
+    eprintln!("error: `{name}` can't be the name of a project\n   = help: {help}");
+    Err(ExitCode::FAILURE)
+}
+
+/// Write the files of a project that aren't there yet.
+fn fill(folder: &Path, name: &str) -> ExitCode {
+    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n");
+    let files = [("package.toml", manifest.as_str()), ("src/main.nz", MAIN), (".gitignore", "/target\n")];
+    let (mut made, mut there) = (false, Vec::new());
+    for (file, text) in files {
+        let path = folder.join(file);
+        let written = fs::create_dir_all(path.parent().unwrap_or(folder))
+            .and_then(|_| OpenOptions::new().write(true).create_new(true).open(&path))
+            .and_then(|mut file| file.write_all(text.as_bytes()));
+        match written {
+            Ok(()) => made = true,
+            Err(_) if path.symlink_metadata().is_ok() => there.push(file),
+            Err(e) => {
+                eprintln!("error: cannot write `{}`: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    make_repository(folder);
+    if made {
+        println!("made the project `{name}`");
+    }
+    for file in &there {
+        println!("`{file}` was there already, and is as it was");
+    }
+    let ignores = |text: String| text.lines().any(|line| line.trim().trim_matches('/') == "target");
+    if there.contains(&".gitignore") && !fs::read_to_string(folder.join(".gitignore")).is_ok_and(ignores) {
+        println!("add `/target` to `.gitignore`: that is where the programs go");
+    }
+    ExitCode::SUCCESS
+}
+
+/// `git init`, unless there is a repository around the folder, or no `git`.
+fn make_repository(folder: &Path) {
+    let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(folder).args(args).stdout(Stdio::null());
+        git
+    };
+    let is_inside = git(&["rev-parse", "--git-dir"]).stderr(Stdio::null()).status().map(|s| s.success());
+    if is_inside.is_ok_and(|is_inside| !is_inside) {
+        // What `git` says if it fails is enough: the project is there.
+        let _ = git(&["init", "--quiet"]).status();
+    }
+}
+
+/// The folder of the project around this one, as a path from here: `""`, `..`.
+pub fn root() -> Option<PathBuf> {
+    let here = std::env::current_dir().ok()?;
+    let up = here.ancestors().position(|folder| folder.join("package.toml").is_file())?;
+    Some(std::iter::repeat_n("..", up).collect())
+}
+
+/// The file to take when a command got none: the project's `src/main.nz`.
+pub fn main_file(verb: &str) -> Result<String, ExitCode> {
+    let Some(root) = root() else { return Err(no_file(verb)) };
+    let main = root.join("src/main.nz");
+    if !main.is_file() {
+        eprintln!("error: there is no `{}`\n   = help: name a file, as in `nozomi {verb} file.nz`", main.display());
+        return Err(ExitCode::FAILURE);
+    }
+    Ok(main.to_string_lossy().into_owned())
+}
+
+pub fn no_file(verb: &str) -> ExitCode {
+    let act = if verb == "fmt" { "format" } else { verb };
+    eprintln!(
+        "error: there is no file to {act}, and no `package.toml` here or above\n   \
+         = help: name a file, as in `nozomi {verb} file.nz`, or start a project with `nozomi new <name>`"
+    );
+    ExitCode::FAILURE
+}
+
+/// The program that `nozomi run` runs, and the arguments for its `main`. In a
+/// project, only a first argument that ends in `.nz` names another program.
+pub fn run_target(args: &[String]) -> Result<(String, &[String]), ExitCode> {
+    match args.split_first() {
+        Some((first, rest)) if first.ends_with(".nz") || root().is_none() => Ok((first.clone(), rest)),
+        first => {
+            let main = main_file("run")?;
+            let is_dashes = first.is_some_and(|(first, _)| first == "--");
+            Ok((main, &args[is_dashes as usize..]))
+        }
+    }
+}
+
+/// The `.nz` files of the project, without those of a project inside it.
+pub fn files(root: &Path) -> Vec<PathBuf> {
+    let here = Path::new(".");
+    let folder = if root.as_os_str().is_empty() { here } else { root };
+    let files = source_files(folder).into_iter().filter(|f| f.extension().is_some_and(|e| e == "nz"));
+    let files = files.map(|f| f.strip_prefix(here).map(Path::to_path_buf).unwrap_or(f));
+    let is_own = |f: &PathBuf| {
+        let inside = f.ancestors().skip(1).take_while(|folder| *folder != root);
+        inside.into_iter().all(|folder| !folder.join("package.toml").is_file())
+    };
+    files.filter(is_own).collect()
+}
+
+/// Where `nozomi build` puts the program of a project: in `target`, under the
+/// name in `package.toml`.
+pub fn program_path(root: &Path, debug: bool) -> PathBuf {
+    let manifest = fs::read_to_string(root.join("package.toml")).unwrap_or_default();
+    let folder = std::env::current_dir().unwrap_or_default().join(root);
+    let folder = folder.canonicalize().unwrap_or(folder);
+    let name = package_name(&manifest).and_then(|name| Path::new(name).file_name());
+    let name = name.or_else(|| folder.file_name()).unwrap_or("program".as_ref());
+    root.join("target").join(if debug { "debug" } else { "release" }).join(name)
+}
+
+fn package_name(manifest: &str) -> Option<&str> {
+    let mut lines = manifest.lines().map(str::trim).skip_while(|line| !line.starts_with("[package]")).skip(1);
+    lines.by_ref().take_while(|line| !line.starts_with('[')).find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim().strip_prefix(['"', '\''])?;
+        (key.trim() == "name").then(|| value.split(['"', '\'']).next())?
+    })
+}

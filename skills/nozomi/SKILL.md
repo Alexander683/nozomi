@@ -12,6 +12,9 @@ most likely works as in Rust, with the spelling below.
 
 ## How to Work
 
+`nozomi new name` starts a project, and `nozomi init` makes one of this folder.
+In it `run`, `build` and `check` take `src/main.nz` and need no file.
+
 1. Write the program.
 2. `nozomi check file.nz`: every error and warning. `--json` gives a line of
    JSON for each.

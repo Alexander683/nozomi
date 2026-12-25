@@ -248,10 +248,29 @@ brew install nozomi-lang/tap/nozomi
 `nozomi build` (and `nozomi run` for `async`, `par for`, and Rust crates) still
 needs `rustc` 1.99–1.102 on `PATH`, because it compiles Nozomi through Rust.
 
+## First Steps
+
+With `nozomi` on your `PATH`:
+
+```sh
+nozomi new shop
+cd shop
+nozomi run      # runs src/main.nz
+nozomi test     # runs its tests
+nozomi build    # makes target/release/shop
+```
+
+A project is a folder with a `package.toml`. In one, `run`, `build` and `check`
+take `src/main.nz`, and `lint` and `fmt` take all of its files. A module is a
+file next to `main.nz`, named with `mod`. A single file needs no project:
+`nozomi run file.nz`.
+
 ## Try It
 
 | Command | What it does |
 | --- | --- |
+| `nozomi new name` | Starts a project in a new folder, with `git init` |
+| `nozomi init` | Makes a project of this folder, and overwrites nothing |
 | `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates, `async` and `par for` |
 | `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory |
 | `nozomi build file.nz` | Makes a native program |
