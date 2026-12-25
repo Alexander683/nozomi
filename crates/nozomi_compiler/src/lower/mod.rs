@@ -198,6 +198,7 @@ fn lower_from<'a>(
             ast::Stmt::Fns { fns, .. } => main = fns.iter().find(|f| f.name == "main").or(main),
             ast::Stmt::Impl(_)
             | ast::Stmt::Trait(_)
+            | ast::Stmt::Type(_)
             | ast::Stmt::Decl { .. }
             | ast::Stmt::Mod { .. }
             | ast::Stmt::Use { .. }

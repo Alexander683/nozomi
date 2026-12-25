@@ -1,0 +1,56 @@
+trait Fixed
+  type Size = u32
+
+trait Container
+  type Item: Eq
+  val first : &self -> Self.Item
+
+struct A
+  n: u32
+
+impl Container for A
+  let first &self = self.n
+
+struct B
+  n: f64
+
+impl Container for B
+  type Item = f64
+  type Other = u32
+  let first &self = self.n
+
+struct C
+  n: String
+
+impl Container for C
+  type Item = u32
+  let first &self = self.n.clone
+
+let get<T: Container> (x: &T) : T.Itm = x.first
+let bad<T: Eq> (x: &T) : T.Item = 3
+let mixed<T: Container> (x: &T) : u32 = x.first
+let only<T: Container<Item = u32>> (x: &T) = x.first + 1
+
+struct E
+  n: u32
+
+impl Container for E
+  type Item
+  let first &self = self.n
+
+struct D
+  s: String
+
+impl Iterator for E
+  type Item = String
+  let next &mut self = Some self.n
+
+impl Container for D
+  type Item = String
+  let first &self = self.s.clone
+
+let main () =
+  print (only (D { s: "a" }))
+  let wrong: u32 = (D { s: "a" }).first
+  print wrong
+  print (only ["a"])

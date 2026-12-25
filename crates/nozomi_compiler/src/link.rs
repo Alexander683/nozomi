@@ -361,9 +361,13 @@ impl Linker {
                     out.types.insert(name.clone(), Listed { fields: true, methods: HashSet::new() });
                     moved.push(item);
                 }
-                Stmt::Trait(ref t) => {
+                Stmt::Trait(mut t) => {
                     out.names.insert(t.name.clone());
-                    moved.push(item);
+                    let own = items.iter().position(|i| matches!(i, Stmt::Trait(own) if own.name == t.name));
+                    if let Some(Stmt::Trait(own)) = own.map(|i| items.remove(i)) {
+                        self.add_bodies(&file, &mut t, own);
+                    }
+                    moved.push(Stmt::Trait(t));
                 }
                 Stmt::Use { .. } => moved.push(item),
                 other => rest.push(other),
@@ -406,6 +410,18 @@ impl Linker {
                         }
                     }
                     for item in imp.items {
+                        if let Stmt::Type(t) = &item {
+                            let impls = items.iter().filter_map(|i| if let Stmt::Impl(i) = i { Some(i) } else { None });
+                            let mut types = impls.filter(|i| own(i)).flat_map(|i| &i.items).filter_map(|i| match i {
+                                Stmt::Type(own) if own.name == t.name => Some(own),
+                                _ => None,
+                            });
+                            match types.next() {
+                                Some(own) => self.same_type(&file, t, own),
+                                None => missing(self, &t.span, format!("`type {}` of `{of}`", t.name)),
+                            }
+                            continue;
+                        }
                         let Stmt::Val(v) = item else {
                             self.not_in_interface(&item, &source);
                             continue;
@@ -462,6 +478,30 @@ impl Linker {
                 "an interface lists types and `val` lines".into(),
                 Some(format!("the code goes in `{source}`")),
             ),
+        }
+    }
+
+    /// The interface has a trait's `val` lines, and the source the bodies of
+    /// its default methods (D217).
+    fn add_bodies(&mut self, file: &str, listed: &mut TraitDef, own: TraitDef) {
+        for item in own.items {
+            if let Stmt::Fns { .. } = item {
+                listed.items.push(item);
+                continue;
+            }
+            let message = format!("the lines of the trait `{}` are written in `{file}`", own.name);
+            let help = "keep only the bodies of its default methods here".to_string();
+            self.error("interface-mismatch", &stmt_span(&item), message, Some(help));
+        }
+    }
+
+    /// `type Item = u32` in the interface and in the `impl`.
+    fn same_type(&mut self, file: &str, listed: &TypeItem, own: &TypeItem) {
+        // Types have no spans of their own, so equal ones print the same.
+        if format!("{:?}", listed.ty) != format!("{:?}", own.ty) {
+            let says = self.sources.text[listed.span.clone()].trim().to_string();
+            let message = format!("`{}` doesn't match its interface", own.name);
+            self.error("interface-mismatch", &own.span, message, Some(format!("`{file}` says `{says}`")));
         }
     }
 
@@ -956,7 +996,7 @@ impl Linker {
                 if let Some(t) = &mut d.trait_name {
                     self.ty(t, &generics, &d.span);
                 }
-                self.bounds(&mut d.bounds, &d.span);
+                self.bounds(&mut d.bounds, &generics, &d.span);
                 d.items.iter_mut().for_each(|i| self.member_item(i, &generics));
             }
             Stmt::Const { name, ty, value, span } => {
@@ -970,7 +1010,7 @@ impl Linker {
                 self.val(v, &[]);
                 v.name = self.modules[at].full(&v.name);
             }
-            Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Decl { .. } => {}
+            Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Decl { .. } | Stmt::Type(_) => {}
             other => {
                 if at != 0 {
                     let span = stmt_span(other);
@@ -994,6 +1034,12 @@ impl Linker {
         match s {
             Stmt::Fns { fns, .. } => fns.iter_mut().for_each(|f| self.function(f, generics)),
             Stmt::Val(v) => self.val(v, generics),
+            Stmt::Type(t) => {
+                self.traits(&mut t.bounds, &t.span);
+                if let Some(ty) = &mut t.ty {
+                    self.ty(ty, generics, &t.span);
+                }
+            }
             _ => {}
         }
     }
@@ -1001,7 +1047,7 @@ impl Linker {
     fn val(&mut self, v: &mut ValDef, generics: &[String]) {
         let mut all = generics.to_vec();
         all.extend(v.bounds.iter().map(|b| b.param.clone()));
-        self.bounds(&mut v.bounds, &v.span);
+        self.bounds(&mut v.bounds, &all, &v.span);
         for p in &mut v.params {
             self.ty(&mut p.ty, &all, &v.span);
             if let Some(d) = &mut p.default {
@@ -1011,8 +1057,11 @@ impl Linker {
         self.ty(&mut v.ret, &all, &v.span);
     }
 
-    fn bounds(&mut self, bounds: &mut [Bound], span: &Span) {
-        bounds.iter_mut().for_each(|b| self.traits(&mut b.traits, span));
+    fn bounds(&mut self, bounds: &mut [Bound], generics: &[String], span: &Span) {
+        for b in bounds {
+            self.traits(&mut b.traits, span);
+            b.items.iter_mut().for_each(|i| self.ty(&mut i.1, generics, span));
+        }
     }
 
     fn traits(&mut self, traits: &mut [String], span: &Span) {
@@ -1029,7 +1078,7 @@ impl Linker {
     fn function(&mut self, f: &mut FnDef, generics: &[String]) {
         let mut all = generics.to_vec();
         all.extend(f.generics.iter().cloned());
-        self.bounds(&mut f.bounds, &f.span);
+        self.bounds(&mut f.bounds, &all, &f.span);
         self.locals.push(HashSet::new());
         if f.receiver.is_some() {
             self.locals.last_mut().unwrap().insert("self".into());
@@ -1054,7 +1103,8 @@ impl Linker {
         match t {
             Type::Path { segments, args } => {
                 args.iter_mut().for_each(|a| self.ty(a, generics, span));
-                if segments.len() == 1 && generics.contains(&segments[0]) {
+                // `T`, or `T.Item` of its trait.
+                if generics.contains(&segments[0]) || segments[0] == "Self" {
                     return;
                 }
                 let names: Vec<String> = segments.clone();
@@ -1160,7 +1210,13 @@ impl Linker {
                 guard(self, g);
             }
             Stmt::Expr(e) => self.expr(e),
-            Stmt::Struct(_) | Stmt::Enum(_) | Stmt::Impl(_) | Stmt::Trait(_) | Stmt::Decl { .. } | Stmt::Val(_) => {}
+            Stmt::Struct(_)
+            | Stmt::Enum(_)
+            | Stmt::Impl(_)
+            | Stmt::Trait(_)
+            | Stmt::Type(_)
+            | Stmt::Decl { .. }
+            | Stmt::Val(_) => {}
             Stmt::Use { span, .. } | Stmt::Mod { span, .. } => {
                 let span = span.clone();
                 self.error(
@@ -1389,7 +1445,12 @@ fn stmt_span(s: &Stmt) -> Span {
         | Stmt::Return { span, .. }
         | Stmt::Next { span, .. }
         | Stmt::Break { span, .. }
-        | Stmt::Fail { span, .. } => span.clone(),
+        | Stmt::Fail { span, .. }
+        | Stmt::Const { span, .. }
+        | Stmt::Decl { span, .. } => span.clone(),
+        Stmt::Type(t) => t.span.clone(),
+        Stmt::Val(v) => v.span.clone(),
+        Stmt::Fns { fns, .. } => fns[0].span.clone(),
         Stmt::Expr(e) => e.span.clone(),
         _ => 0..0,
     }

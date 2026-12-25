@@ -325,6 +325,9 @@ impl<'a> Checker<'a> {
                 self.expect(&Ty::Con("Option".into(), vec![item.clone()]), &nt, span);
                 item
             }
+            Ty::Param(p) if self.with_supers(&self.params[*p as usize].bounds).iter().any(|b| b == "Iterator") => {
+                self.item_of(c, "Item", span)
+            }
             Ty::Error => Ty::Error,
             other => {
                 if let Some(target) = self.rust_target(other, span) {

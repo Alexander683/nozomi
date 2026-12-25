@@ -1,0 +1,14 @@
+trait Container
+  type Item
+  val first : &self -> Self.Item
+  default val again : &self -> Self.Item
+  default val lost : &self -> Self.Item
+
+struct Box
+
+impl Container for Box
+  type Item = u64
+  type Gone = u32
+  val first : &self -> u32
+
+val of : u32 -> Box

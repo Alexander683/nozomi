@@ -51,6 +51,7 @@ pub fn stmt(s: &Stmt) -> String {
         Stmt::Impl(i) => format!("(impl {})", i.items.iter().map(stmt).collect::<Vec<_>>().join(" ")),
         Stmt::Trait(t) => format!("(trait {})", t.name),
         Stmt::Const { name, value, .. } => format!("(const {name} {})", expr(value)),
+        Stmt::Type(_) => "(type)".into(),
         Stmt::Decl { kind, .. } => format!("({kind})"),
         Stmt::Mod { name, .. } => format!("(mod {name})"),
         Stmt::Use { path, .. } => format!("(use {})", path.join(".")),

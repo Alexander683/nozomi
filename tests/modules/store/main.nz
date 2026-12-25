@@ -1,0 +1,63 @@
+/// A trait whose types each `impl` chooses, and types made from them.
+mod Store
+
+struct Doubled<I>
+  inner: I
+
+impl<I: Iterator<Item = u32>> Iterator for Doubled<I>
+  type Item = u32
+  let next &mut self = self.inner.next.map fun n -> n * 2
+
+struct Numbered<I>
+  inner: I
+  count: usize
+
+impl<I: Iterator> Iterator for Numbered<I>
+  type Item = (usize, I.Item)
+  let next &mut self =
+    let item = try self.inner.next
+    self.count += 1
+    Some (self.count, item)
+
+struct Countdown
+  n: u32
+
+impl Iterator for Countdown
+  type Item = u32
+  let next &mut self =
+    return None if self.n == 0
+    self.n -= 1
+    Some self.n
+
+struct Peek<I>
+  inner: I
+  ahead: I.Item?
+
+let collect<I: Iterator> (it: I) : Vector<I.Item> =
+  let mut out = []
+  for x in move it
+    out.push x
+  out
+
+let peek<I: Iterator> (it: I) : Peek<I> =
+  let mut inner = it
+  let ahead: I.Item? = inner.next
+  Peek { inner, ahead }
+
+let find<S: Store.Store> (store: &S) (key: &S.Key) (fallback: S.Value) =
+  print "looking for #{key}"
+  store.get_or key fallback
+
+let main () =
+  let down = Countdown { n: 3 }
+  print "#{collect (Doubled { inner: down }):?}"
+  let numbered = Numbered { inner: Countdown { n: 2 }, count: 0 }
+  print "#{collect numbered:?}"
+  let p = peek (Countdown { n: 9 })
+  print "#{p.ahead:?} #{collect p.inner:?}"
+  let ages = Store.of_pairs [("ana", 31), ("leo", 28)]
+  let age: u32 = find ages "leo" 0
+  print age
+  print (find ages "kai" 1)
+  let one: u8 = 1
+  print (find (Store.of_pairs [(1, "one")]) one "none")

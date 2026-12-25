@@ -246,6 +246,16 @@ impl<'a> Checker<'a> {
             }
             pmap.insert(*p, t);
         }
+        for p in &s.params {
+            for (name, item) in self.params[*p as usize].items.clone() {
+                let result = match item {
+                    // `T.Item`, which the function's type doesn't mention.
+                    Ty::Param(q) if self.params[q as usize].of.is_some() && !pmap.contains_key(&q) => continue,
+                    item => self.subst_params(&item, &pmap),
+                };
+                self.deferred.push(Deferred::Item { of: pmap[p].clone(), name, result, span: span.clone() });
+            }
+        }
         let t = self.subst_vars(&s.ty, &map);
         self.subst_params(&t, &pmap)
     }
@@ -281,8 +291,97 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn new_param(&mut self, name: &str, bounds: Vec<String>) -> Ty {
-        self.params.push(ParamInfo { name: name.to_string(), bounds });
+        self.params.push(ParamInfo { name: name.to_string(), bounds, items: Vec::new(), of: None });
         Ty::Param(self.params.len() as u32 - 1)
+    }
+
+    /// `<T: Container<Item = u32>, U>`: a parameter for each name.
+    pub(super) fn new_params(&mut self, bounds: &[Bound], names: &mut HashMap<String, Ty>, span: &Span) {
+        for b in bounds {
+            let p = self.new_param(&b.param, b.traits.clone());
+            names.insert(b.param.clone(), p);
+        }
+        for b in bounds {
+            let Ty::Param(p) = names[&b.param] else { continue };
+            for (name, ty) in &b.items {
+                let ty = self.conv_type(ty, names, span);
+                let is_there = self.trait_item(&b.traits, name).is_some();
+                if !is_there {
+                    self.no_item(&Ty::Param(p), name, span);
+                }
+                self.params[p as usize].items.push((name.clone(), ty));
+            }
+        }
+    }
+
+    /// The `type Item` line of one of these traits.
+    fn trait_item(&self, traits: &[String], name: &str) -> Option<&'a TypeItem> {
+        let traits = self.with_supers(traits);
+        let mut items = traits.iter().filter_map(|t| self.traits.get(t)).flat_map(|t| &t.types);
+        items.find(|i| i.name == name).copied()
+    }
+
+    /// `T.Item`, with `t` as `T`.
+    pub(super) fn item_of(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {
+        let t = self.resolve(t);
+        match &t {
+            Ty::Error => return Ty::Error,
+            Ty::Var(_) => {
+                let result = self.fresh(Kind::Any, span);
+                self.deferred.push(Deferred::Item {
+                    of: t,
+                    name: name.into(),
+                    result: result.clone(),
+                    span: span.clone(),
+                });
+                return result;
+            }
+            Ty::Param(p) => {
+                let info = &self.params[*p as usize];
+                if let Some((_, item)) = info.items.iter().find(|i| i.0 == name) {
+                    return item.clone();
+                }
+                let full = format!("{}.{name}", info.name);
+                if let Some(item) = self.trait_item(&info.bounds, name) {
+                    let made = self.new_param(&full, item.bounds.clone());
+                    self.params.last_mut().expect("made just now").of = Some((*p, name.into()));
+                    self.params[*p as usize].items.push((name.into(), made.clone()));
+                    return made;
+                }
+            }
+            Ty::Con(n, args) => {
+                let of = self.impls.get(n).cloned().unwrap_or_default();
+                if let Some((imp, ty)) = self.items.get(&(n.clone(), name.to_string())).copied() {
+                    let names = impl_args(imp).zip(args.iter().cloned()).collect();
+                    self.self_ty.push(t.clone());
+                    let item = self.conv_type(ty, &names, span);
+                    self.self_ty.pop();
+                    return item;
+                }
+                // `check_items` says that it is missing.
+                if self.trait_item(&of, name).is_some() {
+                    return Ty::Error;
+                }
+            }
+            _ => {}
+        }
+        self.no_item(&t, name, span);
+        Ty::Error
+    }
+
+    fn no_item(&mut self, t: &Ty, name: &str, span: &Span) {
+        let message = format!("`{}` has no type `{name}`", self.show(t));
+        // It may be missing because the trait is.
+        if self.errors.iter().any(|e| e.message == message || e.span == *span && e.code == "missing-impl") {
+            return;
+        }
+        let owners = self.traits.iter().filter(|t| t.1.types.iter().any(|i| i.name == name));
+        let owner = owners.map(|t| t.0.clone()).min_by_key(|t| (STD_TRAITS.contains(&t.as_str()), t.clone()));
+        let help = owner.map(|tr| match t {
+            Ty::Param(_) => format!("the trait `{tr}` has one: `{}: {tr}`", self.show(t)),
+            _ => format!("write `type {name} = …` in `impl {tr} for {}`", self.show(t)),
+        });
+        self.error("unknown-type", span, message).help = help;
     }
 
     pub(super) fn subst_vars(&self, t: &Ty, map: &HashMap<u32, Ty>) -> Ty {
@@ -337,6 +436,10 @@ impl<'a> Checker<'a> {
                     self.free_vars(coll, &mut locked);
                     self.free_vars(elem, &mut locked);
                 }
+                Deferred::Item { of, result, .. } => {
+                    self.free_vars(of, &mut locked);
+                    self.free_vars(result, &mut locked);
+                }
                 Deferred::Convert { from, to, .. } => {
                     self.free_vars(from, &mut locked);
                     self.free_vars(to, &mut locked);
@@ -353,4 +456,11 @@ impl<'a> Checker<'a> {
         self.free_params(t, &mut params);
         Scheme { vars, params, ty: t.clone() }
     }
+}
+
+/// The names an `impl` gives the arguments of its type: `T` in
+/// `impl Container for Stack<T>`.
+pub(crate) fn impl_args(imp: &ImplDef) -> impl Iterator<Item = String> + '_ {
+    let args: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
+    args.iter().map(|a| crate::eval::type_last_name(a).unwrap_or_default())
 }

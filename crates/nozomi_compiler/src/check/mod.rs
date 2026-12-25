@@ -41,6 +41,7 @@ use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
 use par_for::*;
 use std::collections::{HashMap, HashSet};
+pub(crate) use unify::impl_args;
 
 // ------------------------------------------------------------- types
 
@@ -113,13 +114,22 @@ impl Scheme {
 struct ParamInfo {
     name: String,
     bounds: Vec<String>,
+    /// Its `T.Item`s: other parameters, or what `T: Container<Item = u32>`
+    /// says.
+    items: Vec<(String, Ty)>,
+    /// For a `T.Item`: the `T` and the name.
+    of: Option<(u32, String)>,
 }
 
 struct TraitInfo<'a> {
     supers: &'a [String],
     vals: Vec<&'a ValDef>,
     bodies: Vec<&'a FnDef>,
+    types: Vec<&'a TypeItem>,
 }
+
+/// The place of a line that isn't in the program.
+const NOWHERE: Span = 0..0;
 
 /// Traits the standard library will define; their impls on built-in types
 /// are known to the checker (`builtin_impl`).
@@ -212,6 +222,13 @@ enum Deferred {
         to: Ty,
         span: Span,
     },
+    /// `result` is the `T.Item` of `T`, once that is known.
+    Item {
+        of: Ty,
+        name: String,
+        result: Ty,
+        span: Span,
+    },
     /// `ty` must implement trait `tr`: from `==`, `<`, `#{x}`, or a bound
     /// on the type parameter `param` of a generic that was called.
     Impl {
@@ -287,9 +304,16 @@ pub struct Typed<'a> {
     pub impls: HashMap<String, Vec<String>>,
     /// The name and the bounds of each type parameter.
     pub params: Vec<(String, Vec<String>)>,
+    /// The parameters that are the `T.Item` of another one.
+    pub param_items: HashMap<u32, (u32, String)>,
+    /// What each `impl` says `Item` is, by the type's name.
+    pub items: Items<'a>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
 }
+
+/// `type Item = u32` in an `impl`, by the type's name and its own.
+pub type Items<'a> = HashMap<(String, String), (&'a ImplDef, &'a Type)>;
 
 pub struct Checker<'a> {
     params: Vec<ParamInfo>,
@@ -303,6 +327,7 @@ pub struct Checker<'a> {
     /// Each trait's abstract `Self`.
     trait_self: HashMap<String, Ty>,
     impl_defs: Vec<&'a ImplDef>,
+    items: Items<'a>,
     int_ops: Vec<(Span, Ty)>,
     variant_enums: HashMap<Span, String>,
     int_lits: Vec<(Span, Whole, Ty)>,
@@ -404,6 +429,7 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>) {
         }
     }
     let mut errors = c.errors;
+    errors.iter_mut().for_each(|e| e.notes.retain(|n| n.0 != NOWHERE));
     errors.sort_by_key(|e| e.span.start);
     (errors, facts, typed)
 }
@@ -437,6 +463,7 @@ impl<'a> Checker<'a> {
             default_defs: Vec::new(),
             trait_self: HashMap::new(),
             impl_defs: Vec::new(),
+            items: HashMap::new(),
             int_ops: Vec::new(),
             variant_enums: HashMap::new(),
             par_depth: 0,
@@ -511,6 +538,8 @@ impl<'a> Checker<'a> {
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
         t.trait_calls = std::mem::take(&mut self.trait_calls);
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
+        t.param_items = self.params.iter().enumerate().filter_map(|(i, p)| Some((i as u32, p.of.clone()?))).collect();
+        t.items = self.items.clone();
         for (e, ty) in std::mem::take(&mut self.expr_types) {
             t.exprs.insert(e, self.zonk(&ty));
         }

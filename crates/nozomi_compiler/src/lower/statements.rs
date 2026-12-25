@@ -76,7 +76,11 @@ impl<'a> Lowerer<'a> {
             ast::Stmt::Struct(_) | ast::Stmt::Enum(_) | ast::Stmt::Impl(_) | ast::Stmt::Trait(_) => {
                 self.unsupported(&stmt_span(s), "a type or an impl inside a function");
             }
-            ast::Stmt::Decl { .. } | ast::Stmt::Mod { .. } | ast::Stmt::Use { .. } | ast::Stmt::Val(_) => {}
+            ast::Stmt::Type(_)
+            | ast::Stmt::Decl { .. }
+            | ast::Stmt::Mod { .. }
+            | ast::Stmt::Use { .. }
+            | ast::Stmt::Val(_) => {}
             ast::Stmt::Assign { target, op, value, span } => self.assign(target, *op, value, span, out),
             ast::Stmt::For { par, pat, iter, body, .. } => self.for_loop(*par, pat, iter, body, out),
             ast::Stmt::While { cond, body, .. } => {

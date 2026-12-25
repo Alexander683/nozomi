@@ -1,0 +1,14 @@
+trait Store
+  type Key: Eq + Display
+  type Value: Clone
+  val get : &self -> &Self.Key -> Self.Value?
+  default val get_or : &self -> &Self.Key -> Self.Value -> Self.Value
+
+struct Pairs<K, V>
+
+impl<K: Eq + Display, V: Clone> Store for Pairs<K, V>
+  type Key = K
+  type Value = V
+  val get : &self -> &K -> V?
+
+val of_pairs<K, V> : Vector<(K, V)> -> Pairs<K, V>

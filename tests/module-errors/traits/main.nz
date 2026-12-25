@@ -1,0 +1,3 @@
+mod Boxes
+
+let main () = print (Boxes.of 3).first

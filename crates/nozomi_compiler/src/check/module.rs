@@ -12,6 +12,14 @@ impl<'a> Checker<'a> {
                 if let Some(p) = params.get(&name).or_else(|| self.generics.iter().rev().find_map(|g| g.get(&name))) {
                     return p.clone();
                 }
+                // `T.Item`
+                if let [first, items @ ..] = &segments[..] {
+                    let param = params.get(first).or_else(|| self.generics.iter().rev().find_map(|g| g.get(first)));
+                    let of = if first == "Self" { self.self_ty.last() } else { param };
+                    if let (Some(of), false) = (of.cloned(), items.is_empty()) {
+                        return items.iter().fold(of, |t, name| self.item_of(&t, name, span));
+                    }
+                }
                 let args: Vec<Ty> = args.iter().map(|a| self.conv_type(a, params, span)).collect();
                 match name.as_str() {
                     "Self" => self.self_ty.last().cloned().unwrap_or(Ty::Error),
@@ -110,6 +118,7 @@ impl<'a> Checker<'a> {
         self.refused = Some(&file.refused);
         self.unnamed = Some(&file.unnamed);
         self.shapes = Some(&file.shapes);
+        self.collect_language_traits();
         self.collect(&file.items);
         self.check_declared_once(&file.items);
         self.check_fields(&file.items);
@@ -185,6 +194,7 @@ impl<'a> Checker<'a> {
                 | Stmt::Enum(_)
                 | Stmt::Impl(_)
                 | Stmt::Trait(_)
+                | Stmt::Type(_)
                 | Stmt::Decl { .. }
                 | Stmt::Mod { .. }
                 | Stmt::Use { .. }
@@ -235,11 +245,13 @@ impl<'a> Checker<'a> {
                     self.impls.entry(e.name.clone()).or_default().extend(e.deriving.iter().cloned());
                 }
                 Stmt::Trait(t) => {
-                    let mut info = TraitInfo { supers: &t.supers, vals: Vec::new(), bodies: Vec::new() };
+                    let mut info =
+                        TraitInfo { supers: &t.supers, vals: Vec::new(), bodies: Vec::new(), types: Vec::new() };
                     for it in &t.items {
                         match it {
                             Stmt::Val(v) => info.vals.push(v),
                             Stmt::Fns { fns, .. } => info.bodies.extend(fns.iter()),
+                            Stmt::Type(t) => info.types.push(t),
                             _ => {}
                         }
                     }
@@ -270,6 +282,9 @@ impl<'a> Checker<'a> {
                     }
                     self.impl_defs.push(imp);
                     for it in &imp.items {
+                        if let Stmt::Type(TypeItem { name, ty: Some(ty), .. }) = it {
+                            self.items.entry((tname.clone(), name.clone())).or_insert((imp, ty));
+                        }
                         if let Stmt::Fns { fns, .. } = it {
                             for f in fns {
                                 let id = NodeId::Method(self.method_defs.len());
@@ -306,13 +321,10 @@ impl<'a> Checker<'a> {
     /// parameters are rigid here; `val_member` instantiates them.
     pub(super) fn val_type(&mut self, v: &'a ValDef, self_ty: Option<Ty>) -> Ty {
         let mut map = HashMap::new();
-        for b in &v.bounds {
-            let p = self.new_param(&b.param, b.traits.clone());
-            map.insert(b.param.clone(), p);
-        }
         if let Some(st) = &self_ty {
             self.self_ty.push(st.clone());
         }
+        self.new_params(&v.bounds, &mut map, &v.span);
         let mut params = Vec::new();
         if v.receiver.is_some() {
             params.push(FnParam { label: None, ty: self_ty.clone().unwrap_or(Ty::Error), optional: false });
@@ -356,7 +368,9 @@ impl<'a> Checker<'a> {
     pub(super) fn val_member(&mut self, v: &'a ValDef, recv: &Ty, span: &Span) -> Ty {
         let before = self.params.len() as u32;
         let t = self.val_type(v, Some(recv.clone()));
-        let own: Vec<u32> = (before..self.params.len() as u32).collect();
+        // Not a `T.Item` of the receiver, which is what it is there.
+        let is_own = |p: &u32| self.params[*p as usize].of.as_ref().is_none_or(|(of, _)| *of >= before);
+        let own: Vec<u32> = (before..self.params.len() as u32).filter(is_own).collect();
         let t = self.instantiate(&Scheme { vars: vec![], params: own, ty: t }, span);
         let Ty::Fn(params, ret) = t else { return Ty::Error };
         if v.receiver.is_none() {
@@ -576,10 +590,7 @@ impl<'a> Checker<'a> {
         }
         let imp = self.method_impls[method];
         let mut map = HashMap::new();
-        for b in &imp.bounds {
-            let p = self.new_param(&b.param, b.traits.clone());
-            map.insert(b.param.clone(), p);
-        }
+        self.new_params(&imp.bounds, &mut map, &imp.span);
         let mut letters = Vec::new();
         collect_letters(&imp.ty, &mut |l| letters.push(l.to_string()));
         for l in letters {
@@ -597,11 +608,11 @@ impl<'a> Checker<'a> {
     /// parameter.
     pub(super) fn def_mono_type(&mut self, def: &'a FnDef, outer: HashMap<String, Ty>) -> Ty {
         let mut generics = outer;
-        for g in &def.generics {
-            let bounds = def.bounds.iter().find(|b| &b.param == g).map(|b| b.traits.clone()).unwrap_or_default();
-            let p = self.new_param(g, bounds);
+        for g in def.generics.iter().filter(|g| !def.bounds.iter().any(|b| b.param == **g)) {
+            let p = self.new_param(g, Vec::new());
             generics.insert(g.clone(), p);
         }
+        self.new_params(&def.bounds, &mut generics, &def.span);
         let mut params = Vec::new();
         if def.receiver.is_some() {
             let s = self.self_ty.last().cloned().unwrap_or(Ty::Error);

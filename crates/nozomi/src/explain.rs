@@ -20,6 +20,7 @@ const PAGES: &[(&str, &str)] = &[
     ("last-return", include_str!("../explain/last-return.md")),
     ("missing-impl", include_str!("../explain/missing-impl.md")),
     ("missing-method", include_str!("../explain/missing-method.md")),
+    ("missing-type", include_str!("../explain/missing-type.md")),
     ("missing-module", include_str!("../explain/missing-module.md")),
     ("missing-mut-borrow", include_str!("../explain/missing-mut-borrow.md")),
     ("move-out-of-borrow", include_str!("../explain/move-out-of-borrow.md")),

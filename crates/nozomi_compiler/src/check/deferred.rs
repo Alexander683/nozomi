@@ -84,7 +84,7 @@ impl<'a> Checker<'a> {
                 // Still unknown: this reports it.
                 Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
                 // Still unknown: another error already covers the type.
-                Deferred::Impl { .. } => {}
+                Deferred::Impl { .. } | Deferred::Item { .. } => {}
             }
         }
     }
@@ -122,6 +122,18 @@ impl<'a> Checker<'a> {
                 self.expect(&result, &t, &span);
                 None
             }
+            Deferred::Item { of, name, result, span } => match self.resolve(&of) {
+                Ty::Var(_) => Some(Deferred::Item { of, name, result, span }),
+                of => {
+                    let t = self.item_of(&of, &name, &span);
+                    if let Err((needed, found)) = self.unify(&result, &t, &span) {
+                        let [needed, found, of] = [&needed, &found, &of].map(|t| self.show(t));
+                        let message = format!("the `{name}` of `{of}` is `{found}`, but it must be `{needed}` here");
+                        self.error("type-mismatch", &span, message);
+                    }
+                    None
+                }
+            },
             Deferred::Index { base, idx, result, span } => match self.resolve(&base) {
                 Ty::Var(_) => Some(Deferred::Index { base, idx, result, span }),
                 b => {

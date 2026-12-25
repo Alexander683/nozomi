@@ -122,6 +122,21 @@ pub struct FnDef {
 pub struct Bound {
     pub param: String,
     pub traits: Vec<String>,
+    /// `T: Container<Item = u32>`
+    pub items: Vec<(String, Type)>,
+}
+
+/// `type Item = u32`. In a trait, `type Item: Eq` has a bound instead, and
+/// each `impl` gives the type.
+#[derive(Debug, Clone)]
+pub struct TypeItem {
+    pub name: String,
+    pub generics: Vec<String>,
+    pub bounds: Vec<String>,
+    /// `type UserId = distinct u64`: a type of its own.
+    pub is_distinct: bool,
+    pub ty: Option<Type>,
+    pub span: Span,
 }
 
 /// A `val` line: a signature in an interface or a trait (D196, D217).
@@ -215,6 +230,7 @@ pub enum Stmt {
     Enum(EnumDef),
     Impl(ImplDef),
     Trait(TraitDef),
+    Type(TypeItem),
     Const {
         name: String,
         ty: Option<Type>,
@@ -233,7 +249,7 @@ pub enum Stmt {
         path: Vec<String>,
         span: Span,
     },
-    /// `type`, `extern`, attributes on their own, and `val` lines
+    /// Other `type`s, `extern`, attributes on their own, and `val` lines
     /// in forms not parsed yet (`async`, views): ignored.
     Decl {
         kind: &'static str,

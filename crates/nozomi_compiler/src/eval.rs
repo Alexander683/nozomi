@@ -414,7 +414,7 @@ impl<'a> Interp<'a> {
                 env.define(name, Slot::own(v));
                 Ok(())
             }
-            Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => Ok(()),
+            Stmt::Type(_) | Stmt::Decl { .. } | Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Val(_) => Ok(()),
             Stmt::Assign { target, op, value, span } => {
                 let rhs = self.eval(value, env)?.copied();
                 self.assign(target, *op, rhs, env, span)
@@ -1732,6 +1732,7 @@ pub fn is_item(s: &Stmt) -> bool {
             | Stmt::Enum(_)
             | Stmt::Impl(_)
             | Stmt::Trait(_)
+            | Stmt::Type(_)
             | Stmt::Decl { .. }
             | Stmt::Mod { .. }
             | Stmt::Use { .. }

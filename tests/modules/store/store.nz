@@ -1,0 +1,15 @@
+trait Store
+  let get_or &self key fallback = (self.get key).unwrap_or fallback
+
+struct Pairs<K, V>
+  pairs: Vector<(K, V)>
+
+impl<K: Eq + Display, V: Clone> Store for Pairs<K, V>
+  type Key = K
+  type Value = V
+  let get &self key =
+    for (k, v) in self.pairs
+      return Some v.clone if k == key
+    None
+
+let of_pairs<K, V> (pairs: Vector<(K, V)>) : Pairs<K, V> = Pairs { pairs }

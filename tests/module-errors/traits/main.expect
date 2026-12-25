@@ -1,0 +1,3 @@
+error[interface-mismatch]: the lines of the trait `Container` are written in `boxes.nzi`
+error[interface-mismatch]: `Item` doesn't match its interface
+error[interface-mismatch]: `boxes.nzi` lists `type Gone` of `Box`, but `boxes.nz` doesn't have it
