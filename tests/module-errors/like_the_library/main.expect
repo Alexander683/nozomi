@@ -1,0 +1,2 @@
+error[unknown-name]: `Intrinsics.lock_new` isn't defined
+error[unknown-name]: `Intrinsics.lock_take` isn't defined

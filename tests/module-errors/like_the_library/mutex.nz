@@ -1,0 +1,3 @@
+let new () : usize = Intrinsics.lock_new
+
+let take (number: usize) = Intrinsics.lock_take number

@@ -388,8 +388,9 @@ impl Module {
         let is_the_type = self.std && short_name(&self.name) == name;
         if self.name.is_empty() {
             let is_type = matches!(self.declared.get(name), Some(Item::Struct | Item::Type));
-            // A letter alone is a type parameter everywhere else.
-            if is_type && (is_taken(name) || name.len() == 1) {
+            // A letter alone is a type parameter everywhere else, and an
+            // `impl Drop` a destructor.
+            if is_type && (is_taken(name) || name.len() == 1 || name == "Drop") {
                 format!("{OWN}{name}")
             } else {
                 name.to_string()

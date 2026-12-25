@@ -319,7 +319,7 @@ impl<'a> Checker<'a> {
 
     /// What a type can't both derive and have an `impl` for.
     fn check_derived(&mut self, imp: &ImplDef, tr: &str, of: &str) {
-        if self.library.iter().any(|l| l.contains(&imp.span.start)) {
+        if self.is_library(&imp.span) {
             return;
         }
         let kind = if self.enums.contains_key(of) { "enum" } else { "struct" };
@@ -347,7 +347,7 @@ impl<'a> Checker<'a> {
         let last = |t: &Type| crate::eval::type_last_name(t);
         self.impl_defs.iter().any(|i| {
             let is_eq = i.trait_name.as_ref().and_then(last).is_some_and(|t| t == "Eq");
-            is_eq && last(&i.ty).is_some_and(|t| t == of) && self.library.iter().any(|l| l.contains(&i.span.start))
+            is_eq && last(&i.ty).is_some_and(|t| t == of) && self.is_library(&i.span)
         })
     }
 

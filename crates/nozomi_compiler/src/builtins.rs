@@ -8,6 +8,7 @@ use crate::eval::{err, Interp, R};
 use crate::lanes::lanes;
 use crate::value::*;
 use crate::Whole;
+use nozomi_syntax::parser::SELECT;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Rem, Sub};
@@ -54,6 +55,7 @@ pub fn is_builtin_type(n: &str) -> bool {
                 | "Atomic"
                 | "Ptr"
                 | "Intrinsics"
+                | SELECT
                 | "Task"
                 | "Io"
                 | "Option"

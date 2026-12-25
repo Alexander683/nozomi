@@ -40,7 +40,7 @@ use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use futures::number;
-use nozomi_syntax::parser::is_made_up;
+use nozomi_syntax::parser::{is_made_up, SELECT};
 use parts::copied;
 use patterns::{alternatives, is_looked_at};
 use rust_calls::{is_rust, lent_items, starts_in_rust};

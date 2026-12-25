@@ -31,7 +31,7 @@ pub fn prove(program: &mut Program) {
     for f in &mut program.fns {
         let mut names = Names::default();
         names.read(&mut f.body, false);
-        let mut p = Prover { names, empty: &empty, loops: Vec::new(), added: HashMap::new() };
+        let mut p = Prover { names, empty: &empty, loops: Vec::new(), returns: None, added: HashMap::new() };
         p.value(&mut f.body, &mut State::default());
     }
 }
@@ -108,6 +108,11 @@ impl State {
             None => drop(self.ranges.remove(name)),
         }
     }
+    fn forget(&mut self, names: &HashSet<String>) {
+        if !names.is_empty() {
+            self.ranges.retain(|name, _| !names.contains(name));
+        }
+    }
     fn over(&mut self) -> Option<Range> {
         self.is_over = true;
         None
@@ -156,6 +161,9 @@ struct Prover<'p> {
     names: Names,
     empty: &'p HashSet<Ty>,
     loops: Vec<Loop>,
+    /// What is known at each `return` that leaves the `Kind::Inline` around
+    /// it. `None` outside of one, where a `return` leaves the function.
+    returns: Option<Vec<State>>,
     /// The most that one round of the loop adds to a name and takes from it.
     /// `None` when it changes in another way.
     added: HashMap<String, Option<Range>>,
@@ -188,10 +196,9 @@ impl Prover<'_> {
                 let is_min = *name == "int.min";
                 a.zip(b).map(|(a, b)| if is_min { (a.0.min(b.0), a.1.min(b.1)) } else { (a.0.max(b.0), a.1.max(b.1)) })
             }
-            Kind::Call(name, xs) => {
-                for x in xs.iter_mut() {
-                    self.value(x, st);
-                }
+            Kind::Call(..) => {
+                self.operands(e, st);
+                let Kind::Call(name, xs) = &e.kind else { unreachable!() };
                 let has_length = match name.as_str() {
                     "string_len" | "map_len" => true,
                     "vector_len" => self.takes_memory(xs[0].ty.strip()),
@@ -236,11 +243,14 @@ impl Prover<'_> {
                 self.value(subject, st);
                 let mut after = State { is_over: true, ..State::default() };
                 for arm in arms {
-                    if let Some((pat, guard)) = &mut arm.guard {
-                        bind(pat, st);
-                        self.value(guard, st);
-                    }
                     let mut inside = st.clone();
+                    if let Some((pat, guard)) = &mut arm.guard {
+                        bind(pat, &mut inside);
+                        self.value(guard, &mut inside);
+                        // The next arm comes after a guard that is false, or
+                        // after a pattern that doesn't match.
+                        st.join(inside.clone());
+                    }
                     bind(&arm.pat, &mut inside);
                     self.value(&mut arm.body, &mut inside);
                     after.join(inside);
@@ -258,12 +268,23 @@ impl Prover<'_> {
                 let is_fixed = |name: &String| !self.names.assigned.contains(name);
                 inside.ranges = st.ranges.iter().filter(|r| is_fixed(r.0)).map(|(n, r)| (n.clone(), *r)).collect();
                 let (loops, added) = (std::mem::take(&mut self.loops), std::mem::take(&mut self.added));
+                let returns = self.returns.take();
                 self.value(body, &mut inside);
-                (self.loops, self.added) = (loops, added);
+                (self.loops, self.added, self.returns) = (loops, added, returns);
+                None
+            }
+            Kind::Inline(body) => {
+                let around = self.returns.replace(Vec::new());
+                self.value(body, st);
+                let returns = std::mem::replace(&mut self.returns, around);
+                returns.into_iter().flatten().for_each(|s| st.join(s));
                 None
             }
             Kind::Return(x) => {
                 self.value(x, st);
+                if let Some(returns) = &mut self.returns {
+                    returns.push(st.clone());
+                }
                 st.over()
             }
             Kind::Break => {
@@ -275,15 +296,34 @@ impl Prover<'_> {
                 st.over()
             }
             _ => {
-                e.parts(&mut |x| {
-                    self.value(x, st);
-                });
+                self.operands(e, st);
                 None
             }
         };
         // What doesn't fit has stopped the program.
         let any = any?;
         Some(found.map_or(any, |r| (r.0.clamp(any.0, any.1), r.1.clamp(any.0, any.1))))
+    }
+
+    /// Go through the parts of `e`. Rust doesn't always run them in the order in
+    /// which they are written: `rows[i + 1].push x` works out `x` first. So when
+    /// one of them changes a name, the others know nothing about it.
+    fn operands(&mut self, e: &mut Expr, st: &mut State) {
+        let (mut count, mut changed) = (0, Names::default());
+        e.parts(&mut |x| {
+            count += 1;
+            if !self.names.assigned.is_empty() {
+                changed.read(x, false);
+            }
+        });
+        if count < 2 {
+            changed.assigned.clear();
+        }
+        e.parts(&mut |x| {
+            st.forget(&changed.assigned);
+            self.value(x, st);
+        });
+        st.forget(&changed.assigned);
     }
 
     /// `fits` becomes true if `op` needs no check. What it gives then.
@@ -297,7 +337,8 @@ impl Prover<'_> {
     fn takes_memory(&self, of: &Ty) -> bool {
         let Ty::Vector(item) = of else { return false };
         match &**item {
-            Ty::Named(..) => !self.empty.contains(item),
+            // A Rust type may be empty too.
+            Ty::Named(name, _) => !name.starts_with("Rust.") && !self.empty.contains(item),
             Ty::Unit | Ty::Tuple(_) | Ty::Param(_) | Ty::Fn(..) => false,
             _ => true,
         }
@@ -410,8 +451,9 @@ impl Prover<'_> {
         round: &mut dyn FnMut(&mut Self, &mut State) -> State,
     ) {
         let around = std::mem::take(&mut self.added);
+        let returned = self.returns.as_ref().map_or(0, Vec::len);
         let mut start = st.clone();
-        start.ranges.retain(|name, _| !changed.contains(name));
+        start.forget(&changed);
         let (end, mut after) = self.round(&start, round);
         // Each round starts with what stood before the loop, or with what the
         // round before it left.
@@ -428,6 +470,8 @@ impl Prover<'_> {
         }
         if self.loops.len() < DEEP && known.ranges.len() > start.ranges.len() {
             self.added.clear();
+            // The second reading finds the same ones, and knows more.
+            self.returns.iter_mut().for_each(|all| all.truncate(returned));
             after = self.round(&known, round).1;
         }
         *st = after;

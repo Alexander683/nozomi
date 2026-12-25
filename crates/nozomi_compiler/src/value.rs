@@ -8,7 +8,7 @@
 
 use crate::ast::{Arm, Expr, FnDef, Pat, Span};
 use crate::Whole;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -177,6 +177,8 @@ pub struct TypeInfo<'a> {
     pub copy: bool,
     pub deriving: Vec<String>,
     pub methods: RefCell<HashMap<String, &'a FnDef>>,
+    /// The program gives it an `impl Drop`.
+    pub has_destructor: Cell<bool>,
 }
 
 pub struct Obj<'a> {

@@ -11,6 +11,7 @@
 
 mod declarations;
 mod deferred;
+mod destructors;
 mod exhaustive;
 mod expressions;
 mod hints;
@@ -43,7 +44,7 @@ use names::*;
 pub use members::builtin_signature;
 pub use names::{names_in, names_in_fn};
 pub(crate) use names::{refs_expr, refs_stmt};
-use nozomi_syntax::parser::{is_made_up, parse_type, EVENT};
+use nozomi_syntax::parser::{is_made_up, parse_type, EVENT, SELECT};
 use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
 use par_for::*;

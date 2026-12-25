@@ -288,6 +288,72 @@ fn fix_adds_no_mut_for_a_value_behind_a_shared_borrow() {
     }
 }
 
+/// Only where the variable owns the value and nothing uses it later.
+#[test]
+fn fix_writes_drop_for_a_value_of_its_own() {
+    let bell = "\
+struct Bell
+  n: u32
+
+impl Drop for Bell
+  let drop &mut self = print self.n
+
+impl Bell
+  let new (n: u32) : Bell = Bell { n }
+
+let make (n: u32) : Bell = Bell { n }
+
+let same<T> (x: T) : T = x
+
+let pick (bell: &mut Bell) : &mut Bell = bell
+
+";
+    let run = |program: &str| {
+        let path = file("drop", &format!("{bell}{program}"));
+        let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+        let text = std::fs::read_to_string(&path).unwrap();
+        (is_good, text[bell.len()..].to_string(), err)
+    };
+    for (made, call) in [
+        ("Bell { n: 1 }", "b.drop"),
+        ("Bell.new 1", "b.drop"),
+        ("make 1", "b.drop"),
+        ("Bell.new 1", "Bell.drop &mut b"),
+    ] {
+        let (is_good, text, err) = run(&format!("let main () =\n  let mut b = {made}\n  {call}\n  print \"end\"\n"));
+        assert!(is_good, "{err}");
+        assert_eq!(text, format!("let main () =\n  let b = {made}\n  drop b\n  print \"end\"\n"));
+    }
+    let (is_good, text, err) =
+        run("let end (mut b: Bell) =\n  b.drop\n  print \"end\"\n\nlet main () = end (make 2)\n");
+    assert!(is_good && text.contains("  drop b\n"), "{text}{err}");
+    let (is_good, _, err) = run("let main () =\n  let mut m: Mutex<u32> = Mutex.new 1\n  m.drop\n\nuse Nozomi.Mutex\n");
+    assert!(is_good, "{err}");
+
+    for body in [
+        // Used later.
+        "  let mut b = make 1\n  b.drop\n  print b.n",
+        // A borrow, which `drop` wouldn't end the value of.
+        "  let mut a = make 1\n  let b = &mut a\n  b.drop",
+        "  let mut a = make 1\n  let b = pick &mut a\n  b.drop",
+        "  let mut a = make 1\n  let b = same &mut a\n  b.drop",
+        "  let mut bells = [make 1]\n  for b in &mut bells\n    b.drop",
+        // Dropped once for each item, or by a function that may run twice.
+        "  let mut b = make 1\n  for _ in 0..2\n    b.drop",
+        "  let mut b = make 1\n  let end = fun () ->\n    b.drop\n    ()\n  end ()",
+        // Part of another value.
+        "  let mut bells = [make 1]\n  bells[0].drop",
+        // Another value of that name.
+        "  let b = make 1\n  let mut a = make 2\n  let (b, _) = (&mut a, b.n)\n  b.drop",
+    ] {
+        let (is_good, text, err) = run(&format!("let main () =\n{body}\n"));
+        assert!(!is_good && err.contains("error[drop-by-hand]") && err.contains("write `drop x`"), "{body}:\n{err}");
+        assert!(text.contains(".drop") && !text.contains("drop b"), "{text}");
+    }
+    let (is_good, text, _) = run("let drop (x: u32) = print x\n\nlet main () =\n  let mut b = make 1\n  b.drop\n");
+    assert!(!is_good && text.contains("b.drop"), "{text}");
+}
+
 /// Borrowing instead of copying, and taking the items with `move`.
 #[test]
 fn what_the_borrow_errors_suggest_is_right() {

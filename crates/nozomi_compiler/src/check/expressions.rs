@@ -116,7 +116,7 @@ impl<'a> Checker<'a> {
                 self.is_scope = is_scope(&ft) && matches!(args[0].value.kind, ExprKind::Closure { .. });
                 let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
-                if matches!(&f.kind, ExprKind::Field(_, name) if name.starts_with("select_")) {
+                if matches!(&f.kind, ExprKind::Field(of, _) if matches!(&of.kind, ExprKind::Name(n) if n == SELECT)) {
                     self.events.extend(args.iter().map(|a| &a.value));
                 }
                 let t = self.call(&ft, argv, span);
@@ -329,6 +329,7 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Block(stmts) => {
                 self.scopes.push(HashMap::new());
+                let known = self.errors.len();
                 let mut last = unit();
                 for (i, s) in stmts.iter().enumerate() {
                     if i + 1 == stmts.len() {
@@ -343,6 +344,7 @@ impl<'a> Checker<'a> {
                 if stmts.last().is_some_and(|s| always_jumps(s) || is_endless(s)) {
                     last = self.fresh(Kind::Any, span);
                 }
+                self.offer_drop(stmts, &[], known);
                 self.scopes.pop();
                 last
             }

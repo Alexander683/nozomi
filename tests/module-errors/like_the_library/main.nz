@@ -1,0 +1,6 @@
+// A file isn't the library's because it has the same name.
+mod Mutex
+
+let main () =
+  let lock = Mutex.new
+  Mutex.take lock

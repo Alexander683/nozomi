@@ -1,0 +1,12 @@
+/// The `return` leaves only the `fun`, so `n` may be more than 5 after it.
+let look (n: u8) : u32 =
+  let items: Vector<u32> = [1, 2, 3, 4, 5, 6]
+  let one = n |> fun k ->
+    return k if n > 5
+    k
+  let place = 255 - (n + 250)
+  items[usize.from place] + u32.from one
+
+let main (n: u8) =
+  print (look 0)
+  print (look n)

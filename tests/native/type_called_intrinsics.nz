@@ -1,0 +1,14 @@
+// A `select` works beside it.
+use Nozomi.Channel
+use Nozomi.Time
+
+struct Intrinsics
+  n: u32
+
+let async main () =
+  let jobs: Channel<u32> = Channel.new 1
+  _ = await jobs.send 4
+  let own = Intrinsics { n: 1 }
+  select
+    | job <- jobs.recv -> print "#{job.is_ok} #{own.n}"
+    | _ <- Time.sleep (millis 5000) -> print "late"

@@ -1,0 +1,27 @@
+use Nozomi.Block
+use Nozomi.Channel
+use Nozomi.Mutex
+use Nozomi.Net
+
+let async serve () =
+  let mut listener = try Net.listen "127.0.0.1:0"
+  listener.drop
+  let mut stream = try await Net.connect "127.0.0.1:1"
+  stream.drop
+  Net.TcpStream.drop &mut stream
+  Ok ()
+
+let main () =
+  let mut count: Mutex<u32> = Mutex.new 1
+  count.drop
+  Mutex.drop &mut count
+  let mut guard = count.lock
+  guard.drop
+  let mut jobs: Channel<u32> = Channel.new 1
+  jobs.drop
+  let mut block: Block<u32> = Block.new 1
+  block.drop
+  let mut names = ["ann"]
+  names[0].drop
+  names.drop
+  let f = Mutex.drop

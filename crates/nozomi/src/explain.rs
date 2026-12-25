@@ -17,6 +17,7 @@ const PAGES: &[(&str, &str)] = &[
     ("borrow-outlives-value", include_str!("../explain/borrow-outlives-value.md")),
     ("changed-copy", include_str!("../explain/changed-copy.md")),
     ("data-race", include_str!("../explain/data-race.md")),
+    ("drop-by-hand", include_str!("../explain/drop-by-hand.md")),
     ("duplicate-name", include_str!("../explain/duplicate-name.md")),
     ("field-method-clash", include_str!("../explain/field-method-clash.md")),
     ("foreign-impl", include_str!("../explain/foreign-impl.md")),

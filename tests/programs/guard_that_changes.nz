@@ -1,0 +1,12 @@
+/// The guard only runs for a 0, so `left` may be what it was after it.
+let add_after (kind: u8) (n: u8) : u8 =
+  let mut left = n
+  match kind with
+    | 0 when (n |> fun k ->
+      left = 1
+      k > 200) -> 0
+    | _ -> left + 100
+
+let main () =
+  print (add_after 0 170)
+  print (add_after 7 170)

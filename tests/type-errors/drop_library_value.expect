@@ -1,0 +1,11 @@
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand
+error[type-mismatch]: a `String` has no field or method `drop`
+error[type-mismatch]: a `Vector<String>` has no field or method `drop`
+error[drop-by-hand]: the `drop` of an `impl Drop` can't be called by hand

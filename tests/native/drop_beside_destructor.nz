@@ -1,0 +1,42 @@
+// Here `drop` is the method of the program, and never the destructor.
+trait Ender
+  val drop : &mut self -> ()
+  default val end_twice : &mut self -> ()
+  let end_twice &mut self =
+    self.drop
+    self.drop
+
+struct Bell
+  n: u32
+
+impl Drop for Bell
+  let drop &mut self = print "the end of #{self.n}"
+
+impl Ender for Bell
+  let drop &mut self = print "Bell drops #{self.n}"
+
+struct Door
+  n: u32
+
+impl Drop for Door
+  let drop &mut self = print "the end of door #{self.n}"
+
+impl Door
+  let drop &mut self = print "Door drops #{self.n}"
+
+let end<T: Ender> (x: &mut T) = x.drop
+
+let end_any (x: &mut dyn Ender) = x.drop
+
+let main () =
+  let mut bell = Bell { n: 3 }
+  bell.drop
+  Bell.drop &mut bell
+  bell.end_twice
+  end &mut bell
+  end_any (dyn &mut bell)
+  drop bell
+  let mut door = Door { n: 4 }
+  door.drop
+  Door.drop &mut door
+  print "end"

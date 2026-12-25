@@ -578,7 +578,7 @@ impl<'a> Lowerer<'a> {
                 let nanos = self.arg_as(&args[0].1, &Ty::Int("u64"));
                 std(Kind::Std("time.sleep", vec![nanos]))
             }
-            ("Intrinsics", _) if let Some(call) = runtime_call(name) => {
+            ("Intrinsics" | SELECT, _) if let Some(call) = runtime_call(name) => {
                 let given: Vec<Expr> = args.iter().map(|a| self.arg(&a.1, None)).collect();
                 let as_needed = |x: Expr| match x.ty.strip().clone() {
                     pointer @ Ty::Ptr(..) => self.own_as(x, &pointer),
@@ -920,7 +920,8 @@ impl<'a> Lowerer<'a> {
 
     /// A method of a type, or one that a trait of the type gives it.
     pub(super) fn method_of(&self, tn: &str, name: &str) -> Option<&'a FnDef> {
-        let own = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+        let is_called = |(d, tr): &&(&FnDef, Option<String>)| d.name == name && tr.as_deref() != Some("Drop");
+        let own = self.t.methods.get(tn).and_then(|ms| ms.iter().find(is_called)).map(|m| m.0);
         let traits = self.t.impls.get(tn).into_iter().flatten();
         let mut defaults = traits.filter_map(|tr| self.t.defaults.get(tr)).flatten();
         own.or_else(|| defaults.find(|d| d.name == name).copied())

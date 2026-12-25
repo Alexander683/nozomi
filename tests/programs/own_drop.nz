@@ -1,0 +1,34 @@
+// A method called `drop` is like any other, if it isn't the destructor.
+struct Bag
+  n: u32
+
+impl Bag
+  let drop &mut self = print "Bag drops #{self.n}"
+
+trait Ender
+  val drop : &mut self -> ()
+  default val end_twice : &mut self -> ()
+  let end_twice &mut self =
+    self.drop
+    self.drop
+
+struct Door
+  n: u32
+
+impl Ender for Door
+  let drop &mut self = print "Door drops #{self.n}"
+
+let end<T: Ender> (x: &mut T) = x.drop
+
+let end_any (x: &mut dyn Ender) = x.drop
+
+let main () =
+  let mut bag = Bag { n: 1 }
+  bag.drop
+  Bag.drop &mut bag
+  let mut door = Door { n: 2 }
+  door.drop
+  door.end_twice
+  end &mut door
+  end_any (dyn &mut door)
+  print "#{bag.n} #{door.n}"

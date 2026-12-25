@@ -1,0 +1,27 @@
+// A program may only use `alloc`, `resize` and `free`.
+type Hidden = Intrinsics
+
+struct Taker
+  number: usize
+
+impl Taker
+  let take &self = Intrinsics.lock_take self.number
+
+let main () =
+  let p: *mut u32 = Intrinsics.alloc 1
+  let p = unsafe Intrinsics.resize p 1 2
+  unsafe Intrinsics.free p 2
+  Intrinsics.lock_take 1234
+  unsafe Intrinsics.lock_take 1234
+  Hidden.lock_free 1234
+  let give_back = Intrinsics.lock_give_back
+  Intrinsics.lock_new |> Intrinsics.lock_free
+  let waiters = Intrinsics.waiters_new
+  Intrinsics.waiters_wake Ptr.null_mut true
+  Intrinsics.net_stop_listening 1
+  Intrinsics.net_close Ptr.null_mut
+  let now = Intrinsics.now
+  let bits = Intrinsics.eight_bytes [1] 9
+  let old = Intrinsics.replace &mut now 1
+  let first = Intrinsics.select_2 1 2
+  let text = "#{Intrinsics.entropy}"

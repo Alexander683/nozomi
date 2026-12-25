@@ -1,0 +1,21 @@
+// It has the name of the language's trait, and isn't it.
+trait Drop
+  val drop : &mut self -> ()
+
+struct Bag
+  n: u32
+
+impl Drop for Bag
+  let drop &mut self = print "drops #{self.n}"
+
+let end<T: Drop> (x: &mut T) = x.drop
+
+let end_any (x: &mut dyn Drop) = x.drop
+
+let main () =
+  let mut bag = Bag { n: 1 }
+  bag.drop
+  Bag.drop &mut bag
+  end &mut bag
+  end_any (dyn &mut bag)
+  print bag.n

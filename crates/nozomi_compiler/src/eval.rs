@@ -11,7 +11,7 @@ use crate::builtins::steps::{takes_steps, Steps};
 use crate::check::{by_int_type, Ty, INTS};
 use crate::value::*;
 use crate::Whole;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -281,6 +281,7 @@ impl<'a> Interp<'a> {
                         copy: s.deriving.iter().any(|d| d == "Copy"),
                         deriving: s.deriving.clone(),
                         methods: RefCell::new(HashMap::new()),
+                        has_destructor: Cell::new(false),
                     });
                     self.types.insert(s.name.clone(), ty);
                 }
@@ -311,6 +312,7 @@ impl<'a> Interp<'a> {
                         copy: e.deriving.iter().any(|d| d == "Copy"),
                         deriving: e.deriving.clone(),
                         methods: RefCell::new(HashMap::new()),
+                        has_destructor: Cell::new(false),
                     });
                     if let TypeKind::Enum { variants } = &ty.kind {
                         for (i, v) in variants.iter().enumerate() {
@@ -332,6 +334,11 @@ impl<'a> Interp<'a> {
                     Some(t) => t.clone(),
                     None => self.builtin_type(&name),
                 };
+                if imp.trait_name.as_ref().and_then(type_last_name).as_deref() == Some("Drop") {
+                    // The library's destructors only free memory, which happens anyway.
+                    ty.has_destructor.set(!self.library.iter().any(|r| r.contains(&imp.span.start)));
+                    continue;
+                }
                 for it in &imp.items {
                     if let Stmt::Fns { fns, .. } = it {
                         for f in fns {
@@ -377,6 +384,7 @@ impl<'a> Interp<'a> {
                     copy: true,
                     deriving: Vec::new(),
                     methods: RefCell::new(HashMap::new()),
+                    has_destructor: Cell::new(false),
                 })
             })
             .clone()
@@ -1359,9 +1367,7 @@ impl<'a> Interp<'a> {
                 None => return err(span, format!("the field `{}` of `{}` is missing", names[i], ty.name)),
             }
         }
-        // The library's destructors only free memory, which happens anyway.
-        let destructor = ty.methods.borrow().get("drop").copied();
-        if destructor.is_some_and(|d| !self.library.iter().any(|r| r.contains(&d.span.start))) {
+        if ty.has_destructor.get() {
             return err(
                 span,
                 format!("`{}` has a destructor, which `nozomi run` can't run yet; `nozomi build` can", ty.name),

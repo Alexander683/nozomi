@@ -143,7 +143,7 @@ impl<'a> Checker<'a> {
             let is_rust = name.starts_with("Rust.");
             let (from_rust, others): (Vec<&String>, Vec<_>) =
                 others.into_iter().partition(|tr| tr.starts_with("Rust.") && tr.matches('.').count() > 1);
-            let has_drop = self.impls.get(name).is_some_and(|all| all.iter().any(|tr| tr == "Drop"));
+            let has_drop = self.has_destructor(name);
             if let Some(tr) = from_rust.first().filter(|_| has_drop) {
                 let message = format!("`{name}` can't derive `{tr}`: it has a `drop`, and Rust would take it apart");
                 self.error("unsupported", span, message);
@@ -440,7 +440,10 @@ impl<'a> Checker<'a> {
                                 let id = NodeId::Method(self.method_defs.len());
                                 self.method_defs.push((tname.clone(), f, tr.clone()));
                                 self.method_impls.push(imp);
-                                self.methods.entry(tname.clone()).or_default().push((f.name.clone(), id));
+                                // Only the end of a value calls its destructor.
+                                if tr.as_deref() != Some("Drop") {
+                                    self.methods.entry(tname.clone()).or_default().push((f.name.clone(), id));
+                                }
                             }
                         }
                     }
@@ -927,7 +930,11 @@ impl<'a> Checker<'a> {
             false => Awaits::No,
         };
         self.ret.push(RetCtx { ret: ret.clone(), awaits });
+        let known = self.errors.len();
         let body = self.infer(&def.body);
+        if let ExprKind::Block(stmts) = &def.body.kind {
+            self.offer_drop(stmts, &def.params, known);
+        }
         self.no_last_return(&def.body);
         // A fallible body that ends in a statement ends with `Ok ()`.
         if fallible && matches!(self.resolve(&body), Ty::Tuple(ref t) if t.is_empty()) {

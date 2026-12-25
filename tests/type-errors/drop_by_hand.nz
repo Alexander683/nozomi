@@ -1,0 +1,70 @@
+// Only the end of a value calls the `drop` of its `impl Drop`.
+struct Bell
+  n: u32
+
+impl Drop for Bell
+  let drop &mut self = print "ring #{self.n}"
+
+impl Bell
+  let new (n: u32) : Bell = Bell { n }
+  let end &mut self =
+    self.drop
+    Self.drop self
+
+struct Tower
+  bell: Bell
+
+type Gong = Bell
+
+trait Loud: Drop
+  val shout : &mut self -> ()
+  default val end_twice : &mut self -> ()
+  let end_twice &mut self =
+    self.drop
+    Self.drop self
+
+impl Loud for Bell
+  let shout &mut self = self.drop
+
+let call (f: &mut Bell -> ()) (bell: &mut Bell) = f bell
+
+let borrowed (bell: &mut Bell) =
+  bell.drop
+  Bell.drop bell
+
+let bounded<T: Drop> (x: &mut T) =
+  x.drop
+  T.drop x
+
+let through_super<T: Loud> (x: &mut T) =
+  x.drop
+  T.drop x
+
+let later x = x |> .drop
+
+let main () =
+  let mut bell = Bell.new 1
+  bell.drop
+  Bell.drop &mut bell
+  Gong.drop &mut bell
+  (&mut bell) |> .drop
+  (&mut bell) |> Bell.drop
+  call Bell.drop &mut bell
+  call .drop &mut bell
+  call (_.drop) &mut bell
+  call (fun x -> x.drop) &mut bell
+  let f = Bell.drop
+  f &mut bell
+  let mut tower = Tower { bell: Bell.new 2 }
+  tower.bell.drop
+  let mut bells = [Bell.new 3]
+  bells[0].drop
+  for mut bell in bells
+    bell.drop
+  match Some (Bell.new 4) with
+    | Some mut b -> b.drop
+    | None -> ()
+  borrowed &mut bell
+  bounded &mut bell
+  through_super &mut bell
+  later &mut bell

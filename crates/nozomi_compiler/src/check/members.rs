@@ -3,6 +3,10 @@
 use super::*;
 use crate::builtins::steps::takes_steps;
 
+/// What a program may use of `Intrinsics`. The rest is for the library's own
+/// files: `lock_take` and others trust the numbers they are given.
+const RAW_MEMORY: &[&str] = &["alloc", "resize", "free"];
+
 impl<'a> Checker<'a> {
     /// `t.name`: a field, a method (called when it takes no arguments),
     /// or a tuple element.
@@ -45,6 +49,9 @@ impl<'a> Checker<'a> {
             }
             if let Some(t) = self.iterator_method(&rt, name, span) {
                 return t;
+            }
+            if name == "drop" && self.with_supers(&bounds).iter().any(|b| b == "Drop") {
+                return self.dropped_by_hand(span);
             }
             let pn = self.params[*p as usize].name.clone();
             let e = self.error("missing-impl", span, format!("`{pn}` has no method `{name}`"));
@@ -138,6 +145,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(t) = self.iterator_method(&rt, name, span) {
             return t;
+        }
+        if name == "drop" && self.has_destructor(tn) {
+            return self.dropped_by_hand(span);
         }
         let s = self.show(&rt);
         let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")).or_else(|| r.get(&format!("({name})"))));
@@ -316,6 +326,9 @@ impl<'a> Checker<'a> {
         let info = &self.params[*p as usize];
         let (pn, bounds) = (info.name.clone(), self.with_supers(&info.bounds));
         let Some(v) = bounds.iter().find_map(|b| self.trait_val(b, name)) else {
+            if name == "drop" && bounds.iter().any(|b| b == "Drop") {
+                return self.dropped_by_hand(span);
+            }
             let e = self.error("missing-impl", span, format!("`{pn}` has no function `{name}`"));
             e.help = Some(if bounds.is_empty() {
                 format!("`{pn}` has no bounds, so nothing is known about it: add one, as in `<{pn}: Default>`")
@@ -388,7 +401,8 @@ impl<'a> Checker<'a> {
         if let Some(t) = self.lanes_function(&tn, name, span) {
             return t;
         }
-        if let Some(sig) = builtin_static(&tn, name) {
+        let is_hidden = tn == "Intrinsics" && !RAW_MEMORY.contains(&name) && !self.is_library(span);
+        if let Some(sig) = builtin_static(&tn, name).filter(|_| !is_hidden) {
             match (tn.as_str(), name) {
                 ("Intrinsics", "free") => self.need_unsafe(span, "freeing memory"),
                 ("Intrinsics", "resize") => self.need_unsafe(span, "resizing memory"),
@@ -414,6 +428,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(t) = self.method_of_type(&tn, name, span) {
             return t;
+        }
+        if name == "drop" && self.has_destructor(&tn) {
+            return self.dropped_by_hand(span);
         }
         match self.refused.and_then(|r| r.get(&format!("{tn}.{name}"))) {
             Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
@@ -485,10 +502,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub(super) fn is_library(&self, span: &Span) -> bool {
+        self.library.iter().any(|part| part.contains(&span.start))
+    }
+
     /// What only the library may ask of a built-in type: `std/core/string.nz`
     /// of a Vector, and an iterator over a Set of a Map.
     fn core_method(&self, key: &str, name: &str, span: &Span) -> Option<&'static str> {
-        if key == "Map" && name == "entry_from" && self.library.iter().any(|l| l.contains(&span.start)) {
+        if !self.is_library(span) {
+            return None;
+        }
+        if key == "Map" && name == "entry_from" {
             return Some("Map<K, V> -> usize -> (usize, K, V)?");
         }
         let in_string = matches!(self.self_ty.last(), Some(Ty::Con(of, _)) if of == crate::link::CORE_STRING);
@@ -737,20 +761,18 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "entropy") => "u32",
         ("Intrinsics", "now") => "u64",
         ("Intrinsics", "sleep") => "u64 -> async u8",
-        ("Intrinsics", "select_2") => "async A -> async B -> async (A?, B?)",
-        ("Intrinsics", "select_3") => "async A -> async B -> async C -> async (A?, B?, C?)",
-        ("Intrinsics", "select_4") => "async A -> async B -> async C -> async D -> async (A?, B?, C?, D?)",
-        ("Intrinsics", "select_5") => {
-            "async A -> async B -> async C -> async D -> async E -> async (A?, B?, C?, D?, E?)"
-        }
-        ("Intrinsics", "select_6") => {
+        (SELECT, "select_2") => "async A -> async B -> async (A?, B?)",
+        (SELECT, "select_3") => "async A -> async B -> async C -> async (A?, B?, C?)",
+        (SELECT, "select_4") => "async A -> async B -> async C -> async D -> async (A?, B?, C?, D?)",
+        (SELECT, "select_5") => "async A -> async B -> async C -> async D -> async E -> async (A?, B?, C?, D?, E?)",
+        (SELECT, "select_6") => {
             "async A -> async B -> async C -> async D -> async E -> async F -> async (A?, B?, C?, D?, E?, F?)"
         }
-        ("Intrinsics", "select_7") => {
+        (SELECT, "select_7") => {
             "async A -> async B -> async C -> async D -> async E -> async F -> async G \
              -> async (A?, B?, C?, D?, E?, F?, G?)"
         }
-        ("Intrinsics", "select_8") => {
+        (SELECT, "select_8") => {
             "async A -> async B -> async C -> async D -> async E -> async F -> async G -> async H \
              -> async (A?, B?, C?, D?, E?, F?, G?, H?)"
         }

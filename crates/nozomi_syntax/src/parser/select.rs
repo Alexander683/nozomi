@@ -1,8 +1,8 @@
 //! `select`, which waits for the first of several events and runs its arm.
-//! It becomes what a program could write itself:
+//! It becomes this, where only the compiler can write `select_2`:
 //!
 //! ```text
-//! let (a, b) = await Intrinsics.select_2 jobs.recv (Time.sleep time)
+//! let (a, b) = await select_2 jobs.recv (Time.sleep time)
 //! match move a with
 //!   | Some a -> match move a with …the arms with `<- jobs.recv`
 //!   | None -> match b.unwrap with …the arms with `<- Time.sleep time`
@@ -12,6 +12,9 @@ use super::*;
 
 /// The most events that the runtime can wait for at once.
 const MOST: usize = 8;
+
+/// Where the functions are that wait. A program can't write this name.
+pub const SELECT: &str = " select";
 
 /// What the names for the results of the events start with.
 pub const EVENT: &str = " event";
@@ -76,8 +79,7 @@ fn waits_for_one(events: Vec<Event>, span: &Span) -> Expr {
         0 => return e(ExprKind::Unit),
         1 => (bind(0), waits.remove(0)),
         _ => {
-            let intrinsics = e(ExprKind::Name("Intrinsics".into()));
-            let function = e(ExprKind::Field(Box::new(intrinsics), format!("select_{count}")));
+            let function = e(ExprKind::Field(Box::new(e(ExprKind::Name(SELECT.into()))), format!("select_{count}")));
             let waits = waits.into_iter().map(|value| Arg { label: None, value }).collect();
             let all = PatKind::Tuple((0..count).map(bind).collect());
             (Pat { kind: all, span: span.clone() }, e(ExprKind::Call(Box::new(function), waits)))
