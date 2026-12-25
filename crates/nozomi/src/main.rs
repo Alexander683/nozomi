@@ -62,7 +62,8 @@ nozomi check <file.nz>          look for errors: --canonical also shows what
 nozomi lint <file.nz>           the same, but a warning fails too: --pedantic
                                 adds stricter ones
 nozomi fix <file.nz>            make the fixes that need no decision
-nozomi explain <code>           explain an error, such as `use-after-move`
+nozomi explain <code>           explain an error, such as `use-after-move`:
+                                --last explains the last one you got
 nozomi guide                    how to write Nozomi, for an AI: a name, such as
                                 `Json`, shows a module of the library
 nozomi types <file.nz>          show the file with every type written out
