@@ -16,7 +16,7 @@ let main () =
 ```
 
 Often it is indentation: a block is two spaces further in than the line that
-starts it, and the arms of a `match` are four.
+starts it, and so are the arms of a `match`.
 
 A line with `if` needs `then`, and one with `match` needs `with`, also when their
 block starts on the next line. Only `return`, `fail`, `break` and `next` can have an

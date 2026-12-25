@@ -1,0 +1,20 @@
+/// One error for all the arms, and none for what is in them.
+let name (n: u32) =
+  match n with
+  | 0 -> "none"
+  | 1 ->
+    let text = "one"
+    text
+  | _ -> "many"
+
+let or_zero (n: u32?) : u32 =
+  let get = function
+  | Some n -> n
+  | None -> 0
+  get n
+
+let main () =
+  let shown = match or_zero (Some 1) with
+  | 1 -> name 1
+  | _ -> "?"
+  print shown

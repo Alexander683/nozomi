@@ -2,6 +2,7 @@
 //! where each function's type is known before it is used.
 
 use super::*;
+use crate::fix::{Applies, Edit, Fix};
 use crate::lanes;
 use crate::rust_crates::is_number;
 
@@ -869,7 +870,14 @@ impl<'a> Checker<'a> {
             self.expect(ret, &r, &def.body.span);
         } else {
             let span = last_expr_span(&def.body);
+            let lacks_ok = self.wrapper(ret, &body) == Some("Ok");
+            let known = self.errors.len();
             self.expect(ret, &body, &span);
+            if let Some(e) = self.errors.get_mut(known).filter(|_| lacks_ok) {
+                let mut edits = Vec::new();
+                put_in_ok(&def.body, &mut edits);
+                e.fix = Some(Fix { applies: Applies::Machine, edits });
+            }
             let is_main = def.name == "main";
             if def.ret.is_none() && (def.is_async || is_main) && self.is_future(&body) {
                 self.unused_future(&span, "run it with `await`: the function gives its result, not another future");
@@ -879,6 +887,29 @@ impl<'a> Checker<'a> {
         self.generics.pop();
         self.ret.pop();
         self.scopes.pop();
+    }
+}
+
+/// Writes an `Ok` around each value that a body can end with.
+fn put_in_ok(e: &Expr, edits: &mut Vec<Edit>) {
+    match &e.kind {
+        ExprKind::Block(stmts) => {
+            if let Some(Stmt::Expr(last)) = stmts.last() {
+                put_in_ok(last, edits);
+            }
+        }
+        ExprKind::If { then, else_: Some(or), .. } | ExprKind::IfLet { then, else_: Some(or), .. } => {
+            put_in_ok(then, edits);
+            put_in_ok(or, edits);
+        }
+        ExprKind::Match { arms, .. } => arms.iter().for_each(|arm| put_in_ok(&arm.body, edits)),
+        kind => {
+            let is_one_word =
+                matches!(kind, ExprKind::Name(_) | ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Tuple(_));
+            let (open, close) = if is_one_word { ("Ok ", "") } else { ("Ok (", ")") };
+            edits.push(Edit { span: e.span.start..e.span.start, new: open.into() });
+            edits.push(Edit { span: e.span.end..e.span.end, new: close.into() });
+        }
     }
 }
 
