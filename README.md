@@ -366,6 +366,23 @@ Any other editor that can start a language server needs three things: the comman
 
 The [issues](https://github.com/nozomi-lang/nozomi/issues) have the rest.
 
+## Why I Made This
+
+I've been designing this language for years. For most of that time I couldn't
+have built it: I was too young, and not a good enough programmer to write a
+compiler. So it stayed a design that I kept coming back to.
+
+When LLMs arrived, I started using it as a benchmark. I would give a model the
+design and see how much of it it could implement.
+
+In the meantime I took university courses, got some real-life experience, and
+learned a lot of what I'd been missing. At some point I stopped treating the
+language as a test and decided to build it properly. LLMs write most of the
+code, and I make the design decisions. I'm fully committed to it now.
+
+Nozomi is Japanese for "hope", which is a fair description of what the project
+was for most of its life.
+
 ## How It Is Made
 
 Most of the code was written by AI models. One person directs the design: what
