@@ -15,8 +15,8 @@
 //! (`nozomi_compiler::eval`); the arguments after the file go to `main`
 //! (D317). `nozomi ast <file.nz>` prints the AST, `nozomi tokens <file.nz>`
 //! the compiler's laid-out tokens. `run` type-checks first and refuses a
-//! program with type errors. A program that uses Rust crates is built and
-//! run instead: the interpreter can't call Rust.
+//! program with type errors. A program that uses Rust crates or `par for` is
+//! built and run instead: the interpreter can't call Rust, and has one thread.
 //!
 //! `nozomi run --check-unsafe <file.nz>` — run it in Miri, which finds wrong
 //! `unsafe` code (`nozomi_compiler::miri`).
@@ -259,7 +259,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
         report::count(type_errors.len());
         return ExitCode::FAILURE;
     }
-    if crates.is_used() || nozomi_compiler::must_build::must_build(&file) {
+    if crates.is_used() || facts.is_parallel || nozomi_compiler::must_build::must_build(&file) {
         return run_built(path, &source, &args[2..]);
     }
     match nozomi_compiler::build::check_to_run(path, &source) {
@@ -293,7 +293,8 @@ fn compiler_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// `run` for a program that the interpreter can't run, or that uses Rust.
+/// `run` for a program that the interpreter can't run, or not as fast as its
+/// `par for` asks for.
 fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
     let work = std::env::temp_dir().join(format!("nozomi-run-{}", std::process::id()));
     let program = work.join("program");

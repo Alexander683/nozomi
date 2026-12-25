@@ -312,6 +312,8 @@ pub struct Facts {
     pub variants: HashMap<Span, String>,
     /// The type each `m[k].push x` starts an entry with.
     pub map_entries: HashMap<Span, String>,
+    /// The program has a `par for`, which the interpreter runs on one core.
+    pub is_parallel: bool,
 }
 
 /// Every type the checker found, for the backends (`lower/`). Nodes are
@@ -430,6 +432,7 @@ pub struct Checker<'a> {
     generics: Vec<HashMap<String, Ty>>,
     /// `m[k].push x`: the type an entry starts as (D267).
     map_entries: Vec<(Span, Ty)>,
+    is_parallel: bool,
     /// How many values the variant about to be checked is given.
     variant_args: usize,
     jumps: Jumps,
@@ -471,6 +474,7 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
             }
         }
     }
+    facts.is_parallel = c.is_parallel;
     for (span, t) in std::mem::take(&mut c.map_entries) {
         match c.resolve(&t) {
             Ty::Con(n, _) if matches!(n.as_str(), "Vector" | "Map" | "String") => {
@@ -548,6 +552,7 @@ impl<'a> Checker<'a> {
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
+            is_parallel: false,
             variant_args: 0,
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),

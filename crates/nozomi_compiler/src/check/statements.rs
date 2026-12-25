@@ -105,6 +105,7 @@ impl<'a> Checker<'a> {
                 self.solve(false);
                 let outside = (self.par_depth, self.jumps, self.breaks);
                 if *par {
+                    self.is_parallel = true;
                     (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
                 } else {
                     self.jumps = self.jumps.in_loop();
