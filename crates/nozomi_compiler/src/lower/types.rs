@@ -42,7 +42,14 @@ impl<'a> Lowerer<'a> {
     pub(super) fn ty_with(&mut self, t: &check::Ty, s: &Subst) -> Ty {
         match t {
             check::Ty::Var(v) => s.vars.get(v).cloned().unwrap_or(Ty::Unit),
-            check::Ty::Param(p) => s.params.get(p).cloned().unwrap_or(Ty::Unit),
+            check::Ty::Param(p) => match (s.params.get(p), self.t.param_items.get(p).cloned()) {
+                (Some(t), _) => t.clone(),
+                (None, Some((of, name))) => {
+                    let of = self.ty_with(&check::Ty::Param(of), s);
+                    self.item_of(&of, &name)
+                }
+                (None, None) => Ty::Unit,
+            },
             check::Ty::Error => Ty::Unit,
             check::Ty::Tuple(ts) if ts.is_empty() => Ty::Unit,
             check::Ty::Tuple(ts) => {
@@ -108,6 +115,16 @@ impl<'a> Lowerer<'a> {
             }
         }
     }
+    /// What the `impl` for the type `of` says its `Item` is.
+    fn item_of(&mut self, of: &Ty, name: &str) -> Ty {
+        let (tn, args) = match of {
+            Ty::Named(n, args) => (n.as_str(), args.clone()),
+            _ => (builtin_name(of).unwrap_or_default(), builtin_args(of)),
+        };
+        let Some((imp, ty)) = self.t.items.get(&(tn.to_string(), name.to_string())).copied() else { return Ty::Unit };
+        let names = check::impl_args(imp).zip(args).chain([("Self".into(), of.clone())]).collect();
+        self.written(ty, &names)
+    }
     /// A written type, for the fields of `Ty::Named`.
     pub(super) fn written(&mut self, t: &Type, generics: &HashMap<String, Ty>) -> Ty {
         match t {
@@ -115,6 +132,9 @@ impl<'a> Lowerer<'a> {
                 let n = segments.join(".");
                 if let Some(t) = generics.get(&n) {
                     return t.clone();
+                }
+                if let Some(t) = generics.get(&segments[0]) {
+                    return segments[1..].iter().fold(t.clone(), |t, name| self.item_of(&t, name));
                 }
                 let args = args.iter().map(|a| self.written(a, generics)).collect();
                 if matches!(n.as_str(), "Rc" | "Arc") {
@@ -281,5 +301,27 @@ impl<'a> Lowerer<'a> {
             Some(t) => self.ty(&t),
             None => Ty::Unit,
         }
+    }
+}
+
+/// The name that an `impl` for a built-in type has it under.
+pub(super) fn builtin_name(t: &Ty) -> Option<&'static str> {
+    Some(match t {
+        Ty::Vector(_) => "Vector",
+        Ty::Map(..) => "Map",
+        Ty::Str => "String",
+        Ty::Option(_) => "Option",
+        Ty::Result(..) => "Result",
+        Ty::Int(n) | Ty::Float(n) => n,
+        Ty::Bool => "bool",
+        Ty::Char => "char",
+        _ => return None,
+    })
+}
+fn builtin_args(t: &Ty) -> Vec<Ty> {
+    match t {
+        Ty::Vector(t) | Ty::Option(t) => vec![(**t).clone()],
+        Ty::Map(a, b) | Ty::Result(a, b) => vec![(**a).clone(), (**b).clone()],
+        _ => vec![],
     }
 }

@@ -5,12 +5,33 @@ use super::*;
 
 /// The language's own traits that a program implements by hand, with the
 /// method each needs: `impl Drop for File` with `let drop &mut self = …`.
-const BY_HAND: [(&str, &str, Receiver, &str); 4] = [
+const BY_HAND: [(&str, &str, Receiver, &str); 3] = [
     ("Clone", "clone", Receiver::Ref, "Self"),
     ("Display", "fmt", Receiver::Ref, "String"),
     ("Drop", "drop", Receiver::RefMut, "()"),
-    ("Iterator", "next", Receiver::RefMut, ""),
 ];
+
+/// The language's traits that work as a program's own do.
+fn language_traits() -> &'static [Stmt] {
+    static TRAITS: std::sync::OnceLock<Vec<Stmt>> = std::sync::OnceLock::new();
+    TRAITS.get_or_init(|| {
+        let text = "trait Iterator\n  type Item\n  val next : &mut self -> Self.Item?\n";
+        let (mut file, errors) = nozomi_syntax::parser::parse_file(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        // These lines aren't in the program, so no error can show them.
+        for item in &mut file.items {
+            let Stmt::Trait(t) = item else { continue };
+            for item in &mut t.items {
+                match item {
+                    Stmt::Val(v) => v.span = NOWHERE,
+                    Stmt::Type(t) => t.span = NOWHERE,
+                    _ => {}
+                }
+            }
+        }
+        file.items
+    })
+}
 
 fn written(r: Option<Receiver>) -> &'static str {
     match r {
@@ -25,7 +46,15 @@ fn functions(items: &[Stmt]) -> impl Iterator<Item = &FnDef> {
     items.iter().filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns) } else { None }).flatten()
 }
 
+fn type_items(items: &[Stmt]) -> impl Iterator<Item = &TypeItem> {
+    items.iter().filter_map(|i| if let Stmt::Type(t) = i { Some(t) } else { None })
+}
+
 impl<'a> Checker<'a> {
+    pub(super) fn collect_language_traits(&mut self) {
+        self.collect(language_traits());
+    }
+
     pub(super) fn check_declared_once(&mut self, items: &'a [Stmt]) {
         let types = items.iter().filter_map(|i| match i {
             Stmt::Struct(s) => Some((&s.name, &s.span)),
@@ -55,6 +84,7 @@ impl<'a> Checker<'a> {
                 Stmt::Trait(t) => {
                     let vals = t.items.iter().filter_map(|i| if let Stmt::Val(v) = i { Some(v) } else { None });
                     self.once("in this trait", vals.map(|v| (&v.name, &v.span)));
+                    self.once("in this trait", type_items(&t.items).map(|t| (&t.name, &t.span)));
                     self.once("in this trait", functions(&t.items).map(|f| (&f.name, &f.span)));
                     self.check_trait(t);
                 }
@@ -118,6 +148,18 @@ impl<'a> Checker<'a> {
         if supers.contains(&t.name) {
             self.error("type-mismatch", &t.span, format!("the trait `{}` builds on itself", t.name));
         }
+        for item in type_items(&t.items).filter(|i| i.ty.is_some()) {
+            let message = format!("each `impl` says what `{}` is, not the trait", item.name);
+            self.error("type-mismatch", &item.span, message);
+        }
+        for item in &t.items {
+            let Stmt::Val(v) = item else { continue };
+            if v.default && !functions(&t.items).any(|f| f.name == v.name) {
+                let message = format!("the default method `{}` has no body", v.name);
+                self.error("missing-method", &v.span, message).help =
+                    Some(format!("write `let {} … = …` for it, or remove `default`", v.name));
+            }
+        }
         for f in functions(&t.items) {
             if self.trait_val(&t.name, &f.name).is_none() {
                 let e =
@@ -135,6 +177,7 @@ impl<'a> Checker<'a> {
                 self.check_methods(imp, &tr, &given, &[(by_hand.1.to_string(), Some(by_hand.2), true)]);
                 continue;
             }
+            self.check_items(imp, &tr);
             let Some(info) = self.traits.get(&tr) else {
                 if !STD_TRAITS.contains(&tr.as_str()) {
                     self.error("unknown-name", &imp.span, format!("no trait named `{tr}`"));
@@ -160,6 +203,52 @@ impl<'a> Checker<'a> {
             let bodies = info.bodies.iter().filter(|b| !is_val(&b.name)).map(|b| (b.name.clone(), b.receiver, false));
             let methods: Vec<_> = vals.chain(bodies).collect();
             self.check_methods(imp, &tr, &given, &methods);
+        }
+    }
+
+    /// The `type` lines of an `impl` are those of its trait.
+    fn check_items(&mut self, imp: &'a ImplDef, tr: &str) {
+        let wanted = self.traits.get(tr).map_or(vec![], |t| t.types.clone());
+        let given: Vec<&TypeItem> = type_items(&imp.items).collect();
+        let of = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
+        for t in &wanted {
+            let Some(own) = given.iter().find(|g| g.name == t.name) else {
+                let message = format!("`impl {tr} for {of}` doesn't say what `{}` is", t.name);
+                self.error("missing-type", &imp.span, message).help = Some(format!("add `type {} = …` to it", t.name));
+                continue;
+            };
+            let mut names = HashMap::new();
+            self.new_params(&imp.bounds, &mut names, &imp.span);
+            for name in impl_args(imp).filter(|n| n.len() == 1) {
+                if !names.contains_key(&name) {
+                    let param = self.new_param(&name, Vec::new());
+                    names.insert(name, param);
+                }
+            }
+            let Some(ty) = &own.ty else { continue };
+            let ty = self.conv_type(ty, &names, &own.span);
+            for b in &t.bounds {
+                if self.implements(&ty, b) == Some(false) {
+                    let shown = self.show(&ty);
+                    let message = format!("`{}` must be `{b}`, and `{shown}` isn't", t.name);
+                    self.error("missing-impl", &own.span, message)
+                        .notes
+                        .push((t.span.clone(), "it says so here".into()));
+                }
+            }
+        }
+        for g in given {
+            if g.ty.is_none() {
+                let message = format!("`type {}` doesn't say which type it is", g.name);
+                self.error("missing-type", &g.span, message).help = Some(format!("write `type {} = …`", g.name));
+            } else if !wanted.iter().any(|t| t.name == g.name) && !STD_TRAITS.contains(&tr) {
+                self.error("unknown-name", &g.span, format!("the trait `{tr}` has no type `{}`", g.name));
+            }
+            let first = self.items.get(&(of.clone(), g.name.clone()));
+            if let Some((first, _)) = first.filter(|(first, _)| !std::ptr::eq(*first, imp)) {
+                let first = first.span.clone();
+                self.twice(&g.name, &format!("for `{of}`"), &g.span, &first);
+            }
         }
     }
 
@@ -201,7 +290,6 @@ impl<'a> Checker<'a> {
         let ret = match *ret {
             "Self" => self_ty.clone(),
             "()" => Ty::Tuple(vec![]),
-            "" => Ty::Con("Option".into(), vec![self.fresh(Kind::Any, &def.span)]),
             name => Ty::Con(name.into(), vec![]),
         };
         self.expect(&ret, given, &def.span);

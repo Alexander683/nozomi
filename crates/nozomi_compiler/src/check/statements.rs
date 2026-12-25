@@ -46,6 +46,7 @@ impl<'a> Checker<'a> {
             | Stmt::Enum(_)
             | Stmt::Impl(_)
             | Stmt::Trait(_)
+            | Stmt::Type(_)
             | Stmt::Decl { .. }
             | Stmt::Mod { .. }
             | Stmt::Use { .. }

@@ -1,0 +1,46 @@
+/// `type Item` in a trait: each `impl` says what it is.
+trait Container
+  type Item: Display
+  val first : &self -> Self.Item
+  val put : &mut self -> Self.Item -> ()
+  default val twice : &self -> (Self.Item, Self.Item)
+  let twice &self = (self.first, self.first)
+
+struct Stack<T>
+  items: Vector<T>
+
+impl<T: Clone + Display> Container for Stack<T>
+  type Item = T
+  let first &self = self.items[0].clone
+  let put &mut self item = self.items.push item
+
+struct Counter
+  n: u32
+
+impl Container for Counter
+  type Item = u32
+  let first &self = self.n
+  let put &mut self n =
+    self.n += n
+
+let show<C: Container> (c: &C) : C.Item =
+  print "first #{c.first}"
+  let (a, b) = c.twice
+  print "both #{a} #{b}"
+  a
+
+let add_all<C: Container<Item = u32>> (c: &mut C) (extra: u32) =
+  let n = c.first + extra
+  c.put n
+
+let main () =
+  let mut counter = Counter { n: 4 }
+  let n = show counter
+  print (n + 1)
+  add_all (&mut counter) 10
+  print (show counter)
+  let mut names = Stack { items: ["ana", "leo"] }
+  names.put "kai"
+  let who = show names
+  print who.len
+  print names.items.len

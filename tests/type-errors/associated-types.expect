@@ -1,0 +1,15 @@
+error[type-mismatch]: each `impl` says what `Size` is, not the trait
+error[missing-type]: `impl Container for A` doesn't say what `Item` is
+error[missing-impl]: `Item` must be `Eq`, and `f64` isn't
+error[unknown-name]: the trait `Container` has no type `Other`
+error[type-mismatch]: expected `u32`, found `String`
+error[unknown-type]: `T` has no type `Itm`
+error[unknown-type]: `T` has no type `Item`
+error[type-mismatch]: expected `u32`, found `T.Item`
+error[missing-type]: `type Item` doesn't say which type it is
+error[duplicate-name]: `Item` is declared twice for `E`
+error[type-mismatch]: expected `String`, found `u32`
+error[type-mismatch]: expected `String?`, found `u32?`
+error[type-mismatch]: the `Item` of `D` is `String`, but it must be `u32` here
+error[type-mismatch]: expected `u32`, found `String`
+error[missing-impl]: `Vector<String>` doesn't implement `Container`, which this call needs (`T: Container`)

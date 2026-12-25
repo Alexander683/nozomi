@@ -160,15 +160,7 @@ impl Parser<'_> {
                     p.val_or_skip(start, default)
                 }))
             }
-            K::Kw(Keyword::Type) | K::Kw(Keyword::Distinct) => {
-                self.node(NodeKind::TypeAlias, |p| {
-                    while !p.at_line_end() && !p.eat_p(Punct::Assign) {
-                        p.bump();
-                    }
-                    p.node(NodeKind::Type, |p| p.skip_line());
-                });
-                Ok(Stmt::Decl { kind: "type", span: self.span_from(start) })
-            }
+            K::Kw(Keyword::Type) => self.node(NodeKind::TypeAlias, |p| p.type_item(start)),
             K::Ident if self.text() == "select" && self.peek_at(1).kind == K::Indent => {
                 // `select` arms (M9, concurrency): not run by the interpreter.
                 self.node(NodeKind::SelectStmt, |p| {

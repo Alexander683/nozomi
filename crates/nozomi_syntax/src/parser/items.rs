@@ -80,12 +80,12 @@ impl Parser<'_> {
                     if self.eat_p(Punct::Colon) {
                         self.ty_atom()?;
                     }
-                    out.push(Bound { param, traits: Vec::new() });
+                    out.push(Bound { param, traits: Vec::new(), items: Vec::new() });
                 }
                 K::Ident => {
                     let param = self.bump_text();
-                    let traits = self.trait_list();
-                    out.push(Bound { param, traits });
+                    let (traits, items) = self.trait_list()?;
+                    out.push(Bound { param, traits, items });
                 }
                 _ => {
                     self.bump();
@@ -95,17 +95,23 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// `: Shape + Std.Display`, up to a comma, a `>` or the end of the line. A
-    /// trait may have arguments (`Iterator<Item = u32>`), which it skips.
-    pub(super) fn trait_list(&mut self) -> Vec<String> {
-        let (mut traits, mut depth, mut is_new) = (Vec::<String>::new(), 0, true);
+    /// `: Shape + Iterator<Item = u32>`, up to a comma, a `>`, an `=` or the
+    /// end of the line: the traits, and the types they are given.
+    pub(super) fn trait_list(&mut self) -> PResult<(Vec<String>, Vec<(String, Type)>)> {
+        let (mut traits, mut items, mut depth, mut is_new) = (Vec::<String>::new(), Vec::new(), 0, true);
         if !self.eat_p(Punct::Colon) {
-            return traits;
+            return Ok((traits, items));
         }
         loop {
             match self.kind() {
                 K::P(Punct::Lt) => depth += 1,
-                K::P(Punct::Gt | Punct::Comma) if depth == 0 => break,
+                K::P(Punct::Gt | Punct::Comma | Punct::Assign) if depth == 0 => break,
+                K::Ident if depth == 1 && self.peek_at(1).kind == K::P(Punct::Assign) => {
+                    let name = self.bump_text();
+                    self.bump(); // =
+                    items.push((name, self.ty()?));
+                    continue;
+                }
                 K::P(Punct::Gt) => depth -= 1,
                 K::P(Punct::Plus) if depth == 0 => is_new = true,
                 K::Ident if depth == 0 => {
@@ -121,7 +127,19 @@ impl Parser<'_> {
             }
             self.bump();
         }
-        traits
+        Ok((traits, items))
+    }
+
+    /// `type Item: Eq` in a trait, `type Item = u32` elsewhere.
+    pub(super) fn type_item(&mut self, start: usize) -> PResult<Stmt> {
+        self.bump(); // type
+        let name = self.ident()?;
+        let generics = self.generic_names()?;
+        let (bounds, _) = self.trait_list()?;
+        let has_type = self.eat_p(Punct::Assign);
+        let is_distinct = has_type && self.eat_kw(Keyword::Distinct);
+        let ty = if has_type { Some(self.node(NodeKind::Type, |p| p.ty())?) } else { None };
+        Ok(Stmt::Type(TypeItem { name, generics, bounds, is_distinct, ty, span: self.span_from(start) }))
     }
 
     /// A `val` line, or, in a form not parsed yet, a skipped declaration.
@@ -332,7 +350,11 @@ impl Parser<'_> {
         self.bump(); // trait
         let name = self.ident()?;
         self.generic_names()?;
-        let supers = self.trait_list();
+        let at = self.peek().span.clone();
+        let (supers, given) = self.trait_list()?;
+        if !given.is_empty() {
+            self.error(at.start..self.peek().span.start, "a trait can't give a type to a trait it builds on yet");
+        }
         while !self.at_line_end() && self.kind() != K::Indent {
             self.bump();
         }

@@ -1,5 +1,6 @@
 //! Calls of functions, methods and variants.
 
+use super::types::builtin_name;
 use super::*;
 
 /// The `.name args` of `x |> .name args`, which the parser writes as a
@@ -644,17 +645,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         // Methods that the program or the library adds to a built-in type.
-        let builtin = match &base {
-            Ty::Vector(_) => Some("Vector"),
-            Ty::Map(..) => Some("Map"),
-            Ty::Str => Some("String"),
-            Ty::Option(_) => Some("Option"),
-            Ty::Result(..) => Some("Result"),
-            Ty::Int(n) | Ty::Float(n) => Some(*n),
-            Ty::Bool => Some("bool"),
-            Ty::Char => Some("char"),
-            _ => None,
-        };
+        let builtin = builtin_name(&base);
         if let Some(def) = builtin.and_then(|n| self.method_of(n, name)) {
             if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                 return self.function_value(f, want);

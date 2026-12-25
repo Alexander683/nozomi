@@ -748,7 +748,7 @@ impl Importer {
             if let Some(t) = &g.function {
                 let key = format!("function {}", self.shapes.len());
                 self.shapes.insert(key.clone(), written_type(t));
-                bounds.push(Bound { param: g.name.clone(), traits: vec![key] });
+                bounds.push(Bound { param: g.name.clone(), traits: vec![key], items: vec![] });
             }
         }
         let written = params[receiver.is_some() as usize..]
@@ -1176,7 +1176,7 @@ impl Importer {
             self.items.push(Stmt::Impl(ImplDef {
                 trait_name: None,
                 ty: written_type(&self_ty),
-                bounds: generics.into_iter().map(|param| Bound { param, traits: vec![] }).collect(),
+                bounds: generics.into_iter().map(|param| Bound { param, traits: vec![], items: vec![] }).collect(),
                 items: vec![Stmt::Fns { rec: false, fns: loops }],
                 span: self.span.clone(),
             }));
@@ -1396,7 +1396,7 @@ impl Importer {
         self.items.push(Stmt::Impl(ImplDef {
             trait_name: None,
             ty: written_type(&of),
-            bounds: params.into_iter().map(|param| Bound { param, traits: vec![] }).collect(),
+            bounds: params.into_iter().map(|param| Bound { param, traits: vec![], items: vec![] }).collect(),
             items: vec![Stmt::Fns { rec: false, fns }],
             span: self.span.clone(),
         }));

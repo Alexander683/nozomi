@@ -1,0 +1,13 @@
+trait Container
+  type Item
+  let again &self = self.first
+  let hidden &self = self.first
+
+struct Box
+  n: u32
+
+impl Container for Box
+  type Item = u32
+  let first &self = self.n
+
+let of n = Box { n }
