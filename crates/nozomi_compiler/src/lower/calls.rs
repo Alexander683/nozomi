@@ -182,7 +182,7 @@ impl<'a> Lowerer<'a> {
                     let x = self.expr(value, None);
                     let x = self.take(x);
                     self.cx.scopes = scopes;
-                    return x;
+                    return if args.is_empty() { x } else { self.call_value(x, args, span) };
                 }
                 match n.as_str() {
                     "Some" | "None" | "Ok" | "Err" => {

@@ -1,0 +1,6 @@
+7: error[data-race]: `add` changes `sum`, so the threads of this `par for` can't share it
+28: error[data-race]: `each_at_once` calls this function from several threads, so it can't change `sum`
+31: error[data-race]: `pass` calls this function from several threads, so it can't change `sum`
+35: error[data-race]: `each` calls this function from several threads, so it can't change `sum`
+42: error[use-after-move]: this function can be called more than once, but the first call moves `text`
+44: error[use-after-move]: this function can be called more than once, but the first call moves `other`

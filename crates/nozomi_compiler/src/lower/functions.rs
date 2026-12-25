@@ -22,7 +22,12 @@ pub(crate) fn is_script(def: &FnDef) -> bool {
 }
 
 impl<'a> Lowerer<'a> {
-    pub(super) fn program(&mut self, main: Option<&'a FnDef>, tests: &[&'a FnDef], roots: &[Root<'a>]) -> Program {
+    pub(super) fn program(
+        &mut self,
+        main: Option<&'a FnDef>,
+        tests: &[&'a FnDef],
+        roots: &[Root<'a>],
+    ) -> (Program, usize) {
         let mut p = Program { crates: self.crates.clone(), ..Program::default() };
         self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
         if let Some(main) = main {
@@ -36,6 +41,8 @@ impl<'a> Lowerer<'a> {
         let mut glue: HashMap<Ty, [Option<String>; 4]> = HashMap::new();
         let mut as_dyn = Vec::new();
         let mut roots = roots.iter();
+        // How many functions `main` needs.
+        let mut used = None;
         loop {
             while let Some(job) = self.jobs.pop() {
                 let f = self.function(job);
@@ -44,6 +51,7 @@ impl<'a> Lowerer<'a> {
             // After everything `main` needs.
             if let Some((self_name, def)) = roots.next() {
                 self.is_used = false;
+                used.get_or_insert(p.fns.len());
                 self.root(self_name.clone(), def);
                 continue;
             }
@@ -60,6 +68,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         p.fns.reverse();
+        let used = used.unwrap_or(p.fns.len());
         let mut i = 0;
         while i < self.types.len() {
             let ty = self.types[i].clone();
@@ -93,7 +102,7 @@ impl<'a> Lowerer<'a> {
         p.twins = std::mem::take(&mut self.twins);
         p.borrows = std::mem::take(&mut self.borrows);
         p.lent_types = self.crates.types.iter().filter(|t| t.1.lifetimes > 0).map(|t| t.0.clone()).collect();
-        p
+        (p, used)
     }
 
     fn main(&mut self, main: &'a FnDef) -> (String, Vec<MainArg>) {
@@ -423,6 +432,7 @@ impl<'a> Lowerer<'a> {
             span: def.span.clone(),
             lending: Lending::default(),
             closures: Closures::default(),
+            functions: HashMap::new(),
             own_fields: match &def.listed_self {
                 Some(crate::ast::ListedSelf { fields: Some(fields), span }) => {
                     OwnFields::Listed(fields.clone(), span.clone())

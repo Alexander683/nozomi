@@ -203,7 +203,8 @@ pub enum RustTy {
     Range(Box<RustTy>),
     /// A parameter that takes a range with or without its end.
     AnyRange(Box<RustTy>),
-    Fn(Vec<RustTy>, Box<RustTy>),
+    /// `true`: it may change what is around it, as an `FnMut` that isn't kept can.
+    Fn(Vec<RustTy>, Box<RustTy>, bool),
     /// An error that is only a message in Nozomi: `Box<dyn Error>`.
     Error,
     /// A type of a crate, `Rust.regex.Match`, or one of the program.
@@ -368,9 +369,9 @@ impl RustTy {
             Tuple(ts) => Tuple(ts.iter().map(f).collect()),
             Named(n, ts) => Named(n.clone(), ts.iter().map(f).collect()),
             Assoc(n, ts) => Assoc(n.clone(), ts.iter().map(f).collect()),
-            Fn(ps, r) => {
+            Fn(ps, r, changes) => {
                 let r = one(r);
-                Fn(ps.iter().map(f).collect(), r)
+                Fn(ps.iter().map(f).collect(), r, *changes)
             }
         }
     }
@@ -393,7 +394,7 @@ impl RustTy {
             }
             Result(a, b) | Map(a, b) => vec![a, b],
             Tuple(ts) | Named(_, ts) | Assoc(_, ts) => ts.iter().collect(),
-            Fn(ps, r) => ps.iter().chain([&**r]).collect(),
+            Fn(ps, r, _) => ps.iter().chain([&**r]).collect(),
         }
     }
     pub fn any(&self, test: &impl Fn(&RustTy) -> bool) -> bool {

@@ -1,0 +1,110 @@
+// A function that changes something can only be in one place at a time.
+let both (f: u32 -> ()) (g: u32 -> ()) =
+  f 1
+  g 2
+
+let each (xs: &Vector<u32>) (f: u32 -> ()) =
+  for x in xs
+    f x
+
+let given_twice () =
+  let mut sum: u32 = 0
+  let add = fun x ->
+    sum += x
+  both add add
+  print sum
+
+// The caller uses the variable while it is changed.
+let used_too () =
+  let mut xs: Vector<u32> = [1, 2]
+  each xs fun x ->
+    xs.push x
+  let mut sum: u32 = 0
+  let add = fun x ->
+    sum += x
+  each xs add
+  print sum
+  add 1
+
+let two_names () =
+  let mut sum: u32 = 0
+  let add = fun (x: u32) ->
+    sum += x
+  let more = add
+  more 1
+  add 1
+  print sum
+
+// `share` can't, because of what one of its callers gives it.
+let share (f: u32 -> ()) = both f f
+let pass (f: u32 -> ()) = share f
+let through_others () =
+  let mut sum: u32 = 0
+  share fun x -> print x
+  pass fun x ->
+    sum += x
+  let add = fun x ->
+    sum += x
+  share add
+  print sum
+
+let keep_and_use (f: u32 -> ()) =
+  let g = move fun (x: u32) -> f (x + 1)
+  g 1
+  f 2
+let taken () =
+  let mut all = []
+  keep_and_use fun x -> all.push x
+  print "#{all:?}"
+
+let around_it (f: u32 -> ()) =
+  let more = fun (x: u32) -> f (x + 1)
+  both more more
+let taken_around () =
+  let mut last: u32 = 0
+  around_it fun x ->
+    last = x
+  print last
+
+// Both tasks would change it.
+let async wait (f: u32 -> ()) =
+  f 1
+let async tasks (f: u32 -> ()) =
+  await Task.scope fun tasks ->
+    tasks.spawn (wait f)
+    tasks.spawn (wait f)
+let async rounds (f: u32 -> ()) =
+  await Task.scope fun tasks ->
+    for _ in &["a", "b"]
+      tasks.spawn (wait f)
+let async in_tasks () =
+  let mut sum: u32 = 0
+  await tasks fun x ->
+    sum += x
+  await rounds fun x ->
+    sum += x
+  await rounds fun x -> print x
+  print sum
+
+// One that owns something is moved.
+let owner () =
+  let text = "ab"
+  let f = move fun () -> text.len
+  let g = f
+  print (f () + g ())
+let once () =
+  let text = "ab"
+  let f = fun () -> drop text
+  f ()
+  f ()
+
+let async main () =
+  given_twice
+  used_too
+  two_names
+  through_others
+  taken
+  taken_around
+  await in_tasks
+  owner
+  once

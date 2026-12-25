@@ -30,6 +30,9 @@ let main () =
   print long.lock.value.len
 ```
 
+A function that changes a variable can't be called in a `par for` either, nor given to a
+function that calls it in one.
+
 A socket, a future or a value with a raw pointer stays on the thread that made
 it, so a `par for` can't use one at all.
 

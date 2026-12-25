@@ -1,0 +1,166 @@
+// A closure that changes a variable, given to functions of the program.
+struct Bag<T>
+  items: Vector<T>
+  seen: u32
+
+trait Visit
+  val visit : &self -> (u32 -> ()) -> ()
+
+struct Up
+  to: u32
+struct Down
+  from: u32
+
+impl Visit for Up
+  let visit &self f =
+    for x in 0..self.to
+      f x
+impl Visit for Down
+  let visit &self f =
+    let mut x = self.from
+    while x > 0
+      x -= 1
+      f x
+
+impl<T> Bag<T>
+  let each &self (f: &T -> ()) =
+    for item in self.items
+      f item
+  // The closure changes one field while the loop reads another.
+  let count &mut self =
+    visit_all self.items fun _ ->
+      self.seen += 1
+
+let visit_all<T> (items: &Vector<T>) (f: &T -> ()) =
+  for item in items
+    f item
+
+let each (xs: &Vector<u32>) (f: u32 -> ()) =
+  for x in xs
+    f x
+
+let first_inferred xs f = f xs[0]
+
+let twice (f: () -> ()) =
+  f ()
+  f ()
+
+// Passed on, also by a function that calls itself.
+let passed_on (xs: &Vector<u32>) (f: u32 -> ()) = each xs f
+let count_down (n: u32) (f: u32 -> ()) =
+  if n > 0 then
+    f n
+    count_down (n - 1) f
+let is_even (n: u32) (f: u32 -> ()) =
+  f n
+  if n > 0 then is_odd (n - 1) f
+and is_odd (n: u32) (f: u32 -> ()) =
+  if n > 0 then is_even (n - 1) f
+
+let ends (f: u32 -> u32) : u32 = f (f 1)
+let two (f: u32 -> ()) (g: u32 -> ()) =
+  f 1
+  g 2
+  f 3
+
+let add_to (sum: &mut u32) (xs: &Vector<u32>) =
+  each xs fun x ->
+    sum += x
+let add_moved (sum: &mut u32) (xs: &Vector<u32>) =
+  each xs move fun x ->
+    sum += x
+
+let on_any<T: Visit> (v: &T) (f: u32 -> ()) = v.visit f
+let on_dyn (v: &dyn Visit) (f: u32 -> ()) = v.visit f
+
+let show_it (x: u32) = print "it is #{x}"
+
+const SHOW_TWICE = fun (x: u32) -> print "twice #{x * 2}"
+
+let main () =
+  let xs: Vector<u32> = [1, 2, 3]
+  let mut sum: u32 = 0
+  each xs fun x ->
+    sum += x
+  print sum
+  let mut seen = []
+  each xs fun x ->
+    seen.push x
+  first_inferred xs fun x ->
+    seen.push x
+  print "#{seen:?}"
+
+  passed_on xs fun x ->
+    sum += x
+  count_down 4 fun n ->
+    sum += n
+  is_even 5 fun n ->
+    seen.push n
+  print "#{sum} #{seen:?}"
+
+  // In a variable first, given to several calls, and called here too.
+  let mut total: u32 = 0
+  let add = fun x ->
+    total += x
+  each xs add
+  passed_on xs add
+  add 10
+  print total
+
+  // Nested, and one that only calls another.
+  let mut calls: u32 = 0
+  let note = fun () ->
+    calls += 1
+  each xs fun _ ->
+    twice fun () ->
+      note ()
+  print calls
+
+  // A local function that changes a variable.
+  let mut last: u32 = 0
+  let keep (x: u32) =
+    last = x
+  each xs keep
+  print last
+
+  let mut n: u32 = 0
+  let end = ends fun x ->
+    n += 1
+    x + n
+  print end
+  let mut a: u32 = 0
+  let mut b: u32 = 0
+  let to_a = fun x ->
+    a += x
+  two to_a fun x ->
+    b += x
+  print "#{a} #{b}"
+
+  // One that changes something and one that doesn't, for the same function.
+  two show_it fun x ->
+    b += x
+  two show_it show_it
+  two SHOW_TWICE show_it
+  SHOW_TWICE 5
+  print b
+
+  add_to &mut sum xs
+  add_moved &mut sum xs
+  print sum
+
+  let mut bag = Bag { items: ["a", "b"], seen: 0 }
+  let mut text = ""
+  bag.each fun item ->
+    text.push_str item
+  bag.count
+  print "#{text} #{bag.seen}"
+
+  let mut found = []
+  on_any (Up { to: 3 }) fun x ->
+    found.push x
+  on_dyn (dyn &Up { to: 2 }) fun x ->
+    found.push x
+  on_dyn (dyn &Down { from: 2 }) fun x ->
+    found.push x
+  on_dyn (dyn &Down { from: 1 }) show_it
+  print "#{found:?}"

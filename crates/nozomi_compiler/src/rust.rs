@@ -18,6 +18,7 @@ macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 mod convert;
 mod lifetimes;
 
+use crate::ownership::graph::is_late;
 use lifetimes::Lifetimes;
 
 const RUNTIME: &str = include_str!("runtime.rs");
@@ -304,18 +305,13 @@ impl<'a> Printer<'a> {
                 Some(name) => format!("{name}{}", angled(&generics(t))),
                 None => "()".into(),
             },
-            Ty::Fn(ps, r) => format!(
-                "dyn Sync + Fn({}) -> {}",
-                all(ps),
-                match &**r {
-                    // Rust has no way to say that a future lasts as long as the
-                    // function that gives it. The ownership check knows.
-                    Ty::Future(t) => format!("nz::Fut<'static, {}>", ty(t)),
-                    r => ty(r),
-                }
-            ),
+            Ty::Fn(ps, r) => format!("dyn Sync + {}", self.call_type("Fn", ps, r, lifetimes)),
             Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("{}({})", borrow(here), ty(t)),
             Ty::Ref(t) => format!("{}{}", borrow(here), ty(t)),
+            Ty::RefMut(of) if matches!(**of, Ty::Fn(..)) => {
+                let Ty::Fn(ps, r) = &**of else { unreachable!() };
+                format!("{}mut (dyn {})", borrow(here), self.call_type("FnMut", ps, r, lifetimes))
+            }
             Ty::RefMut(t) if self.program.holds(t) => {
                 format!("{}mut {}", borrow(lifetimes.lent), self.ty_with(t, Lifetimes::all(lifetimes.behind)))
             }
@@ -389,6 +385,7 @@ impl<'a> Printer<'a> {
                 let args = m.params.iter().zip(params).enumerate().map(|(i, (given, needed))| match i {
                     0 if matches!(needed, Ty::Ref(_) | Ty::RefMut(_)) => "self".to_string(),
                     0 => "*self".to_string(),
+                    _ if matches!((given, needed), (Ty::Ref(_), Ty::RefMut(_))) => format!("&mut &*p{i}"),
                     _ if given == needed => format!("p{i}"),
                     _ => format!("&p{i}"),
                 });
@@ -1230,23 +1227,29 @@ impl{args} nz::Show for {name}{args} {{
             put!(self, "{f}(");
             self.list(xs);
         } else {
-            put!(self, "{{ ");
-            let names: Vec<String> = xs[1..].iter().map(|_| self.fresh("a")).collect();
-            for (x, n) in xs[1..].iter().zip(&names) {
-                self.declare_borrowed(x);
-                put!(self, "let {n} = ");
-                self.expr(x);
-                put!(self, "; ");
-            }
+            let names = self.early(&xs[1..]);
             put!(self, "{f}(");
             self.expr(&xs[0]);
-            put!(self, ", {}", names.iter().map(|n| format!("{n}, ")).collect::<String>());
+            put!(self, ", {names}");
         }
         if let Some(span) = at {
             let at = self.at(span);
             put!(self, "{at}");
         }
         put!(self, "){}", if early { " }" } else { "" });
+    }
+
+    /// Opens a block with a name for each argument, and gives the names.
+    fn early(&mut self, xs: &[Expr]) -> String {
+        put!(self, "{{ ");
+        let names: Vec<String> = xs.iter().map(|_| self.fresh("a")).collect();
+        for (x, n) in xs.iter().zip(&names) {
+            self.declare_borrowed(x);
+            put!(self, "let {n} = ");
+            self.expr(x);
+            put!(self, "; ");
+        }
+        names.iter().map(|n| format!("{n}, ")).collect()
     }
 
     /// What a `let` borrows lives as long as its variable (as `lasts` says in
@@ -1524,11 +1527,17 @@ impl{args} nz::Show for {name}{args} {{
             }
             Kind::Call(f, xs) => self.call(f, xs, None),
             Kind::CallValue(f, xs) => {
+                let early = if is_late(f, xs) { Some(self.early(xs)) } else { None };
                 put!(self, "(");
                 self.expr(f);
                 put!(self, ")(");
-                self.list(xs);
-                put!(self, ")");
+                match &early {
+                    Some(names) => put!(self, "{names}) }}"),
+                    None => {
+                        self.list(xs);
+                        put!(self, ")");
+                    }
+                }
             }
             Kind::Std(n, xs) => self.std(n, xs, e),
             Kind::Limit(n) => match &e.ty {

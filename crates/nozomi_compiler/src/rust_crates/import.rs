@@ -563,7 +563,7 @@ impl Importer {
                 let inputs = inputs.iter().filter_map(|i| i.items().get(1));
                 let ps = inputs.map(|t| self.ty(t, scope)).collect::<Result<_, _>>()?;
                 let ret = sig.has("output").map_or(Ok(RustTy::Unit), |t| self.ty(t, scope))?;
-                RustTy::Fn(ps, ret.boxed())
+                RustTy::Fn(ps, ret.boxed(), false)
             }
             other => return Err(format!("it uses a type Nozomi doesn't have ({other})")),
         })
@@ -692,6 +692,13 @@ impl Importer {
                 "Box" => match *next()? {
                     RustTy::Error => RustTy::Error,
                     RustTy::Text(_) | RustTy::Slice(_) => return Err("it uses a boxed slice".into()),
+                    // `Box<dyn FnMut()>` is `Box<dyn FnMut() + 'static>`.
+                    RustTy::Fn(ps, r, changes) => {
+                        let is_lent = dyn_inside(path)
+                            .and_then(|d| d.has("lifetime"))
+                            .is_some_and(|l| l.str() != Some("'static"));
+                        RustTy::Box(RustTy::Fn(ps, r, changes && (scope.is_result || is_lent)).boxed())
+                    }
                     t => RustTy::Box(t.boxed()),
                 },
                 "Cow" => match *next()? {
@@ -936,7 +943,9 @@ impl Importer {
                         Some(t) => self.ty(t, scope)?,
                         None => RustTy::Unit,
                     };
-                    return Ok(Some(RustTy::Fn(ps, ret.boxed())));
+                    // One that lasts forever can't borrow a variable to change it.
+                    let is_kept = !scope.is_result && is_static(bounds);
+                    return Ok(Some(RustTy::Fn(ps, ret.boxed(), b.trait_ != "Fn" && !is_kept)));
                 }
                 "IntoIterator" | "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" => {
                     let constraints =
@@ -2142,9 +2151,13 @@ fn dyn_inside(path: &Json) -> Option<&Json> {
     path.has("args")?.get("angle_bracketed")?.get("args")?.items().first()?.get("type")?.get("dyn_trait")
 }
 
+fn is_static(bounds: &[&Json]) -> bool {
+    bounds.iter().any(|b| b.get("outlives").and_then(Json::str) == Some("'static"))
+}
+
 /// How text is passed for a type parameter with these bounds.
 fn text_as(bounds: &[&Json], in_result: bool) -> TextAs {
-    let forever = bounds.iter().any(|b| b.get("outlives").and_then(Json::str) == Some("'static"));
+    let forever = is_static(bounds);
     let modifier =
         |b: &&Json| b.get("trait_bound").and_then(|b| b.get("modifier")).and_then(Json::str) == Some("maybe");
     if bounds.iter().any(modifier) {
@@ -2232,10 +2245,12 @@ pub fn written_type(t: &RustTy) -> Type {
         RustTy::Ref(mutable, t) => Type::Ref { mutable: *mutable, inner: Box::new(written_type(t)) },
         RustTy::Map(k, v) => path("Map", vec![written_type(k), written_type(v)]),
         RustTy::Range(t) | RustTy::AnyRange(t) => path("Range", vec![written_type(t)]),
-        RustTy::Fn(ps, r) if ps.is_empty() => {
+        RustTy::Fn(ps, r, _) if ps.is_empty() => {
             Type::Fn { params: vec![Type::Tuple(vec![])], ret: Box::new(written_type(r)) }
         }
-        RustTy::Fn(ps, r) => Type::Fn { params: ps.iter().map(written_type).collect(), ret: Box::new(written_type(r)) },
+        RustTy::Fn(ps, r, _) => {
+            Type::Fn { params: ps.iter().map(written_type).collect(), ret: Box::new(written_type(r)) }
+        }
         RustTy::Error => path("Error", vec![]),
         RustTy::Named(n, args) => path(n, args.iter().map(written_type).collect()),
         RustTy::Twin(Ty::Named(n, _)) => path(n, vec![]),

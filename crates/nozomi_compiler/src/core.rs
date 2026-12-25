@@ -12,6 +12,7 @@
 
 use crate::ast::{BinOp, Span};
 use crate::check::CheckError;
+use crate::lower::source_name;
 use crate::rust_crates::{Crates, RustFn, RustTy};
 use crate::Whole;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -344,6 +345,60 @@ pub struct Function {
     pub lending: Lending,
     pub closures: Closures,
     pub own_fields: OwnFields,
+    /// Its variables and parameters that are functions, if those can't be copied.
+    pub functions: HashMap<String, FnValue>,
+}
+
+/// A function value that is no plain borrow of what it uses. `lower/changing.rs` finds
+/// them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FnValue {
+    /// What it changes when it is called: a variable around it, and where.
+    pub changes: Option<(String, Span)>,
+    /// The parameters of the function around it that it calls, and that change something,
+    /// and the calls that give those.
+    pub calls: BTreeSet<usize>,
+    pub givers: Vec<Giver>,
+    /// What a call moves, so that there can be only one: a variable around it, and where.
+    pub moves: Option<(String, Span)>,
+    /// Does it have something that can't be copied, as a `move fun` can?
+    pub owns: bool,
+}
+
+impl FnValue {
+    /// Can only one place at a time have it?
+    pub fn is_changing(&self) -> bool {
+        self.changes.is_some() || !self.calls.is_empty()
+    }
+    /// Is it moved, and not copied?
+    pub fn is_moved(&self) -> bool {
+        self.is_changing() || self.moves.is_some() || self.owns
+    }
+}
+
+/// An argument that is a function which changes something.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Giver {
+    /// The function that is called with it.
+    pub to: String,
+    pub at: Span,
+    pub changes: (String, Span),
+}
+
+impl Giver {
+    /// This function can't do what `to` does with it. The error is at the change, if that
+    /// is written in the call.
+    pub fn error(&self, code: &'static str, does: &str) -> CheckError {
+        let to = source_name(&self.to).map_or("this".into(), |name| format!("`{name}`"));
+        let (what, changed_at) = &self.changes;
+        let is_inside = self.at.start <= changed_at.start && changed_at.end <= self.at.end;
+        let message = format!("{to} {does}, so it can't change {what}");
+        let mut e = CheckError::new(code, if is_inside { changed_at } else { &self.at }, message);
+        if !is_inside {
+            e.notes.push((changed_at.clone(), format!("it changes {what} here")));
+        }
+        e
+    }
 }
 
 /// The fields of `self` that a call of a method borrows.

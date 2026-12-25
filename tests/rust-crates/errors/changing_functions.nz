@@ -1,0 +1,22 @@
+use Rust.shapes.apply
+use Rust.std.thread.spawn
+
+/// Rust calls these from several threads, or while they run already.
+let shared () =
+  let mut sum: i32 = 0
+  let small: Vector<i32> = [1, 2]
+  let all = apply small fun n ->
+    sum += n
+    n + 1
+  print "#{all:?} #{sum}"
+
+let in_a_thread () =
+  let mut done = false
+  let thread = spawn fun () ->
+    done = true
+  thread.join |> .unwrap
+  print done
+
+let main () =
+  shared
+  in_a_thread

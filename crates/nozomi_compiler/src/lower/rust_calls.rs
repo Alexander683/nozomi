@@ -134,7 +134,7 @@ impl<'a> Lowerer<'a> {
             RustTy::Box(t) | RustTy::Impl(t) | RustTy::Ref(_, t) => self.plain(t, span),
             RustTy::Number(n) => Ty::Named(n.clone(), vec![]),
             RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(bx(self.plain(t, span))),
-            RustTy::Fn(ps, r) => {
+            RustTy::Fn(ps, r, _) => {
                 let ps = ps.iter().map(|p| self.taken(p, span)).collect();
                 Ty::Fn(ps, bx(self.plain(r, span)))
             }
@@ -242,7 +242,7 @@ impl<'a> Lowerer<'a> {
             RustTy::Result(a, b) => Ty::Result(bx(self.taken(a, span)), bx(self.taken(b, span))),
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.taken(t, span)).collect()),
             RustTy::Box(t) | RustTy::Impl(t) => self.taken(t, span),
-            RustTy::Fn(ps, r) => {
+            RustTy::Fn(ps, r, _) => {
                 let ps = ps.iter().map(|p| {
                     if p.any(&|t| matches!(t, RustTy::Ref(true, t) if !t.is_same())) {
                         self.unsupported(span, "a function from Rust that changes text or a list");
@@ -283,7 +283,7 @@ impl<'a> Lowerer<'a> {
                     self.mut_of_value(x)
                 }
             }
-            RustTy::Fn(_, ret) => {
+            RustTy::Fn(_, ret, _) => {
                 if ret.holds_borrow() {
                     self.unsupported(span, "a function that returns a borrow to Rust");
                 }

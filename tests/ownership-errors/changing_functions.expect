@@ -1,0 +1,12 @@
+14: error[borrow-conflict]: `add` changes `sum`, so it can't be in two places at once
+21: error[borrow-conflict]: `xs` is still borrowed, so it can't be changed or moved here
+26: error[borrow-conflict]: `sum` is still borrowed with `&mut`, so it can't be used here
+35: error[use-after-move]: `add` changes `sum`, so it was moved, and can't be used here
+45: error[borrow-conflict]: `pass` has this function in two places at once, so it can't change `sum`
+48: error[borrow-conflict]: `share` has this function in two places at once, so it can't change `sum`
+57: error[borrow-conflict]: `keep_and_use` has this function in two places at once, so it can't change `all`
+66: error[borrow-conflict]: `around_it` has this function in two places at once, so it can't change `last`
+83: error[borrow-conflict]: `tasks` has this function in two places at once, so it can't change `sum`
+85: error[borrow-conflict]: `rounds` has this function in two places at once, so it can't change `sum`
+94: error[use-after-move]: `f` was moved, so it can't be used here
+99: error[use-after-move]: `f` moves `text`, so it can be used only once

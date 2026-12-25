@@ -283,6 +283,11 @@ fn ownership_mistakes_get_the_right_errors() {
     each_program("tests/ownership-errors", fails_as_it_should);
 }
 
+#[test]
+fn what_cant_be_built_yet_is_an_error() {
+    each_program("tests/build-errors", fails_as_it_should);
+}
+
 /// Build a program and compare its errors with its `.expect`. `nozomi check`
 /// finds the same ones.
 fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {

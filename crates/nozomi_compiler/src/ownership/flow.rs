@@ -3,7 +3,7 @@
 use super::graph::{Act, Body, Capture, From, Given, Graph, How, Local, Node, Origin, Place, Step, Uses};
 use crate::ast::Span;
 use crate::check::CheckError;
-use crate::core::{Closures, Kept, Lending};
+use crate::core::{Closures, Kept, Lending, Ty};
 use crate::fix::{Applies, Fix};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
@@ -615,7 +615,9 @@ impl<'a> Flow<'a> {
         borrows.extend(there);
         for b in borrows {
             let (of, mutable) = self.borrowed(b);
-            if b == i || how == Use::Look && !mutable || !conflicts(of, &place, how) {
+            // A task can still have the `&mut` that the last round of a loop made here.
+            let is_itself = b == i && !(mutable && here.contains(&b));
+            if is_itself || how == Use::Look && !mutable || !conflicts(of, &place, how) {
                 continue;
             }
             if !self.reported.insert((b, place.local)) {
@@ -681,6 +683,10 @@ impl<'a> Flow<'a> {
     fn check_moved(&mut self, i: usize, place: &Place, state: &State, overlaps: impl Fn(&Place, &Place) -> bool) {
         for &m in &state.moved {
             if overlaps(self.moved_place(m), place) && self.reported.insert((m, usize::MAX)) {
+                if matches!(self.locals[place.local].ty.strip(), Ty::Fn(..)) {
+                    self.function_moved(i, m, place);
+                    return;
+                }
                 let message = format!("{} was moved, so it can't be used here", self.name(place));
                 let e = CheckError {
                     notes: self.note(m, i, "it was moved here"),
@@ -692,6 +698,42 @@ impl<'a> Flow<'a> {
                 return;
             }
         }
+    }
+
+    /// A function that changes something, or that owns something, isn't copied.
+    fn function_moved(&mut self, i: usize, moved: usize, place: &Place) {
+        let local = &self.locals[place.local];
+        if self.report_to_givers(i, place) {
+            return;
+        }
+        let (name, value) = (self.name(place), &local.function);
+        let message = match (&value.moves, &value.changes) {
+            (Some((what, _)), _) => format!("{name} moves {what}, so it can be used only once"),
+            (_, Some((what, _))) => format!("{name} changes {what}, so it was moved, and can't be used here"),
+            _ => format!("{name} was moved, so it can't be used here"),
+        };
+        let text = if value.moves.is_some() { "it is used here first" } else { "it was moved here" };
+        self.errors.push(CheckError {
+            notes: self.note(moved, i, text),
+            help: Some("make a second `fun`, or use only one name for it".into()),
+            ..CheckError::new("use-after-move", &self.nodes[i].span, message)
+        });
+    }
+
+    /// Is this only wrong because a call gives this parameter a function that changes
+    /// something? Then those calls are where the errors are.
+    fn report_to_givers(&mut self, i: usize, place: &Place) -> bool {
+        let function = &self.locals[place.local].function;
+        if function.changes.is_some() {
+            return false;
+        }
+        for giver in &function.givers {
+            let mut e = giver.error("borrow-conflict", "has this function in two places at once");
+            e.notes.push((self.nodes[i].span.clone(), "the second place is here".into()));
+            e.help = Some("give it a function that changes nothing, or count in an `Atomic`".into());
+            self.errors.push(e);
+        }
+        !function.givers.is_empty()
     }
 
     /// `eat names` with `names.clone`. A closure takes a variable without
@@ -808,13 +850,30 @@ impl<'a> Flow<'a> {
 
     fn conflict(&mut self, i: usize, borrow: usize, place: &Place, how: Use, is_here: bool) {
         let name = self.name(place);
+        if self.report_to_givers(i, place) {
+            return;
+        }
+        if let Some((what, _)) = &self.locals[place.local].function.changes {
+            self.errors.push(CheckError {
+                notes: self.note(borrow, i, "the first place is here"),
+                help: Some("do both in one `fun`, or count in an `Atomic`".into()),
+                ..CheckError::new(
+                    "borrow-conflict",
+                    &self.nodes[i].span,
+                    format!("{name} changes {what}, so it can't be in two places at once"),
+                )
+            });
+            return;
+        }
         let message = match how {
             Use::Look => format!("{name} is still borrowed with `&mut`, so it can't be used here"),
             _ => format!("{name} is still borrowed, so it can't be changed or moved here"),
         };
         let e = CheckError {
             notes: self.note(borrow, i, "it is borrowed here"),
-            help: Some(if is_here {
+            help: Some(if borrow == i {
+                "the last round of the loop still has it, so only one round can use it".into()
+            } else if is_here {
                 "finish using the borrow first, or copy what you need with `.clone`".into()
             } else {
                 "another branch keeps the borrow: make it only there, or copy what you need with `.clone`".to_string()

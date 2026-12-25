@@ -28,6 +28,7 @@ fn sources() -> Vec<(String, String)> {
         "examples",
         "tests/type-errors",
         "tests/ownership-errors",
+        "tests/build-errors",
         "tests/modules/shop",
         "tests/modules/shop/order",
         "tests/modules/bank",

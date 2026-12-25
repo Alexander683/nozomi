@@ -1,0 +1,11 @@
+// Functions that a built program has no type for yet.
+let make (n: u32) = fun (x: u32) -> x + n
+
+let main () =
+  let n: u32 = 3
+  let plain = if n > 2 then (fun (x: u32) -> x + 1) else (fun x -> x * 2)
+  let chosen = if n > 2 then (fun (x: u32) -> x + n) else (fun x -> x * n)
+  let mut f = fun (x: u32) -> x + 1
+  f = fun x -> x + 2
+  let more = make 1
+  print (plain 1 + chosen 1 + f 1 + more 1)

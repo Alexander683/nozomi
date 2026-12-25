@@ -141,8 +141,8 @@ impl Printer<'_> {
 
     /// The type of a parameter, with names for the lifetimes that matter.
     pub(super) fn param_type(&self, f: &Function, i: usize, t: &Ty) -> String {
-        if matches!(t, Ty::Ref(g) if matches!(**g, Ty::Fn(..))) {
-            return format!("&({})", self.function_type(f, i));
+        if matches!(t.strip(), Ty::Fn(..)) {
+            return self.function_type(f, i, t);
         }
         let names = self.names(f, i);
         let none = || "'_".to_string();
@@ -210,16 +210,26 @@ impl Printer<'_> {
 
     /// The type of a parameter that is a function. It is called either with
     /// borrows of the other parameters, which the closure may keep, or with any.
-    fn function_type(&self, f: &Function, i: usize) -> String {
-        let t = f.params[i].1.strip();
-        let Ty::Fn(params, ret) = t else { unreachable!() };
+    fn function_type(&self, f: &Function, i: usize, t: &Ty) -> String {
+        let Ty::Fn(params, ret) = t.strip() else { unreachable!() };
         if self.is_named(f, i, true) {
-            return self.ty_with(t, Lifetimes::all(&format!("'in{i}")));
+            return borrowed_function(t, |name| self.call_type(name, params, ret, Lifetimes::all(&format!("'in{i}"))));
         }
         if self.any_holds(params) && self.gives_borrow(ret) {
-            return format!("dyn Sync + {}", self.lending_call("Fn", params, ret));
+            return borrowed_function(t, |name| self.lending_call(name, params, ret));
         }
         self.ty(t)
+    }
+    /// `Fn(u32) -> bool`, or an `FnMut`.
+    pub(super) fn call_type(&self, name: &str, params: &[Ty], ret: &Ty, lifetimes: Lifetimes) -> String {
+        let params: Vec<_> = params.iter().map(|t| self.ty_with(t, lifetimes)).collect();
+        let ret = match ret {
+            // Rust has no way to say that a future lasts as long as the
+            // function that gives it. The ownership check knows.
+            Ty::Future(t) => format!("nz::Fut<'static, {}>", self.ty_with(t, lifetimes)),
+            ret => self.ty_with(ret, lifetimes),
+        };
+        format!("{name}({}) -> {ret}", params.join(", "))
     }
     /// `for<'x> Fn(&'x Held<'x>) -> Held<'x>`: what comes out lasts as long as what
     /// goes in.
@@ -238,6 +248,15 @@ impl Printer<'_> {
             Ty::RefMut(t) => format!("&{outer} mut {}", self.ty_with(t, inner)),
             t => self.ty_with(t, inner),
         }
+    }
+}
+
+/// How a function is lent to another one. `call` says what a call of an `Fn` or an
+/// `FnMut` takes and gives.
+pub(super) fn borrowed_function(t: &Ty, call: impl Fn(&str) -> String) -> String {
+    match t {
+        Ty::RefMut(_) => format!("&mut (dyn {})", call("FnMut")),
+        _ => format!("&(dyn Sync + {})", call("Fn")),
     }
 }
 

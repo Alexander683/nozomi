@@ -16,6 +16,7 @@ mod futures;
 pub(crate) use borrows::has_borrow;
 pub(crate) use functions::is_script;
 mod calls;
+mod changing;
 pub(crate) use calls::section;
 mod dyn_values;
 mod expressions;
@@ -313,8 +314,11 @@ fn lower_from<'a>(
         l.changed_names.clear();
         l.types.clear();
         l.counter = 0;
-        let program = l.program(main, &tests, &roots);
+        let (mut program, used) = l.program(main, &tests, &roots);
         if !l.changed {
+            if l.errors.is_empty() {
+                l.find_changing(&mut program, used);
+            }
             l.errors.sort_by_key(|e| e.span.start);
             l.errors.dedup_by(|a, b| a.span == b.span && a.message == b.message);
             if !l.errors.is_empty() {

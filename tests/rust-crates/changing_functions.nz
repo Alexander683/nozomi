@@ -1,0 +1,27 @@
+use Rust.shapes.apply
+use Rust.shapes.counter
+use Rust.shapes.each
+
+/// Functions that change something, given to Rust, or made there.
+let twice (f: () -> u32) = f () + f ()
+
+let through (n: i32) (f: i32 -> ()) =
+  let done = each n f (fun text -> "#{text}!")
+  print done
+
+let main () =
+  let mut sum: i32 = 0
+  through 4 fun n ->
+    sum += n
+  let add = fun (n: i32) ->
+    sum += n
+  through 3 add
+  _ = each 2 add (fun text -> text)
+  add 100
+  through 1 print
+  print sum
+
+  let count = counter
+  print "#{twice count} #{count ()}"
+  let small: Vector<i32> = [1, 2]
+  print "#{apply small (fun n -> n * sum):?}"

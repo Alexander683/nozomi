@@ -34,7 +34,7 @@ fn owned(t: &RustTy) -> Ty {
         RustTy::Box(t) | RustTy::Impl(t) | RustTy::Ref(_, t) => owned(t),
         RustTy::Number(n) => Ty::Named(n.clone(), vec![]),
         RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(one(t)),
-        RustTy::Fn(ps, r) => Ty::Fn(ps.iter().map(owned).collect(), one(r)),
+        RustTy::Fn(ps, r, _) => Ty::Fn(ps.iter().map(owned).collect(), one(r)),
         RustTy::Error => Ty::Error,
         RustTy::Named(n, args) => Ty::Named(n.clone(), args.iter().map(owned).collect()),
         RustTy::Core(t) | RustTy::Twin(t) => t.clone(),
@@ -356,7 +356,7 @@ impl Printer<'_> {
             self.expr(b);
             return put!(self, ")");
         }
-        if let RustTy::Fn(ps, ret) = t {
+        if let RustTy::Fn(ps, ret, _) = t {
             let names: Vec<String> = ps.iter().map(|_| self.fresh("a")).collect();
             let moves = matches!(x.kind, Kind::Closure { moves: true, .. });
             let typed: Vec<String> = names.iter().zip(ps).map(|(n, t)| format!("{n}: {}", self.rust_ty(t))).collect();
@@ -557,7 +557,7 @@ impl Printer<'_> {
             RustTy::Tuple(ts) if ts.iter().all(|t| self.stays(t)) => x.to_string(),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.take(x, t)),
             RustTy::Box(t) if matches!(**t, RustTy::Fn(..)) => self.take(x, t),
-            RustTy::Fn(ps, r) => {
+            RustTy::Fn(ps, r, _) => {
                 let names: Vec<String> = (0..ps.len()).map(|i| format!("a{i}")).collect();
                 let given = |(x, t): (&String, &RustTy)| {
                     if t.holds_borrow() {

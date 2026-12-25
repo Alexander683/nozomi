@@ -1,0 +1,52 @@
+// Threads can't share a function that changes something.
+let direct () =
+  let mut sum: u32 = 0
+  let add = fun (x: u32) ->
+    sum += x
+  par for x in 0..3
+    add x
+  print sum
+
+let each_at_once (f: u32 -> ()) =
+  par for x in 0..3
+    f x
+let pass (f: u32 -> ()) = each_at_once f
+
+trait Each
+  val each : &self -> (u32 -> ()) -> ()
+struct Two
+  n: u32
+impl Each for Two
+  let each &self f =
+    par for x in 0..self.n
+      f x
+
+let through_others () =
+  let mut sum: u32 = 0
+  each_at_once fun x -> print x
+  each_at_once fun x ->
+    sum += x
+  let add = fun x ->
+    sum += x
+  pass add
+  let two = Two { n: 2 }
+  let any: &dyn Each = dyn &two
+  any.each fun x ->
+    sum = x
+  print sum
+
+// It can be called again, when the text is gone.
+let run (f: () -> ()) = f ()
+let gone () =
+  let text = "ab"
+  run fun () -> drop text
+  let other = "cd"
+  let sizes = [1, 2].map fun (n: u32) ->
+    drop other
+    n
+  print sizes.len
+
+let main () =
+  direct
+  through_others
+  gone

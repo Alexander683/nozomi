@@ -78,6 +78,12 @@ and `build` refuses is a bug here.
 body changes it, it becomes a `&mut`, and if the body keeps it, it is moved in.
 `lower/` runs again until nothing changes.
 
+A function is always passed as a borrow: a `&dyn Fn`, which several places and threads
+can share. If a call anywhere gives a parameter a closure that changes something,
+`lower/changing.rs` makes that parameter a `&mut dyn FnMut`. A function that can't have
+one, such as one with a `par for`, is no error by itself. The call that gives it such a
+closure is.
+
 ## If You Want to Change X, Start in Y
 
 | Change | Start in | Tests |

@@ -15,6 +15,8 @@ pub struct Local {
     pub holds: bool,
     /// Is it moved, and not copied?
     pub moves: bool,
+    /// What it is, if it is a function that can't be copied.
+    pub function: FnValue,
     /// The header of a part of a Vector.
     pub is_part: bool,
     /// The parts of it with a `drop` that can still use what they hold.
@@ -90,6 +92,7 @@ impl Local {
             ty: Ty::Unit,
             holds: true,
             moves: false,
+            function: FnValue::default(),
             is_part: false,
             drops: vec![],
             drop_uses: Uses::Part,
@@ -249,6 +252,7 @@ struct Loop {
 
 struct Builder<'a> {
     program: &'a Program,
+    function: &'a Function,
     fns: HashMap<&'a str, &'a Function>,
     types: HashMap<&'a Ty, &'a TypeDef>,
     /// What is known of `uses`.
@@ -300,6 +304,7 @@ pub fn build_open(p: &Program, f: &Function) -> Graph {
 fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
     let mut b = Builder {
         program: p,
+        function: f,
         fns: p.fns.iter().map(|f| (f.name.as_str(), f)).collect(),
         types: p.types.iter().map(|t| (&t.ty, t)).collect(),
         uses: HashMap::new(),
@@ -349,6 +354,11 @@ fn is_early(xs: &[Expr]) -> bool {
     xs.first().is_some_and(|x| matches!(x.kind, Kind::RefMut(_))) && !xs[1..].iter().all(is_simple)
 }
 
+/// Are the arguments worked out before `f`, which changes something, is borrowed?
+pub fn is_late(f: &Expr, xs: &[Expr]) -> bool {
+    matches!(f.kind, Kind::RefMut(_)) && !xs.iter().all(is_simple)
+}
+
 /// Everything else in a call can be worked out after `&mut xs`.
 fn is_simple(x: &Expr) -> bool {
     match &x.kind {
@@ -358,10 +368,15 @@ fn is_simple(x: &Expr) -> bool {
     }
 }
 
+/// Is it a `&mut` of a value? `lower/changing.rs` makes those of functions.
+fn is_mut_borrow(ty: &Ty) -> bool {
+    matches!(ty, Ty::RefMut(t) if !matches!(**t, Ty::Fn(..)))
+}
+
 /// Is it written in the call itself?
 fn is_closure(x: &Expr) -> bool {
     match &x.kind {
-        Kind::Ref(x) => is_closure(x),
+        Kind::Ref(x) | Kind::RefMut(x) => is_closure(x),
         kind => matches!(kind, Kind::Closure { .. }),
     }
 }
@@ -562,6 +577,10 @@ impl Builder<'_> {
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
         let local = self.local(source_name(name).map(String::from), ty);
+        if let Some(function) = self.function.functions.get(name) {
+            self.locals[local].moves |= function.is_moved();
+            self.locals[local].function = function.clone();
+        }
         self.names.insert(name.to_string(), local);
         self.scopes.last_mut().unwrap().locals.push(local);
         self.then(Act::Start(local), span);
@@ -719,9 +738,9 @@ impl Builder<'_> {
                 self.read(place, &e.ty, span)
             }
             // `fun` values that only borrow can be used again after a move.
-            Kind::Move(p) if matches!(p.ty, Ty::Fn(..)) => self.value(p),
-            Kind::Copy(p) => self.value(p),
-            Kind::Move(p) => {
+            Kind::Copy(p) | Kind::Move(p) if matches!(p.ty, Ty::Fn(..)) && !self.is_moved_function(p) => self.value(p),
+            Kind::Copy(p) if !matches!(p.ty, Ty::Fn(..)) => self.value(p),
+            Kind::Copy(p) | Kind::Move(p) => {
                 let place = self.place(p);
                 let value = self.holds(&p.ty).then(|| self.load(place.clone(), span));
                 self.then(Act::Move(place), span);
@@ -745,8 +764,11 @@ impl Builder<'_> {
             Kind::Not(a) | Kind::Neg(a) => self.value(a),
             Kind::Call(name, xs) => self.call(name, xs, e),
             Kind::CallValue(f, xs) => {
+                // `f (f 1)`: it borrows the function that it changes only after that.
+                let is_late = is_late(f, xs);
+                let early = is_late.then(|| self.early_arguments(xs));
                 let f = self.value(f);
-                let values: Vec<_> = xs.iter().map(|x| self.value(x)).collect();
+                let values = early.unwrap_or_else(|| xs.iter().map(|x| self.value(x)).collect());
                 self.use_all(&values, span);
                 self.use_all(&[f], span);
                 for (param, value) in values.iter().enumerate() {
@@ -911,6 +933,10 @@ impl Builder<'_> {
         self.then(Act::Read(place.clone()), span);
         self.holds(ty).then(|| self.load(place, span))
     }
+    /// Is it a variable with a function that can't be copied?
+    fn is_moved_function(&self, e: &Expr) -> bool {
+        matches!(&e.kind, Kind::Local(name) if self.names.get(name).is_some_and(|&l| self.locals[l].moves))
+    }
     fn load(&mut self, place: Place, span: &Span) -> usize {
         let to = self.held(vec![], span);
         self.then(Act::Load { to, place }, span);
@@ -961,7 +987,7 @@ impl Builder<'_> {
     fn parts<'e>(&mut self, xs: impl Iterator<Item = &'e Expr>, e: &Expr, lasts: Option<usize>) -> Option<usize> {
         let mut values = Vec::new();
         for x in xs {
-            self.keeps_mut_borrow |= matches!(x.ty, Ty::RefMut(_));
+            self.keeps_mut_borrow |= is_mut_borrow(&x.ty);
             self.lasts = lasts;
             values.push(self.value(x));
         }
@@ -996,14 +1022,19 @@ impl Builder<'_> {
             }
             return values;
         }
-        let mut values = vec![None];
-        for x in &xs[1..] {
+        let mut values = self.early_arguments(&xs[1..]);
+        values.insert(0, self.value(&xs[0]));
+        values
+    }
+    /// Arguments that get a name of their own before the call.
+    fn early_arguments(&mut self, xs: &[Expr]) -> Vec<Option<usize>> {
+        let mut values = Vec::new();
+        for x in xs {
             self.lasts = self.scope_of_names();
             let value = self.scope(true, |b| b.value(x));
             self.lasts = None;
             values.push(value);
         }
-        values[0] = self.value(&xs[0]);
         values
     }
 
@@ -1235,7 +1266,8 @@ impl Builder<'_> {
                 });
             }
             let ty = self.type_of(&c.place);
-            if moves && ty.as_ref().is_some_and(|t| self.is_moved(t)) {
+            let is_function = c.place.path.is_empty() && self.locals[c.place.local].moves;
+            if moves && (is_function || ty.as_ref().is_some_and(|t| self.is_moved(t))) {
                 c.how = How::Take;
             }
             c.is_own = moves || c.how == How::Take;
@@ -1491,7 +1523,7 @@ impl Builder<'_> {
     fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Let { pat, value, else_ } => {
-                self.keeps_mut_borrow |= matches!(value.ty, Ty::RefMut(_));
+                self.keeps_mut_borrow |= is_mut_borrow(&value.ty);
                 let on = self.subject(value);
                 if let Some(e) = else_ {
                     self.then(Act::Use(on.local), &value.span);

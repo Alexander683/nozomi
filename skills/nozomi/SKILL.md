@@ -364,6 +364,8 @@ differences:
   through all steps before the next one starts, and no Vector is made in between. A
   name for a step, `let ys = xs.map f`, makes it a Vector.
 - A closure captures by borrow, and `move fun` takes what it uses.
+- A closure can change a variable around it, also when it is passed to a function. It can
+  then be in only one place at a time, and a `par for` can't call it.
 
 ```nozomi
 struct Counter

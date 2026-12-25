@@ -1,0 +1,67 @@
+// A closure that changes a variable, given to functions of the library.
+let main () =
+  let xs: Vector<u32> = [4, 5, 6, 7]
+  let mut calls: u32 = 0
+  // Each of these only counts its calls, and gives what `test` gives.
+  let count = fun (x: &u32) ->
+    calls += 1
+    x % 2 == 0
+  print "#{xs.position count:?} #{xs.take_while count:?} #{xs.skip_while count:?}"
+  print "#{xs.partition count:?} #{xs.filter count:?} #{xs.any count} #{xs.all count}"
+  print "#{xs.group_by count:?}"
+  print "#{xs.map (fun x -> count x):?}"
+  print calls
+
+  let mut kept: Vector<u32> = xs.clone
+  let mut last: u32 = 0
+  kept.retain fun x ->
+    last = *x
+    x > 4
+  let halves = xs.filter_map fun x ->
+    last += 1
+    if x % 2 == 0 then Some (x / 2) else None
+  let twice = xs.flat_map fun x ->
+    last += 1
+    [*x, *x]
+  print "#{kept:?} #{halves:?} #{twice:?} #{last}"
+
+  let mut steps: u32 = 0
+  let most = xs.max_by fun x ->
+    steps += 1
+    x % 4
+  let least = xs.min_by fun x ->
+    steps += 1
+    x % 4
+  let top = xs.top_by 2 fun x ->
+    steps += 1
+    x % 4
+  let by_order = xs.max_with fun a b ->
+    steps += 1
+    if a > b then 1 else 0 - 1
+  print "#{most:?} #{least:?} #{top:?} #{by_order:?} #{steps > 12}"
+
+  let mut found = []
+  let some: u32? = Some 3
+  let more = some.and_then fun x ->
+    found.push x
+    Some (x + 1)
+  let mut ages: Map<String, u32> = Map.new
+  _ = ages.insert "a" 1
+  _ = ages.insert "b" 2
+  ages.retain fun name age ->
+    found.push age
+    name == "b"
+  print "#{more:?} #{ages.len} #{found:?}"
+
+  let mut seen: u32 = 0
+  let mut sorted = xs.clone
+  sorted.sort_by fun x ->
+    seen += 1
+    x % 4
+  let sum = xs.fold 0 fun all x ->
+    seen += 1
+    all + x
+  let doubled = xs |> .filter (fun x -> x > 4) |> .map fun x ->
+    seen += 1
+    x * 2
+  print "#{sorted:?} #{sum} #{doubled:?} #{seen > 6}"

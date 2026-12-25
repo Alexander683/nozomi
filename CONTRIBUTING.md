@@ -45,6 +45,7 @@ Most tests are Nozomi programs, and need no Rust:
 | `tests/type-errors` | `x.nz`, and `x.expect` with its errors |
 | `tests/ownership-errors` | The same, for moves and borrows, with line numbers |
 | `tests/lints` | The same, for warnings |
+| `tests/build-errors` | `x.nz` that only the interpreter runs yet, `x.expect` with the errors of `nozomi build`, and `x.out` |
 
 [ARCHITECTURE.md](ARCHITECTURE.md) says where to start for each kind of change.
 

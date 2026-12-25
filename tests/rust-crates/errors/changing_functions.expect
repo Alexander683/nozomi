@@ -1,0 +1,2 @@
+8: error[data-race]: Rust needs a function that changes nothing here, and this one changes `sum`
+15: error[data-race]: Rust needs a function that changes nothing here, and this one changes `done`

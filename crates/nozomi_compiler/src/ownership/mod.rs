@@ -16,7 +16,7 @@
 
 mod fields;
 mod flow;
-mod graph;
+pub(crate) mod graph;
 mod lending;
 
 pub use lending::find as find_lending;

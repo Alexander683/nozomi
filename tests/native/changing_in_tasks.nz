@@ -1,0 +1,53 @@
+// A closure that changes a variable, in functions that wait.
+let async each (xs: &Vector<u32>) (f: u32 -> ()) =
+  for x in xs
+    f x
+    _ = await Time.sleep (millis 1)
+
+let async twice (f: u32 -> async u32) =
+  let a = await f 1
+  let b = await f 2
+  a + b
+
+let async later (x: u32) = x * 10
+
+// One task changes it, and nothing else does at the same time.
+let async in_a_task (xs: &Vector<u32>) (f: u32 -> ()) =
+  await Task.scope fun tasks ->
+    tasks.spawn (each xs f)
+  f 100
+
+let sum_all (xs: &Vector<u32>) (f: u32 -> ()) =
+  for x in xs
+    f x
+
+let async main () =
+  let xs: Vector<u32> = [1, 2, 3]
+  let mut sum: u32 = 0
+  await each xs fun x ->
+    sum += x
+  let add = fun x ->
+    sum += x
+  await each xs add
+  await in_a_task xs add
+  print sum
+  let tens = await twice fun x ->
+    sum += x
+    later x
+  print "#{sum} #{tens}"
+
+  // Each thread has a `sum` of its own.
+  let all: Atomic<u32> = Atomic.new 0
+  par for n in &xs
+    let mut sum: u32 = 0
+    sum_all [1, 2] fun x ->
+      sum += x * n
+    _ = all.fetch_add sum .Relaxed
+  print (all.load .Relaxed)
+  // They can share a function that changes an `Atomic`.
+  let count = fun (x: u32) ->
+    _ = all.fetch_add x .Relaxed
+  par for n in &xs
+    count n
+  sum_all xs count
+  print (all.load .Relaxed)

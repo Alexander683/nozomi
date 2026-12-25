@@ -171,6 +171,20 @@ fn run_refuses_ownership_mistakes() {
     }
 }
 
+/// The interpreter can run what `build` can't compile yet.
+#[test]
+fn run_allows_what_cant_be_built_yet() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/build-errors");
+    for entry in std::fs::read_dir(folder).expect("the folder of programs") {
+        let path = entry.expect("a file").path();
+        if path.extension().is_some_and(|e| e == "nz") {
+            let expected = std::fs::read_to_string(path.with_extension("out")).expect("the output it should have");
+            let (code, stdout, stderr) = check(&["run", &path.to_string_lossy()]);
+            assert_eq!((code, stdout), (Some(0), expected), "{}: {stderr}", path.display());
+        }
+    }
+}
+
 /// Running a program that `run` had to build doesn't compile it again, until
 /// it changes.
 #[cfg(unix)]
