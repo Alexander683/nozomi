@@ -31,7 +31,7 @@ fn diagnostic(path: &str, source: &str, span: Range<usize>, message: &str) -> St
 
 pub fn build_failed(e: BuildError) -> ExitCode {
     match e {
-        BuildError::Tool(m) => eprintln!("error: {m}"),
+        BuildError::Tool(m) | BuildError::Elsewhere(m) => eprintln!("error: {m}"),
         BuildError::Program(errors, sources) => {
             for e in &errors {
                 print_error(&sources, e);

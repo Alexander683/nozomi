@@ -20,6 +20,8 @@ pub enum BuildError {
     Program(Vec<CheckError>, Sources),
     /// Something outside it: no `rustc`, an unwritable file.
     Tool(String),
+    /// The errors of a module's program are all in other files.
+    Elsewhere(String),
 }
 
 /// The Rust source for a program, without compiling it.
@@ -64,7 +66,7 @@ fn types_with_holes(path: &str, source: &str) -> Result<(String, MethodFields), 
     let mut holes = Vec::new();
     // A function that calls one without types has an error without it.
     let (borrows, fields) = loop {
-        let mut l = link_for_build(&main, &text, false);
+        let mut l = link_for_build(&main, &text, false, None);
         crate::interface::without(&mut l.file.items, &holes);
         let (mut errors, _, typed, _) = check_file_typed(&l.file);
         if errors.is_empty() {
@@ -86,7 +88,7 @@ fn types_with_holes(path: &str, source: &str) -> Result<(String, MethodFields), 
         }
         holes.extend(more);
     };
-    let l = link_for_build(&main, &text, false);
+    let l = link_for_build(&main, &text, false, None);
     let open = crate::check::open_types::open_types(&l.file, &borrows, &holes, |at, name| l.names.of(at, name));
     Ok((crate::annotate::annotate(path, source, &l.sources, &open), fields))
 }
@@ -100,11 +102,11 @@ fn program_of(path: &str, source: &str) -> Result<(String, String), BuildError> 
 
 fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     let Some(main) = crate::program::main_file(Path::new(path)) else {
-        return translate_with(path, source, crate::lower::lower_all, false);
+        return translate_with(path, source, crate::lower::lower_all, false, None);
     };
     let text = std::fs::read_to_string(&main).map_err(|e| BuildError::Tool(format!("{}: {e}", main.display())))?;
     let is_here = |file: &str| same_file(&Path::new(file).with_extension("nz").to_string_lossy(), path);
-    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all, false) {
+    let (mut errors, sources) = match translate_with(&main.to_string_lossy(), &text, crate::lower::lower_all, false, Some((path, source))) {
         Ok(mut t) => {
             t.warnings.retain(|w| is_here(t.sources.locate(&w.span).0));
             return Ok(t);
@@ -115,7 +117,7 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     errors.retain(|e| is_here(sources.locate(&e.span).0));
     if errors.is_empty() {
         // An error in another file can hide one in this file.
-        return Err(BuildError::Tool(format!(
+        return Err(BuildError::Elsewhere(format!(
             "`{path}` can't be checked while another file has errors: run `nozomi check {}`",
             main.display()
         )));
@@ -126,7 +128,7 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
 /// The same before the interpreter runs a program, which is allowed to use
 /// what `nozomi build` can't compile yet. Can the interpreter run it?
 pub fn check_to_run(path: &str, source: &str, with_examples: bool) -> Result<bool, BuildError> {
-    match translate_with(path, source, crate::lower::lower_all, with_examples) {
+    match translate_with(path, source, crate::lower::lower_all, with_examples, None) {
         // It would change a copy.
         Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.file.library)),
         Err(BuildError::Program(mut errors, sources)) => {
@@ -151,13 +153,19 @@ struct Translated {
 }
 
 fn translate(path: &str, source: &str) -> Result<Translated, BuildError> {
-    translate_with(path, source, crate::lower::lower, false)
+    translate_with(path, source, crate::lower::lower, false, None)
 }
 
 type Lower = for<'a> fn(&'a File, Typed<'a>, &'a Crates) -> Result<Program, Vec<CheckError>>;
 
-fn translate_with(path: &str, source: &str, lower: Lower, with_examples: bool) -> Result<Translated, BuildError> {
-    let mut done = translate_program(path, source, lower, with_examples);
+fn translate_with(
+    path: &str,
+    source: &str,
+    lower: Lower,
+    with_examples: bool,
+    edited: Option<(&str, &str)>,
+) -> Result<Translated, BuildError> {
+    let mut done = translate_program(path, source, lower, with_examples, edited);
     match &mut done {
         Ok(t) => t.warnings.iter_mut().for_each(CheckError::with_written_names),
         Err(BuildError::Program(errors, _)) => errors.iter_mut().for_each(CheckError::with_written_names),
@@ -166,9 +174,15 @@ fn translate_with(path: &str, source: &str, lower: Lower, with_examples: bool) -
     done
 }
 
-fn translate_program(path: &str, source: &str, lower: Lower, with_examples: bool) -> Result<Translated, BuildError> {
+fn translate_program(
+    path: &str,
+    source: &str,
+    lower: Lower,
+    with_examples: bool,
+    edited: Option<(&str, &str)>,
+) -> Result<Translated, BuildError> {
     let crate::link::Linked { file, sources, errors, names, crates, warnings } =
-        link_for_build(path, source, with_examples);
+        link_for_build(path, source, with_examples, edited);
     if !errors.is_empty() {
         return Err(BuildError::Program(errors, sources));
     }
@@ -232,14 +246,14 @@ pub fn build_to_run(path: &str, source: &str, work: &Path) -> Result<PathBuf, Bu
 /// The tests of a program, and a program that runs the one whose number it is
 /// given.
 pub fn build_tests(path: &str, source: &str, work: &Path) -> Result<(PathBuf, Vec<Test>, Sources), BuildError> {
-    let mut t = translate_with(path, source, crate::lower::lower_tests, true)?;
+    let mut t = translate_with(path, source, crate::lower::lower_tests, true, None)?;
     let (tests, sources) = (std::mem::take(&mut t.file.tests), t.sources.clone());
     Ok((build_and_keep(t, work)?, tests, sources))
 }
 
 /// The same as `build`, for a program that runs tests.
 pub(crate) fn build_tests_in(path: &str, source: &str, work: &Path) -> Result<Built, BuildError> {
-    let t = translate_with(path, source, crate::lower::lower_tests, true)?;
+    let t = translate_with(path, source, crate::lower::lower_tests, true, None)?;
     build_translated(t, work, &work.join("program"), false)
 }
 

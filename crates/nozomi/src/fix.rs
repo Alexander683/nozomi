@@ -90,14 +90,14 @@ type Checked = Result<(Vec<CheckError>, Sources), BuildError>;
 fn problems(result: &Checked) -> Option<(&[CheckError], &Sources)> {
     match result {
         Ok((all, sources)) | Err(BuildError::Program(all, sources)) => Some((all, sources)),
-        Err(BuildError::Tool(_)) => None,
+        Err(BuildError::Tool(_) | BuildError::Elsewhere(_)) => None,
     }
 }
 
 fn errors(e: &BuildError) -> &[CheckError] {
     match e {
         BuildError::Program(errors, _) => errors,
-        BuildError::Tool(_) => &[],
+        BuildError::Tool(_) | BuildError::Elsewhere(_) => &[],
     }
 }
 

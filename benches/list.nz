@@ -1,3 +1,5 @@
+use Nozomi.List
+
 /// Walks over a linked list and changes it in the middle, five times.
 let main () =
   let mut state: u64 = 42

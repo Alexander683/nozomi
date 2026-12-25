@@ -1,0 +1,3 @@
+let main () =
+  let l = List.new
+  print "#{l.len}"

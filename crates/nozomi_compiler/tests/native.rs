@@ -62,7 +62,7 @@ fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String>
 
 fn show(e: BuildError) -> String {
     match e {
-        BuildError::Tool(m) => m,
+        BuildError::Tool(m) | BuildError::Elsewhere(m) => m,
         BuildError::Program(errors, sources) => {
             let lines: Vec<String> = errors
                 .iter()

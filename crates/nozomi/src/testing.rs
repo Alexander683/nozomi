@@ -188,7 +188,7 @@ impl Runner {
                     Ok((0, None)) => Ok(()),
                     Ok((_, None)) => Err(read(&file)),
                     Ok((_, Some(e))) => Err(read(&file) + &drawn_error(&program.built.sources, &e)),
-                    Err(BuildError::Tool(problem)) => Err(problem),
+                    Err(BuildError::Tool(problem) | BuildError::Elsewhere(problem)) => Err(problem),
                     Err(BuildError::Program(..)) => Err("Miri can't run it".into()),
                 }
             }

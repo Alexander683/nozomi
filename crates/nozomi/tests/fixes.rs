@@ -277,3 +277,55 @@ fn explain_last_shows_the_users_own_code() {
     assert!(page.starts_with("error[non-exhaustive]"), "{page}");
     assert!(page.contains("7 |   match s with") && page.contains("\n# non-exhaustive\n"), "{page}");
 }
+
+/// D423: the fix adds a `use` for each specialized collection, below the
+/// comment that heads the file and before the `use` lines it has.
+#[test]
+fn fix_adds_each_missing_use() {
+    let body = "\
+let main () =
+  let mut heap: Heap<u32> = Heap.new
+  heap.push 1
+  let queue: Deque<u32> = Deque.new
+  let list: List<u32> = List.new
+  let block: Block<u32> = Block.new 1
+  let map: SortedMap<u32, u32> = SortedMap.new
+  print \"#{heap.len} #{queue.len} #{list.len} #{block.len} #{map.len}\"
+";
+    for had in ["//! Counts.\n\n", "//! Counts.\n\nuse Nozomi.Heap\n\n"] {
+        let path = file("missing-use", &format!("{had}{body}"));
+        let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+        assert!(is_good, "{err}");
+        let fixed = std::fs::read_to_string(&path).unwrap();
+        assert!(fixed.starts_with("//! Counts.\n\nuse Nozomi."), "{fixed}");
+        for name in ["Heap", "Deque", "List", "Block", "SortedMap"] {
+            assert_eq!(fixed.matches(&format!("use Nozomi.{name}\n")).count(), 1, "{fixed}");
+        }
+        let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+        assert!(is_good, "{err}");
+    }
+}
+
+/// A module is checked as part of its program, and each is fixed on its own,
+/// though the other still lacks its `use`.
+#[test]
+fn fix_adds_a_use_to_a_module() {
+    let main = "mod UseOne\nmod UseTwo\n\nlet main () = print \"#{UseOne.count} #{UseTwo.count}\"\n";
+    let main_path = file("use-modules", main);
+    let folder = main_path.parent().unwrap();
+    let module = |name: &str, ty: &str| {
+        let path = folder.join(name);
+        let text = format!("/// Counts.\nlet count () : usize =\n  let q: {ty}<u32> = {ty}.new\n  q.len\n");
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let modules = [(module("use_one.nz", "Deque"), "Deque"), (module("use_two.nz", "List"), "List")];
+    for (path, ty) in &modules {
+        let (_, out, err) = nozomi(&["fix", path.to_str().unwrap(), "--allow-dirty"]);
+        assert_eq!(out.lines().count(), 1, "{out}{err}");
+        let fixed = std::fs::read_to_string(path).unwrap();
+        assert!(fixed.starts_with(&format!("use Nozomi.{ty}\n\n/// Counts.\n")), "{fixed}");
+    }
+    let (is_good, _, err) = nozomi(&["check", main_path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+}

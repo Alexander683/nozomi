@@ -1,3 +1,5 @@
+use Nozomi.List
+
 let show (list: &List<u32>) = print "#{list.len}: #{list.map (fun n -> "#{n}") |> .join " "}"
 
 let main () =

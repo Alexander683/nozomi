@@ -28,13 +28,14 @@ pub use examples::has_examples;
 use crate::rust_crates::{
     is_number, written_type, Crates, Derives, Found, Importer, RustFamily, INDEX, INDEX_MUT, NEG, NOT,
 };
+use crate::program::same_file;
 use nozomi_syntax::lexer::{lex, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const TEST: &str = "#[test]";
 
-/// The standard library. Modules marked `true` need no `use` (D271).
+/// The standard library. Modules marked `true` need no `use` (D423).
 const STD: &[(&str, bool, &str, &str)] = &[
     ("Set", true, include_str!("../../../std/set.nz"), include_str!("../../../std/set.nzi")),
     ("Json", true, include_str!("../../../std/json.nz"), include_str!("../../../std/json.nzi")),
@@ -44,7 +45,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Channel", true, include_str!("../../../std/channel.nz"), include_str!("../../../std/channel.nzi")),
     ("Mutex", true, include_str!("../../../std/mutex.nz"), include_str!("../../../std/mutex.nzi")),
     ("Net", true, include_str!("../../../std/net.nz"), include_str!("../../../std/net.nzi")),
-    ("List", true, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
+    ("List", false, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),
@@ -190,18 +191,26 @@ fn function(name: &str, body: Expr) -> FnDef {
 
 /// Read a program that starts at the file `path`.
 pub fn link(path: &str, source: &str) -> Linked {
-    link_with(path, source, &[], false)
+    link_with(path, source, &[], false, None)
 }
 /// The same, and the examples of its docs are tests.
 pub fn link_tests(path: &str, source: &str) -> Linked {
-    link_with(path, source, &[], true)
+    link_with(path, source, &[], true, None)
 }
 /// With the parts of the library that only a built program needs.
-pub fn link_for_build(path: &str, source: &str, with_examples: bool) -> Linked {
-    link_with(path, source, CORE, with_examples)
+/// `edited` is the path and text of a module that isn't as the disk has it.
+pub fn link_for_build(path: &str, source: &str, with_examples: bool, edited: Option<(&str, &str)>) -> Linked {
+    link_with(path, source, CORE, with_examples, edited)
 }
-fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_examples: bool) -> Linked {
-    let mut l = Linker { program: path.to_string(), with_examples, ..Linker::default() };
+fn link_with(
+    path: &str,
+    source: &str,
+    core: &[(&str, &str, &str)],
+    with_examples: bool,
+    edited: Option<(&str, &str)>,
+) -> Linked {
+    let edited = edited.map(|(path, text)| (path.to_string(), text.to_string()));
+    let mut l = Linker { program: path.to_string(), with_examples, edited, ..Linker::default() };
     let dir = Path::new(path).parent().unwrap_or(Path::new("")).to_path_buf();
     let main = l.add("", path.to_string(), source, dir, false, None);
     for (name, path, text) in core {
@@ -339,6 +348,7 @@ struct Linker {
     modules: Vec<Module>,
     errors: Vec<CheckError>,
     loaded_std: HashMap<&'static str, usize>,
+    edited: Option<(String, String)>,
     loaded_methods: HashSet<&'static str>,
     names: Names,
     /// The traits after a `dyn`, and where one of those is.
@@ -867,7 +877,8 @@ impl Linker {
                 self.error("duplicate-name", &span, format!("`{name}` is declared twice in this file"), None);
                 continue;
             }
-            let text = match std::fs::read_to_string(&path) {
+            let edited = self.edited.as_ref().filter(|(file, _)| same_file(file, &path.to_string_lossy()));
+            let text = match edited.map_or_else(|| std::fs::read_to_string(&path), |(_, text)| Ok(text.clone())) {
                 Ok(t) => t,
                 Err(e) => {
                     let missing = e.kind() == std::io::ErrorKind::NotFound;
@@ -1132,7 +1143,13 @@ impl Linker {
         let module = self.modules.iter().find(|m| m.range.contains(&at.start))?;
         let (place, end) = match module.use_lines.first() {
             Some((_, first)) => (first.start, "\n"),
-            None => (module.range.start, "\n\n"),
+            None => {
+                // Below a comment that heads the file, if a blank line ends it.
+                let text = self.sources.text(&module.range);
+                let head: usize = text.split_inclusive('\n').take_while(|l| l.starts_with("//")).map(str::len).sum();
+                let after = if head > 0 && text[head..].starts_with('\n') { head + 1 } else { 0 };
+                (module.range.start + after, "\n\n")
+            }
         };
         Fix::replace(Applies::Machine, place..place, format!("{line}{end}"))
     }
