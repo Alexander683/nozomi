@@ -1,0 +1,57 @@
+struct Held
+  word: &String
+
+let hold (word: &String) : Held = Held { word }
+
+let make (f: () -> Held) : Held = f ()
+
+let changed () =
+  let mut word = "a"
+  let held = make (fun () -> hold word)
+  word = "b"
+  print held.word
+
+let called () =
+  let mut word = "a"
+  let f = fun () -> hold word
+  let held = f ()
+  word = "b"
+  print held.word
+
+let gone (n: u32) : Held =
+  let word = "a"
+  let f = fun () -> hold word
+  f ()
+
+let stored () =
+  let mut all: Vector<Held> = []
+  let add = fun x -> all.push x
+  if true then
+    let word = "a"
+    add (hold word)
+  print all.len
+
+// It calls `f` with something of its own.
+let give (f: &String -> Held) : usize =
+  let own = "own"
+  let held = f own
+  held.word.len
+
+let kept () =
+  let mut all: Vector<Held> = []
+  let n = give (fun word ->
+    all.push (hold word)
+    hold word)
+  print "#{n} #{all.len}"
+
+let longer () =
+  let words = ["a", "b"]
+  print (give (fun word -> if word.is_empty then hold word else hold words[0]))
+
+let main () =
+  changed
+  called
+  print (gone 1).word
+  stored
+  kept
+  longer

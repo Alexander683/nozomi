@@ -1,0 +1,16 @@
+// The `drop` of a `Loud` uses its name, and nothing uses the other borrow in the
+// tuple. So that one can be of something made later.
+struct Loud
+  name: &String
+
+impl Drop for Loud
+  let drop &mut self = print "drop #{self.name}"
+
+let main () =
+  let first = "first"
+  let mut all: Vector<(Loud, &String)> = []
+  let mut pair: (Loud, &String) = (Loud { name: &first }, &first)
+  let later = "later"
+  all.push (Loud { name: &first }, &later)
+  pair.1 = &later
+  print "#{all.len} #{pair.1}"

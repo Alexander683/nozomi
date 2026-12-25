@@ -1,0 +1,6 @@
+[Held { word: "a" }]
+[Held { word: "a" }, Held { word: "bcd" }, Held { word: "bcd" }, Held { word: "bcd" }]
+3
+3
+[Held { word: "a" }, Held { word: "bcd" }]
+Held { word: "a" }

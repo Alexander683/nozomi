@@ -157,19 +157,6 @@ impl Printer<'_> {
             t => self.names[t].clone(),
         }
     }
-    /// Does a value of this type hold a borrow that its type names?
-    pub(super) fn borrows(&self, t: &Ty) -> bool {
-        match t {
-            Ty::Named(n, args) => {
-                self.crates.types.get(n).is_some_and(|t| t.lifetimes > 0) || args.iter().any(|t| self.borrows(t))
-            }
-            Ty::Vector(t) | Ty::Option(t) => self.borrows(t),
-            Ty::Result(a, b) => self.borrows(a) || self.borrows(b),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.borrows(t)),
-            _ => false,
-        }
-    }
-
     pub(super) fn show_rust(&mut self, t: &Ty) {
         let Ty::Named(n, _) = t else { return };
         let Some(info) = self.crates.types.get(n) else { return };

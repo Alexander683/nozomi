@@ -288,14 +288,32 @@ fn ownership_mistakes_get_the_right_errors() {
 fn fails_as_it_should(path: &Path, work: &Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path).unwrap();
     let checked = check(&path.to_string_lossy(), &source).err().map(show).unwrap_or_default();
-    let got = match build(&path.to_string_lossy(), &source, work, &work.join("program"), false) {
+    let got = build_errors(path, &source, work);
+    if checked != got {
+        return Err(format!("--- check\n{checked}\n--- build\n{got}"));
+    }
+    is_expected(path, &got)
+}
+
+/// Only `rustc` finds these errors, since the signatures of the crate don't show them.
+fn fails_only_in_build(path: &Path, work: &Path) -> Result<(), String> {
+    let source = std::fs::read_to_string(path).unwrap();
+    if let Err(e) = check(&path.to_string_lossy(), &source) {
+        return Err(format!("--- check\n{}", show(e)));
+    }
+    is_expected(path, &build_errors(path, &source, work))
+}
+
+fn build_errors(path: &Path, source: &str, work: &Path) -> String {
+    match build(&path.to_string_lossy(), source, work, &work.join("program"), false) {
         Ok(_) => "no error".to_string(),
         Err(e) => show(e),
-    };
+    }
+}
+
+fn is_expected(path: &Path, got: &str) -> Result<(), String> {
     let expected = std::fs::read_to_string(path.with_extension("expect")).unwrap_or_default();
-    if checked != got {
-        Err(format!("--- check\n{checked}\n--- build\n{got}"))
-    } else if got == expected.trim() {
+    if got == expected.trim() {
         Ok(())
     } else {
         Err(format!("--- expected\n{}\n--- got\n{got}", expected.trim()))
@@ -350,4 +368,5 @@ fn programs_can_use_rust_crates() {
     copy_folder(&root().join("tests/rust-crates"), &copy);
     each_program("target/rust-crates", prints_what_it_should);
     each_program("target/rust-crates/errors", fails_as_it_should);
+    each_program("target/rust-crates/errors/build", fails_only_in_build);
 }

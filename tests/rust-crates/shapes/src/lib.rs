@@ -1120,3 +1120,54 @@ pub struct Deck {
     pub cards: Vec<Card>,
     pub top: Option<Card>,
 }
+
+pub struct Sink<'a> {
+    all: Vec<&'a str>,
+}
+impl<'a> Sink<'a> {
+    pub fn empty() -> Sink<'a> {
+        Sink { all: Vec::new() }
+    }
+    pub fn put(&mut self, text: &'a str) {
+        self.all.push(text);
+    }
+    pub fn count(&mut self, letter: &str) -> usize {
+        self.all.iter().filter(|text| text.contains(letter)).count()
+    }
+    pub fn last(&self) -> &'a str {
+        self.all.last().unwrap_or(&"")
+    }
+}
+pub fn put_in<'a>(sink: &mut Sink<'a>, text: &'a str) {
+    sink.put(text);
+}
+
+/// Keeps a text through a `&`.
+pub struct Quiet<'a>(std::cell::RefCell<Vec<&'a str>>);
+impl<'a> Quiet<'a> {
+    pub fn empty() -> Quiet<'a> {
+        Quiet(Default::default())
+    }
+    pub fn put(&self, text: &'a str) {
+        self.0.borrow_mut().push(text);
+    }
+    pub fn count(&self) -> usize {
+        self.0.borrow().len()
+    }
+}
+
+/// Uses what it holds when it is dropped.
+pub struct Farewell<'a>(Vec<&'a str>);
+impl<'a> Farewell<'a> {
+    pub fn empty() -> Farewell<'a> {
+        Farewell(Vec::new())
+    }
+    pub fn put(&mut self, text: &'a str) {
+        self.0.push(text);
+    }
+}
+impl Drop for Farewell<'_> {
+    fn drop(&mut self) {
+        std::hint::black_box(self.0.concat());
+    }
+}

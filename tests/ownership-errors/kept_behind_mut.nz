@@ -1,0 +1,44 @@
+struct Sink
+  out: &mut Vector<&String>
+
+let put (sink: &mut Sink) (word: &String) = sink.out.push word
+
+let gone () =
+  let mut all: Vector<&String> = []
+  let sink = Sink { out: &mut all }
+  if true then
+    let word = "word"
+    sink.out.push word
+  print all.len
+
+let changed () =
+  let mut all: Vector<&String> = []
+  let mut word = "word"
+  let mut sink = Sink { out: &mut all }
+  put (&mut sink) word
+  word = "other"
+  print all.len
+
+let own (sink: &mut Sink) =
+  let word = "word"
+  sink.out.push word
+
+struct Lexer
+  text: &String
+  tokens: &mut Vector<&String>
+
+impl Lexer
+  let run &mut self = self.tokens.push self.text
+
+let lex (tokens: &mut Vector<&String>) =
+  let text = "text"
+  let mut lexer = Lexer { text: &text, tokens }
+  lexer.run
+
+let main () =
+  gone
+  changed
+  let mut all: Vector<&String> = []
+  own (&mut (Sink { out: &mut all }))
+  lex (&mut all)
+  print all.len

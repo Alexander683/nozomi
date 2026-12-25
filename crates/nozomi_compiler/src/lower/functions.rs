@@ -72,7 +72,7 @@ impl<'a> Lowerer<'a> {
             if is_dyn(n) {
                 let methods = self.dyn_methods(&ty);
                 let impls = as_dyn.iter().filter(|d| d.1 == ty).map(|d| (d.0.clone(), d.2.clone())).collect();
-                p.dyns.push(DynType { ty, methods, impls });
+                p.dyns.push(DynType { ty, methods, impls, keeps: vec![] });
                 continue;
             }
             let vs = self.variants(&ty);
@@ -422,6 +422,7 @@ impl<'a> Lowerer<'a> {
             body,
             span: def.span.clone(),
             lending: Lending::default(),
+            closures: Closures::default(),
             own_fields: match &def.listed_self {
                 Some(crate::ast::ListedSelf { fields: Some(fields), span }) => {
                     OwnFields::Listed(fields.clone(), span.clone())

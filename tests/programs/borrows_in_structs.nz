@@ -1,0 +1,53 @@
+// Structs with a borrow go through what makes new Vectors and Maps.
+use Nozomi.SortedMap
+
+struct Held deriving Eq, Ord, Hash, Clone, Debug
+  word: &String
+
+struct Found
+  all: Map<&String, Vector<usize>>
+
+let index (words: &Vector<String>) : Found =
+  let mut found = Found { all: Map.new }
+  for (i, word) in words.enumerate
+    found.all[word].push i
+  found
+
+// A Map of borrows can go where its borrows last less long.
+let own (xs: &Vector<Map<u32, &String>>) : Vector<Map<u32, &String>> = xs.clone
+
+let main () =
+  let words = ["a", "bcd", "a"]
+  let xs = words.map (fun w -> Held { word: w })
+  let long = xs.filter_map (fun x -> if x.word.len > 1 then Some x else None)
+  print "#{long:?}"
+  let twice = xs.flat_map (fun x -> [x, x])
+  print twice.len
+  let counts = xs.tally
+  print "#{counts.get &(Held { word: &words[0] }):?} #{counts.len}"
+  print "#{xs.map (fun x -> x.word) |> .tally |> .len}"
+
+  let found = index words
+  print "#{found.all.get &words[0]:?}"
+
+  let numbers: Vector<u32> = [1, 2, 3]
+  let some = Some &numbers[1..]
+  print "#{some:?}"
+
+  let mut one: Map<u32, &String> = Map.new
+  one[1] = &words[1]
+  print "#{own [one]:?}"
+
+  // It can hold a borrow of what is made after it.
+  let mut last: Map<u32, &String> = Map.new
+  let later = "later"
+  last[1] = &later
+  print "#{last.get 1:?}"
+
+  let mut sorted: SortedMap<&String, u32> = SortedMap.new
+  for word in &words
+    sorted[word] = 1
+  for word in &words
+    sorted[word] += 1
+  for (word, n) in &sorted
+    print "#{word} #{n}"

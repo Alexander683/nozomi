@@ -10,12 +10,15 @@ use crate::core::*;
 use crate::dyn_traits::is_dyn;
 use crate::lower::{parse_spec, source_name};
 use crate::rust_crates::RustTy;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 macro_rules! put { ($w:expr, $($t:tt)*) => { write!($w.out, $($t)*).unwrap() } }
 
 mod convert;
+mod lifetimes;
+
+use lifetimes::Lifetimes;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 const ARGUMENTS: &str = include_str!("runtime/arguments.rs");
@@ -72,6 +75,13 @@ struct Printer<'a> {
     loops: Vec<String>,
     /// The label of the `Kind::Inline` that a `return` here leaves.
     inline: Option<String>,
+    /// The values without a name that a variable borrows, and the variable that
+    /// each gets, until it has its value.
+    unmade: HashMap<*const Expr, String>,
+    /// The same once it does.
+    made: HashMap<*const Expr, String>,
+    /// Is the part of a Vector that comes next the value of such a variable?
+    keeps_part: bool,
     /// The names that are a `&mut` here, and a variable in the program.
     behind: HashSet<String>,
     /// The Rust types that have an `impl` to show them.
@@ -80,6 +90,12 @@ struct Printer<'a> {
     async_calls: HashMap<&'a str, HashSet<String>>,
     /// The function that is being printed.
     current: &'a str,
+    /// The closures of the current function, and its type parameters.
+    closures: &'a Closures,
+    generics: Vec<String>,
+    /// The types with more than one lifetime, see `has_behind`, and whether they
+    /// have the first one, see `has_here`.
+    with_behind: HashMap<Ty, bool>,
 }
 
 /// The type of a struct's field.
@@ -106,10 +122,16 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         lent: Vec::new(),
         loops: Vec::new(),
         inline: None,
+        unmade: HashMap::new(),
+        made: HashMap::new(),
+        keeps_part: false,
         behind: HashSet::new(),
         shown: HashSet::new(),
         async_calls: p.fns.iter().filter(|f| f.is_async).map(|f| (f.name.as_str(), HashSet::new())).collect(),
         current: "",
+        closures: &Closures { kept: BTreeSet::new(), returned: BTreeMap::new() },
+        generics: Vec::new(),
+        with_behind: HashMap::new(),
     };
     for f in p.fns.iter().filter(|f| f.is_async) {
         let mut calls = HashSet::new();
@@ -119,11 +141,17 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
+        if has_behind(p, &t.ty) {
+            w.with_behind.insert(t.ty.clone(), has_here(p, &t.ty, &mut Vec::new()));
+        }
         // The runtime knows these by name.
         let known = !generics(&t.ty).is_empty() || n == crate::link::CORE_STRING;
         let name = if known { crate::link::short_name(n).to_string() } else { format!("{}_{i}", n.replace('.', "_")) };
         w.names.insert(t.ty.clone(), name);
         w.types.insert(t.ty.clone(), t);
+    }
+    for d in p.dyns.iter().filter(|d| has_behind(p, &d.ty)) {
+        w.with_behind.insert(d.ty.clone(), has_here(p, &d.ty, &mut Vec::new()));
     }
     w.out.push_str("// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n");
     let feature_at = w.out.len();
@@ -230,6 +258,13 @@ impl<'a> Printer<'a> {
     // ------------------------------------------------------------- types
 
     fn ty(&self, t: &Ty) -> String {
+        self.ty_with(t, Lifetimes::all("'_"))
+    }
+    fn ty_with(&self, t: &Ty, lifetimes: Lifetimes) -> String {
+        let here = lifetimes.here;
+        let ty = |t: &Ty| self.ty_with(t, lifetimes);
+        let all = |ts: &[Ty]| ts.iter().map(ty).collect::<Vec<_>>().join(", ");
+        let borrow = |lifetime: &str| if lifetime == "'_" { "&".to_string() } else { format!("&{lifetime} ") };
         match t {
             Ty::Unit => "()".into(),
             Ty::Bool => "bool".into(),
@@ -240,40 +275,58 @@ impl<'a> Printer<'a> {
             Ty::Str => "String".into(),
             Ty::Error => "nz::Error".into(),
             Ty::Vector(t) => match self.lasting_items(t) {
-                Some(items) => format!("nz::Borrows<{}, {items}>", self.ty(t)),
-                None => format!("Vector<{}>", self.ty(t)),
+                Some(items) => format!("nz::Borrows<{}, {items}>", ty(t)),
+                None => format!("Vector<{}>", ty(t)),
             },
             Ty::Param(p) => p.clone(),
-            Ty::Map(k, v) => self.ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
-            Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
-            Ty::Atomic(t) => format!("nz::Atomic<{}>", self.ty(t)),
-            Ty::Future(t) => format!("nz::Fut<'_, {}>", self.ty(t)),
-            Ty::Tasks(t) => format!("nz::Tasks<{}>", self.ty(t)),
-            Ty::Option(t) => format!("Option<{}>", self.ty(t)),
-            Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
-            Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
-            Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&self.crates.inside(t)),
-            Ty::Named(n, _) if is_dyn(n) => format!("dyn {}", rust_name(n)),
+            Ty::Map(k, v) => ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
+            Ty::Range(t) => format!("nz::Range<{}>", ty(t)),
+            Ty::Atomic(t) => format!("nz::Atomic<{}>", ty(t)),
+            Ty::Future(t) => format!("nz::Fut<{here}, {}>", ty(t)),
+            Ty::Tasks(t) => format!("nz::Tasks<{}>", ty(t)),
+            Ty::Option(t) => format!("Option<{}>", ty(t)),
+            Ty::Result(a, b) => format!("Result<{}, {}>", ty(a), ty(b)),
+            Ty::Tuple(ts) => format!("({},)", all(ts)),
+            Ty::Named(n, _) if n.starts_with("Rust.") => all_last(&self.rust_ty(&self.crates.inside(t)), here),
+            Ty::Named(n, _) if is_dyn(n) => {
+                let args = match self.with_behind.get(t) {
+                    Some(has_here) => lifetimes.args(*has_here),
+                    None if self.program.holds(t) => format!("<{here}>"),
+                    None => String::new(),
+                };
+                format!("dyn {}{args}", rust_name(n))
+            }
             Ty::Named(..) => match self.names.get(t) {
-                Some(name) if self.program.holds(t) => format!("{name}<'_>"),
+                Some(name) if self.with_behind.contains_key(t) => {
+                    format!("{name}{}", lifetimes.args(self.with_behind[t]))
+                }
+                Some(name) if self.program.holds(t) => format!("{name}<{here}>"),
                 Some(name) => format!("{name}{}", angled(&generics(t))),
                 None => "()".into(),
             },
             Ty::Fn(ps, r) => format!(
                 "dyn Sync + Fn({}) -> {}",
-                ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "),
-                self.function_result(r)
+                all(ps),
+                match &**r {
+                    // Rust has no way to say that a future lasts as long as the
+                    // function that gives it. The ownership check knows.
+                    Ty::Future(t) => format!("nz::Fut<'static, {}>", ty(t)),
+                    r => ty(r),
+                }
             ),
-            Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
-            Ty::Ref(t) => format!("&{}", self.ty(t)),
-            Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
-            Ty::Ptr(t, mutable) => format!("*{} {}", if *mutable { "mut" } else { "const" }, self.ty(t)),
+            Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("{}({})", borrow(here), ty(t)),
+            Ty::Ref(t) => format!("{}{}", borrow(here), ty(t)),
+            Ty::RefMut(t) if self.program.holds(t) => {
+                format!("{}mut {}", borrow(lifetimes.lent), self.ty_with(t, Lifetimes::all(lifetimes.behind)))
+            }
+            Ty::RefMut(t) => format!("{}mut {}", borrow(here), ty(t)),
+            Ty::Ptr(t, mutable) => format!("*{} {}", if *mutable { "mut" } else { "const" }, ty(t)),
         }
     }
     /// The type of a Vector's items as if their borrows lasted forever, which
     /// `nz::Borrows` needs. None if there are no borrows in them.
     fn lasting_items(&self, t: &Ty) -> Option<String> {
-        (self.program.holds(t) || self.borrows(t)).then(|| all_last(&self.ty(t), "'static"))
+        self.program.holds(t).then(|| self.ty_with(t, Lifetimes::all("'static")))
     }
     /// Rust code for a new Vector, as the type that `ty` gives it.
     fn new_vector(&self, items: &Ty, code: String) -> String {
@@ -282,8 +335,7 @@ impl<'a> Printer<'a> {
             None => code,
         }
     }
-    /// Rust has no way to say that a future lasts as long as the function that
-    /// gives it. The ownership check knows.
+    /// The same for a function's own type, as in `ty_with`.
     fn function_result(&self, t: &Ty) -> String {
         match t {
             Ty::Future(t) => format!("nz::Fut<'static, {}>", self.ty(t)),
@@ -316,17 +368,24 @@ impl<'a> Printer<'a> {
     /// `dyn Shape`: a Rust trait with its methods.
     fn dyn_type(&mut self, d: &DynType) {
         let Ty::Named(name, _) = &d.ty else { return };
+        // The lifetimes of the trait have the names that they have in the type of `self`.
+        let inside = Lifetimes { here: "'in0", lent: "'mu0", behind: "'at0" };
+        let args = match self.with_behind.get(&d.ty) {
+            Some(has_here) => inside.args(*has_here),
+            None if self.program.holds(&d.ty) => "<'in0>".into(),
+            None => String::new(),
+        };
         let name = rust_name(name);
-        put!(self, "trait {name}: nz::Show + Sync {{\n");
-        for m in &d.methods {
-            let head = self.dyn_method(m);
+        put!(self, "trait {name}{args}: nz::Show + Sync {{\n");
+        let heads: Vec<String> = d.methods.iter().map(|m| self.dyn_method(m, &args)).collect();
+        for head in &heads {
             put!(self, "    {head};\n");
         }
         put!(self, "}}\n");
         for (of, calls) in &d.impls {
-            put!(self, "impl {name} for {} {{\n", self.ty(of));
-            for (m, (call, params)) in d.methods.iter().zip(calls) {
-                let head = self.dyn_method(m);
+            let ty = if args.is_empty() { self.ty(of) } else { self.ty_with(of, inside) };
+            put!(self, "impl{args} {name}{args} for {ty} {{\n");
+            for ((m, head), (call, params)) in d.methods.iter().zip(&heads).zip(calls) {
                 let args = m.params.iter().zip(params).enumerate().map(|(i, (given, needed))| match i {
                     0 if matches!(needed, Ty::Ref(_) | Ty::RefMut(_)) => "self".to_string(),
                     0 => "*self".to_string(),
@@ -340,11 +399,20 @@ impl<'a> Printer<'a> {
         }
         put!(self, "\n");
     }
-    fn dyn_method(&self, m: &DynMethod) -> String {
-        let receiver = if matches!(m.params[0], Ty::RefMut(_)) { "&mut self" } else { "&self" };
+    /// `of_trait` has the lifetimes that the trait declares.
+    fn dyn_method(&self, m: &DynMethod, of_trait: &str) -> String {
+        let f = self.program.fns.iter().find(|f| f.name == m.call).unwrap();
+        let all = self.lifetimes(f);
+        let names = all.iter().map(|l| l.split(':').next().unwrap());
+        let names: Vec<_> = names.filter(|l| !of_trait.contains(l)).map(String::from).collect();
+        let bounds: Vec<_> = all.iter().filter(|l| l.contains(':')).map(|l| l.as_str()).collect();
+        let bounds = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
+        let itself = if self.is_named(f, 0, false) { "'p0 " } else { "" };
+        let is_mut = if matches!(m.params[0], Ty::RefMut(_)) { "mut " } else { "" };
         let params: String =
-            m.params.iter().enumerate().skip(1).map(|(i, t)| format!(", p{i}: {}", self.ty(t))).collect();
-        format!("fn m_{}({receiver}{params}) -> {}", m.name, self.ty(&m.ret))
+            m.params.iter().enumerate().skip(1).map(|(i, t)| format!(", p{i}: {}", self.param_type(f, i, t))).collect();
+        let ret = self.returned(f);
+        format!("fn m_{}{}(&{itself}{is_mut}self{params}) -> {ret}{bounds}", m.name, angled(&names))
     }
 
     fn type_def(&mut self, t: &TypeDef) {
@@ -357,10 +425,11 @@ impl<'a> Printer<'a> {
         let source = crate::link::short_name(source);
         let params = generics(&t.ty);
         let holds = self.program.holds(&t.ty);
-        let args = if holds { "<'a>".into() } else { angled(&params) };
+        let (lifetimes, long) = self.lifetimes_of(&t.ty);
+        let args = if holds { lifetimes.clone() } else { angled(&params) };
         let bounded = |bound: &str| {
             if holds {
-                return "<'a>".to_string();
+                return lifetimes.clone();
             }
             angled(&params.iter().map(|p| format!("{p}: {bound}")).collect::<Vec<_>>())
         };
@@ -428,11 +497,20 @@ impl<'a> Printer<'a> {
                     put!(self, "{derives}struct {name}{args} {{\n");
                 }
                 for f in fields {
+                    let ty = self.ty_with(&f.ty, long);
                     let ty = match &f.ty {
                         Ty::Ptr(of, _) if is_start(&t.ty, &f.name) => {
-                            format!("std::ptr::NonNull<{}>", as_long(&self.ty(of)))
+                            format!("std::ptr::NonNull<{}>", self.ty_with(of, long))
                         }
-                        _ => as_long(&self.ty(&f.ty)),
+                        Ty::Ptr(of, _) if is_entry_start(&t.ty, &f.name) => {
+                            format!("*const {}", self.ty_with(of, long))
+                        }
+                        _ if is_map && holds && f.name == "entries" => {
+                            let Ty::Named(_, kv) = &t.ty else { unreachable!() };
+                            let (k, v) = (self.ty_with(&kv[0], long), self.ty_with(&kv[1], long));
+                            format!("nz::Kept<{ty}, {}, ({k}, {v})>", self.ty_with(&f.ty, Lifetimes::all("'static")))
+                        }
+                        _ => ty,
                     };
                     put!(self, "    f_{}: {ty},\n", f.name);
                 }
@@ -450,19 +528,17 @@ impl<'a> Printer<'a> {
                 }
                 let bounds = bounded("nz::Show");
                 put!(self, "}}\nimpl{bounds} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
-                self.show_fields(fields, |f| {
-                    format!("{inside}f_{}{}", f.name, if is_start(&t.ty, &f.name) { ".as_ptr()" } else { "" })
-                });
+                self.show_fields(fields, |f| format!("{inside}f_{}{}", f.name, start_as_ptr(&t.ty, &f.name)));
                 put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
             }
             TypeKind::Enum(variants) => {
                 for v in variants.iter().filter(|v| is_boxed(&v.fields)) {
-                    let tys: Vec<String> = v.fields.iter().map(|f| as_long(&self.ty(&f.ty))).collect();
+                    let tys: Vec<String> = v.fields.iter().map(|f| self.ty_with(&f.ty, long)).collect();
                     put!(self, "{derives}struct {name}_{}{args}({});\n", v.name, tys.join(", "));
                 }
                 put!(self, "{derives}enum {name}{args} {{\n");
                 for v in variants {
-                    let mut tys: Vec<String> = v.fields.iter().map(|f| as_long(&self.ty(&f.ty))).collect();
+                    let mut tys: Vec<String> = v.fields.iter().map(|f| self.ty_with(&f.ty, long)).collect();
                     if is_boxed(&v.fields) {
                         tys = vec![format!("Box<{name}_{}{args}>", v.name)];
                     }
@@ -512,12 +588,12 @@ impl<'a> Printer<'a> {
     /// `std/core/map.nz`.
     fn map_glue(&mut self, name: &str, k: &Ty, v: &Ty) {
         let of = Ty::Named(crate::link::CORE_MAP.into(), vec![k.clone(), v.clone()]);
-        let (map, k, v) = (self.types[&of], as_long(&self.ty(k)), as_long(&self.ty(v)));
+        let (args, long) = self.lifetimes_of(&of);
+        let (map, k, v) = (self.types[&of], self.ty_with(k, long), self.ty_with(v, long));
         // Its entries, and their memory.
         let entries = field(map, "entries");
         let block = field(self.types[&entries], "block");
         let (entries, block) = (self.names[&entries].clone(), self.names[&block].clone());
-        let args = if self.program.holds(&of) { "<'a>" } else { "" };
         put!(
             self,
             "}}
@@ -530,20 +606,20 @@ impl{args} {name}{args} {{
     fn iter_mut(&mut self) -> impl Iterator<Item = (&{k}, &mut {v})> {{
         let e = &self.f_entries;
         // SAFETY: as in `iter`, and each one is lent once.
-        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &mut *e.f_block.f_start.add(i) }}).map(|e| (&e.f_key, &mut e.f_value))
+        nz::places(e.f_end, e.f_gaps, &e.f_gone).map(|i| unsafe {{ &mut *e.f_block.f_start.cast_mut().add(i) }}).map(|e| (&e.f_key, &mut e.f_value))
     }}
     fn into_iter(self) -> impl Iterator<Item = ({k}, {v})> {{
         let e = std::mem::ManuallyDrop::new(self.f_entries);
         let gone = unsafe {{ std::ptr::read(&e.f_gone) }};
         // SAFETY: nothing else uses or drops what `e` has.
-        unsafe {{ nz::together(e.f_block.f_start, e.f_block.f_size, e.f_end, e.f_gaps, gone) }}.map(|e| (e.f_key, e.f_value))
+        unsafe {{ nz::together(e.f_block.f_start.cast_mut(), e.f_block.f_size, e.f_end, e.f_gaps, gone) }}.map(|e| (e.f_key, e.f_value))
     }}
 }}
 impl{args} Default for {name}{args} {{
     fn default() -> Self {{
-        let f_block = {block} {{ f_start: std::ptr::dangling_mut(), f_size: 0 }};
+        let f_block = {block} {{ f_start: std::ptr::dangling(), f_size: 0 }};
         let f_entries = {entries} {{ f_block, f_end: 0, f_gaps: 0, f_gone: nz::vector([]) }};
-        {name} {{ f_seed: nz::entropy() as u64, f_entries, f_tags: nz::vector([]), f_places: nz::vector([]) }}
+        {name} {{ f_seed: nz::entropy() as u64, f_entries: f_entries.into(), f_tags: nz::vector([]), f_places: nz::vector([]) }}
     }}
 }}
 impl{args} nz::Show for {name}{args} {{
@@ -595,13 +671,18 @@ impl{args} nz::Show for {name}{args} {{
     fn function(&mut self, f: &'a Function) {
         let start = self.out.len();
         self.current = &f.name;
-        // A Rust value that borrows may borrow from any parameter.
-        let of_rust = self.borrows(&f.ret);
-        let mut generics = if of_rust { vec!["'a".into()] } else { self.lifetimes(f) };
-        for (p, bounds) in &f.generics {
+        self.closures = &f.closures;
+        let mut generics = self.lifetimes(f);
+        let types = f.generics.iter().map(|(p, bounds)| {
             let bounds: Vec<&str> = bounds.iter().map(|b| rust_trait(b)).collect();
-            generics.push(if bounds.is_empty() { p.clone() } else { format!("{p}: {}", bounds.join(" + ")) });
-        }
+            if bounds.is_empty() {
+                p.clone()
+            } else {
+                format!("{p}: {}", bounds.join(" + "))
+            }
+        });
+        self.generics = types.collect();
+        generics.extend(self.generics.clone());
         // As a call, every push reads and writes the length in memory, which
         // makes a loop of them 2.5 times slower.
         if f.name == "string_push" {
@@ -609,68 +690,15 @@ impl{args} nz::Show for {name}{args} {{
         }
         put!(self, "{}fn {}{}(", if f.is_async { "async " } else { "" }, f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
-            let ty = match t {
-                _ if matches!(t.strip(), Ty::Fn(..)) => self.ty(t),
-                _ if of_rust => as_long(&self.ty(t)),
-                _ => self.param(&f.lending, i, t),
-            };
-            put!(self, "mut {n}: {ty}, ");
+            put!(self, "mut {n}: {}, ", self.param_type(f, i, t));
         }
-        let ret = if of_rust { as_long(&self.ty(&f.ret)) } else { self.returned(f) };
-        put!(self, ") -> {ret} {{\n");
+        put!(self, ") -> {} {{\n", self.returned(f));
         for (n, t) in &f.params {
             self.items_of(n, t);
         }
         self.expr(&f.body);
         put!(self, "\n}}\n\n");
         self.map.push((start..self.out.len(), f.span.clone()));
-    }
-
-    /// `'r` for what a function returns, and what lasts at least as long as what.
-    fn lifetimes(&self, f: &Function) -> Vec<String> {
-        let lending = &f.lending;
-        let mut all: Vec<String> = Vec::new();
-        let params = lending.returned.iter().map(|r| r.0).chain(lending.kept.iter().flat_map(|k| [k.0, k.1]));
-        for i in params.collect::<BTreeSet<_>>() {
-            for inside in [false, true].into_iter().filter(|&inside| is_named(lending, i, inside)) {
-                let kept = lending.kept.iter().filter(|k| (k.1, k.2) == (i, inside)).map(|k| lifetime(k.0, true));
-                let returned =
-                    lending.returned.contains(&(i, inside)) || inside && lending.returned.contains(&(i, false));
-                let longer: Vec<String> = kept.chain(returned.then(|| "'r".into())).collect();
-                all.push([lifetime(i, inside), longer.join(" + ")].join(": "));
-            }
-        }
-        if self.program.holds(&f.ret) {
-            all.push("'r".into());
-        }
-        all
-    }
-    /// The type of a parameter, with names for the lifetimes that matter.
-    fn param(&self, lending: &Lending, i: usize, t: &Ty) -> String {
-        let named = |inside| if is_named(lending, i, inside) { lifetime(i, inside) } else { "'_".into() };
-        let outer = if let Ty::Option(_) = t { named(true) } else { named(false) };
-        self.lasting(t, &outer, &named(true))
-    }
-    fn returned(&self, f: &Function) -> String {
-        if !self.program.holds(&f.ret) {
-            return self.ty(&f.ret);
-        }
-        // `&Entry<K, &V>`: the borrows inside are the ones of the parameter.
-        let from: BTreeSet<usize> = f.lending.returned.iter().map(|r| r.0).collect();
-        let inside = from.iter().find(|&&i| is_named(&f.lending, i, true)).map(|&i| lifetime(i, true));
-        let inside = inside.filter(|_| from.len() == 1 || has_mut_borrow(&f.ret));
-        self.lasting(&f.ret, "'r", &inside.unwrap_or("'r".into()))
-    }
-    /// A type whose first borrow lasts `outer`, and the ones in that `inner`.
-    fn lasting(&self, t: &Ty, outer: &str, inner: &str) -> String {
-        match t {
-            Ty::Option(t) if matches!(**t, Ty::Ref(_) | Ty::RefMut(_)) => {
-                format!("Option<{}>", self.lasting(t, outer, inner))
-            }
-            Ty::Ref(t) => format!("&{outer} {}", all_last(&self.ty(t), inner)),
-            Ty::RefMut(t) => format!("&{outer} mut {}", all_last(&self.ty(t), inner)),
-            t => all_last(&self.ty(t), if outer == "'r" { outer } else { inner }),
-        }
     }
 
     fn main(&mut self, p: &Program) {
@@ -714,6 +742,7 @@ impl{args} nz::Show for {name}{args} {{
     fn stmt(&mut self, s: &Stmt) {
         match s {
             Stmt::Let { pat: Pat::Bind(n, t, false), value, else_: None } => {
+                self.declare_borrowed(value);
                 put!(self, "let mut {n}");
                 if !matches!(t, Ty::Fn(..)) {
                     let ty = self.ty(t);
@@ -725,6 +754,7 @@ impl{args} nz::Show for {name}{args} {{
                 self.items_of(n, t);
             }
             Stmt::Let { pat, value, else_ } => {
+                self.declare_borrowed(value);
                 let v = self.fresh("let_");
                 put!(self, "let mut {v} = ");
                 self.expr(value);
@@ -740,6 +770,7 @@ impl{args} nz::Show for {name}{args} {{
             }
             Stmt::Assign(place, value) => {
                 // The new value first: it may read the place.
+                self.declare_borrowed(value);
                 let v = self.fresh("new_");
                 put!(self, "let {v} = ");
                 self.expr(value);
@@ -1202,6 +1233,7 @@ impl{args} nz::Show for {name}{args} {{
             put!(self, "{{ ");
             let names: Vec<String> = xs[1..].iter().map(|_| self.fresh("a")).collect();
             for (x, n) in xs[1..].iter().zip(&names) {
+                self.declare_borrowed(x);
                 put!(self, "let {n} = ");
                 self.expr(x);
                 put!(self, "; ");
@@ -1217,8 +1249,37 @@ impl{args} nz::Show for {name}{args} {{
         put!(self, "){}", if early { " }" } else { "" });
     }
 
+    /// What a `let` borrows lives as long as its variable (as `lasts` says in
+    /// `ownership/graph.rs`). Rust does that for `let part = &xs[1..]`, but not
+    /// for `let part = Some &xs[1..]`: this gives such a value a variable.
+    fn declare_borrowed(&mut self, value: &Expr) {
+        let mut found = Vec::new();
+        find_borrowed(value, true, &mut found);
+        for x in found {
+            let name = self.fresh("lent_");
+            put!(self, "let mut {name};\n");
+            self.unmade.insert(x, name);
+        }
+    }
+    /// Gives the variable of the value that this is a borrow of its value.
+    fn make_borrowed(&mut self, place: &Expr) -> bool {
+        let of = borrowed_value(place).0;
+        let Some(name) = self.unmade.remove(&std::ptr::from_ref(of)) else { return false };
+        put!(self, "{{ {name} = ");
+        self.keeps_part = is_part(of);
+        self.behind_borrow(of, Self::expr);
+        put!(self, "; ");
+        self.made.insert(of, name);
+        true
+    }
+
     fn expr(&mut self, e: &Expr) {
         let start = self.out.len();
+        if let Some(name) = self.made.get(&std::ptr::from_ref(e)) {
+            let place = if is_part(e) { format!("(*{name})") } else { name.clone() };
+            put!(self, "{place}");
+            return self.map.push((start..self.out.len(), e.span.clone()));
+        }
         let items = if let Ty::Vector(t) = &e.ty { self.lasting_items(t).filter(|_| makes_vector(e)) } else { None };
         if let Some(items) = &items {
             put!(self, "nz::borrows::<_, {items}>(");
@@ -1236,6 +1297,7 @@ impl{args} nz::Show for {name}{args} {{
         let is_block =
             matches!(e.kind, Kind::If(..) | Kind::Match(..) | Kind::Block(..) | Kind::Inline(_) | Kind::FromRust(..));
         let items = if let Ty::Vector(t) = &e.ty { self.lasting_items(t).filter(|_| is_block) } else { None };
+        let items = items.filter(|_| !self.made.contains_key(&std::ptr::from_ref(e)));
         if let Some(items) = &items {
             put!(self, "nz::borrows::<_, {items}>(");
         }
@@ -1386,7 +1448,7 @@ impl{args} nz::Show for {name}{args} {{
                 let f = self.field_path(&b.ty, n);
                 put!(self, "(");
                 self.expr(b);
-                put!(self, ".{f}{})", if is_start(&b.ty, n) { ".as_ptr()" } else { "" });
+                put!(self, ".{f}{})", start_as_ptr(&b.ty, n));
             }
             Kind::Index(b, i) => {
                 put!(self, "(*nz::at(");
@@ -1415,14 +1477,16 @@ impl{args} nz::Show for {name}{args} {{
             }
             Kind::Ref(p) if self.lend_from_rust(p) => {}
             Kind::Ref(p) => {
+                let is_made = self.make_borrowed(p);
                 put!(self, "(&");
                 self.behind_borrow(p, Self::expr);
-                put!(self, ")");
+                put!(self, "){}", if is_made { " }" } else { "" });
             }
             Kind::RefMut(p) => {
+                let is_made = self.make_borrowed(p);
                 put!(self, "(&mut ");
                 self.behind_borrow(p, Self::place_mut);
-                put!(self, ")");
+                put!(self, "){}", if is_made { " }" } else { "" });
             }
             Kind::Arith(op, a, b, fits) => {
                 let (before, between, after) = self.arith(*op, &e.ty, &e.span, *fits);
@@ -1476,18 +1540,37 @@ impl{args} nz::Show for {name}{args} {{
             },
             Kind::Ordering(o) => put!(self, "std::sync::atomic::Ordering::{o}"),
             Kind::Closure { params, body, moves } => {
+                let Ty::Fn(types, ret) = &e.ty else { unreachable!() };
+                let closures = self.closures;
+                let returned = params.iter().find_map(|(n, _)| closures.returned.get(n));
+                let is_kept = params.iter().any(|(n, _)| closures.kept.contains(n));
+                let lends = returned.filter(|_| !is_kept);
+                if let Some(&changes) = lends {
+                    let of = self.lending_call(if changes { "FnMut" } else { "Fn" }, types, ret);
+                    let names: Vec<_> = self.generics.iter().map(|g| g.split(':').next().unwrap()).collect();
+                    let names: String = names.iter().map(|n| format!("{n}, ")).collect();
+                    let generics: String = self.generics.iter().map(|g| format!("{g}, ")).collect();
+                    put!(self, "{{ fn lends<{generics}F: {of}>(f: F) -> F {{ f }} lends::<{names}_>");
+                }
                 put!(self, "({}|", if *moves { "move " } else { "" });
                 for (n, t) in params {
-                    let ty = self.ty(t);
+                    // Rust would take every borrow, and so let none stay.
+                    let ty = if closures.kept.contains(n) { "_".into() } else { self.ty(t) };
                     put!(self, "mut {n}: {ty}, ");
                 }
-                let Ty::Fn(_, ret) = &e.ty else { unreachable!() };
                 let (ret, is_future) = (self.function_result(ret), matches!(**ret, Ty::Future(_)));
                 put!(self, "| -> {ret} {{ {}", if is_future { "nz::unbound(" } else { "" });
+                for (n, t) in params.iter().filter(|p| closures.kept.contains(&p.0)) {
+                    let ty = self.ty(t);
+                    put!(self, "let mut {n}: {ty} = {n}; ");
+                }
                 let inline = self.inline.take();
                 self.expr(body);
                 self.inline = inline;
                 put!(self, " {}}})", if is_future { ")" } else { "" });
+                if lends.is_some() {
+                    put!(self, " }}");
+                }
             }
             Kind::Tuple(xs) => {
                 put!(self, "(");
@@ -1529,6 +1612,9 @@ impl{args} nz::Show for {name}{args} {{
                         put!(self, ")");
                     } else {
                         self.expr(x);
+                    }
+                    if n == "entries" && matches!(&e.ty, Ty::Named(n, _) if n == crate::link::CORE_MAP) {
+                        put!(self, ".into()");
                     }
                     put!(self, ", ");
                 }
@@ -1596,7 +1682,9 @@ impl{args} nz::Show for {name}{args} {{
             Kind::Match(subject, arms) => {
                 let label = self.fresh("'m");
                 let v = self.fresh("on_");
-                put!(self, "{label}: {{ let mut {v} = ");
+                put!(self, "{label}: {{ ");
+                self.declare_borrowed(subject);
+                put!(self, "let mut {v} = ");
                 let is_lent = !arms.iter().any(|a| binds_any(&a.pat)) && self.lend_from_rust(subject);
                 if !is_lent {
                     self.expr(subject);
@@ -1884,9 +1972,15 @@ impl{args} nz::Show for {name}{args} {{
                         | "result.expect"
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
-                // A part is a place, and its header is what is lent.
+                // A part is a place, and its header is what is lent. A variable
+                // has the header itself.
+                let is_kept = std::mem::take(&mut self.keeps_part);
                 let items = if let Ty::Vector(t) = e.ty.strip() { self.lasting_items(t) } else { None };
                 let (before, after) = match (n, items) {
+                    ("vector.part" | "vector.part_from", None) if is_kept => (String::new(), ""),
+                    ("vector.part" | "vector.part_from", Some(t)) if is_kept => {
+                        (format!("nz::borrows_part::<_, {t}>("), ")")
+                    }
                     ("vector.part" | "vector.part_from", None) => ("(*".to_string(), ")"),
                     ("vector.part" | "vector.part_from", Some(t)) => (format!("(*nz::borrows_part::<_, {t}>("), "))"),
                     ("vector.lent" | "vector.lent_from", None) => ("nz::lend(&".to_string(), ")"),
@@ -1922,6 +2016,37 @@ fn called(e: &mut Expr, all: &mut HashSet<String>) {
     e.parts(&mut |x| called(x, all));
 }
 
+/// The value that a borrow of this place is of: `make x` in `&(make x).name`.
+/// And whether its end is the end of what the borrow is for.
+fn borrowed_value(place: &Expr) -> (&Expr, bool) {
+    match &place.kind {
+        Kind::Field(x, _) | Kind::Deref(x) => borrowed_value(x),
+        Kind::Index(x, _) => (borrowed_value(x).0, false),
+        _ => (place, !matches!(place.kind, Kind::Local(_) | Kind::Str(_))),
+    }
+}
+/// The values without a name that `e` borrows and that have to last as long as
+/// it does. Not those that Rust sees to, which it does if `is_let`.
+fn find_borrowed(e: &Expr, is_let: bool, all: &mut Vec<*const Expr>) {
+    match &e.kind {
+        Kind::Ref(p) | Kind::RefMut(p) => {
+            let (of, lasts) = borrowed_value(p);
+            if lasts {
+                if !is_let {
+                    all.push(of);
+                }
+                find_borrowed(of, is_let, all);
+            }
+        }
+        Kind::Tuple(xs) => xs.iter().for_each(|x| find_borrowed(x, is_let, all)),
+        Kind::Variant(_, xs) => xs.iter().for_each(|x| find_borrowed(x, false, all)),
+        Kind::Struct(fields) => fields.iter().for_each(|f| find_borrowed(&f.1, false, all)),
+        Kind::If(_, a, Some(b)) => [a, b].iter().for_each(|x| find_borrowed(x, is_let, all)),
+        Kind::Match(_, arms) => arms.iter().for_each(|arm| find_borrowed(&arm.body, false, all)),
+        Kind::Block(_, Some(tail)) => find_borrowed(tail, is_let, all),
+        _ => {}
+    }
+}
 /// Is it a call that can give a plain Vector, where `Printer::ty` may say
 /// `nz::Borrows`? Steps are only an iterator, and a part is a place.
 fn makes_vector(e: &Expr) -> bool {
@@ -1937,9 +2062,24 @@ fn makes_vector(e: &Expr) -> bool {
 /// `String?` there, so it needs no more memory than a String. A Map has other
 /// places for it, and its entries stay out: they made `insert` 10% slower.
 fn is_start(of: &Ty, field: &str) -> bool {
-    let Ty::Named(name, items) = of else { return false };
-    let is_entries = matches!(items.first(), Some(Ty::Named(n, _)) if n == "Nozomi.Core.Map.Entry");
-    field == "start" && crate::link::BLOCK.contains(&name.as_str()) && !is_entries
+    is_block_start(of, field) && !is_entry_start(of, field)
+}
+/// A Map owns its entries, so one with longer borrows can stand in for one with
+/// shorter borrows. To Rust, that is so behind a `*const T`, not a `*mut T`.
+fn is_entry_start(of: &Ty, field: &str) -> bool {
+    let is_entry = |t: &Ty| matches!(t, Ty::Named(n, _) if n == "Nozomi.Core.Map.Entry");
+    is_block_start(of, field) && matches!(of, Ty::Named(_, items) if items.first().is_some_and(is_entry))
+}
+fn is_block_start(of: &Ty, field: &str) -> bool {
+    field == "start" && matches!(of, Ty::Named(name, _) if crate::link::BLOCK.contains(&name.as_str()))
+}
+/// What turns such a field into the `*mut T` that the program sees.
+fn start_as_ptr(of: &Ty, field: &str) -> &'static str {
+    match field {
+        _ if is_start(of, field) => ".as_ptr()",
+        _ if is_entry_start(of, field) => ".cast_mut()",
+        _ => "",
+    }
 }
 /// How Rust names a field of this type.
 fn field_name(of: &Ty, name: &str) -> String {
@@ -1949,30 +2089,14 @@ fn field_name(of: &Ty, name: &str) -> String {
         _ => format!("f_{name}"),
     }
 }
-/// A type whose borrows all last as long as `'a`.
-fn as_long(ty: &str) -> String {
-    all_last(ty, "'a")
-}
+/// Rust's own type, with all of its borrows as long as `lifetime`.
 fn all_last(ty: &str, lifetime: &str) -> String {
+    if lifetime == "'_" {
+        return ty.into();
+    }
     let named = ty.replace('&', &format!("&{lifetime} ")).replace("'_", lifetime);
     // The ones in `nz::Borrows` have their lifetime already.
     named.replace(&format!("&{lifetime} 'static "), "&'static ")
-}
-/// Does the type of a function say how long this borrow of a parameter lasts?
-fn is_named(lending: &Lending, i: usize, inside: bool) -> bool {
-    let is_kept = lending.kept.iter().any(|&(into, from, of)| (from, of) == (i, inside) || (into, true) == (i, inside));
-    // Then the borrows inside may be a part of the returned type.
-    is_kept || lending.returned.contains(&(i, inside)) || inside && lending.returned.contains(&(i, false))
-}
-fn lifetime(i: usize, inside: bool) -> String {
-    format!("'{}{i}", if inside { "in" } else { "p" })
-}
-fn has_mut_borrow(t: &Ty) -> bool {
-    match t {
-        Ty::RefMut(_) => true,
-        Ty::Option(t) => has_mut_borrow(t),
-        _ => false,
-    }
 }
 /// The type parameters of a generic type.
 fn generics(t: &Ty) -> Vec<String> {
@@ -2096,6 +2220,13 @@ pub fn translate_error(
             format!("{} doesn't live long enough for this borrow", named("this value")),
             vec![],
             None,
+        ),
+        // A Rust value can keep a borrow through a `&`, which its signature doesn't say.
+        _ if out.uses_crates && message.starts_with("lifetime may not live long enough") => (
+            "borrow-outlives-value",
+            "this Rust value may keep a borrow that doesn't live as long as it does".to_string(),
+            vec![],
+            Some("do this in the function that makes the Rust value".to_string()),
         ),
         // The checker doesn't know the bounds of a Rust function.
         "E0277" if out.uses_crates => {

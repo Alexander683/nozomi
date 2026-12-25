@@ -1,0 +1,45 @@
+trait Sink
+  val put : &mut self -> &String -> ()
+
+struct Keep
+  all: Vector<&String>
+struct Count
+  n: usize
+
+impl Sink for Keep
+  let put &mut self word = self.all.push word
+impl Sink for Count
+  let put &mut self word =
+    self.n += word.len
+
+let fill (sink: &mut dyn Sink) (word: &String) = sink.put word
+
+let own (sink: &mut dyn Sink) =
+  let word = "own"
+  sink.put word
+
+trait Pick
+  val pick : &self -> &String -> &String
+
+struct Same
+  n: u32
+
+impl Pick for Same
+  let pick &self word = word
+
+let main () =
+  let mut keep = Keep { all: [] }
+  let mut count = Count { n: 0 }
+  let mut word = "word"
+  fill (dyn &mut keep) word
+  fill (dyn &mut count) word
+  own (dyn &mut keep)
+  word = "changed"
+  print keep.all.len
+
+  let mut name = "name"
+  let same = Same { n: 1 }
+  let how: &dyn Pick = dyn &same
+  let picked = how.pick name
+  name = "changed"
+  print picked

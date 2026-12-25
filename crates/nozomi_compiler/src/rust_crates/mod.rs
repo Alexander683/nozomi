@@ -120,6 +120,8 @@ pub struct RustFn {
     /// The arguments whose borrows the result holds. `true`: not the borrow
     /// itself, but those inside what it points to.
     pub lends: Vec<(usize, bool)>,
+    /// The arguments that a `&mut` argument, the first number, can keep: `sink.put text`.
+    pub keeps: Vec<(usize, usize, bool)>,
 }
 
 #[derive(Debug, Clone)]

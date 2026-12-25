@@ -1,0 +1,55 @@
+use Rust.shapes.Farewell
+use Rust.shapes.Sink
+use Rust.shapes.Token
+use Rust.shapes.first_token
+use Rust.shapes.put_in
+
+/// Rust values that keep a borrow, in values and functions of the program.
+struct Notes
+  sink: Sink
+  tokens: Vector<Token>
+
+impl Notes
+  let add &mut self text =
+    self.sink.put text
+    self.tokens.push (first_token text)
+
+let add (all: &mut Vector<Token>) (text: &String) = all.push (first_token text)
+
+let fill (sink: &mut Sink) (text: &String) =
+  put_in sink text
+  let letter = "a"
+  print "#{sink.count letter}"
+
+let last (sink: &mut Sink) (text: &String) =
+  fill (&mut *sink) text
+  sink.last
+
+let main () =
+  let text = "ada and bob"
+  let mut all: Vector<Token> = []
+  add (&mut all) text
+  all.push (first_token text)
+  print "#{all[0].as_str} #{all.len}"
+
+  let mut sink = Sink.empty
+  print (last (&mut sink) text)
+
+  // `count` doesn't keep the letter.
+  let mut letter = "b"
+  print "#{sink.count letter}"
+  letter = "x"
+  print "#{sink.count letter}"
+
+  let mut notes = Notes { sink: Sink.empty, tokens: [] }
+  notes.add text
+  print "#{notes.sink.last} #{notes.tokens.len}"
+
+  // Nothing uses the text at the end of this sink.
+  let mut early = Sink.empty
+  let late = "late"
+  early.put late
+  print early.last
+
+  let mut bye = Farewell.empty
+  bye.put text

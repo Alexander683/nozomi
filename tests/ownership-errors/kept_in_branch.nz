@@ -1,0 +1,41 @@
+// The borrow in `word` stays for as long as `kept` is used, whichever branch put it
+// there.
+let in_match (one: u32?) =
+  let mut kept: Vector<&String> = []
+  let mut name = "a"
+  let word = &name
+  match one with
+    | Some _ -> kept.push word
+    | None -> name = "b"
+  print kept.len
+
+let after (is_kept: bool) =
+  let mut kept: Vector<&String> = []
+  let mut name = "a"
+  let word = &name
+  if is_kept then kept.push word
+  name = "b"
+  print kept.len
+
+// These two are fine: the borrow is made where it is kept, or isn't kept.
+let here (one: u32?) =
+  let mut kept: Vector<&String> = []
+  let mut name = "a"
+  match one with
+    | Some _ -> kept.push name
+    | None -> name = "b"
+  print kept.len
+
+let looked (one: u32?) =
+  let mut name = "a"
+  let word = &name
+  match one with
+    | Some _ -> print word
+    | None -> name = "b"
+  print name
+
+let main () =
+  in_match None
+  after true
+  here None
+  looked None

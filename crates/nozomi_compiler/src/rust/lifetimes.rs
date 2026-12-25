@@ -1,0 +1,265 @@
+//! How long the borrows in the types of functions last. Nozomi has no word for it:
+//! `ownership/lending.rs` finds out what the functions do.
+//!
+//! A parameter can have four lifetimes, and `'r` is that of the result:
+//!
+//! ```text
+//! sink: &'p0 mut Sink<'in0, 'mu0, 'at0>
+//! ```
+
+use super::Printer;
+use crate::core::*;
+use std::collections::BTreeSet;
+
+/// How long the borrows in a value last.
+#[derive(Clone, Copy)]
+pub(super) struct Lifetimes<'s> {
+    pub here: &'s str,
+    /// A `&mut` in it that leads to more borrows, as in `out: &mut Vector<&String>`,
+    pub lent: &'s str,
+    /// and those borrows. Rust wants to know exactly how long they last, so the rest
+    /// can't be counted as one with them.
+    pub behind: &'s str,
+}
+
+impl Lifetimes<'_> {
+    pub fn all(lifetime: &str) -> Lifetimes<'_> {
+        Lifetimes { here: lifetime, lent: lifetime, behind: lifetime }
+    }
+    /// The ones of a type that has them all, or all but the first.
+    pub fn args(&self, has_here: bool) -> String {
+        let here = if has_here { format!("{}, ", self.here) } else { String::new() };
+        format!("<{here}{}, {}>", self.lent, self.behind)
+    }
+}
+
+/// The names in the type of a parameter.
+struct Names {
+    itself: String,
+    here: String,
+    lent: String,
+    behind: String,
+}
+
+impl Printer<'_> {
+    /// The lifetimes that the definition of a type has, and uses in its fields.
+    pub(super) fn lifetimes_of(&self, t: &Ty) -> (String, Lifetimes<'static>) {
+        let all = Lifetimes { here: "'a", lent: "'m", behind: "'b" };
+        match self.with_behind.get(t) {
+            Some(has_here) => (all.args(*has_here), all),
+            None if self.program.holds(t) => ("<'a>".into(), Lifetimes::all("'a")),
+            None => (String::new(), Lifetimes::all("'a")),
+        }
+    }
+
+    fn names(&self, f: &Function, i: usize) -> Names {
+        // `sinks.push sink` and `sink.out = all`: what a `&mut` leads to lasts exactly as
+        // long in the one as in the other.
+        let into = |inside| {
+            let mut kept = f.lending.kept.iter().filter(|k| (k.from, k.inside, k.behind) == (i, inside, false));
+            kept.find(|k| param_has_behind(self.program, &f.params[k.into].1)).map(|k| format!("'at{}", k.into))
+        };
+        let is_mut = matches!(f.params[i].1, Ty::RefMut(_));
+        Names {
+            itself: format!("'p{i}"),
+            here: into(false).filter(|_| is_mut).unwrap_or(format!("'in{i}")),
+            lent: format!("'mu{i}"),
+            behind: into(true).unwrap_or(format!("'at{i}")),
+        }
+    }
+
+    /// The names that a function declares, and what lasts at least as long as what.
+    pub(super) fn lifetimes(&self, f: &Function) -> Vec<String> {
+        let lending = &f.lending;
+        let gives_behind = self.gives_behind(f);
+        let mut all: Vec<String> = Vec::new();
+        for i in 0..f.params.len() {
+            let names = self.names(f, i);
+            let has_behind = param_has_behind(self.program, &f.params[i].1);
+            for inside in [false, true].into_iter().filter(|&inside| self.is_named(f, i, inside)) {
+                let (mut here, mut lent) = (BTreeSet::new(), BTreeSet::new());
+                for g in lending.given.iter().flatten() {
+                    if g.0 != i && (g.1, g.2) == (i, inside) && self.is_named(f, g.0, true) {
+                        here.insert(format!("'in{}", g.0));
+                    }
+                }
+                for k in lending.kept.iter().filter(|k| (k.from, k.inside) == (i, inside)) {
+                    let into = self.names(f, k.into);
+                    if k.behind {
+                        here.insert(into.behind);
+                    } else {
+                        here.insert(into.here);
+                        if param_has_behind(self.program, &f.params[k.into].1) {
+                            here.insert(into.lent);
+                        }
+                    }
+                    if !k.behind {
+                        lent.extend(here.iter().cloned());
+                    }
+                }
+                let is_returned = lending.returned.contains(&(i, inside));
+                if is_returned || inside && lending.returned.contains(&(i, false)) {
+                    let is_lent = gives_behind && !inside && matches!(f.params[i].1, Ty::RefMut(_));
+                    if is_lent {
+                        here.insert("'m".into());
+                    }
+                    if !is_lent || self.returned_mut(f) > 1 {
+                        here.insert("'r".into());
+                    }
+                    lent.insert(if gives_behind { "'m" } else { "'r" }.into());
+                }
+                let list = |all: &BTreeSet<String>| all.iter().cloned().collect::<Vec<_>>().join(" + ");
+                let name = if inside { &names.here } else { &names.itself };
+                if !inside || *name == format!("'in{i}") {
+                    all.push(format!("{name}: {}", list(&here)));
+                }
+                if inside && has_behind {
+                    all.push(format!("{}: {}", names.lent, list(&lent)));
+                    if names.behind == format!("'at{i}") {
+                        all.push(format!("{}: {}", names.behind, if is_returned { "'r" } else { "" }));
+                    }
+                }
+            }
+        }
+        if self.program.holds(&f.ret) {
+            all.push("'r".into());
+        }
+        if gives_behind {
+            all.push("'m".into());
+        }
+        all
+    }
+    /// Does it return a value with a `&mut` that leads to more borrows?
+    fn gives_behind(&self, f: &Function) -> bool {
+        !is_borrow(&f.ret) && has_behind(self.program, &f.ret)
+    }
+    /// How many `&mut` parameters may it return?
+    fn returned_mut(&self, f: &Function) -> usize {
+        let all = f.lending.returned.iter().filter(|r| !r.1);
+        all.filter(|r| matches!(f.params[r.0].1, Ty::RefMut(_))).count()
+    }
+
+    /// The type of a parameter, with names for the lifetimes that matter.
+    pub(super) fn param_type(&self, f: &Function, i: usize, t: &Ty) -> String {
+        if matches!(t, Ty::Ref(g) if matches!(**g, Ty::Fn(..))) {
+            return format!("&({})", self.function_type(f, i));
+        }
+        let names = self.names(f, i);
+        let none = || "'_".to_string();
+        let itself = if self.is_named(f, i, false) { names.itself } else { none() };
+        let is_named = self.is_named(f, i, true);
+        let here = if is_named || names.here != format!("'in{i}") { names.here } else { none() };
+        let (lent, behind) = if is_named { (names.lent, names.behind) } else { (none(), none()) };
+        let outer = if let Ty::Option(_) = t { &here } else { &itself };
+        self.lasting(t, outer, Lifetimes { here: &here, lent: &lent, behind: &behind })
+    }
+
+    pub(super) fn returned(&self, f: &Function) -> String {
+        if !self.program.holds(&f.ret) {
+            return self.ty(&f.ret);
+        }
+        let from: BTreeSet<usize> = f.lending.returned.iter().map(|r| r.0).collect();
+        let from: Vec<usize> = from.into_iter().filter(|&i| self.is_named(f, i, true)).collect();
+        // `Sink { out: all }`: Rust wants what it leads to to last exactly as long.
+        let behind = from.iter().find_map(|&i| match &f.params[i].1 {
+            t if param_has_behind(self.program, t) => Some(self.names(f, i).behind),
+            Ty::RefMut(_) => Some(self.names(f, i).here),
+            _ => None,
+        });
+        let behind = behind.unwrap_or("'r".into());
+        if !is_borrow(&f.ret) {
+            let lent = if self.gives_behind(f) { "'m" } else { "'r" };
+            return self.ty_with(&f.ret, Lifetimes { here: "'r", lent, behind: &behind });
+        }
+        // `&Entry<K, &V>`: the borrows inside are the ones of the parameter.
+        let is_one = f.lending.returned.iter().all(|r| r.0 == f.lending.returned.first().unwrap().0);
+        match from.first().filter(|_| is_one || has_mut_borrow(&f.ret)).map(|&i| (i, self.names(f, i))) {
+            Some((i, names)) => {
+                // `sink.out`, or `sink.names`?
+                let (of, part) = (without_borrow(&f.params[i].1), without_borrow(&f.ret));
+                if param_has_behind(self.program, of) && !has_part(self.program, of, part, &mut Vec::new()) {
+                    return self.lasting(&f.ret, "'r", Lifetimes::all(&behind));
+                }
+                let lent = if param_has_behind(self.program, &f.params[i].1) { &names.lent } else { "'r" };
+                self.lasting(&f.ret, "'r", Lifetimes { here: &names.here, lent, behind: &behind })
+            }
+            None => self.lasting(&f.ret, "'r", Lifetimes { here: "'r", lent: "'r", behind: &behind }),
+        }
+    }
+
+    /// Does the type of a function say how long this borrow of a parameter lasts?
+    pub(super) fn is_named(&self, f: &Function, i: usize, inside: bool) -> bool {
+        if let Ty::Fn(params, ret) = f.params[i].1.strip() {
+            let is_called = f.lending.given.is_some() && !f.lending.brief.contains(&i);
+            return inside && if self.any_holds(params) { is_called } else { self.gives_borrow(ret) };
+        }
+        let lending = &f.lending;
+        let mut given = lending.given.iter().flatten().filter(|g| self.is_named(f, g.0, true));
+        let is_given = given.any(|g| (g.1, g.2) == (i, inside));
+        let mut kept = lending.kept.iter();
+        let is_kept = is_given || kept.any(|k| (k.from, k.inside) == (i, inside) || (k.into, true) == (i, inside));
+        // Then the borrows inside may be a part of the returned type.
+        is_kept || lending.returned.contains(&(i, inside)) || inside && lending.returned.contains(&(i, false))
+    }
+    fn any_holds(&self, all: &[Ty]) -> bool {
+        all.iter().any(|t| self.program.holds(t))
+    }
+    fn gives_borrow(&self, ret: &Ty) -> bool {
+        !matches!(ret, Ty::Future(_)) && self.program.holds(ret)
+    }
+
+    /// The type of a parameter that is a function. It is called either with
+    /// borrows of the other parameters, which the closure may keep, or with any.
+    fn function_type(&self, f: &Function, i: usize) -> String {
+        let t = f.params[i].1.strip();
+        let Ty::Fn(params, ret) = t else { unreachable!() };
+        if self.is_named(f, i, true) {
+            return self.ty_with(t, Lifetimes::all(&format!("'in{i}")));
+        }
+        if self.any_holds(params) && self.gives_borrow(ret) {
+            return format!("dyn Sync + {}", self.lending_call("Fn", params, ret));
+        }
+        self.ty(t)
+    }
+    /// `for<'x> Fn(&'x Held<'x>) -> Held<'x>`: what comes out lasts as long as what
+    /// goes in.
+    pub(super) fn lending_call(&self, name: &str, params: &[Ty], ret: &Ty) -> String {
+        let is_exact = params.iter().any(|t| is_exact(self.program, t));
+        let (names, inner) = if is_exact { ("'x, 'y", "'y") } else { ("'x", "'x") };
+        let params: Vec<_> = params.iter().map(|t| self.lasting(t, "'x", Lifetimes::all(inner))).collect();
+        format!("for<{names}> {name}({}) -> {}", params.join(", "), self.ty_with(ret, Lifetimes::all("'x")))
+    }
+
+    /// A type whose first borrow lasts `outer`, and the ones in that `inner`.
+    fn lasting(&self, t: &Ty, outer: &str, inner: Lifetimes) -> String {
+        match t {
+            Ty::Option(t) if is_borrow(t) => format!("Option<{}>", self.lasting(t, outer, inner)),
+            Ty::Ref(t) => format!("&{outer} {}", self.ty_with(t, inner)),
+            Ty::RefMut(t) => format!("&{outer} mut {}", self.ty_with(t, inner)),
+            t => self.ty_with(t, inner),
+        }
+    }
+}
+
+/// Is it a borrow, or an Option of one?
+fn is_borrow(t: &Ty) -> bool {
+    match t {
+        Ty::Ref(_) | Ty::RefMut(_) => true,
+        Ty::Option(t) => matches!(**t, Ty::Ref(_) | Ty::RefMut(_)),
+        _ => false,
+    }
+}
+fn without_borrow(t: &Ty) -> &Ty {
+    match t {
+        Ty::Ref(t) | Ty::RefMut(t) => t,
+        Ty::Option(of) if is_borrow(t) => without_borrow(of),
+        t => t,
+    }
+}
+fn has_mut_borrow(t: &Ty) -> bool {
+    match t {
+        Ty::RefMut(_) => true,
+        Ty::Option(t) => has_mut_borrow(t),
+        _ => false,
+    }
+}

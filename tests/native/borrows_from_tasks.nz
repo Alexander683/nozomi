@@ -1,0 +1,7 @@
+let async later x = x
+
+let async main () =
+  let word = "a"
+  let xs: Vector<&String?> = [Some &word, None]
+  let all = await join_all (xs.map (fun x -> later x))
+  print "#{all:?}"

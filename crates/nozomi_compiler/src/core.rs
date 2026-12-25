@@ -14,7 +14,7 @@ use crate::ast::{BinOp, Span};
 use crate::check::CheckError;
 use crate::rust_crates::{Crates, RustFn, RustTy};
 use crate::Whole;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -161,18 +161,103 @@ impl Program {
             Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => self.holds_in(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
+            Ty::Named(n, args) if n.starts_with("Rust.") => {
+                self.lent_types.contains(n) || args.iter().any(|t| self.holds_in(t, seen))
+            }
             Ty::Named(..) if !seen.contains(t) => {
                 seen.push(t.clone());
-                let fields: Vec<&Field> = match self.types.iter().find(|d| d.ty == *t).map(|d| &d.kind) {
-                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
-                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
-                    None => return false,
-                };
-                fields.iter().any(|f| self.holds_in(&f.ty, seen))
+                self.fields(t).iter().any(|f| self.holds_in(&f.ty, seen))
             }
             _ => false,
         }
     }
+    fn fields(&self, t: &Ty) -> Vec<&Field> {
+        match self.types.iter().find(|d| d.ty == *t).map(|d| &d.kind) {
+            Some(TypeKind::Struct(fields)) => fields.iter().collect(),
+            Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
+            None => self.kept_in(t),
+        }
+    }
+    /// What a `dyn` keeps borrows in.
+    pub fn kept_in(&self, t: &Ty) -> Vec<&Field> {
+        self.dyns.iter().filter(|d| d.ty == *t).flat_map(|d| &d.keeps).collect()
+    }
+}
+
+/// Does Rust want the borrows in a value of this type to last exactly as long as
+/// it was told, and no longer?
+pub fn is_exact(p: &Program, t: &Ty) -> bool {
+    fn within(p: &Program, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match t {
+            Ty::RefMut(_) | Ty::Fn(..) => true,
+            Ty::Vector(t) | Ty::Option(t) | Ty::Ref(t) => within(p, t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => within(p, a, seen) || within(p, b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| within(p, t, seen)),
+            Ty::Named(..) if !p.kept_in(t).is_empty() => true,
+            Ty::Named(..) if !seen.contains(t) => {
+                seen.push(t.clone());
+                p.fields(t).iter().any(|f| within(p, &f.ty, seen))
+            }
+            _ => false,
+        }
+    }
+    within(p, t, &mut Vec::new())
+}
+
+/// Is there a `&mut` in a value of this type that leads to more borrows? Those
+/// can last longer than the `&mut` does.
+pub fn has_behind(p: &Program, t: &Ty) -> bool {
+    has_behind_in(p, t, &mut Vec::new())
+}
+/// The same for the value of a parameter.
+pub fn param_has_behind(p: &Program, t: &Ty) -> bool {
+    match t {
+        Ty::Ref(t) | Ty::RefMut(t) => has_behind(p, t),
+        t => has_behind(p, t),
+    }
+}
+fn has_behind_in(p: &Program, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+    match t {
+        Ty::RefMut(t) => p.holds(t),
+        Ty::Vector(t) | Ty::Option(t) | Ty::Ref(t) | Ty::Ptr(t, _) => has_behind_in(p, t, seen),
+        Ty::Map(a, b) | Ty::Result(a, b) => has_behind_in(p, a, seen) || has_behind_in(p, b, seen),
+        Ty::Tuple(ts) => ts.iter().any(|t| has_behind_in(p, t, seen)),
+        Ty::Named(..) if !seen.contains(t) => {
+            seen.push(t.clone());
+            p.fields(t).iter().any(|f| has_behind_in(p, &f.ty, seen))
+        }
+        _ => false,
+    }
+}
+
+/// Is there a borrow in it that isn't such a `&mut`, or behind one?
+pub fn has_here(p: &Program, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+    match t {
+        Ty::RefMut(t) => !p.holds(t),
+        Ty::Ref(_) | Ty::Fn(..) | Ty::Future(_) | Ty::Tasks(_) => true,
+        Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => has_here(p, t, seen),
+        Ty::Map(a, b) | Ty::Result(a, b) => has_here(p, a, seen) || has_here(p, b, seen),
+        Ty::Tuple(ts) => ts.iter().any(|t| has_here(p, t, seen)),
+        Ty::Named(..) if !seen.contains(t) => {
+            seen.push(t.clone());
+            p.fields(t).iter().any(|f| has_here(p, &f.ty, seen))
+        }
+        _ => false,
+    }
+}
+/// Is a `part` in a value of this type, other than behind a reference?
+pub fn has_part(p: &Program, t: &Ty, part: &Ty, seen: &mut Vec<Ty>) -> bool {
+    t == part
+        || match t {
+            Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => has_part(p, t, part, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => has_part(p, a, part, seen) || has_part(p, b, part, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| has_part(p, t, part, seen)),
+            Ty::Named(..) if !seen.contains(t) => {
+                seen.push(t.clone());
+                p.fields(t).iter().any(|f| has_part(p, &f.ty, part, seen))
+            }
+            _ => false,
+        }
 }
 
 /// `dyn Shape`: what every value behind it can do.
@@ -183,11 +268,16 @@ pub struct DynType {
     /// The types that become one, each with a function for every method and
     /// how that takes its parameters.
     pub impls: Vec<(Ty, Vec<(String, Vec<Ty>)>)>,
+    /// Those types, if a method keeps borrows in one: a borrow that a `&mut dyn Sink`
+    /// is given then stays in it. `ownership/lending.rs` finds out.
+    pub keeps: Vec<Field>,
 }
 
 #[derive(Debug)]
 pub struct DynMethod {
     pub name: String,
+    /// The function with the `Kind::Dispatch`.
+    pub call: String,
     /// `self` is the first.
     pub params: Vec<Ty>,
     pub ret: Ty,
@@ -252,6 +342,7 @@ pub struct Function {
     pub body: Expr,
     pub span: Span,
     pub lending: Lending,
+    pub closures: Closures,
     pub own_fields: OwnFields,
 }
 
@@ -273,9 +364,37 @@ pub enum OwnFields {
 pub struct Lending {
     /// Where a returned borrow comes from.
     pub returned: BTreeSet<(usize, bool)>,
-    /// What stays in the value of a borrowed parameter, which is the first
-    /// number: `all.push name`.
-    pub kept: BTreeSet<(usize, usize, bool)>,
+    /// What stays in the value of a borrowed parameter: `all.push name`.
+    pub kept: BTreeSet<Kept>,
+    /// What it calls a parameter with that is a function, which is the first
+    /// number: `test item`. Nothing, if that isn't known.
+    pub given: Option<BTreeSet<(usize, usize, bool)>>,
+    /// The parameters that are functions and that it calls with a borrow of
+    /// something of its own. Those can't keep what they are called with.
+    pub brief: BTreeSet<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Kept {
+    /// The parameter that has it later.
+    pub into: usize,
+    /// Is it behind a `&mut` in that one? `sink.out.push name`, where `out` is a
+    /// `&mut Vector<&String>`.
+    pub behind: bool,
+    pub from: usize,
+    pub inside: bool,
+}
+
+/// The closures in a function that do more with a borrowed parameter than look
+/// at it, by the names of those parameters.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Closures {
+    /// It stays in a variable: `fun x -> all.push x`. All calls have to give
+    /// borrows that last as long as that.
+    pub kept: BTreeSet<String>,
+    /// The closure gives it back, and nothing else. Is it one that changes
+    /// what is around it?
+    pub returned: BTreeMap<String, bool>,
 }
 
 /// `xs[2..5]`: a place inside `xs`, as `xs[2]` is.

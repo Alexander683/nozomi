@@ -1,0 +1,38 @@
+use Nozomi.SortedMap
+
+struct Held deriving Eq, Hash, Clone
+  word: &String
+
+let counts () =
+  let mut words = ["a", "b"]
+  let all = (words.map (fun w -> Held { word: w })).tally
+  words.push "c"
+  print all.len
+
+let keys () =
+  let mut all: Map<&String, u32> = Map.new
+  if true then
+    let word = "a"
+    all[&word] = 1
+  print all.len
+
+let sorted () =
+  let mut words = ["a", "b"]
+  let mut all: SortedMap<&String, u32> = SortedMap.new
+  for word in &words
+    all[word] = 1
+  words.push "c"
+  print all.len
+
+let found () =
+  let mut words = ["a", "b"]
+  let held = words.map (fun w -> Held { word: w })
+  let some = held.filter_map (fun x -> if x.word.len > 0 then Some x else None)
+  words.clear
+  print some.len
+
+let main () =
+  counts
+  keys
+  sorted
+  found

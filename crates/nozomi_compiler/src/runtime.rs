@@ -577,6 +577,28 @@ pub unsafe fn together<T>(start: *mut T, size: usize, end: usize, gaps: usize, g
     }
     items.into_iter()
 }
+/// The entries of a Map that has borrows in it, as `Borrows` is for a Vector:
+/// `T` has a destructor of its own, which only drops the items `I`. So this
+/// drops it as `E`, where the borrows last forever, and the markers keep what
+/// `I` itself needs then and how long the borrows in `T` last.
+pub struct Kept<T, E, I>(E, std::marker::PhantomData<(fn() -> T, I)>);
+impl<T, E, I> From<T> for Kept<T, E, I> {
+    // SAFETY: the types only differ in how long their borrows last.
+    #[inline(always)]
+    fn from(x: T) -> Self { Kept(unsafe { same(x) }, std::marker::PhantomData) }
+}
+impl<T, E, I> std::ops::Deref for Kept<T, E, I> {
+    type Target = T;
+    // SAFETY: as in `from`.
+    #[inline(always)]
+    fn deref(&self) -> &T { unsafe { &*std::ptr::from_ref(&self.0).cast() } }
+}
+impl<T, E, I> std::ops::DerefMut for Kept<T, E, I> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut T { unsafe { &mut *std::ptr::from_mut(&mut self.0).cast() } }
+}
+impl<T: Clone, E, I> Clone for Kept<T, E, I> { fn clone(&self) -> Self { T::clone(self).into() } }
+impl<T: Show, E, I> Show for Kept<T, E, I> { fn debug(&self, out: &mut String) { T::debug(self, out) } }
 
 // ---- Vector: what Rust needs to know about `std/core/vector.nz`
 

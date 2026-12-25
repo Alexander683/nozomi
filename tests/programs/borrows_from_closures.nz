@@ -1,0 +1,36 @@
+// What a `fun` gives and keeps can hold borrows.
+struct Held deriving Debug
+  word: &String
+
+let hold (word: &String) : Held = Held { word }
+
+let make (f: () -> Vector<Held>) : Vector<Held> = f ()
+
+let pairs (xs: &Vector<String>) (f: &String -> &String -> Held) : Vector<Held> =
+  let mut all: Vector<Held> = []
+  for x in xs
+    for y in xs
+      all.push (f x y)
+  all
+
+// It calls `f` with something of its own.
+let give (f: &String -> Held) : usize =
+  let own = "own"
+  let held = f own
+  held.word.len
+
+let main () =
+  let words = ["a", "bcd"]
+  print "#{make fun () -> [Held { word: &words[0] }]:?}"
+  print "#{pairs &words (fun x y -> if x.len > y.len then hold x else hold y):?}"
+  print (give (fun word -> hold word))
+  print (give hold)
+
+  let mut all: Vector<Held> = []
+  let add = fun x -> all.push x
+  add (hold words[0])
+  add (hold words[1])
+  print "#{all:?}"
+
+  let first = fun () -> Held { word: &words[0] }
+  print "#{first ():?}"

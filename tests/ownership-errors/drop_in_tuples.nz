@@ -1,0 +1,25 @@
+struct Loud
+  name: &String
+
+impl Drop for Loud
+  let drop &mut self = print self.name
+
+// The `drop` of a `Loud` uses what the first part of a tuple borrows, and `word` is
+// gone by then.
+let first () =
+  let name = "name"
+  let mut all: Vector<(Loud, &String)> = []
+  let word = "word"
+  all.push (Loud { name: &word }, &name)
+  print all.len
+
+let later () =
+  let name = "name"
+  let mut pair: (Loud, &String)? = None
+  let word = "word"
+  pair = Some (Loud { name: &word }, &name)
+  print pair.is_some
+
+let main () =
+  first
+  later

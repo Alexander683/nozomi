@@ -32,8 +32,8 @@ impl<'a> Lowerer<'a> {
         let none = Subst::default();
         let given: Vec<Ty> =
             [ty.clone()].into_iter().chain(ps[1..].iter().map(|p| self.ty_with(&p.ty, &none))).collect();
-        let (_, params, ret) = self.instance(def, Some(n.into()), None, given.clone(), None);
-        (given, DynMethod { name: def.name.clone(), params, ret })
+        let (call, params, ret) = self.instance(def, Some(n.into()), None, given.clone(), None);
+        (given, DynMethod { name: def.name.clone(), call, params, ret })
     }
 
     /// The function of `of` for each method of the `dyn` type `to`, and how

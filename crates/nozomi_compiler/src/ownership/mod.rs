@@ -10,9 +10,9 @@
 //!
 //! `fields.rs` lets a call borrow only a part of `self`.
 //!
-//! The checker finds what `rustc` finds in the generated code, with two exceptions
-//! that `nozomi build` leaves to `rustc`: what a Rust crate lends, and a
-//! borrow that comes out of a closure.
+//! The checker finds what `rustc` finds in the generated code. `nozomi build` leaves
+//! to `rustc` only what the signatures of a Rust crate don't say: whether a value uses
+//! its borrows when it is dropped, or keeps one through a `&`.
 
 mod fields;
 mod flow;
@@ -56,7 +56,7 @@ pub fn check(p: &mut Program, library: &[Span]) -> Vec<CheckError> {
             return errors;
         }
     }
-    let mut found: Vec<Vec<CheckError>> = p.fns.iter().map(|f| errors_in(p, f, library)).collect();
+    let mut found: Vec<Vec<CheckError>> = (0..p.fns.len()).map(|i| errors_in(p, i, library)).collect();
     let mut tried = HashSet::new();
     loop {
         let conflicts: Vec<usize> = (0..found.len()).filter(|i| has_conflict(&found[*i]) && tried.insert(*i)).collect();
@@ -66,10 +66,10 @@ pub fn check(p: &mut Program, library: &[Span]) -> Vec<CheckError> {
         let methods = methods.get_or_insert_with(|| fields::Methods::find(p, library));
         methods.split_calls(p, &conflicts, false);
         find_lending(p, library);
-        conflicts.iter().for_each(|&i| found[i] = errors_in(p, &p.fns[i], library));
-        let new = &p.fns[found.len()..];
-        let new: Vec<_> = new.iter().map(|f| errors_in(p, f, library)).collect();
-        found.extend(new);
+        conflicts.iter().for_each(|&i| found[i] = errors_in(p, i, library));
+        for i in found.len()..p.fns.len() {
+            found.push(errors_in(p, i, library));
+        }
     }
     if let Some(methods) = &mut methods {
         suggest_fields(p, library, methods, &mut found);
@@ -81,12 +81,14 @@ pub fn check(p: &mut Program, library: &[Span]) -> Vec<CheckError> {
     errors
 }
 
-fn errors_in(p: &Program, f: &Function, library: &[Span]) -> Vec<CheckError> {
-    if !is_own(f, library) {
+fn errors_in(p: &mut Program, i: usize, library: &[Span]) -> Vec<CheckError> {
+    if !is_own(&p.fns[i], library) {
         return Vec::new();
     }
-    let g = graph::build(p, f);
-    [flow::errors(&g), g.errors].concat()
+    let g = graph::build(p, &p.fns[i]);
+    let (errors, closures) = flow::errors(&g);
+    p.fns[i].closures = closures;
+    [errors, g.errors].concat()
 }
 
 fn has_conflict(errors: &[CheckError]) -> bool {
@@ -110,7 +112,7 @@ fn suggest_fields(p: &mut Program, library: &[Span], methods: &mut fields::Metho
     find_lending(p, library);
     let mut lines = lines.into_iter();
     for i in conflicts {
-        let left = errors_in(p, &p.fns[i], library);
+        let left = errors_in(p, i, library);
         for e in &mut found[i] {
             let Some((name, line, fields)) = lines.next().flatten() else { continue };
             if left.iter().any(|l| l.span == e.span && l.code == e.code) {

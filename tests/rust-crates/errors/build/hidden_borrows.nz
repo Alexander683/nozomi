@@ -1,0 +1,22 @@
+use Rust.shapes.Farewell
+use Rust.shapes.Quiet
+
+/// What Rust values do with a borrow, and their signatures don't say.
+let through_ref (quiet: &Quiet) (text: &String) = quiet.put text
+
+let changed () =
+  let quiet = Quiet.empty
+  let mut text = "a"
+  quiet.put text
+  text.push_str "b"
+  print quiet.count
+
+let dropped () =
+  let mut bye = Farewell.empty
+  let text = "a"
+  bye.put text
+
+let main () =
+  through_ref Quiet.empty "a"
+  changed
+  dropped

@@ -100,7 +100,11 @@ impl<'a> Lowerer<'a> {
                 let both = Ty::Tuple(vec![(**a).clone(), (**b).clone()]);
                 ("try_join", Ty::Future(bx(Ty::Result(bx(both), e.clone()))))
             }
-            _ => ("join_all", ty),
+            _ => {
+                let given = if let Ty::Vector(t) = &xs[0].ty { &**t } else { &ty };
+                let given = if let Ty::Future(t) = given { Some(Ty::Future(bx(Ty::Vector(t.clone())))) } else { None };
+                ("join_all", given.unwrap_or(ty))
+            }
         };
         ex(Kind::Std(name, xs), ty, span)
     }

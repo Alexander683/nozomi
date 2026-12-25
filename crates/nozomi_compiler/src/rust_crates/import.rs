@@ -1031,7 +1031,19 @@ impl Importer {
     /// A constant is a function without parameters to the checker.
     fn value(&self, name: &str, path: Path, ret: RustTy) -> (FnDef, RustFn) {
         let def = self.declaration(name, &[], &ret);
-        (def, RustFn { path, params: vec![], ret, generics: vec![], is_unsafe: false, is_value: true, lends: vec![] })
+        (
+            def,
+            RustFn {
+                path,
+                params: vec![],
+                ret,
+                generics: vec![],
+                is_unsafe: false,
+                is_value: true,
+                lends: vec![],
+                keeps: vec![],
+            },
+        )
     }
 
     fn declaration(&self, name: &str, params: &[RustTy], ret: &RustTy) -> FnDef {
@@ -1087,7 +1099,7 @@ impl Importer {
                 def.generics = generics.clone();
                 let generics = generics.into_iter().map(owned_generic).collect();
                 let lends = (0..params.len()).map(|i| (i, false)).collect();
-                (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false, lends })
+                (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false, lends, keeps: vec![] })
             }
             None => return,
         };
@@ -1280,7 +1292,8 @@ impl Importer {
         let params = params.into_iter().map(|p| p.1).collect();
         let is_unsafe = def.is_unsafe;
         let lends = sig.has("output").map(|to| lends(&inputs, to, &scope.lifetimes)).unwrap_or_default();
-        Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false, lends }))
+        let keeps = keeps(&inputs, &scope.lifetimes);
+        Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false, lends, keeps }))
     }
 
     /// The function that has this trait, if one does: regex's `Replacer` is
@@ -2081,6 +2094,26 @@ fn lends(inputs: &[Json], to: &Json, of_self: &[String]) -> Vec<(usize, bool)> {
         let from: Vec<_> = given.iter().filter(is_from).collect();
         if name.is_some() || has_self || from.len() == 1 {
             out.extend(from.iter().map(|g| (g.0, g.2)));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The arguments that can stay in what a `&mut` argument leads to: those with a lifetime
+/// or a type parameter that is in there too, as in `put(&mut Sink<'a>, &'a str)`.
+fn keeps(inputs: &[Json], of_self: &[String]) -> Vec<(usize, usize, bool)> {
+    let args: Vec<_> = inputs.iter().filter_map(|x| x.items().get(1)).collect();
+    let mut out = Vec::new();
+    for (into, t) in args.iter().enumerate() {
+        if !t.get("borrowed_ref").and_then(|r| r.get("is_mutable")).is_some_and(Json::is_true) {
+            continue;
+        }
+        let has: Vec<_> = borrows(t, of_self).into_iter().filter(|b| b.1).filter_map(|b| b.0).collect();
+        for (from, t) in args.iter().enumerate().filter(|(from, _)| *from != into) {
+            let kept = borrows(t, of_self).into_iter().filter(|b| b.0.as_ref().is_some_and(|n| has.contains(n)));
+            out.extend(kept.map(|b| (into, from, b.1)));
         }
     }
     out.sort_unstable();

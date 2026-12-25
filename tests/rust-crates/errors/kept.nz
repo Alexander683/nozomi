@@ -1,0 +1,47 @@
+use Rust.shapes.Sink
+use Rust.shapes.Token
+use Rust.shapes.first_token
+use Rust.shapes.put_in
+
+/// What Rust values keep.
+struct Notes
+  sink: &mut Sink
+
+let changed () =
+  let mut sink = Sink.empty
+  let mut text = "a"
+  sink.put text
+  text.push_str "b"
+  print sink.last
+
+let by_function () =
+  let mut sink = Sink.empty
+  let mut text = "a"
+  put_in (&mut sink) text
+  text.push_str "b"
+  print sink.last
+
+let gone (sink: &mut Sink) =
+  let text = "a"
+  put_in sink text
+
+let gone_in_part (notes: &mut Notes) =
+  let text = "a"
+  put_in notes.sink text
+
+let add (all: &mut Vector<Token>) (text: &String) = all.push (first_token text)
+
+let in_vector () =
+  let mut all: Vector<Token> = []
+  let mut text = "a"
+  add (&mut all) text
+  text = "b"
+  print "#{all[0].as_str}"
+
+let main () =
+  changed
+  by_function
+  in_vector
+  let mut sink = Sink.empty
+  gone (&mut sink)
+  gone_in_part (&mut Notes { sink: &mut sink })

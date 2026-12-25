@@ -1,0 +1,32 @@
+// A struct with a `&mut` to something that holds borrows: those can last longer
+// than the struct does.
+struct Lexer
+  text: &String
+  tokens: &mut Vector<&String>
+  errors: Vector<String>
+
+impl Lexer
+  let run &mut self =
+    for _ in 0..3
+      self.one
+  let one &mut self =
+    self.tokens.push self.text
+    if self.tokens.len > 2 then self.errors.push "many"
+
+let put (lexer: &mut Lexer) (token: &String) = lexer.tokens.push token
+
+let lex (text: &String) (tokens: &mut Vector<&String>) : usize =
+  let mut lexer = Lexer { text, tokens, errors: [] }
+  lexer.run
+  lexer.errors.len
+
+let main () =
+  let text = "text"
+  let other = "other"
+  let mut tokens: Vector<&String> = []
+  print (lex text (&mut tokens))
+  let mut lexer = Lexer { text: &text, tokens: &mut tokens, errors: [] }
+  put (&mut lexer) other
+  put (&mut lexer) text
+  tokens.push other
+  print "#{tokens:?}"

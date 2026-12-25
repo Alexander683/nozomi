@@ -330,10 +330,8 @@ Any other editor that can start a language server needs three things: the comman
   functions, a Map given directly to a generic function, and functions whose types
   use what Rust's own traits say, such as `IntoIterator`'s `IntoIter`. So async
   crates such as `tokio` don't work.
-- **Some borrows** pass `nozomi check` and `nozomi run`, and then `nozomi build`
-  refuses them ([#270](https://github.com/nozomi-lang/nozomi/issues/270),
-  [#267](https://github.com/nozomi-lang/nozomi/issues/267)). Some correct ones are
-  refused by all three ([#252](https://github.com/nozomi-lang/nozomi/issues/252)).
+- **Some correct borrows** are refused
+  ([#252](https://github.com/nozomi-lang/nozomi/issues/252)).
 - **`Net`** has TCP, but no TLS or HTTP yet.
 - **`Json`** accepts some texts that aren't JSON, such as `01`
   ([#239](https://github.com/nozomi-lang/nozomi/issues/239)).

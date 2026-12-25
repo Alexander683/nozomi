@@ -1,0 +1,4 @@
+9: error[borrow-conflict]: `words` is still borrowed, so it can't be changed or moved here
+16: error[borrow-outlives-value]: `word` doesn't live long enough for this borrow
+24: error[borrow-conflict]: `words` is still borrowed, so it can't be changed or moved here
+31: error[borrow-conflict]: `words` is still borrowed, so it can't be changed or moved here

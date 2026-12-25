@@ -134,9 +134,10 @@ impl<'a> Lowerer<'a> {
                         self.core_map(name, vec![r], ty, span)
                     }
                     "keys" | "values" => {
-                        let t = seen(self, if name == "keys" { &k } else { &v });
+                        let of = if name == "keys" { &k } else { &v };
+                        // A `&String` in the Map is copied too.
+                        let (t, copied) = (seen(self, of), self.is_copy(of));
                         let r = self.borrow(recv);
-                        let copied = !matches!(t, Ty::Ref(_));
                         std(
                             match (name, copied) {
                                 ("keys", true) => "map.keys_copied",

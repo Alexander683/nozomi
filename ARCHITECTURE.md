@@ -65,9 +65,9 @@ built-in function often exists twice, in `builtins.rs` and in `runtime.rs` or
 **Nobody writes lifetimes.** Rust asks for them in signatures, because it checks each
 function alone. Nozomi has the whole program: `ownership/lending.rs` reads the body of
 each function to find which arguments its result borrows from, and callers use that.
-Inside a function, `graph.rs` writes the small steps and which can follow which, and
-`flow.rs` follows them, to know what was moved before each step and which borrows are
-used after it.
+`rust/lifetimes.rs` writes the same down as lifetimes, for `rustc`. Inside a function,
+`graph.rs` writes the small steps and which can follow which, and `flow.rs` follows
+them, to know what was moved before each step and which borrows are used after it.
 
 **`rustc` checks once more.** The Rust that Nozomi writes is ordinary, so `rustc` finds
 a wrong borrow that Nozomi missed. `rust.rs` remembers which Nozomi code each piece

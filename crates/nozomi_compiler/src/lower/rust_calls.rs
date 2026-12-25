@@ -13,7 +13,7 @@ pub(super) fn is_rust(t: &Ty) -> bool {
 
 fn made(path: Path, params: Vec<RustTy>, xs: Vec<Expr>, ret: RustTy, ty: Ty, span: &Span) -> Expr {
     let lends = (0..xs.len()).map(|i| (i, false)).collect();
-    let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false, lends };
+    let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false, lends, keeps: vec![] };
     ex(Kind::Rust(bx(f), xs), ty, span)
 }
 /// A list that is written out has a length: `[1, 2]` for a `[u32; N]`. The
@@ -275,7 +275,13 @@ impl<'a> Lowerer<'a> {
                     e.help = Some("say so at the call: write `&mut` before it".into());
                     e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
                 }
-                self.mut_of_value(x)
+                // `link sink text` for a `sink: &mut Sink` changes what `sink` leads to.
+                let leads_on = is_place(&x) && !matches!(x.kind, Kind::FromRust(..)) && matches!(x.ty, Ty::RefMut(_));
+                if leads_on {
+                    self.borrow_mut(x)
+                } else {
+                    self.mut_of_value(x)
+                }
             }
             RustTy::Fn(_, ret) => {
                 if ret.holds_borrow() {

@@ -1,0 +1,119 @@
+// A method of a `dyn` lends and keeps what the method of any of its types does.
+trait Sink
+  val put : &mut self -> &String -> ()
+
+struct Keep
+  all: Vector<&String>
+struct Lexer
+  text: &String
+  tokens: &mut Vector<&String>
+struct Count
+  n: usize
+
+impl Sink for Keep
+  let put &mut self word = self.all.push word
+impl Sink for Lexer
+  let put &mut self word =
+    self.tokens.push word
+    self.tokens.push self.text
+impl Sink for Count
+  let put &mut self word =
+    self.n += word.len
+
+let fill (sink: &mut dyn Sink) (words: &Vector<String>) =
+  for word in words
+    sink.put word
+
+trait Log
+  val log : &mut self -> &String -> ()
+
+struct Both
+  a: &mut dyn Log
+  b: &mut dyn Log
+
+impl Log for Keep
+  let log &mut self word = self.all.push word
+impl Log for Both
+  let log &mut self word =
+    self.a.log word
+    self.b.log word
+
+let log (to: &mut dyn Log) (word: &String) = to.log word
+
+trait Pick
+  val pick : &self -> &String -> &String -> &String
+
+struct First
+  n: u32
+struct Longer
+  n: u32
+struct Own
+  word: String
+
+impl Pick for First
+  let pick &self a b = a
+impl Pick for Longer
+  let pick &self a b = if a.len > b.len then a else b
+impl Pick for Own
+  let pick &self a b = &self.word
+
+let pick (how: &dyn Pick) (a: &String) (b: &String) : &String = how.pick a b
+
+struct Held
+  word: &String
+
+trait Maker
+  val make : &self -> &String -> Held
+
+impl Maker for First
+  let make &self word = Held { word }
+impl Maker for Own
+  let make &self word = Held { word: &self.word }
+
+// None of these keeps a word, so it can be one that ends early.
+trait Visitor
+  val visit : &mut self -> &String -> ()
+
+struct Printer
+  out: &mut String
+
+impl Visitor for Printer
+  let visit &mut self word =
+    self.out.push_str word
+
+let walk (visitor: &mut dyn Visitor) =
+  let own = "own"
+  visitor.visit own
+
+let main () =
+  let words = ["a", "bcd"]
+  let mut tokens: Vector<&String> = []
+  let mut keep = Keep { all: [] }
+  let mut lexer = Lexer { text: &words[0], tokens: &mut tokens }
+  let mut count = Count { n: 0 }
+  fill (dyn &mut keep) words
+  fill (dyn &mut lexer) words
+  fill (dyn &mut count) words
+  print "#{keep.all:?} #{tokens:?} #{count.n}"
+
+  let mut other = Keep { all: [] }
+  let mut both = Both { a: dyn &mut keep, b: dyn &mut other }
+  log (dyn &mut both) words[0]
+  print "#{keep.all:?} #{other.all:?}"
+
+  let first = First { n: 1 }
+  let longer = Longer { n: 1 }
+  let own = Own { word: "own" }
+  let all: Vector<&dyn Pick> = [dyn &first, dyn &longer, dyn &own]
+  for how in all
+    print (pick how words[0] words[1])
+
+  let makers: Vector<&dyn Maker> = [dyn &first, dyn &own]
+  for held in makers.map (fun m -> m.make words[1])
+    print held.word
+
+  let mut out = ""
+  let mut printer = Printer { out: &mut out }
+  walk (dyn &mut printer)
+  walk (dyn &mut printer)
+  print out
