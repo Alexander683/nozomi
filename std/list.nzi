@@ -1,0 +1,41 @@
+/// A list that is quick to change in the middle, with a cursor. It has no
+/// `[]`: use a Vector to reach items by their number, and a Deque for a queue.
+struct List<T>
+
+/// The items of a list, from first to last.
+struct ListItems<T>
+
+/// Walks over a list and changes it on the way. It starts before the first
+/// item:
+///
+///     let mut at = jobs.cursor
+///     while true
+///       let Some job = at.advance else break
+///       if job.is_done then _ = at.remove
+struct ListCursor<T>
+
+impl List<T>
+  val new : () -> Self
+  val from : Vector<T> -> Self
+  val len : &self -> usize
+  val is_empty : &self -> bool
+  val first : &self -> &T?
+  val last : &self -> &T?
+  val push_front : &mut self -> T -> ()
+  val push_back : &mut self -> T -> ()
+  val pop_front : &mut self -> T?
+  val pop_back : &mut self -> T?
+  /// Moves all items of another list to the end of this one.
+  val append : &mut self -> Self -> ()
+  /// What a loop over the list uses: `for item in list`.
+  val iter : &self -> ListItems<T>
+  val cursor : &mut self -> ListCursor<T>
+
+impl ListCursor<T>
+  /// Goes to the next item, or past the end.
+  val advance : &mut self -> &mut T?
+  /// Puts an item before the one it is on. When it isn't on an item, because
+  /// that was removed or it is at one of the ends, the item goes there.
+  val insert : &mut self -> T -> ()
+  /// Takes out the item it is on.
+  val remove : &mut self -> T?

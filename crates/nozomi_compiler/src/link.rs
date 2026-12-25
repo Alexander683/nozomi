@@ -32,6 +32,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Json", true, include_str!("../../../std/json.nz"), include_str!("../../../std/json.nzi")),
     ("Math", true, include_str!("../../../std/math.nz"), include_str!("../../../std/math.nzi")),
     ("Random", true, include_str!("../../../std/random.nz"), include_str!("../../../std/random.nzi")),
+    ("List", true, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),

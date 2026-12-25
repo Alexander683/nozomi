@@ -466,8 +466,8 @@ let main () =
 Everything in it is public, unless there is a `shapes.nzi` with the public
 types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 
-`Set`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`, `Heap`,
-`SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
+`Set`, `List`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`,
+`Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
 `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`.
 
@@ -484,6 +484,7 @@ value is marked with `!`, which isn't part of its name.
 | `SortedMap<K, V>` | What a Map has up to `remove`, and `first`, `last`, `pop_first`!, `pop_last`!, `before k`, `after k`, `starting k`, `between k l`. It keeps its keys in order |
 | `Set<T>` | `from xs`, `len`, `contains x`, `insert x`!, `remove x`!, `union s`, `intersection s`, `difference s`, `to_vector` |
 | `Range<T>` | `start`, `end` (the one after the last), and what a Vector has that doesn't change it. As an argument it needs parentheses: `text.get (2..5)` |
+| `List<T>` | A linked list: `from xs`, `len`, `is_empty`, `first`, `last`, `push_front x`!, `push_back x`!, `pop_front`!, `pop_back`!, `append list`!, and `cursor`! to change it in the middle (`nozomi guide List`). Prefer a Vector |
 | `Option<T>` | `is_some`, `is_none`, `unwrap`, `unwrap_or x`, `unwrap_or_else f`, `expect why`, `map f`, `and_then f`, `or other`, `ok_or error` |
 | `Result<T, E>` | `is_ok`, `is_err`, `unwrap`, `unwrap_or x`, `expect why`, `map f`, `map_err f` |
 | Whole numbers | `abs`, `pow n`, `min n`, `max n`, `u32.from x` (always fits), `u8.try_from x` (a Result), `u8.truncate_from x`, `u32.MAX`, `+%` wraps around |
@@ -492,7 +493,7 @@ value is marked with `!`, which isn't part of its name.
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Deque`, `Heap`, `Json`, `Math`, `Random`, `Set` or `SortedMap`.
+`Deque`, `Heap`, `Json`, `List`, `Math`, `Random`, `Set` or `SortedMap`.
 
 ## Habits That Give Errors
 

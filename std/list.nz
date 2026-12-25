@@ -1,0 +1,125 @@
+/// The items are in a Vector, in any order. Each knows the places of the one
+/// before it and the one after it.
+struct Node<T> deriving Clone
+  /// `None` when the place is free. Then `after` is the next free one.
+  item: T?
+  before: usize
+  after: usize
+
+/// The place before the first item and after the last one.
+const NOWHERE: usize = usize.MAX
+
+struct List<T> deriving Clone
+  nodes: Vector<Node<T>>
+  first_place: usize
+  last_place: usize
+  free: usize
+  count: usize
+
+struct ListItems<T>
+  list: &List<T>
+  at: usize
+
+struct ListCursor<T>
+  list: &mut List<T>
+  /// The item that it is on, if any, and the one that `advance` goes to.
+  at: usize
+  next_place: usize
+
+impl List<T>
+  let new () = Self { nodes: [], first_place: NOWHERE, last_place: NOWHERE, free: NOWHERE, count: 0 }
+
+  let from (items: Vector<T>) : Self =
+    let mut list = Self.new
+    for item in move items
+      list.push_back item
+    list
+
+  let len &self = self.count
+  let is_empty &self = self.count == 0
+
+  let first &self : &T? = self.item_at self.first_place
+  let last &self : &T? = self.item_at self.last_place
+
+  let push_front &mut self item = self.insert self.first_place item
+  let push_back &mut self item = self.insert NOWHERE item
+
+  let pop_front &mut self : T? = self.take self.first_place
+  let pop_back &mut self : T? = self.take self.last_place
+
+  let append &mut self (other: Self) =
+    let mut other = other
+    while true
+      let Some item = other.pop_front else break
+      self.push_back item
+
+  let iter &self = ListItems { list: &self, at: self.first_place }
+  let cursor &mut self = ListCursor { at: NOWHERE, next_place: self.first_place, list: &mut self }
+
+  let item_at &self (place: usize) : &T? =
+    let node = try self.nodes.get place
+    match node.item with
+      | Some item -> Some item
+      | None -> None
+
+  /// Puts an item before the one at this place, or at the end.
+  let insert &mut self (place: usize) (item: T) =
+    let before = if place == NOWHERE then self.last_place else self.nodes[place].before
+    let new = self.place_for item
+    self.link before new
+    self.link new place
+    self.count += 1
+
+  let place_for &mut self (item: T) : usize =
+    let node = Node { item: Some item, before: NOWHERE, after: NOWHERE }
+    let place = self.free
+    if place == NOWHERE then
+      self.nodes.push node
+      return self.nodes.len - 1
+    self.free = self.nodes[place].after
+    self.nodes[place] = node
+    place
+
+  let take &mut self (place: usize) : T? =
+    return None if place == NOWHERE
+    let node = Node { item: None, before: NOWHERE, after: self.free }
+    let taken = Intrinsics.replace (&mut self.nodes[place]) node
+    self.free = place
+    self.link taken.before taken.after
+    self.count -= 1
+    taken.item
+
+  /// Makes the items at two places neighbours.
+  let link &mut self (left: usize) (right: usize) =
+    if left == NOWHERE then self.first_place = right else self.nodes[left].after = right
+    if right == NOWHERE then self.last_place = left else self.nodes[right].before = left
+
+impl Default for List<T>
+  let default () = Self.new
+
+impl Iterator for ListItems<T>
+  type Item = &T
+
+  let next &mut self =
+    let item = try self.list.item_at self.at
+    self.at = self.list.nodes[self.at].after
+    Some item
+
+impl ListCursor<T>
+  let advance &mut self : &mut T? =
+    self.at = self.next_place
+    return None if self.at == NOWHERE
+    let node = &mut self.list.nodes[self.at]
+    self.next_place = node.after
+    match &mut node.item with
+      | Some item -> Some item
+      | None -> None
+
+  let insert &mut self (item: T) =
+    let place = if self.at == NOWHERE then self.next_place else self.at
+    self.list.insert place item
+
+  let remove &mut self : T? =
+    let place = self.at
+    self.at = NOWHERE
+    self.list.take place

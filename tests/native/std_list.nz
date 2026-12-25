@@ -1,0 +1,45 @@
+let show (list: &List<u32>) = print "#{list.len}: #{list.map (fun n -> "#{n}") |> .join " "}"
+
+let main () =
+  let mut list: List<u32> = List.new
+  print "#{list.is_empty} #{list.first:?} #{list.pop_back:?}"
+  list.push_back 2
+  list.push_back 3
+  list.push_front 1
+  show list
+  print "#{list.first:?} #{list.last:?}"
+
+  let mut more = List.from [4, 5, 6]
+  print "#{more.pop_front:?} #{more.pop_back:?}"
+  more.push_front 7
+  list.append more
+  show list
+
+  // Doubles 1, takes out 2, and puts something around 3.
+  let mut at = list.cursor
+  at.insert 100
+  while true
+    let Some n = at.advance else break
+    if *n == 1 then
+      n = 10
+    else if *n == 2 then
+      print "took #{at.remove:?} #{at.remove:?}"
+    else if *n == 3 then
+      at.insert 30
+  at.insert 200
+  show list
+
+  // The places that are free now are used again.
+  let mut at = list.cursor
+  while at.advance.is_some
+    _ = at.remove
+  show list
+  for n in 0..5
+    list.push_front n
+  let copy = list.clone
+  print "#{list.pop_front:?}"
+  show list
+  show copy
+  let texts = List.from ["a", "b"]
+  for text in texts
+    print text

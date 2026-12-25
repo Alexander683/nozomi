@@ -22,7 +22,7 @@ fn main() {
         .warnings(false)
         .include(dense.join("include"))
         .include(&highway)
-        .files(["cpp/maps.cpp", "cpp/sort.cpp"])
+        .files(["cpp/lists.cpp", "cpp/maps.cpp", "cpp/sort.cpp"])
         .files(parts.map(|part| highway.join(format!("hwy/{part}.cc"))))
         .compile("rivals_cpp");
 }
