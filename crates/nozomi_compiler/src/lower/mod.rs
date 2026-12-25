@@ -12,6 +12,7 @@
 //! What this can't compile yet is an `unsupported` error, never wrong code.
 
 mod calls;
+mod dyn_values;
 mod expressions;
 mod functions;
 mod library;
@@ -27,6 +28,7 @@ use crate::ast::{
 };
 use crate::check::{self, CheckError, Typed};
 use crate::core::*;
+use crate::dyn_traits::{dyn_type, is_dyn};
 use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
@@ -129,6 +131,8 @@ struct Lowerer<'a> {
     names: HashMap<Key, String>,
     jobs: Vec<Job<'a>>,
     types: Vec<Ty>,
+    /// The types that become a `dyn`, and which.
+    dyns: Vec<(Ty, Ty)>,
     counter: usize,
     /// The expression whose type was asked for last.
     at: Span,
@@ -173,6 +177,7 @@ fn lower_from<'a>(
         names: HashMap::new(),
         jobs: Vec::new(),
         types: Vec::new(),
+        dyns: Vec::new(),
         counter: 0,
         at: 0..0,
         bound: HashMap::new(),

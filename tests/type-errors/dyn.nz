@@ -1,0 +1,27 @@
+trait Shape
+  val area : &self -> u32
+
+struct Square
+  side: u32
+
+struct Other
+  side: u32
+
+impl Shape for Square
+  let area &self = self.side
+
+let bare (x: dyn Shape) = 1
+let show (x: &dyn Shape) = print x.area
+
+let main () =
+  let square = Square { side: 2 }
+  show square
+  show (dyn &(Other { side: 1 }))
+  let unknown = dyn &square
+  let number: u32 = dyn &square
+  let shape: &dyn Shape = dyn &square
+  print shape.side
+  let copy = shape.clone
+  print (shape == shape)
+  let all: Vector<Box<dyn Shape>> = []
+  print "#{shape}"

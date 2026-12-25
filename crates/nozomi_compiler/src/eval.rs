@@ -865,9 +865,11 @@ impl<'a> Interp<'a> {
                 }
                 self.eval_prefix(*op, &v, &e.span)
             }
-            ExprKind::Ref { expr, .. } | ExprKind::Move(expr) | ExprKind::Unsafe(expr) | ExprKind::Await(expr) => {
-                self.eval(expr, env)
-            }
+            ExprKind::Ref { expr, .. }
+            | ExprKind::Dyn(expr)
+            | ExprKind::Move(expr)
+            | ExprKind::Unsafe(expr)
+            | ExprKind::Await(expr) => self.eval(expr, env),
             ExprKind::Index(base, idx) => {
                 let b = self.eval(base, env)?;
                 let i = self.eval(idx, env)?;
@@ -1823,6 +1825,7 @@ fn expr_fallible(e: &Expr) -> bool {
         ExprKind::Field(a, _)
         | ExprKind::Unary(_, a)
         | ExprKind::Move(a)
+        | ExprKind::Dyn(a)
         | ExprKind::Unsafe(a)
         | ExprKind::Await(a) => expr_fallible(a),
         ExprKind::Ref { expr, .. } => expr_fallible(expr),

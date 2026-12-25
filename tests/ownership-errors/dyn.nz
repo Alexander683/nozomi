@@ -1,0 +1,33 @@
+trait Shape
+  val area : &self -> u32
+  val rename : &mut self -> String -> ()
+  val look : &self -> &String -> u32
+
+struct Square
+  side: u32
+  names: Vector<String>
+
+impl Shape for Square
+  let area &self = self.side
+  let rename &mut self name = self.names.push name
+  let look &self name =
+    let mut mine = [""]
+    mine.push name.clone
+    mine.len |> u32.truncate_from
+
+let keep (s: &dyn Shape) =
+  let mine = s
+  let all = [s]
+  all.len
+
+let main () =
+  let mut square = Square { side: 2, names: [] }
+  let shape: &dyn Shape = dyn &square
+  square.side = 3
+  print shape.area
+  let m: &mut dyn Shape = dyn &mut square
+  let n: &mut dyn Shape = dyn &mut square
+  m.rename "a"
+  n.rename "b"
+  let gone = square
+  print (keep (dyn &square))

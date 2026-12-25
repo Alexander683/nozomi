@@ -1,0 +1,23 @@
+/// A number as a `dyn`, and a `dyn` in a `par for`.
+trait Shape
+  val area : &self -> u32
+
+impl Shape for u32
+  let area &self = self * 1
+
+struct Square
+  side: u32
+
+impl Shape for Square
+  let area &self = self.side * self.side
+
+let main () =
+  let three: u32 = 3
+  let square = Square { side: 5 }
+  let shapes: Vector<&dyn Shape> = [dyn &three, dyn &square]
+  for shape in shapes
+    print shape.area
+  let sum: Atomic<u32> = Atomic.new 0
+  par for shape in shapes
+    sum.fetch_add shape.area .Relaxed
+  print (sum.load .Relaxed)

@@ -202,10 +202,8 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         self.node(NodeKind::Path, |p| {
             p.node(NodeKind::Type, |p| {
-                let name = p.bump();
-                let head = Expr { kind: ExprKind::Name("dyn".into()), span: name.span };
-                let args = vec![Arg { label: None, value: p.reference()? }];
-                Ok(Expr { kind: ExprKind::Call(Box::new(head), args), span: p.span_from(start) })
+                p.bump(); // dyn
+                Ok(Expr { kind: ExprKind::Dyn(Box::new(p.reference()?)), span: p.span_from(start) })
             })
         })
     }
@@ -870,6 +868,7 @@ fn number_holes(e: &mut Expr, holes: &mut Vec<String>) {
         ExprKind::Field(a, _)
         | ExprKind::Unary(_, a)
         | ExprKind::Move(a)
+        | ExprKind::Dyn(a)
         | ExprKind::Unsafe(a)
         | ExprKind::Await(a) => number_holes(a, holes),
         ExprKind::Ref { expr, .. } => number_holes(expr, holes),

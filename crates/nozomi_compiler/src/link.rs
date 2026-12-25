@@ -18,6 +18,7 @@
 
 use crate::ast::*;
 use crate::check::CheckError;
+use crate::dyn_traits;
 use crate::rust_crates::{Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -166,6 +167,10 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let interfaces = l.interfaces();
     let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
     l.script(&mut items);
+    match dyn_traits::impls(&items, &l.dyns) {
+        Ok(impls) => items.extend(impls),
+        Err(errors) => l.errors.extend(errors),
+    }
     l.errors.sort_by_key(|e| e.span.start);
     let (refused, unnamed, shapes) = (imported.refused, imported.unnamed, imported.shapes);
     let file = File { items, interfaces, library, refused, unnamed, shapes };
@@ -239,6 +244,8 @@ struct Linker {
     loaded_std: HashMap<&'static str, usize>,
     loaded_methods: HashSet<&'static str>,
     names: Names,
+    /// The traits after a `dyn`, and where one of those is.
+    dyns: Vec<(String, Span)>,
     /// Every `x.name` in the program, and every operator.
     members: HashSet<String>,
     /// The file the program starts at.
@@ -992,6 +999,11 @@ impl Linker {
                         Some("write a function that takes it, and call it in a pipe: `x |> f`".into()),
                     );
                 }
+                if let Type::Dyn(name) = &d.ty {
+                    let message = format!("`dyn {name}` can't have an `impl` of its own");
+                    let help = Some("write the method in the trait, with a body".into());
+                    self.error("unsupported", &d.span, message, help);
+                }
                 self.ty(&mut d.ty, &generics, &d.span);
                 if let Some(t) = &mut d.trait_name {
                     self.ty(t, &generics, &d.span);
@@ -1122,6 +1134,12 @@ impl Linker {
             }
             Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => {
                 self.ty(inner, generics, span)
+            }
+            Type::Dyn(name) => {
+                self.traits(std::slice::from_mut(name), span);
+                if !self.dyns.iter().any(|d| d.0 == *name) {
+                    self.dyns.push((name.clone(), span.clone()));
+                }
             }
             Type::Array { elem, len } => {
                 self.ty(elem, generics, span);
@@ -1373,6 +1391,7 @@ impl Linker {
             ExprKind::Unary(_, a)
             | ExprKind::Ref { expr: a, .. }
             | ExprKind::Move(a)
+            | ExprKind::Dyn(a)
             | ExprKind::Unsafe(a)
             | ExprKind::Await(a) => self.expr(a),
             ExprKind::Tuple(xs) | ExprKind::Array(xs) => xs.iter_mut().for_each(|x| self.expr(x)),

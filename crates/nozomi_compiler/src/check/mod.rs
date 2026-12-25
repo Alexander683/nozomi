@@ -25,6 +25,7 @@ mod statements;
 mod unify;
 
 use crate::ast::*;
+use crate::dyn_traits::{dyn_type, is_dyn};
 use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::link::written_name;
@@ -196,6 +197,12 @@ enum Deferred {
         result: Ty,
         span: Span,
         trusted: bool,
+    },
+    /// `dyn &value`, where a `result` is needed.
+    Dyn {
+        value: Ty,
+        result: Ty,
+        span: Span,
     },
     Index {
         base: Ty,

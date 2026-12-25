@@ -1,0 +1,52 @@
+/// Methods of a `dyn` that lend, take functions and change the value.
+trait Shape: Display + Debug
+  val area : &self -> u32
+  val parts : &self -> &Vector<String>
+  val find : &self -> &String -> &String?
+  val rename : &mut self -> String -> ()
+  val each : &self -> (u32 -> u32) -> u32
+
+struct Tile deriving Clone
+  n: u32
+  parts: Vector<String>
+
+impl Display for Tile
+  let fmt &self = "tile #{self.n}"
+
+impl Shape for Tile
+  let area &self = self.n
+  let parts &self : &Vector<String> = &self.parts
+  let find &self name : &String? =
+    for part in self.parts
+      return Some part if part == name
+    None
+  let rename &mut self name =
+    self.parts = [name]
+  let each &self f = f self.n
+
+struct Canvas
+  tiles: Vector<Tile>
+
+impl Canvas
+  let first &self : &dyn Shape = dyn &self.tiles[0]
+  let maybe &self (i: usize) : (&dyn Shape)? =
+    return None if i >= self.tiles.len
+    Some (dyn &self.tiles[i])
+
+let main () =
+  let canvas = Canvas { tiles: [Tile { n: 3, parts: ["a", "b"] }] }
+  let s = canvas.first
+  print "#{s} #{s:?} #{s.area} #{s.parts.len}"
+  print "#{s.find "b":?} #{s.find "z":?}"
+  let k: u32 = 10
+  print (s.each fun x -> x * k)
+  match canvas.maybe 0 with
+    | Some t -> print "there #{t}"
+    | None -> print "none"
+  print (canvas.maybe 4).is_none
+  let mut tile = canvas.tiles[0].clone
+  let m: &mut dyn Shape = dyn &mut tile
+  m.rename "new"
+  m.rename "newer"
+  print "#{m.parts:?}"
+  print "#{tile.parts:?}"

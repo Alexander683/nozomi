@@ -8,6 +8,7 @@ pub mod build;
 pub mod builtins;
 pub mod check;
 pub mod core;
+mod dyn_traits;
 pub mod eval;
 pub mod fix;
 mod json;

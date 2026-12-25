@@ -7,6 +7,7 @@
 
 use crate::ast::{BinOp, Span};
 use crate::core::*;
+use crate::dyn_traits::is_dyn;
 use crate::lower::{parse_spec, source_name};
 use crate::rust_crates::RustTy;
 use std::collections::{HashMap, HashSet};
@@ -94,6 +95,9 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     for t in &p.types {
         w.type_def(t);
     }
+    for d in &p.dyns {
+        w.dyn_type(d);
+    }
     for t in &p.rust_types {
         w.show_rust(t);
     }
@@ -166,6 +170,7 @@ impl<'a> Printer<'a> {
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
             Ty::Named(n, _) if n.starts_with("Rust.") => self.rust_ty(&RustTy::inside(t)),
+            Ty::Named(n, _) if is_dyn(n) => format!("dyn {}", rust_name(n)),
             Ty::Named(..) => match self.names.get(t) {
                 Some(name) => format!("{name}{}", angled(&generics(t))),
                 None => "()".into(),
@@ -210,6 +215,40 @@ impl<'a> Printer<'a> {
             Ty::Ptr(..) | Ty::Param(_) | Ty::Fn(..) => false,
             _ => true,
         }
+    }
+
+    /// `dyn Shape`: a Rust trait with its methods.
+    fn dyn_type(&mut self, d: &DynType) {
+        let Ty::Named(name, _) = &d.ty else { return };
+        let name = rust_name(name);
+        put!(self, "trait {name}: nz::Show + Sync {{\n");
+        for m in &d.methods {
+            let head = self.dyn_method(m);
+            put!(self, "    {head};\n");
+        }
+        put!(self, "}}\n");
+        for (of, calls) in &d.impls {
+            put!(self, "impl {name} for {} {{\n", self.ty(of));
+            for (m, (call, params)) in d.methods.iter().zip(calls) {
+                let head = self.dyn_method(m);
+                let args = m.params.iter().zip(params).enumerate().map(|(i, (given, needed))| match i {
+                    0 if matches!(needed, Ty::Ref(_) | Ty::RefMut(_)) => "self".to_string(),
+                    0 => "*self".to_string(),
+                    _ if given == needed => format!("p{i}"),
+                    _ => format!("&p{i}"),
+                });
+                let args = args.collect::<Vec<_>>().join(", ");
+                put!(self, "    {head} {{ {call}({args}) }}\n");
+            }
+            put!(self, "}}\n");
+        }
+        put!(self, "\n");
+    }
+    fn dyn_method(&self, m: &DynMethod) -> String {
+        let receiver = if matches!(m.params[0], Ty::RefMut(_)) { "&mut self" } else { "&self" };
+        let params: String =
+            m.params.iter().enumerate().skip(1).map(|(i, t)| format!(", p{i}: {}", self.ty(t))).collect();
+        format!("fn m_{}({receiver}{params}) -> {}", m.name, self.ty(&m.ret))
     }
 
     fn type_def(&mut self, t: &TypeDef) {
@@ -1272,6 +1311,12 @@ impl nz::Show for {name} {{
                 let x = self.take(&v, item);
                 put!(self, ".map(|{v}| {x}).collect::<Vector<_>>()");
             }
+            Kind::Dyn(x) => {
+                put!(self, "(");
+                self.expr(x);
+                put!(self, " as {})", self.ty(&e.ty));
+            }
+            Kind::Dispatch(name, params) => put!(self, "{}.m_{name}({})", params[0], params[1..].join(", ")),
             Kind::Todo => {
                 let at = self.at(&e.span);
                 put!(self, "nz::trap(\"this isn't written yet\", {at})");
@@ -1567,4 +1612,9 @@ impl Output {
             .min_by_key(|(o, _)| o.len())
             .map(|m| m.1.clone())
     }
+}
+
+/// The Rust trait for `dyn Shapes.Shape`.
+fn rust_name(ty: &str) -> String {
+    format!("Dyn_{}", ty.trim_start_matches("dyn ").replace('.', "_"))
 }

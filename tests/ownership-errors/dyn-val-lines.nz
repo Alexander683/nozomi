@@ -1,0 +1,20 @@
+trait Shape
+  val look : &self -> &String -> usize
+  val name : &self -> &String
+  val code : &self -> &String
+
+struct Square
+  names: Vector<String>
+
+impl Shape for Square
+  let look &self name =
+    let mut mine = [""]
+    mine.push name
+    mine.len
+  let name &self = self.names[0].clone
+  let code &self : &String = &self.names[0]
+
+let main () =
+  let square = Square { names: ["a"] }
+  let shape: &dyn Shape = dyn &square
+  print shape.name

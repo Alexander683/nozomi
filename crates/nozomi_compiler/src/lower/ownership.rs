@@ -69,6 +69,10 @@ impl<'a> Lowerer<'a> {
             },
         );
         err.label = Some("an owned value is needed here".into());
+        if matches!(&place.ty, Ty::Named(n, _) if is_dyn(n)) {
+            err.help = Some("a `dyn` is only ever a borrow: take it as `&x`".into());
+            return;
+        }
         err.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone").filter(|_| has_name);
         err.help = Some(if in_vector {
             "copy it with `.clone`".into()

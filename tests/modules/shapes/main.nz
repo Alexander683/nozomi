@@ -11,4 +11,9 @@ impl Shapes.Shape for Square
 
 let describe<T: Shapes.Shape> (shape: &T) = "#{shape.name} #{shape.area}"
 
-let main () = print (describe (Square { side: 2.0 }))
+let any (shape: &dyn Shapes.Shape) = "any #{shape.name} #{shape.area}"
+
+let main () =
+  let square = Square { side: 2.0 }
+  print (describe square)
+  print (any (dyn &square))
