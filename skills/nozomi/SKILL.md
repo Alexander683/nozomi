@@ -393,7 +393,10 @@ let main () =
 ["become", "not"] of 4
 ```
 
-`let mut found = []` needs its type written when it gets borrows.
+Inside a value the `&` is written: `[&a, &b]`, `Some &a`,
+`if a > b then &a else &b` and `people.map fun p -> &p.name` hold borrows. So
+does a `(x: T)` that gets `&a`. A function that returns a borrow says so with
+`: &T`, and `let mut found = []` needs its type written when it gets borrows.
 
 ## Errors
 

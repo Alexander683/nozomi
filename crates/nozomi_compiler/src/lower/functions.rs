@@ -1,6 +1,7 @@
 //! The program: one copy of each function for each set of argument types.
 
 use super::borrows::{borrows_in, has_borrow, without_borrows};
+use super::calls::mentions;
 use super::*;
 use crate::core::DynType;
 
@@ -197,7 +198,9 @@ impl<'a> Lowerer<'a> {
         }
         for (p, a) in def.params.iter().zip(actual.iter_mut().skip(first)) {
             if let Some(written) = p.ty.as_ref().filter(|t| has_borrow(t)) {
-                *a = self.with_borrows(written, without_borrows(a)).strip().clone();
+                // A `T` can be a borrow.
+                let given = if mentions(written, &def.generics) { a.clone() } else { without_borrows(a) };
+                *a = self.with_borrows(written, given).strip().clone();
             }
         }
         for (p, a) in ps.iter().zip(&actual) {

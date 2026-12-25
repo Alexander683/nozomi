@@ -1,0 +1,3 @@
+4: error[move-out-of-borrow]: this holds borrowed values, but owned ones are needed here
+9: error[move-out-of-borrow]: `a` is borrowed here, so its value can't be moved
+14: error[move-out-of-borrow]: this holds borrowed values, but owned ones are needed here

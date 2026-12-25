@@ -1243,6 +1243,22 @@ fn a_borrow_in_a_variant_stays() {
     assert_eq!(format("let f x = Some (g &x)\n"), "let f x = Some (g x)\n");
 }
 
+/// A borrow inside a value is written: the value holds it.
+#[test]
+fn a_borrow_in_a_value_stays() {
+    for source in [
+        "let f x = join [&x, &y]\n",
+        "let f x = show (&x, 1)\n",
+        "let f x = x.map fun p -> &p.name\n",
+        "let f x = x.fold &x[0] longer\n",
+        "let pick<T> (n: u32) (x: T) = x\n\nlet f x = pick 1 &x\n",
+    ] {
+        assert_eq!(format(source), source);
+    }
+    let other = "let show<T: Display> (x: &T) = print x\n\nlet f x = show &x\n";
+    assert_eq!(format(other), other.replace("show &x", "show x"));
+}
+
 /// A read-only borrow is not written at the call (D256): a written `&`
 /// on an argument is removed, `&mut` is always written, and a `&` that
 /// is not an argument keeps its spelling.

@@ -1,41 +1,35 @@
 //! Calls and their arguments: `f(x)` is `f x`, and what the language does by
 //! itself (`.iter()`, a borrow, needless parentheses) goes.
 
+use std::collections::HashSet;
+
 use super::*;
+use crate::tree::Tree;
 
 /// A read-only borrow is not written at the call
 /// (D256): `report order carrier`, `Response::json .Ok user`,
 /// `apply_discount &mut order 10` — `&mut` is always written, and a written
 /// `&` on a read-only argument is non-canonical. Every `Prefix` whose
 /// operator token is `&`, whose next non-trivia token is not `mut`, and which
-/// sits inside an argument (`Arg` node — the argument of a call, at any depth:
-/// a juxtaposed argument, a parenthesised call's argument, or an expression
-/// inside one) loses the `&` and the same-line whitespace-only gap between it
-/// and the operand, so `f(&x)` becomes `f x`, never `f  x`. A comment or a
-/// line break in the gap keeps its bytes (the rewrite would eat them). The
-/// formatter cannot see types, but D256 makes the rule syntactic: a written
-/// `&` at the call is a read-only borrow by definition — the mutable one is
-/// written `&mut` — so every `&` inside an argument goes. A `&` that is not
-/// inside an argument keeps its spelling: a binding's value (`let y = &x`),
-/// a `&self` receiver (a `Receiver` node, not a `Prefix`), a `for`
-/// collection, a `match` scrutinee outside an argument, and what a variant
-/// stores (`Some &x`).
+/// is an argument (an `Arg` node, or in parentheses right inside one) loses
+/// the `&` and the same-line whitespace-only gap between it and the operand,
+/// so `f(&x)` becomes `f x`, never `f  x`. A comment or a line break in the
+/// gap keeps its bytes (the rewrite would eat them).
+///
+/// Everywhere else a `&` says that a value holds a borrow, so it stays: in
+/// `let y = &x`, `Some &x`, `join [&a, &b]`, `people.map fun p -> &p.name`,
+/// and for a parameter that takes any type (`takes_anything`).
 pub(super) fn call_borrow_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
     let text = |r: &std::ops::Range<usize>| &tree.source[r.clone()];
     let mut edits: Vec<(usize, usize, &str)> = Vec::new();
 
-    // Walk with an "inside an argument" flag: the flag turns on at an `Arg`
-    // node and stays on for its whole subtree, so a `&` Prefix anywhere
-    // inside a call's argument is found, however deep the expression nests.
+    let keeps = takes_anything(tree);
+    // The flag says that the node is an argument.
     let mut stack: Vec<(u32, bool)> = vec![(tree.root, false)];
     while let Some((id, in_arg)) = stack.pop() {
-        // `dyn &circle` keeps its `&`.
-        let in_arg = in_arg && tree.node(id).kind != NodeKind::Type;
         let children = tree.child_ids(id).to_vec();
-        // `Some &x` stores the borrow, so there it means something: only a
-        // function's argument is borrowed by itself.
         let mut stores = false;
         for &c in &children {
             match tree.node(c).kind {
@@ -44,8 +38,11 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
                 _ => {
                     let head = text(&tree.node(c).range);
                     let name = head.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-                    stores = name.starts_with(char::is_uppercase);
-                    stack.push((c, in_arg));
+                    stores = name.starts_with(char::is_uppercase) || keeps.contains(name);
+                    stack.push((
+                        c,
+                        in_arg && matches!(tree.node(id).kind, NodeKind::Arg | NodeKind::Path | NodeKind::Parens),
+                    ));
                 }
             }
         }
@@ -96,6 +93,28 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
     }
 
     apply_edits(source, dedupe_by_range(edits))
+}
+
+/// The functions with a parameter of any type, `(x: T)`: there `&x` lends the
+/// value and `x` gives it away. The formatter sees one file, so of the others
+/// it knows only the library's `fold`.
+fn takes_anything(tree: &Tree) -> HashSet<&str> {
+    let text = |id: u32| &tree.source[tree.node(id).range.clone()];
+    let mut names = HashSet::from(["fold"]);
+    for id in 0..tree.nodes.len() as u32 {
+        let part = |kind| tree.child_ids(id).iter().copied().filter(move |&c| tree.node(c).kind == kind);
+        let Some((name, generics)) = part(NodeKind::DefName).next().and_then(|c| text(c).split_once('<')) else {
+            continue;
+        };
+        let types: Vec<&str> =
+            generics.trim_end_matches('>').split(',').map(|t| t.split(':').next().unwrap_or("").trim()).collect();
+        let is_any =
+            |param: &str| param.trim_end_matches(')').split_once(':').is_some_and(|(_, t)| types.contains(&t.trim()));
+        if part(NodeKind::Params).any(|c| is_any(text(c))) {
+            names.insert(name.trim());
+        }
+    }
+    names
 }
 
 /// Pass 0: `Box::new` around a recursive enum's payload is removed
