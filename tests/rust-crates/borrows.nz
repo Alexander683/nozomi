@@ -16,6 +16,7 @@ let main () =
     if n > 9 then break
     sum += n
   print "#{sum} #{odd_numbers.take 3:?}"
+  print (odd_numbers.map (fun n -> n * n) |> .filter (fun n -> n > 20) |> .take 2 |> .sum)
 
   // What Rust lends isn't copied to be read.
   let text = "ada and bob"

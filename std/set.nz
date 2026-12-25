@@ -22,11 +22,7 @@ impl<T: Eq + Hash> Set<T>
 
   let iter &self = SetItems { items: &self.items, at: 0 }
 
-  let to_vector &self =
-    let mut values = []
-    for value in self
-      values.push value.clone
-    values
+  let to_vector &self = self.map fun value -> value.clone
 
   let union &self other =
     let mut items = self.items.clone

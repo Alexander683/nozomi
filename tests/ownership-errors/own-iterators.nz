@@ -1,0 +1,46 @@
+struct Walk
+  name: String
+  at: i64
+
+impl Iterator for Walk
+  type Item = i64
+
+  let next &mut self =
+    self.at += 1
+    if self.at > 3 then None else Some self.at
+
+/// Each text is only there until the next one.
+struct Growing
+  text: String
+
+impl Growing
+  let next &mut self : &String? =
+    self.text.push 'a'
+    if self.text.len > 3 then None else Some &self.text
+
+let use_twice () =
+  let walk = Walk { name: "a".clone, at: 0 }
+  print walk.sum
+  print walk.count
+
+let keep_items () =
+  let growing = Growing { text: "".clone }
+  for text in move growing
+    print text
+  let others = Growing { text: "".clone }
+  print (others.map .len |> .sum)
+
+let change_a_set () =
+  let mut names = Set.from ["a", "b"]
+  for name in names.map fun name -> name.clone
+    _ = names.insert "#{name}c"
+
+let lose_a_set () =
+  let long = Set.from ["a", "abc"] |> .filter fun name -> name.len > 1
+  print "#{long:?}"
+
+let main () =
+  use_twice
+  keep_items
+  change_a_set
+  lose_a_set

@@ -1416,16 +1416,11 @@ impl{args} nz::Show for {name}{args} {{
                 let back = self.give(name, ty);
                 put!(self, "; *{name}_at = {back}; r }} }}");
             }
-            Kind::Collect(item, x, limit) => {
+            Kind::Each(item, x) => {
                 self.expr(x);
-                if let Some(n) = limit {
-                    put!(self, ".take(");
-                    self.expr(n);
-                    put!(self, ")");
-                }
                 let v = self.fresh("r");
                 let x = self.take(&v, item);
-                put!(self, ".map(|{v}| {x}).collect::<Vector<_>>()");
+                put!(self, ".map(|{v}| {x})");
             }
             Kind::Dyn(x) => {
                 put!(self, "(");

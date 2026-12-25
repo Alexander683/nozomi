@@ -5,9 +5,11 @@ use super::*;
 /// The items of a step such as `.map f`, one by one: it does nothing until
 /// something asks for them. `items.collect` around it makes the Vector (D264).
 fn step(name: &'static str, xs: Vec<Expr>, item: Ty, span: &Span) -> Expr {
-    let ty = vector(item);
-    let items = ex(Kind::Std(name, xs), ty.clone(), span);
-    ex(Kind::Std("items.collect", vec![items]), ty, span)
+    collect(ex(Kind::Std(name, xs), vector(item), span))
+}
+pub(super) fn collect(items: Expr) -> Expr {
+    let (ty, span) = (items.ty.clone(), items.span.clone());
+    ex(Kind::Std("items.collect", vec![items]), ty, &span)
 }
 /// What `items.collect` is about to collect. Other values stay as they are.
 pub(super) fn lazy(e: Expr) -> Expr {
@@ -17,7 +19,10 @@ pub(super) fn lazy(e: Expr) -> Expr {
     }
 }
 fn is_lazy(e: &Expr) -> bool {
-    matches!(&e.kind, Kind::Std(name, _) if name.starts_with("steps."))
+    match &e.kind {
+        Kind::Std(name, _) => name.starts_with("steps."),
+        kind => matches!(kind, Kind::Each(..)),
+    }
 }
 
 impl<'a> Lowerer<'a> {
@@ -460,6 +465,42 @@ impl<'a> Lowerer<'a> {
             }
             _ => self.no_std(name, span),
         }
+    }
+
+    /// The items of a value of the program's own type, which has a `next`, or
+    /// an `iter` that leads to one.
+    pub(super) fn own_items(&mut self, x: Expr) -> Option<Expr> {
+        let mut items = None;
+        while let Some(next) = self.items_of(items.as_ref().unwrap_or(&x)) {
+            items = Some(next);
+        }
+        let of_iter = items.clone();
+        let x = items.unwrap_or(x);
+        let (t, span) = (x.ty.strip().clone(), x.span.clone());
+        let Ty::Named(n, _) = &t else { return of_iter };
+        let Some(def) = self.method_of(n, "next") else { return of_iter };
+        let x = self.own_as(x, &t);
+        let (next, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.clone()], None);
+        let Ty::Option(item) = &ret else { return None };
+        let walk = self.fresh("walk");
+        let lent = Ty::RefMut(bx(t));
+        let body = ex(Kind::Call(next, vec![ex(Kind::Local(walk.clone()), lent.clone(), &span)]), ret.clone(), &span);
+        let ty = Ty::Fn(vec![lent.clone()], bx(ret.clone()));
+        let next = ex(Kind::Closure { params: vec![(walk, lent)], body: bx(body), moves: false }, ty, &span);
+        Some(step("steps.next", vec![x, next], (**item).clone(), &span))
+    }
+
+    /// What the `iter` of a type gives.
+    pub(super) fn items_of(&mut self, x: &Expr) -> Option<Expr> {
+        let t @ Ty::Named(of, _) = x.ty.strip() else { return None };
+        if self.method_of(of, "next").is_some() {
+            return None;
+        }
+        let def = self.method_of(of, "iter")?;
+        let (name, _, items) = self.instance(def, Some(of.clone()), None, vec![t.clone()], None);
+        let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { x.clone() } else { self.borrow(x.clone()) };
+        let span = x.span.clone();
+        Some(ex(Kind::Call(name, vec![x]), items, &span))
     }
 
     /// What a String gives as a Vector, one at a time: `text.chars`.

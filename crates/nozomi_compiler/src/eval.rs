@@ -8,7 +8,7 @@
 
 use crate::ast::*;
 use crate::builtins;
-use crate::builtins::steps::takes_steps;
+use crate::builtins::steps::{takes_steps, Steps};
 use crate::check::INTS;
 use crate::value::*;
 use crate::Whole;
@@ -498,14 +498,11 @@ impl<'a> Interp<'a> {
     }
 
     fn exec_for(&mut self, pat: &'a Pat, iter: &'a Expr, body: &'a Expr, env: &Env<'a>, span: &Span) -> R<'a, ()> {
-        let mut it = self.eval(iter, env)?;
-        while self.has_method(&it, "iter") && !self.has_method(&it, "next") {
-            it = self.member(&it, "iter", span)?;
-            if let Value::Func(_) = it {
-                it = self.apply(&it, vec![], span)?;
-            }
-        }
+        let it = self.eval(iter, env)?;
+        let it = self.items_of(it, span)?;
         let by_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+        // `for mut item in walk` goes on where the last loop stopped.
+        let it = if by_place { it } else { it.copied() };
         let run = |this: &mut Self, value: Value<'a>, place: Option<(Container<'a>, usize)>| -> R<'a, bool> {
             let scope = Scope::new(Some(env.clone()));
             let mut binds = Vec::new();
@@ -562,27 +559,19 @@ impl<'a> Interp<'a> {
                     }
                 }
             }
-            Value::Struct(ref o) if o.ty.methods.borrow().contains_key("next") => {
-                // A user iterator: call `next` until it returns `None`.
-                loop {
-                    let next = self.member(&it, "next", span)?;
-                    let next = match next {
-                        Value::Func(_) => self.apply(&next, vec![], span)?,
-                        v => v,
-                    };
-                    match &next {
-                        Value::Variant(v) if v.name == "Some" => {
-                            let item = v.fields.borrow()[0].clone();
-                            if !run(self, item, None)? {
-                                break;
-                            }
-                        }
-                        Value::Variant(v) if v.name == "None" => break,
-                        other => {
-                            return err(span, format!("`next` returned {}, expected an Option", other.type_name()))
-                        }
+            mut walk if self.has_method(&walk, "next") => {
+                let result = loop {
+                    let Some(item) = self.next_item(&mut walk, span)? else { break Ok(()) };
+                    match run(self, item, None) {
+                        Ok(true) => {}
+                        Ok(false) => break Ok(()),
+                        Err(e) => break Err(e),
                     }
+                };
+                if by_place && is_place(iter) && !walk.is_shared() {
+                    self.assign(iter, None, walk, env, span)?;
                 }
+                return result;
             }
             other => return err(&iter.span, format!("can't loop over a {}", other.type_name())),
         }
@@ -1443,6 +1432,34 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// What the `iter` of a type gives: a loop over a value goes over that.
+    fn items_of(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
+        let mut items = v;
+        while self.has_method(&items, "iter") && !self.has_method(&items, "next") {
+            items = self.call_member(&items, "iter", span)?;
+        }
+        Ok(items)
+    }
+
+    pub fn next_item(&mut self, walk: &mut Value<'a>, span: &Span) -> R<'a, Option<Value<'a>>> {
+        let next = self.call_member(walk, "next", span)?;
+        if let Some(left) = std::mem::take(&mut self.lent).receiver {
+            *walk = left;
+        }
+        match next {
+            Value::Variant(v) if v.name == "Some" => Ok(Some(v.fields.borrow()[0].clone())),
+            Value::Variant(v) if v.name == "None" => Ok(None),
+            other => err(span, format!("`next` returned {}, expected an Option", other.type_name())),
+        }
+    }
+
+    fn call_member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
+        match self.member(v, name, span)? {
+            f @ Value::Func(_) => self.apply(&f, vec![], span),
+            value => Ok(value),
+        }
+    }
+
     fn has_method(&self, v: &Value<'a>, name: &str) -> bool {
         let ty = match v {
             Value::Struct(o) => Some(o.ty.clone()),
@@ -1510,6 +1527,16 @@ impl<'a> Interp<'a> {
                 }
                 return Ok(bound);
             }
+        }
+        // An iterator has the methods of a Vector of its items (D264).
+        let is_own = !matches!(name, "clone" | "share" | "cmp" | "iter" | "next");
+        if is_own && (self.has_method(v, "next") || self.has_method(v, "iter")) {
+            let items = self.items_of(v.clone(), span)?;
+            let mut items = Value::Steps(Steps::of(&items, span)?);
+            if !takes_steps(name) {
+                items = self.collected(items)?;
+            }
+            return self.member(&items, name, span);
         }
         builtins::method(self, v, name, span)
     }

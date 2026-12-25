@@ -1,0 +1,4 @@
+error[type-mismatch]: expected `Vector<i64>`, found `Up`
+error[type-mismatch]: a `Set<String>` has no field or method `push`
+error[type-mismatch]: a `Set<String>` has no field or method `reverse`
+error[type-mismatch]: a `Up` has no field or method `len`

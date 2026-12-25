@@ -1,0 +1,115 @@
+use Nozomi.Deque
+
+struct Up deriving Copy
+  at: i64
+  end: i64
+
+impl Iterator for Up
+  type Item = i64
+
+  let next &mut self =
+    return None if self.at >= self.end
+    self.at += 1
+    Some (self.at - 1)
+
+struct Pair
+  names: Vector<String>
+
+impl Pair
+  let iter &self : &Vector<String> = &self.names
+
+struct Team
+  names: Vector<String>
+
+impl Team
+  let iter &self = Names { names: &self.names, at: 0 }
+
+struct Names
+  names: &Vector<String>
+  at: usize
+
+impl Iterator for Names
+  type Item = &String
+
+  let next &mut self =
+    self.at += 1
+    self.names.get (self.at - 1)
+
+let up (end: i64) = Up { at: 0, end }
+
+let long_sum<I: Iterator<Item = i64>> (items: I) =
+  items.filter (fun n -> n > 2) |> .map (fun n -> n * 10) |> .sum
+
+enum Light deriving Copy, Debug
+  | Red
+  | Green
+  | Off
+
+impl Iterator for Light
+  type Item = i64
+
+  let next &mut self =
+    match self with
+      | .Red ->
+        self = .Green
+        Some 1
+      | .Green ->
+        self = .Off
+        Some 2
+      | .Off -> None
+
+struct Down
+  left: Vector<i64>
+
+impl Iterator for Down
+  type Item = i64
+
+  let next &mut self = self.left.pop
+
+let main () =
+  print (up 5).sum
+  let doubled = (up 4).map fun n -> n * 2
+  print "#{doubled:?}"
+  print ((up 1000000000000).filter (fun n -> n % 7 == 3) |> .take 3 |> .sum)
+  print (long_sum (up 6))
+  let words = Set.from ["one", "three", "five"]
+  print (words.map .len |> .sum)
+  print (words.filter (fun w -> w.len > 3) |> .join ", ")
+  print (words.sorted.join " ")
+  print (words.any fun w -> w == "five")
+  print "#{words.first:?} #{words.last:?}"
+  for (i, word) in words.enumerate
+    print "#{i} #{word}"
+  let team = Team { names: ["Ada".clone, "Bo".clone, "Cleo".clone] }
+  print (team.map (fun n -> n.upper) |> .join "-")
+  print ((up 10).zip team.names |> .map (fun (i, n) -> "#{n}#{i}") |> .join " ")
+  print "#{team.max_by .len:?}"
+  let mut queue: Deque<i64> = Deque.new
+  queue.push_back 3
+  queue.push_front 4
+  print (queue.fold 0 fun a b -> a * 10 + b)
+  print queue.count
+  print "#{queue.collect:?}"
+
+  let pair = Pair { names: ["b".clone, "a".clone] }
+  print (pair.map .upper |> .join " ")
+  print (pair.sorted.join " ")
+  print (Set.from ["a", "abc"] |> .filter (fun w -> w.len > 1) |> .join " ")
+
+  // A `Copy` iterator starts again.
+  let four = up 4
+  for n in four
+    print n
+  print "#{four.sum} #{four.sum} #{four.count}"
+  print (four.take_while (fun n -> n < 3) |> .len)
+
+  let light = Light.Red
+  for n in light
+    print n
+  print light.sum
+  print light.sum
+  print "#{light:?}"
+  let mut down = Down { left: [1, 2, 3].clone }
+  for mut n in down
+    break if n == 2
+  print down.sum

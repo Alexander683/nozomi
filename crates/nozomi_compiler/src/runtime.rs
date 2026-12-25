@@ -883,6 +883,13 @@ pub fn steps_take<I: Iterator>(it: I, n: usize) -> Take<I> { it.take(n) }
 pub fn steps_skip<I: Iterator>(it: I, n: usize) -> Skip<I> { it.skip(n) }
 pub fn steps_zip<A: Iterator, B: Iterator>(a: A, b: B) -> Zip<A, B> { a.zip(b) }
 pub fn steps_zip_in_turn<A: Iterator, B: Iterator>(a: A, b: B) -> InTurn<A, B> { InTurn(a, b) }
+pub fn steps_next<W, T, F: FnMut(&mut W) -> Option<T>>(walk: W, next: F) -> Next<W, F> { Next(walk, next) }
+pub struct Next<W, F>(W, F);
+impl<W, T, F: FnMut(&mut W) -> Option<T>> Iterator for Next<W, F> {
+    type Item = T;
+    #[inline]
+    fn next(&mut self) -> Option<T> { (self.1)(&mut self.0) }
+}
 pub fn items_collect<T>(it: impl Iterator<Item = T>) -> Vector<T> { it.collect() }
 
 pub struct FilterCopied<I, F>(I, F);

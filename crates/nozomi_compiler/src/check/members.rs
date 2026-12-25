@@ -1,6 +1,7 @@
 //! `x.name`: fields and methods, and those of the built-in types.
 
 use super::*;
+use crate::builtins::steps::takes_steps;
 
 impl<'a> Checker<'a> {
     /// `t.name`: a field, a method (called when it takes no arguments,
@@ -41,6 +42,9 @@ impl<'a> Checker<'a> {
             }
             if name == "cmp" {
                 return self.cmp(rt, span);
+            }
+            if let Some(t) = self.iterator_method(&rt, name, span) {
+                return t;
             }
             let pn = self.params[*p as usize].name.clone();
             let e = self.error("missing-impl", span, format!("`{pn}` has no method `{name}`"));
@@ -163,6 +167,9 @@ impl<'a> Checker<'a> {
         if let Some(t) = Some(&rt).filter(|_| !foreign).and_then(|t| self.trait_member(t, name, span)) {
             return t;
         }
+        if let Some(t) = self.iterator_method(&rt, name, span) {
+            return t;
+        }
         let s = self.show(&rt);
         let why = self.refused.and_then(|r| r.get(&format!("{tn}.{name}")).or_else(|| r.get(&format!("({name})"))));
         match why {
@@ -170,6 +177,27 @@ impl<'a> Checker<'a> {
             None => self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")),
         };
         Ty::Error
+    }
+
+    pub(super) fn has_items(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Con(n, _) => self.has_method(n, "next") || self.has_method(n, "iter"),
+            Ty::Param(p) => self.with_supers(&self.params[*p as usize].bounds).iter().any(|b| b == "Iterator"),
+            _ => false,
+        }
+    }
+
+    /// `team.map f`, where `team` is an `Iterator` or has an `iter` (D264).
+    fn iterator_method(&mut self, t: &Ty, name: &str, span: &Span) -> Option<Ty> {
+        let is_iterators = match self.methods.get("Vector").and_then(|ms| ms.iter().find(|(m, _)| m == name)) {
+            Some((_, id)) => self.node_def(*id).receiver == Some(Receiver::Ref),
+            None => takes_steps(name) && !matches!(name, "len" | "get" | "iter"),
+        };
+        if !self.has_items(t) || !is_iterators {
+            return None;
+        }
+        let items = Ty::Con("Vector".into(), vec![self.elem_type(t, span)]);
+        Some(self.member(&items, name, span))
     }
 
     /// `a.cmp b`, which every type with an order has.

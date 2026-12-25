@@ -1,0 +1,17 @@
+struct Up
+  at: i64
+
+impl Iterator for Up
+  type Item = i64
+
+  let next &mut self =
+    self.at += 1
+    Some self.at
+
+let main () =
+  let numbers: Vector<i64> = Up { at: 0 }
+  let mut names = Set.from ["a", "b"]
+  names.push "c"
+  names.reverse
+  print names.len
+  print (Up { at: 0 }).len
