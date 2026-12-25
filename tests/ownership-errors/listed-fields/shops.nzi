@@ -1,0 +1,9 @@
+struct Shop
+
+impl Shop
+  val new : () -> Self
+  val send_all : &mut self -> ()
+  val note : &mut self { log } -> String -> ()
+  val write : &mut self -> String -> ()
+  val clear : &mut self -> ()
+  val sent : &self { orders } -> &Vector<u32>

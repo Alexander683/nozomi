@@ -23,15 +23,10 @@ fn each_program(folder: &str, check: impl Fn(&Path, &Path) -> Result<(), String>
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "nz"))
         .collect();
-    if folder == "tests/programs" {
-        // A program in several files is a folder with a `main.nz`.
-        paths.extend(
-            std::fs::read_dir(root().join("tests/modules"))
-                .unwrap()
-                .map(|e| e.unwrap().path().join("main.nz"))
-                .filter(|p| p.exists()),
-        );
-    }
+    // A program in several files is a folder with a `main.nz`.
+    let modules = if folder == "tests/programs" { "tests/modules" } else { folder };
+    let folders = std::fs::read_dir(root().join(modules)).unwrap().map(|e| e.unwrap().path().join("main.nz"));
+    paths.extend(folders.filter(|p| p.exists()));
     paths.sort();
     assert!(!paths.is_empty());
     let next = AtomicUsize::new(0);

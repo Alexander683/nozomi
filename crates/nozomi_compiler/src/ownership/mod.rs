@@ -8,10 +8,13 @@
 //!
 //! `lending.rs` finds out what each function does with the borrows it is given.
 //!
+//! `fields.rs` lets a call borrow only a part of `self`.
+//!
 //! The checker finds what `rustc` finds in the generated code, with two exceptions
 //! that `nozomi build` leaves to `rustc`: what a Rust crate lends, and a
 //! borrow that comes out of a closure.
 
+mod fields;
 mod flow;
 mod graph;
 mod lending;
@@ -20,11 +23,16 @@ pub use lending::find as find_lending;
 
 use crate::ast::Span;
 use crate::check::CheckError;
-use crate::core::Program;
+use crate::core::{Function, Program};
+use crate::fix::{Applies, Fix};
+use std::collections::HashSet;
+
+fn is_own(f: &Function, library: &[Span]) -> bool {
+    !library.iter().any(|l| l.contains(&f.span.start))
+}
 
 fn graphs<'a>(p: &'a Program, library: &'a [Span]) -> impl Iterator<Item = graph::Graph> + 'a {
-    let own = p.fns.iter().filter(|f| !library.iter().any(|l| l.contains(&f.span.start)));
-    own.map(|f| graph::build(p, f))
+    p.fns.iter().filter(|f| is_own(f, library)).map(|f| graph::build(p, f))
 }
 
 /// Does the program keep a `&mut` in a variable?
@@ -37,11 +45,80 @@ pub fn warnings(p: &Program, library: &[Span]) -> Vec<CheckError> {
     graphs(p, library).flat_map(|g| flow::needless_clones(&g)).collect()
 }
 
-/// The errors in the functions that aren't part of the library.
-pub fn check(p: &Program, library: &[Span]) -> Vec<CheckError> {
-    let mut errors: Vec<CheckError> = graphs(p, library).flat_map(|g| [flow::errors(&g), g.errors].concat()).collect();
+/// The errors in the functions that aren't part of the library. A function
+/// that needs it gets calls that borrow less.
+pub fn check(p: &mut Program, library: &[Span]) -> Vec<CheckError> {
+    let is_listed = |f: &Function| matches!(f.own_fields, crate::core::OwnFields::Listed(..));
+    let mut methods = None;
+    if p.fns.iter().any(|f| is_listed(f) && is_own(f, library)) {
+        let errors = methods.insert(fields::Methods::find(p, library)).check_listed(p);
+        if !errors.is_empty() {
+            return errors;
+        }
+    }
+    let mut found: Vec<Vec<CheckError>> = p.fns.iter().map(|f| errors_in(p, f, library)).collect();
+    let mut tried = HashSet::new();
+    loop {
+        let conflicts: Vec<usize> = (0..found.len()).filter(|i| has_conflict(&found[*i]) && tried.insert(*i)).collect();
+        if conflicts.is_empty() {
+            break;
+        }
+        let methods = methods.get_or_insert_with(|| fields::Methods::find(p, library));
+        methods.split_calls(p, &conflicts, false);
+        find_lending(p, library);
+        conflicts.iter().for_each(|&i| found[i] = errors_in(p, &p.fns[i], library));
+        let new = &p.fns[found.len()..];
+        let new: Vec<_> = new.iter().map(|f| errors_in(p, f, library)).collect();
+        found.extend(new);
+    }
+    if let Some(methods) = &mut methods {
+        suggest_fields(p, library, methods, &mut found);
+    }
+    let mut errors: Vec<CheckError> = found.into_iter().flatten().collect();
     errors.sort_by_key(|e| (e.span.start, e.span.end));
     // A generic function is here once for each type.
     errors.dedup_by(|a, b| a.span == b.span && a.code == b.code);
     errors
+}
+
+fn errors_in(p: &Program, f: &Function, library: &[Span]) -> Vec<CheckError> {
+    if !is_own(f, library) {
+        return Vec::new();
+    }
+    let g = graph::build(p, f);
+    [flow::errors(&g), g.errors].concat()
+}
+
+fn has_conflict(errors: &[CheckError]) -> bool {
+    errors.iter().any(|e| e.code == "borrow-conflict")
+}
+
+/// A `val` line that lists fields would help: say which.
+fn suggest_fields(p: &mut Program, library: &[Span], methods: &mut fields::Methods, found: &mut [Vec<CheckError>]) {
+    let conflicts: Vec<usize> = (0..found.len()).filter(|i| has_conflict(&found[*i])).collect();
+    let mut lines = Vec::new();
+    for &i in &conflicts {
+        for e in &found[i] {
+            let at: Vec<&Span> = e.notes.iter().map(|n| &n.0).chain([&e.span]).collect();
+            lines.push(methods.listed_at(p, i, &at));
+        }
+    }
+    if lines.iter().all(Option::is_none) {
+        return;
+    }
+    methods.split_calls(p, &conflicts, true);
+    find_lending(p, library);
+    let mut lines = lines.into_iter();
+    for i in conflicts {
+        let left = errors_in(p, &p.fns[i], library);
+        for e in &mut found[i] {
+            let Some((name, line, fields)) = lines.next().flatten() else { continue };
+            if left.iter().any(|l| l.span == e.span && l.code == e.code) {
+                continue;
+            }
+            let fields = fields.join(", ");
+            e.help = Some(format!("`{name}` uses only `{fields}`: its `val` line can say `self {{ {fields} }}`"));
+            e.fix = Fix::insert(Applies::Maybe, line.end, format!(" {{ {fields} }}"));
+        }
+    }
 }

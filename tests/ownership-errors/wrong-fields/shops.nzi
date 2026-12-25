@@ -1,0 +1,13 @@
+struct Shop
+
+impl Shop
+  val new : () -> Self
+  val send_all : &mut self -> ()
+  /// Works: it borrows only the log.
+  val note : &mut self { log } -> String -> ()
+  /// It says too much.
+  val write : &mut self -> String -> ()
+  /// It says too little.
+  val clear : &mut self { log } -> ()
+  val swap : &mut self { log } -> ()
+  val count : &self { sold } -> usize

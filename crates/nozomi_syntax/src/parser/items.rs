@@ -158,6 +158,7 @@ impl Parser<'_> {
         let bounds = self.generic_params()?;
         self.expect_p(Punct::Colon)?;
         let mut receiver = None;
+        let first = self.peek_at(0).span.start;
         if self.at_p(Punct::Amp) && self.peek_at(1).kind == K::Ident && self.text_of(self.peek_at(1)) == "self" {
             self.node(NodeKind::TypeRef, |p| (p.bump(), p.bump()));
             receiver = Some(Receiver::Ref);
@@ -172,7 +173,10 @@ impl Parser<'_> {
             self.bump();
             receiver = Some(Receiver::Value);
         }
+        let mut listed_self = None;
         if receiver.is_some() {
+            let fields = if self.at_p(Punct::LBrace) { Some(self.fields_of_self()?) } else { None };
+            listed_self = Some(ListedSelf { fields, span: self.span_from(first) });
             self.arrow()?;
         }
         let mut params = Vec::new();
@@ -203,11 +207,23 @@ impl Parser<'_> {
                 bounds,
                 default,
                 receiver,
+                listed_self,
                 params,
                 ret: ty,
                 span: self.span_from(start),
             });
         }
+    }
+
+    /// The `{ log, sent }` of `&mut self { log, sent }`.
+    fn fields_of_self(&mut self) -> PResult<Vec<String>> {
+        self.expect_p(Punct::LBrace)?;
+        let mut fields = vec![self.ident()?];
+        while self.eat_p(Punct::Comma) && !self.at_p(Punct::RBrace) {
+            fields.push(self.ident()?);
+        }
+        self.expect_p(Punct::RBrace)?;
+        Ok(fields)
     }
 
     /// The `->` of a type, a node of its own.
@@ -471,6 +487,7 @@ impl Parser<'_> {
             body: Expr { kind: ExprKind::Todo, span: start..start },
             span: start..start,
             bounds,
+            listed_self: None,
         };
         loop {
             let at = usize::from(self.at_p(Punct::Amp)) + usize::from(self.peek_at(1).kind == K::Kw(Keyword::Mut));

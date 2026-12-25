@@ -2,7 +2,7 @@
 
 use crate::ast::{File, Span};
 use crate::check::{check_file_typed, CheckError, Typed};
-use crate::core::Program;
+use crate::core::{MethodFields, Program};
 use crate::link::{link_for_build, Names, Sources};
 use crate::program::same_file;
 use crate::rust::{print, translate_error};
@@ -35,36 +35,46 @@ pub fn check(path: &str, source: &str) -> Result<(Vec<CheckError>, Sources), Bui
 
 /// The text of a file, with the type of everything it leaves without one.
 pub fn types(path: &str, source: &str) -> Result<String, BuildError> {
+    types_and_fields(path, source).map(|found| found.0)
+}
+
+fn types_and_fields(path: &str, source: &str) -> Result<(String, MethodFields), BuildError> {
     let t = checked(path, source)?;
     let name = |at: &Span, name: &str| t.names.of(at, name);
     let open = crate::check::open_types::open_types(&t.file, &t.program.borrows, &[], name);
-    Ok(crate::annotate::annotate(path, source, &t.sources, &open))
+    Ok((crate::annotate::annotate(path, source, &t.sources, &open), t.program.own_fields))
 }
 
 /// A draft of the `.nzi` for the file of a module, with `_` for each type that
 /// its code leaves open.
 pub fn interface(path: &str, source: &str) -> Result<String, BuildError> {
     let is_open = |e: &CheckError| e.code == "annotation-needed";
-    let typed = match types(path, source) {
+    let (typed, fields) = match types_and_fields(path, source) {
         Err(BuildError::Program(errors, _)) if errors.iter().all(is_open) => types_with_holes(path, source)?,
         other => other?,
     };
     let listed = std::fs::read_to_string(Path::new(path).with_extension("nzi")).unwrap_or_default();
-    Ok(crate::interface::draft(&typed, &listed))
+    Ok(crate::interface::draft(&typed, &listed, fields))
 }
 
 /// `types` for a file with functions that nothing says the types of.
-fn types_with_holes(path: &str, source: &str) -> Result<String, BuildError> {
+fn types_with_holes(path: &str, source: &str) -> Result<(String, MethodFields), BuildError> {
     let (main, text) = program_of(path, source)?;
     let mut holes = Vec::new();
     // A function that calls one without types has an error without it.
-    let borrows = loop {
+    let (borrows, fields) = loop {
         let mut l = link_for_build(&main, &text);
         crate::interface::without(&mut l.file.items, &holes);
         let (mut errors, _, typed, _) = check_file_typed(&l.file);
         if errors.is_empty() {
             match crate::lower::lower_all(&l.file, typed, &l.crates) {
-                Ok(program) => break program.borrows,
+                Ok(mut program) => {
+                    crate::ownership::find_lending(&mut program, &l.file.library);
+                    errors = crate::ownership::check(&mut program, &l.file.library);
+                    if errors.is_empty() {
+                        break (program.borrows, program.own_fields);
+                    }
+                }
                 Err(e) => errors = e,
             }
         }
@@ -77,7 +87,7 @@ fn types_with_holes(path: &str, source: &str) -> Result<String, BuildError> {
     };
     let l = link_for_build(&main, &text);
     let open = crate::check::open_types::open_types(&l.file, &borrows, &holes, |at, name| l.names.of(at, name));
-    Ok(crate::annotate::annotate(path, source, &l.sources, &open))
+    Ok((crate::annotate::annotate(path, source, &l.sources, &open), fields))
 }
 
 /// The main file of the program that a file belongs to, and its text.
@@ -175,7 +185,7 @@ fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translate
         }
     };
     crate::ownership::find_lending(&mut program, &file.library);
-    let mut errors = crate::ownership::check(&program, &file.library);
+    let mut errors = crate::ownership::check(&mut program, &file.library);
     if !errors.is_empty() {
         for e in &mut errors {
             let text = |span: &Span| sources.text(span).to_string();

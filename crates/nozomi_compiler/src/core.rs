@@ -129,9 +129,14 @@ pub struct Program {
     /// The borrows in the type of each name that has any, by where it is
     /// written.
     pub borrows: HashMap<usize, crate::ast::Type>,
+    /// The methods that a call has to borrow only some fields for.
+    pub own_fields: MethodFields,
     /// Code that could be simpler (`lint/`).
     pub warnings: Vec<CheckError>,
 }
+
+/// Fields of `self`, by the names of the type and the method.
+pub type MethodFields = HashMap<[String; 2], Vec<String>>;
 
 impl Program {
     /// Does a value of this type have a borrow in it?
@@ -223,7 +228,7 @@ pub struct Variant {
     pub fields: Vec<Field>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
     /// Its type parameters, with the traits they must have.
@@ -233,6 +238,18 @@ pub struct Function {
     pub body: Expr,
     pub span: Span,
     pub lending: Lending,
+    pub own_fields: OwnFields,
+}
+
+/// The fields of `self` that a call of a method borrows (D213).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OwnFields {
+    /// The ones it uses.
+    Used,
+    /// All of them: a trait or a `val` line lists the method.
+    All(Option<Span>),
+    /// The ones in its `val` line.
+    Listed(Vec<String>, Span),
 }
 
 /// What a function does with borrows it is given. A parameter's number comes
@@ -264,6 +281,90 @@ pub struct Expr {
 }
 
 impl Expr {
+    /// The expressions right inside it, in the order they run.
+    pub fn parts(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match &mut self.kind {
+            Kind::Unit | Kind::Bool(_) | Kind::Int(_) | Kind::Float(_) | Kind::Char(_) | Kind::Str(_) => {}
+            Kind::Local(_) | Kind::Limit(_) | Kind::Ordering(_) | Kind::Dispatch(..) => {}
+            Kind::Break | Kind::Next | Kind::Todo => {}
+            Kind::Field(x, ..) | Kind::Deref(x) | Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::RefMut(x) => {
+                f(x)
+            }
+            Kind::Not(x) | Kind::Neg(x) | Kind::Dyn(x) | Kind::Return(x) | Kind::FromRust(_, x) | Kind::Each(_, x) => {
+                f(x)
+            }
+            Kind::Closure { body, .. } => f(body),
+            Kind::Index(a, b) | Kind::Arith(_, a, b, _) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
+                f(a);
+                f(b);
+            }
+            Kind::And(a, b) | Kind::Or(a, b) | Kind::InRust { place: a, body: b, .. } => {
+                f(a);
+                f(b);
+            }
+            Kind::Call(_, xs) | Kind::Std(_, xs) | Kind::Tuple(xs) | Kind::Vector(xs) => xs.iter_mut().for_each(f),
+            Kind::Variant(_, xs) | Kind::Rust(_, xs) => xs.iter_mut().for_each(f),
+            Kind::CallValue(x, xs) => {
+                f(x);
+                xs.iter_mut().for_each(f);
+            }
+            Kind::Struct(fields) => fields.iter_mut().for_each(|x| f(&mut x.1)),
+            Kind::Update(x, fields) => {
+                f(x);
+                fields.iter_mut().for_each(|x| f(&mut x.1));
+            }
+            Kind::Format(holes) => {
+                for part in holes {
+                    if let Part::Hole(x, _) = part {
+                        f(x);
+                    }
+                }
+            }
+            Kind::If(test, then, other) => {
+                f(test);
+                f(then);
+                other.iter_mut().for_each(|x| f(x));
+            }
+            Kind::Match(x, arms) => {
+                f(x);
+                for arm in arms {
+                    arm.guard.iter_mut().for_each(|g| f(&mut g.1));
+                    f(&mut arm.body);
+                }
+            }
+            Kind::Block(stmts, last) => {
+                for s in stmts {
+                    match s {
+                        Stmt::Let { value, else_, .. } => {
+                            f(value);
+                            else_.iter_mut().for_each(&mut *f);
+                        }
+                        Stmt::Assign(place, value) | Stmt::Update(place, _, value, ..) => {
+                            f(value);
+                            f(place);
+                        }
+                        Stmt::For { iter, body, .. } => {
+                            match iter {
+                                Iter::Range(a, b, _) => {
+                                    f(a);
+                                    f(b);
+                                }
+                                Iter::Items(x) | Iter::User(x, _) | Iter::Rust(x, _) | Iter::Parts(x) => f(x),
+                            }
+                            f(body);
+                        }
+                        Stmt::While(test, body) => {
+                            f(test);
+                            f(body);
+                        }
+                        Stmt::Expr(x) => f(x),
+                    }
+                }
+                last.iter_mut().for_each(|x| f(x));
+            }
+        }
+    }
+
     /// Its type in Rust, if it comes from there.
     pub fn from_rust(&self) -> Option<&RustTy> {
         match &self.kind {

@@ -1,0 +1,11 @@
+mod Shops
+
+use Crate.Shops.Shop
+
+let main () =
+  let mut shop = Shop.new
+  shop.send_all
+  let sent = shop.sent
+  shop.write "done"
+  shop.note "done"
+  print "#{sent.len}"

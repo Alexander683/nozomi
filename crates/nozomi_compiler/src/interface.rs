@@ -1,6 +1,7 @@
 //! `nozomi interface`: a draft of the `.nzi` file for a module.
 
-use crate::ast::{FnDef, ImplDef, Receiver, Span, Stmt, TraitDef, Type};
+use crate::ast::{FnDef, ImplDef, ListedSelf, Receiver, Span, Stmt, TraitDef, Type, ValDef};
+use crate::core::MethodFields;
 use crate::eval::type_last_name;
 use nozomi_syntax::lexer::{lex, Punct, TokenKind};
 use nozomi_syntax::parser::parse_file;
@@ -47,10 +48,12 @@ fn each(items: &[Stmt], add: &mut impl FnMut(Span)) {
 }
 
 /// The draft for a file that has all its types written out. `listed` is the
-/// text of the `.nzi` it has: some types and defaults are only there.
-pub fn draft(source: &str, listed: &str) -> String {
+/// text of the `.nzi` it has: some types and defaults are only there. `fields`
+/// are the ones that a method has to list, so that the module can call it.
+pub fn draft(source: &str, listed: &str, mut fields: MethodFields) -> String {
     let (file, _) = parse_file(source);
-    let d = Draft { source, defaults: defaults(listed) };
+    fields.extend(listed_fields(listed));
+    let d = Draft { source, defaults: defaults(listed), fields };
     let (mut uses, mut out) = (Vec::new(), types_of(listed));
     let mut last_was_const = false;
     let is_listed = |name: &str| {
@@ -87,7 +90,7 @@ pub fn draft(source: &str, listed: &str) -> String {
 
 /// The types that an interface shows, which its source doesn't have.
 fn types_of(listed: &str) -> String {
-    let d = Draft { source: listed, defaults: HashMap::new() };
+    let d = Draft { source: listed, defaults: HashMap::new(), fields: HashMap::new() };
     let items = parse_file(listed).0.items;
     let is_here = |item: &&Stmt| match item {
         Stmt::Struct(s) => !s.fields.is_empty(),
@@ -124,9 +127,24 @@ fn defaults(listed: &str) -> HashMap<[String; 3], &str> {
     found
 }
 
+/// The `{ log }` of `&mut self { log }` in the `val` lines.
+fn listed_fields(listed: &str) -> MethodFields {
+    let mut found = HashMap::new();
+    for item in parse_file(listed).0.items {
+        let Stmt::Impl(i) = item else { continue };
+        for item in i.items {
+            if let Stmt::Val(ValDef { name, listed_self: Some(ListedSelf { fields: Some(fields), .. }), .. }) = item {
+                found.insert([type_last_name(&i.ty).unwrap_or_default(), name], fields);
+            }
+        }
+    }
+    found
+}
+
 struct Draft<'a> {
     source: &'a str,
     defaults: HashMap<[String; 3], &'a str>,
+    fields: MethodFields,
 }
 
 impl Draft<'_> {
@@ -196,7 +214,10 @@ impl Draft<'_> {
                 Receiver::RefMut => "&mut self",
                 Receiver::Value => "self",
             };
-            written.to_string()
+            match self.fields.get(&[of.and_then(type_last_name).unwrap_or_default(), f.name.clone()]) {
+                Some(fields) if !fields.is_empty() => format!("{written} {{ {} }}", fields.join(", ")),
+                _ => written.to_string(),
+            }
         }));
         for p in &f.params {
             let ty = self.ty(p.ty.as_ref(), of);

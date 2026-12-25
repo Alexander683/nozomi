@@ -44,10 +44,11 @@ fn has_type(source: &str, name_end: usize) -> bool {
 
 /// `name` or `&name` becomes `(name: T)`.
 fn parameter(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
-    if has_type(source, at.end) {
+    let before = source[..at.start].trim_end_matches("&mut ").trim_end_matches('&');
+    // In `let add n : u32 =` it is the type of the result.
+    if before.ends_with('(') && has_type(source, at.end) {
         return None;
     }
-    let before = source[..at.start].trim_end_matches("&mut ").trim_end_matches('&');
     if before.ends_with('(') && source[at.end..].starts_with(')') {
         return Some((at.end..at.end, format!(": {ty}")));
     }
@@ -60,7 +61,7 @@ fn label(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
     let name = written.trim_start_matches(['(', '~']);
     let start = at.end - name.len();
     let end = start + name.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(name.len());
-    if has_type(source, end) {
+    if source[..start].ends_with('(') && has_type(source, end) {
         None
     } else if written.contains('(') {
         Some((end..end, format!(": {ty}")))

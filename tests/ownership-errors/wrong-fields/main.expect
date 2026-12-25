@@ -1,0 +1,3 @@
+13: error[interface-mismatch]: this uses `self.orders`, but the `val` line of the method lists only `log`
+16: error[interface-mismatch]: this uses all of `self`, but the `val` line of the method lists only `log`
+13: error[interface-mismatch]: `Shops.Shop` has no field `sold`

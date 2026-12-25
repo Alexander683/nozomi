@@ -330,6 +330,8 @@ differences:
   write only `&mut`: `fill &mut xs`.
 - There are no lifetimes to write, no `*` to read a borrow, and no `ref`. A name
   bound through `&mut` is the place itself: `x += 1` changes it.
+- A method borrows only the fields of `self` that it uses: in
+  `for order in self.orders`, `self.note "…"` can change `self.log`.
 - `for x in xs` borrows. `for x in move xs` takes the items out.
 - Text in quotes is a `String`, and there is no `&str`.
 - `xs[i]` stops the program when `i` doesn't exist; `xs.get i` gives an Option.
@@ -466,7 +468,8 @@ let main () =
 Everything in it is public, unless there is a `shapes.nzi` with the public
 types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 `nozomi interface shapes.nz` prints a draft of it: remove what is private, and
-write a type for each `_`.
+write a type for each `_`. A listed method borrows all of `self`, unless its line
+names the fields: `val note : &mut self { log } -> String -> ()`.
 
 `Set`, `List`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under

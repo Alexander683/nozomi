@@ -39,6 +39,8 @@ let add xs = xs.push LIMIT
 
 let same x = x
 
+let area wide ~high : u32 = wide * high
+
 let main () =
   let mut a = [1.0, 2.0]
   add &mut a
@@ -58,6 +60,8 @@ let scale (xs: &Vector<f64>) ~(by: f64 = 1.0) : Vector<f64> =
 let add (xs: &mut Vector<f64>) : () = xs.push LIMIT
 
 let same<A> (x: A) : A = x
+
+let area (wide: u32) ~(high: u32) : u32 = wide * high
 
 let main () : () =
   let mut a: Vector<f64> = [1.0, 2.0]

@@ -55,7 +55,7 @@ fn holding(p: &Program, f: &Function) -> Vec<(usize, bool)> {
     all.map(|(i, (_, t))| (i, !matches!(t, Ty::Ref(_) | Ty::RefMut(_)))).collect()
 }
 
-fn is_core(f: &Function, library: &[Span]) -> bool {
+pub fn is_core(f: &Function, library: &[Span]) -> bool {
     if !library.iter().any(|l| l.contains(&f.span.start)) {
         return false;
     }

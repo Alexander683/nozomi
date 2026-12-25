@@ -142,7 +142,7 @@ impl Names {
             _ => {}
         }
         let in_closure = in_closure || matches!(e.kind, Kind::Closure { .. });
-        parts(e, &mut |x| self.read(x, in_closure));
+        e.parts(&mut |x| self.read(x, in_closure));
     }
 }
 
@@ -270,7 +270,7 @@ impl Prover<'_> {
                 st.over()
             }
             _ => {
-                parts(e, &mut |x| {
+                e.parts(&mut |x| {
                     self.value(x, st);
                 });
                 None
@@ -552,85 +552,5 @@ fn bind(pat: &Pat, st: &mut State) {
         Pat::Deref(_, p) | Pat::Rust(_, p) => bind(p, st),
         Pat::As(a, b) => [a, b].iter().for_each(|p| bind(p, st)),
         Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
-    }
-}
-
-/// The expressions right inside `e`, in the order they run.
-fn parts(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
-    match &mut e.kind {
-        Kind::Unit | Kind::Bool(_) | Kind::Int(_) | Kind::Float(_) | Kind::Char(_) | Kind::Str(_) => {}
-        Kind::Local(_) | Kind::Limit(_) | Kind::Ordering(_) | Kind::Dispatch(..) => {}
-        Kind::Break | Kind::Next | Kind::Todo => {}
-        Kind::Field(x, ..) | Kind::Deref(x) | Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::RefMut(x) => f(x),
-        Kind::Not(x) | Kind::Neg(x) | Kind::Dyn(x) | Kind::Return(x) | Kind::FromRust(_, x) | Kind::Each(_, x) => f(x),
-        Kind::Closure { body, .. } => f(body),
-        Kind::Index(a, b) | Kind::Arith(_, a, b, _) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
-            f(a);
-            f(b);
-        }
-        Kind::And(a, b) | Kind::Or(a, b) | Kind::InRust { place: a, body: b, .. } => {
-            f(a);
-            f(b);
-        }
-        Kind::Call(_, xs) | Kind::Std(_, xs) | Kind::Tuple(xs) | Kind::Vector(xs) => xs.iter_mut().for_each(f),
-        Kind::Variant(_, xs) | Kind::Rust(_, xs) => xs.iter_mut().for_each(f),
-        Kind::CallValue(x, xs) => {
-            f(x);
-            xs.iter_mut().for_each(f);
-        }
-        Kind::Struct(fields) => fields.iter_mut().for_each(|x| f(&mut x.1)),
-        Kind::Update(x, fields) => {
-            f(x);
-            fields.iter_mut().for_each(|x| f(&mut x.1));
-        }
-        Kind::Format(holes) => {
-            for part in holes {
-                if let Part::Hole(x, _) = part {
-                    f(x);
-                }
-            }
-        }
-        Kind::If(test, then, other) => {
-            f(test);
-            f(then);
-            other.iter_mut().for_each(|x| f(x));
-        }
-        Kind::Match(x, arms) => {
-            f(x);
-            for arm in arms {
-                arm.guard.iter_mut().for_each(|g| f(&mut g.1));
-                f(&mut arm.body);
-            }
-        }
-        Kind::Block(stmts, last) => {
-            for s in stmts {
-                match s {
-                    Stmt::Let { value, else_, .. } => {
-                        f(value);
-                        else_.iter_mut().for_each(&mut *f);
-                    }
-                    Stmt::Assign(place, value) | Stmt::Update(place, _, value, ..) => {
-                        f(value);
-                        f(place);
-                    }
-                    Stmt::For { iter, body, .. } => {
-                        match iter {
-                            Iter::Range(a, b, _) => {
-                                f(a);
-                                f(b);
-                            }
-                            Iter::Items(x) | Iter::User(x, _) | Iter::Rust(x, _) | Iter::Parts(x) => f(x),
-                        }
-                        f(body);
-                    }
-                    Stmt::While(test, body) => {
-                        f(test);
-                        f(body);
-                    }
-                    Stmt::Expr(x) => f(x),
-                }
-            }
-            last.iter_mut().for_each(|x| f(x));
-        }
     }
 }
