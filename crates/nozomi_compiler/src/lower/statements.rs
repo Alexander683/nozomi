@@ -319,8 +319,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn local_fns(&mut self, fns: &'a [FnDef]) {
         let mut names = Vec::new();
         for f in fns {
-            check::names_in(&f.body, &mut names);
-            f.params.iter().filter_map(|p| p.default.as_ref()).for_each(|d| check::names_in(d, &mut names));
+            check::names_in_fn(f, &mut names);
         }
         let mut captures: Vec<(String, String)> = Vec::new();
         let mut siblings: Vec<(String, &'a FnDef)> = Vec::new();

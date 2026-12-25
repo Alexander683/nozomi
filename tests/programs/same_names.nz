@@ -1,0 +1,23 @@
+/// A parameter, a pattern or a `let` can have the name of a variable outside.
+let main () =
+  let mut seed: u32 = 1
+  let next_one (seed: &mut u32) : u32 =
+    seed = seed * 7 + 3
+    seed
+  print "#{next_one &mut seed} #{next_one &mut seed}"
+  let mut names = ["a", "b"]
+  let add_all (names: Vector<String>) =
+    let mut all = ""
+    for name in names
+      all.push_str name
+    all
+  let first (rest: &Vector<String>) =
+    let count = rest.len
+    match rest with
+      | [names, ..] -> names.clone
+      | [] -> "#{count}"
+  names.push "c"
+  print "#{first &names} #{add_all names.clone}"
+  let is_long = move fun names -> names > 2
+  names.push "d"
+  print "#{is_long names.len} #{names:?}"

@@ -717,6 +717,33 @@ impl nz::Show for {name} {{
 
     // ------------------------------------------------------------- patterns
 
+    /// A Rust pattern without names for a borrow of the value, and whether it
+    /// fits only what the pattern fits. If not, `test` has the rest.
+    fn rust_pat(&self, p: &Pat) -> (String, bool) {
+        let rest = || ("_".to_string(), always_fits(p));
+        let part = |p: &Pat, boxed: bool| if boxed { ("_".to_string(), always_fits(p)) } else { self.rust_pat(p) };
+        match p {
+            Pat::Wild | Pat::Bind(..) | Pat::Str(_) | Pat::Rust(..) | Pat::Slice { .. } => rest(),
+            Pat::Bool(b) => (b.to_string(), true),
+            Pat::Int(n) => (n.to_string(), true),
+            Pat::Char(c) => (format!("{c:?}"), true),
+            Pat::Deref(_, p) | Pat::As(p, _) => self.rust_pat(p),
+            Pat::Tuple(ps) => {
+                let (parts, says_all) = all_parts(ps.iter().map(|p| part(p, false)));
+                (format!("({},)", parts.join(", ")), says_all)
+            }
+            Pat::Struct(ty, fs) => {
+                let (parts, says_all) = all_parts(fs.iter().map(|(f, p)| part(p, f.boxed)));
+                let fields = fs.iter().zip(parts).map(|((f, _), p)| format!("{}: {p}, ", field_name(ty, &f.name)));
+                (format!("{} {{ {}.. }}", self.type_path(ty), fields.collect::<String>()), says_all)
+            }
+            Pat::Variant(ty, v, ps) => {
+                let (parts, says_all) = all_parts(ps.iter().zip(&v.fields).map(|(p, f)| part(p, f.boxed)));
+                (format!("{}{}", self.variant_path(ty, &v.name), variant_parts(ty, v, &parts)), says_all)
+            }
+        }
+    }
+
     /// Rust code that tests a pattern, given code for a `&` to the value.
     fn test(&mut self, p: &Pat, r: &str) -> String {
         match p {
@@ -1245,26 +1272,30 @@ impl nz::Show for {name} {{
                 put!(self, ";\n");
                 let ty = if is_lent { Ty::Ref(Box::new(subject.ty.clone())) } else { subject.ty.clone() };
                 let (held, look) = held(&ty, &v);
+                // Rust's `match` finds the arm, in one jump if it can. The names
+                // come after that, because a guard may still borrow the value.
+                put!(self, "match {look} {{\n");
                 for arm in arms {
-                    let test = self.test(&arm.pat, &look);
-                    put!(self, "if {test} {{\n");
+                    let (pat, says_all) = self.rust_pat(&arm.pat);
+                    put!(self, "{pat}");
+                    if !says_all {
+                        let test = self.test(&arm.pat, &look);
+                        put!(self, " if {test}");
+                    }
                     if let Some((pat, guard)) = &arm.guard {
-                        put!(self, "if {{\n");
                         let r = self.fresh("on_");
-                        put!(self, "let {r} = {look};\n");
+                        put!(self, " {} {{\nlet {r} = {look};\n", if says_all { "if" } else { "&&" });
                         self.binds(pat, Held::Ref, &r);
                         self.expr(guard);
-                        put!(self, "\n}} {{\n");
+                        put!(self, "\n}}");
                     }
+                    put!(self, " => {{\n");
                     self.binds(&arm.pat, held, &v);
                     put!(self, "break {label} ");
                     self.expr(&arm.body);
                     put!(self, ";\n}}\n");
-                    if arm.guard.is_some() {
-                        put!(self, "}}\n");
-                    }
                 }
-                put!(self, "unreachable!() }}");
+                put!(self, "_ => unreachable!()\n}} }}");
             }
             Kind::Block(stmts, tail) => {
                 put!(self, "{{\n");
@@ -1526,6 +1557,19 @@ fn variant_parts(of: &Ty, v: &Variant, names: &[String]) -> String {
         String::new()
     } else {
         format!("({})", names.join(", "))
+    }
+}
+fn all_parts(parts: impl Iterator<Item = (String, bool)>) -> (Vec<String>, bool) {
+    let (parts, says_all): (Vec<String>, Vec<bool>) = parts.unzip();
+    (parts, !says_all.contains(&false))
+}
+fn always_fits(p: &Pat) -> bool {
+    match p {
+        Pat::Wild | Pat::Bind(..) => true,
+        Pat::Deref(_, p) | Pat::As(p, _) | Pat::Rust(_, p) => always_fits(p),
+        Pat::Tuple(ps) => ps.iter().all(always_fits),
+        Pat::Struct(_, fs) => fs.iter().all(|f| always_fits(&f.1)),
+        _ => false,
     }
 }
 fn binds_any(p: &Pat) -> bool {
