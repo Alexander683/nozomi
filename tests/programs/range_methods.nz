@@ -8,3 +8,8 @@ let main () =
   print "#{(0..n).filter_map fun x -> if x % 2 == 0 then Some (x * 2) else None:?}"
   print "#{(0..n).take_while fun x -> x < 3:?} #{(0..n).is_empty}"
   print "#{(0..n).chunks 4:?} #{(0..n).windows 5:?}"
+  // Past every end, and more items than anyone can go through.
+  let (xs, most): (Vector<u32>, usize) = ([1, 2], usize.MAX)
+  print "#{xs.get most:?} #{xs.take most:?} #{xs.skip most:?} #{(0..n).get most:?}"
+  let far = 0..most - 1
+  print "#{far.is_empty} #{far.contains 5} #{far.get 3:?} #{far.take 2:?}"

@@ -236,6 +236,7 @@ pub fn index_of<'a>(i: &Value<'a>, len: usize, span: &Span) -> R<'a, usize> {
     match i {
         Value::Int(n) if *n >= 0 && (*n as usize) < len => Ok(*n as usize),
         Value::Int(n) => err(span, format!("index {n} is out of bounds for length {len}")),
+        Value::Large(n) => err(span, format!("index {n} is out of bounds for length {len}")),
         other => err(span, format!("an index must be an integer, found {}", other.type_name())),
     }
 }
@@ -527,6 +528,8 @@ const ZERO_ARG: &[&str] = &[
     "res.is_err",
     "res.unwrap",
     "range.start",
+    "range.is_empty",
+    "range.last",
     "range.end",
     "range.len",
     "range.collect",
@@ -672,6 +675,7 @@ const WITH_ARGS: &[&str] = &[
     "res.unwrap_or",
     "res.map",
     "res.map_err",
+    "range.contains",
     "range.map",
     "range.filter",
     "range.fold",
@@ -774,6 +778,15 @@ fn as_int<'a>(v: &Value<'a>, span: &Span) -> R<'a, i64> {
         Value::Large(n) => err(span, format!("{n} is too large here")),
         other => err(span, format!("expected an integer, found {}", other.type_name())),
     }
+}
+
+/// The number of an item, or a count of items. One that is too large for an
+/// `i64` is past the end of everything.
+fn as_place<'a>(v: &Value<'a>, span: &Span) -> R<'a, i64> {
+    if let Value::Large(_) = v {
+        return Ok(i64::MAX);
+    }
+    as_int(v, span)
 }
 
 fn as_whole<'a>(v: &Value<'a>, span: &Span) -> R<'a, Whole> {
@@ -994,7 +1007,22 @@ pub fn call<'a>(
             Value::List(l) => Ok(Value::Int(l.borrow().len() as i64)),
             _ => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
         },
-        "list.count" | "range.len" | "range.count" => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
+        "range.is_empty" | "range.last" | "range.contains" => {
+            let Value::Range(start, end) = r else { return err(span, "expected a range") };
+            Ok(match name {
+                "range.is_empty" => Value::Bool(start >= end),
+                "range.last" => Value::option((start < end).then(|| Value::Int(end - 1))),
+                _ => Value::Bool(matches!(a(0)?, Value::Int(x) if (start..end).contains(&x))),
+            })
+        }
+        "range.len" | "range.count" => {
+            let Value::Range(start, end) = r else { return err(span, "expected a range") };
+            if end == i64::MAX {
+                return err(span, "`nozomi run` can't count numbers this large: build the program");
+            }
+            Ok(Value::Int(end.saturating_sub(start).max(0)))
+        }
+        "list.count" => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
         "list.is_empty" => Ok(Value::Bool(items_of(&r, span)?.is_empty())),
         "list.push" => {
             let Value::List(l) = &r else { unreachable!() };
@@ -1015,7 +1043,7 @@ pub fn call<'a>(
             _ => Steps::of(&r, span)?.collect(it)?.pop(),
         })),
         "list.get" => {
-            let i = as_int(&a(0)?, span)?;
+            let i = as_place(&a(0)?, span)?;
             if let Value::List(l) = &r {
                 return Ok(Value::option(l.borrow().get(i as usize).cloned()));
             }
@@ -1038,9 +1066,10 @@ pub fn call<'a>(
         }
         "list.insert" => {
             let Value::List(l) = &r else { unreachable!() };
-            let i = as_int(&a(0)?, span)?;
-            let len = l.borrow().len();
+            let (at, len) = (a(0)?, l.borrow().len());
+            let i = as_place(&at, span)?;
             if i < 0 || i as usize > len {
+                let i = display(&at);
                 return err(span, format!("insert index {i} is out of bounds for length {len}"));
             }
             l.borrow_mut().insert(i as usize, a(1)?);
@@ -1054,8 +1083,10 @@ pub fn call<'a>(
         }
         "list.split_off" => {
             let Value::List(l) = &r else { unreachable!() };
-            let (i, len) = (as_int(&a(0)?, span)?, l.borrow().len());
+            let (at, len) = (a(0)?, l.borrow().len());
+            let i = as_place(&at, span)?;
             if i as usize > len {
+                let i = display(&at);
                 return err(span, format!("index {i} is out of bounds for length {len}"));
             }
             let end = l.borrow_mut().split_off(i as usize);

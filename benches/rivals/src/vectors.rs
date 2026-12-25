@@ -3,6 +3,7 @@ use crate::{Race, Random};
 pub fn races() -> Vec<Race> {
     vec![
         ("vector_push", "Rust", vector_push),
+        ("list", "std::list", || list()),
         ("sort_numbers", "Rust", || sort_numbers(|numbers| numbers.sort())),
         ("sort_numbers", "Rust-unstable", || sort_numbers(|numbers| numbers.sort_unstable())),
         // SAFETY: the pointer and the length are of the same Vec.
@@ -13,6 +14,7 @@ pub fn races() -> Vec<Race> {
 }
 
 unsafe extern "C" {
+    safe fn list();
     fn vqsort_numbers(items: *mut u64, len: usize);
 }
 

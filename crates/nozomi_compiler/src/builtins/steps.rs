@@ -2,7 +2,7 @@
 //! program, each item goes through all of them before the next one starts
 //! (D264).
 
-use super::{as_int, err, Span};
+use super::{as_place, err, Span};
 use crate::eval::{Interp, R};
 use crate::value::Value;
 use std::cell::RefCell;
@@ -70,8 +70,8 @@ impl<'a> Steps<'a> {
             "map" => Step::Map(before, arg()?, span.clone()),
             "filter" => Step::Filter(before, arg()?, span.clone()),
             "enumerate" => Step::Enumerate(before, 0),
-            "take" => Step::Take(before, as_int(&arg()?, span)?),
-            "skip" => Step::Skip(before, as_int(&arg()?, span)?),
+            "take" => Step::Take(before, as_place(&arg()?, span)?),
+            "skip" => Step::Skip(before, as_place(&arg()?, span)?),
             "zip" => Step::Zip(before, Steps::of(&arg()?, span)?),
             _ => unreachable!("not a step: {name}"),
         };
