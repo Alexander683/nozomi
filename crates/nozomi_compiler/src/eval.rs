@@ -389,9 +389,12 @@ impl<'a> Interp<'a> {
     pub fn exec(&mut self, stmt: &'a Stmt, env: &Env<'a>) -> R<'a, ()> {
         match stmt {
             Stmt::Let { pat, value, else_, span, .. } => {
-                let v = self.eval(value, env)?.copied();
+                let v = self.eval(value, env)?;
+                // `let (name, n) = &mut pair`: both are places in it.
+                let in_place = !matches!(pat.kind, PatKind::Bind { .. }) && is_mut_ref(value);
+                let v = if in_place { v } else { v.copied() };
                 let mut binds = Vec::new();
-                if self.match_pat(pat, &v, None, false, &mut binds)? {
+                if self.match_pat(pat, &v, None, in_place, &mut binds)? {
                     for (n, s) in binds {
                         env.define(&n, s);
                     }
@@ -424,9 +427,9 @@ impl<'a> Interp<'a> {
                 self.assign(target, *op, rhs, env, span)
             }
             // `par for` may run its items in any order (D100), so in order is fine.
-            Stmt::For { par, pat, iter, body, span } => {
+            Stmt::For { par, mutable, pat, iter, body, span } => {
                 self.wants_steps = !par;
-                self.exec_for(pat, iter, body, env, span)
+                self.exec_for(*mutable, pat, iter, body, env, span)
             }
             Stmt::While { cond, body, .. } => {
                 loop {
@@ -497,10 +500,17 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn exec_for(&mut self, pat: &'a Pat, iter: &'a Expr, body: &'a Expr, env: &Env<'a>, span: &Span) -> R<'a, ()> {
+    fn exec_for(
+        &mut self,
+        by_place: bool,
+        pat: &'a Pat,
+        iter: &'a Expr,
+        body: &'a Expr,
+        env: &Env<'a>,
+        span: &Span,
+    ) -> R<'a, ()> {
         let it = self.eval(iter, env)?;
         let it = self.items_of(it, span)?;
-        let by_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
         // `for mut item in walk` goes on where the last loop stopped.
         let it = if by_place { it } else { it.copied() };
         let run = |this: &mut Self, value: Value<'a>, place: Option<(Container<'a>, usize)>| -> R<'a, bool> {
@@ -553,8 +563,13 @@ impl<'a> Interp<'a> {
             Value::Map(m) => {
                 let entries: Vec<_> =
                     m.borrow().entries.iter().map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()])).collect();
-                for e in entries {
-                    if !run(self, e, None)? {
+                for (i, e) in entries.into_iter().enumerate() {
+                    let held = Container::List(Rc::new(RefCell::new(vec![e.clone()])));
+                    let goes_on = run(self, e, by_place.then(|| (held.clone(), 0)))?;
+                    if let (true, Value::Tuple(e)) = (by_place, held.get(0)) {
+                        m.borrow_mut().entries[i].1 = e.borrow()[1].clone();
+                    }
+                    if !goes_on {
                         break;
                     }
                 }
@@ -613,6 +628,13 @@ impl<'a> Interp<'a> {
                         let old = v.fields.borrow()[i].clone();
                         let new = combine(self, old)?;
                         v.fields.borrow_mut()[i] = new;
+                        Ok(())
+                    }
+                    Value::Tuple(t) => {
+                        let Ok(i) = field.parse::<usize>() else { unreachable!("the checker knows its parts") };
+                        let old = t.borrow()[i].clone();
+                        let new = combine(self, old)?;
+                        t.borrow_mut()[i] = new;
                         Ok(())
                     }
                     other => err(&target.span, format!("can't assign to a field of a {}", other.type_name())),
@@ -698,11 +720,12 @@ impl<'a> Interp<'a> {
             }
             PatKind::Tuple(items) => {
                 let Value::Tuple(t) = v else { return Ok(false) };
-                if t.len() != items.len() {
+                let parts = t.borrow().clone();
+                if parts.len() != items.len() {
                     return Ok(false);
                 }
-                for (p, x) in items.iter().zip(t.iter()) {
-                    if !self.match_pat(p, x, None, mutable, binds)? {
+                for (i, (p, x)) in items.iter().zip(&parts).enumerate() {
+                    if !self.match_pat(p, x, Some((Container::Tuple(t.clone()), i)), mutable, binds)? {
                         return Ok(false);
                     }
                 }
@@ -995,7 +1018,7 @@ impl<'a> Interp<'a> {
             ExprKind::IfLet { pat, value, then, else_ } => {
                 let v = self.eval(value, env)?;
                 let mut binds = Vec::new();
-                if self.match_pat(pat, &v, None, false, &mut binds)? {
+                if self.match_pat(pat, &v, None, is_mut_ref(value), &mut binds)? {
                     let scope = Scope::new(Some(env.clone()));
                     for (n, s) in binds {
                         scope.define(&n, s);
@@ -1008,9 +1031,8 @@ impl<'a> Interp<'a> {
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
-                let mutable = matches!(scrutinee.kind, ExprKind::Ref { mutable: true, .. });
                 let v = self.eval(scrutinee, env)?;
-                self.eval_arms(arms, &v, mutable, env, &e.span)
+                self.eval_arms(arms, &v, is_mut_ref(scrutinee), env, &e.span)
             }
             ExprKind::Block(stmts) => {
                 let scope = Scope::new(Some(env.clone()));
@@ -1494,7 +1516,7 @@ impl<'a> Interp<'a> {
             }
             Value::Tuple(t) => {
                 if let Ok(i) = name.parse::<usize>() {
-                    return match t.get(i) {
+                    return match t.borrow().get(i) {
                         Some(x) => Ok(x.clone()),
                         None => err(span, format!("this tuple has no element {i}")),
                     };
@@ -1984,6 +2006,10 @@ fn stmt_fallible(s: &Stmt) -> bool {
         Stmt::Expr(e) => expr_fallible(e),
         _ => false,
     }
+}
+
+fn is_mut_ref(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Ref { mutable: true, .. })
 }
 
 /// `Intrinsics.replace`, which the interpreter has for `&mut self.items[i]`.

@@ -1,0 +1,6 @@
+10: error[not-mutable]: `r` can't be changed
+18: error[not-mutable]: `n` can't be changed
+21: error[not-mutable]: `a` can't be changed
+23: error[not-mutable]: `age` can't be changed
+25: error[not-mutable]: `a` can't be changed
+28: error[not-mutable]: `n` can't be changed

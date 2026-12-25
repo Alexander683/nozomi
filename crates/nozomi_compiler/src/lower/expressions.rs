@@ -247,7 +247,7 @@ impl<'a> Lowerer<'a> {
             }),
             ExprKind::Function(arms) => self.closure(e, want, |l, mut ps, ret| {
                 let subject = l.take(ps.remove(0));
-                l.arms(subject, arms, ret, span)
+                l.arms(subject, false, arms, ret, span)
             }),
             ExprKind::OpRef(op) => self.closure(e, want, |l, mut ps, _| {
                 let b = ps.remove(1);
@@ -264,11 +264,12 @@ impl<'a> Lowerer<'a> {
             ExprKind::IfLet { pat, value, then, else_ } => {
                 let ty = self.branch_type(e, want);
                 let subject = self.subject(value);
+                let is_copy = is_looked_at(value, &subject);
                 let mut arms = Vec::new();
                 for p in alternatives(pat) {
                     let sty = subject.ty.clone();
                     arms.push(self.scoped(|l| {
-                        let pat = l.pat(&p, &sty);
+                        let pat = l.arm_pat(&p, &sty, is_copy);
                         crate::core::Arm { pat, guard: None, body: l.tail(then, &ty) }
                     }));
                 }
@@ -282,7 +283,8 @@ impl<'a> Lowerer<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 let ty = self.branch_type(e, want);
                 let subject = self.subject(scrutinee);
-                self.arms(subject, arms, &ty, span)
+                let is_copy = is_looked_at(scrutinee, &subject);
+                self.arms(subject, is_copy, arms, &ty, span)
             }
             ExprKind::Block(stmts) => {
                 let ty = self.branch_type(e, want);

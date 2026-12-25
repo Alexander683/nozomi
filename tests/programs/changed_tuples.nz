@@ -1,0 +1,79 @@
+/// Changes to a part of a tuple, wherever the tuple is.
+struct Player deriving Debug
+  name: String
+  place: (u32, u32)
+
+struct Point deriving Copy, Debug
+  x: u32
+  y: u32
+
+let step (place: &mut (u32, u32)) =
+  place.0 += 1
+  match &mut place with
+    | (_, y) -> y += 10
+
+let rename (entry: &mut (String, u32)) =
+  entry.0.push_str "!"
+  entry.1 *= 2
+
+let main () =
+  let mut a: (u32, u32) = (1, 2)
+  let b = a
+  a.1 = 5
+  step &mut a
+  print "#{a:?} #{b:?}"
+
+  let mut player = Player { name: "ada", place: a }
+  player.place.0 = 0
+  step &mut player.place
+  let kept = player.place
+  player.place.1 = 0
+  print "#{player:?} #{kept:?} #{a:?}"
+
+  let mut pairs: Vector<(String, u32)> = [("a", 1), ("b", 2)]
+  for mut (name, n) in pairs
+    name.push_str "x"
+    n += 1
+  for mut pair in pairs
+    pair.1 *= 10
+  pairs[0].1 += 1
+  rename &mut pairs[1]
+  print "#{pairs:?}"
+
+  let mut found: (String, Point)? = Some ("here", Point { x: 1, y: 2 })
+  match &mut found with
+    | Some (_, point) -> point.x = 7
+    | None -> ()
+  if let Some (text, Point { y, .. }) = &mut found then
+    text.push_str "!"
+    y += 1
+  print "#{found:?}"
+
+  let mut ages: Map<String, u32> = Map.new
+  _ = ages.insert "ann" 1
+  _ = ages.insert "bob" 2
+  for mut (_, age) in ages
+    age += 1
+  for mut entry in ages
+    entry.1 *= 2
+    break if entry.0 == "ann"
+  print "#{ages:?}"
+
+  let mut points = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+  for mut Point { x, y } in points
+    x += y
+  print "#{points:?}"
+
+  let mut counted: Vector<(Point, u32)> = points.map fun p -> (p, 0)
+  let mut nested: Vector<((u32, u32), Vector<u32>)> = [((1, 2), [3])]
+  for mut ((x, _), more) in nested
+    more.push x
+    x = 0
+  let copy = nested.clone
+  nested[0].0.1 = 9
+  print "#{nested:?} #{copy:?}"
+
+  let (point, n) = &mut counted[0]
+  point.y = 0
+  n += 5
+  print "#{counted:?}"

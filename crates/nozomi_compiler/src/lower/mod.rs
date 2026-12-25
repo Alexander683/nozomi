@@ -38,7 +38,7 @@ use crate::fix::{Applies, Fix};
 use crate::lanes::lanes;
 use crate::rust_crates::{Crates, RustTy, NEG, NOT};
 use parts::copied;
-use patterns::alternatives;
+use patterns::{alternatives, is_looked_at};
 use rust_calls::{is_rust, lent_items, starts_in_rust};
 use std::collections::{HashMap, HashSet};
 
@@ -164,6 +164,10 @@ struct Lowerer<'a> {
     at: Span,
     /// Where each variable gets its name.
     bound: HashMap<String, usize>,
+    /// Names in patterns that are copies of a part of another value, by place,
+    /// and whether the pattern being read makes such names.
+    copied_parts: HashSet<usize>,
+    sees_copies: bool,
     /// See `Program::borrows`.
     borrows: HashMap<usize, Type>,
     /// Where each `mut` is, with its pattern and name, and which of those
@@ -214,6 +218,8 @@ fn lower_from<'a>(
         counter: 0,
         at: 0..0,
         bound: HashMap::new(),
+        copied_parts: HashSet::new(),
+        sees_copies: false,
         borrows: HashMap::new(),
         warnings: Vec::new(),
         last_steps: HashSet::new(),

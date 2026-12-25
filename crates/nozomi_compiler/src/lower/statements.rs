@@ -89,7 +89,7 @@ impl<'a> Lowerer<'a> {
             | ast::Stmt::Use { .. }
             | ast::Stmt::Val(_) => {}
             ast::Stmt::Assign { target, op, value, span } => self.assign(target, *op, value, span, out),
-            ast::Stmt::For { par, pat, iter, body, .. } => self.for_loop(*par, pat, iter, body, out),
+            ast::Stmt::For { par, mutable, pat, iter, body, .. } => self.for_loop(*par, *mutable, pat, iter, body, out),
             ast::Stmt::While { cond, body, .. } => {
                 let c = self.scalar(cond);
                 let b = self.tail(body, &Ty::Unit);
@@ -238,7 +238,15 @@ impl<'a> Lowerer<'a> {
         [format!("{}=", op.text()), op.text().to_string()].iter().any(|n| self.has_operator(n, &[place, &x], span))
     }
 
-    pub(super) fn for_loop(&mut self, par: bool, pat: &'a APat, iter: E<'a>, body: E<'a>, out: &mut Vec<Stmt>) {
+    pub(super) fn for_loop(
+        &mut self,
+        par: bool,
+        in_place: bool,
+        pat: &'a APat,
+        iter: E<'a>,
+        body: E<'a>,
+        out: &mut Vec<Stmt>,
+    ) {
         if let ExprKind::Range { start, end, inclusive } = &iter.kind {
             let (a, b) = (self.scalar(start), self.scalar(end));
             let elem = a.ty.clone();
@@ -247,7 +255,6 @@ impl<'a> Lowerer<'a> {
             out.push(stmt);
             return;
         }
-        let in_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
         let of = self.type_of(iter).strip().clone();
         if in_place && !par && self.crates.is_used() && (is_rust(&of) || matches!(of, Ty::Vector(_))) {
             let mut place = self.changing(iter);
@@ -372,7 +379,8 @@ impl<'a> Lowerer<'a> {
             None
         };
         let stmt = self.scoped(|l| {
-            let pat = l.pat(pat, elem);
+            let is_part = !matches!(pat.kind, PatKind::Bind { .. });
+            let pat = l.arm_pat(pat, elem, is_part && matches!(elem, Ty::Ref(_)));
             if let (Iter::Parts(_), Pat::Bind(name, ..)) = (&iter, &pat) {
                 l.cx.parts.insert(name.clone());
             }

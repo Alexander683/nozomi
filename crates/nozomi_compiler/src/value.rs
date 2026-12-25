@@ -53,6 +53,7 @@ pub enum Container<'a> {
     List(Rc<RefCell<Vec<Value<'a>>>>),
     Struct(Rc<Obj<'a>>),
     Variant(Rc<VariantVal<'a>>),
+    Tuple(Rc<RefCell<Vec<Value<'a>>>>),
 }
 
 impl<'a> Value<'a> {
@@ -117,14 +118,14 @@ impl<'a> Slot<'a> {
 impl<'a> Container<'a> {
     pub fn get(&self, i: usize) -> Value<'a> {
         match self {
-            Container::List(l) => l.borrow()[i].clone(),
+            Container::List(l) | Container::Tuple(l) => l.borrow()[i].clone(),
             Container::Struct(o) => o.fields.borrow()[i].clone(),
             Container::Variant(v) => v.fields.borrow()[i].clone(),
         }
     }
     pub fn set(&self, i: usize, value: Value<'a>) {
         match self {
-            Container::List(l) => l.borrow_mut()[i] = value,
+            Container::List(l) | Container::Tuple(l) => l.borrow_mut()[i] = value,
             Container::Struct(o) => o.fields.borrow_mut()[i] = value,
             Container::Variant(v) => v.fields.borrow_mut()[i] = value,
         }
@@ -226,7 +227,7 @@ pub enum Value<'a> {
     Single(f32),
     Char(char),
     Str(Rc<RefCell<String>>),
-    Tuple(Rc<Vec<Value<'a>>>),
+    Tuple(Rc<RefCell<Vec<Value<'a>>>>),
     /// `Vector`, arrays and slices.
     List(Rc<RefCell<Vec<Value<'a>>>>),
     Map(Rc<RefCell<MapData<'a>>>),
@@ -326,7 +327,7 @@ impl<'a> Value<'a> {
         }
     }
     pub fn tuple(items: Vec<Value<'a>>) -> Self {
-        Value::Tuple(Rc::new(items))
+        Value::Tuple(Rc::new(RefCell::new(items)))
     }
     pub fn variant(name: &str, fields: Vec<Value<'a>>) -> Self {
         Value::Variant(Rc::new(VariantVal {
@@ -362,6 +363,7 @@ impl<'a> Value<'a> {
                 ty: o.ty.clone(),
                 fields: RefCell::new(o.fields.borrow().iter().map(|f| f.copied()).collect()),
             })),
+            Value::Tuple(t) => Value::tuple(t.borrow().iter().map(|x| x.copied()).collect()),
             other => other.clone(),
         }
     }
@@ -370,7 +372,7 @@ impl<'a> Value<'a> {
     pub fn deep_clone(&self) -> Value<'a> {
         match self {
             Value::Str(s) => Value::str(s.borrow().clone()),
-            Value::Tuple(t) => Value::tuple(t.iter().map(|v| v.deep_clone()).collect()),
+            Value::Tuple(t) => Value::tuple(t.borrow().iter().map(|v| v.deep_clone()).collect()),
             Value::List(l) => Value::list(l.borrow().iter().map(|v| v.deep_clone()).collect()),
             Value::Map(m) => {
                 let m = m.borrow();
@@ -447,7 +449,7 @@ impl<'a> Value<'a> {
             Value::Large(n) => Key::Large(**n),
             Value::Char(c) => Key::Char(*c),
             Value::Str(s) => Key::Str(s.borrow().clone()),
-            Value::Tuple(t) => Key::Tuple(t.iter().map(|v| v.key()).collect::<Option<_>>()?),
+            Value::Tuple(t) => Key::Tuple(t.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?),
             Value::Variant(v) => {
                 Key::Variant(v.name.clone(), v.fields.borrow().iter().map(|v| v.key()).collect::<Option<_>>()?)
             }
