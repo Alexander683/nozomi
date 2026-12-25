@@ -633,7 +633,8 @@ Some 3
 A file is either a script, with statements at the top level, or it has a `main`.
 The arguments of `main` come from the command line: `let main path ~(top = 3)`
 runs as `nozomi run words.nz notes.txt --top 5`. For a list, write
-`let main (args: Vector<String>) = …`.
+`let main (args: Vector<String>) = …`. A `.nz` file that starts with the line
+`#!/usr/bin/env -S nozomi run` can be started by its name, after `chmod +x`.
 
 What is typed or piped in comes from `Io`: `Io.read_all` gives all of it as text, and
 `Io.read_line` the next line.
@@ -690,8 +691,8 @@ types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 write a type for each `_`. A listed method borrows all of `self`, unless its line
 names the fields: `val note : &mut self { log } -> String -> ()`.
 
-`Set`, `Json`, `Math`, `Random`, `Time`, `Channel`, `Mutex`, `Net`, `Fs` and `Io` need
-no `use`. `SortedMap`, `Deque`, `Heap`, `List` and `Block` do: `use Nozomi.Heap`. For a Rust
+`Set`, `Json`, `Math`, `Random`, `Time`, `Channel`, `Mutex`, `Net`, `Fs`, `Path`,
+`Env`, `Process` and `Io` need no `use`. `SortedMap`, `Deque`, `Heap`, `List` and `Block` do: `use Nozomi.Heap`. For a Rust
 crate, list it under `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
 a number in it: `Matrix<f64, 2, 3>`. Call a function through the name that says the
@@ -777,10 +778,15 @@ value is marked with `!`, which isn't part of its name.
 | Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `total_cmp x`, `f64.from n`, `f64.PI`. They have no `Ord`: `xs.sort_with f64.total_cmp` |
 | `char` | `is_digit`, `is_alphabetic`, `is_alphanumeric`, `is_whitespace`, `is_uppercase`, `is_lowercase`, `to_digit`, `lower`, `upper` |
 | `Time` | `secs n` and `millis n` make a Duration (`as_secs`, `as_millis`), `Time.now` an Instant (`elapsed`), `await Time.sleep d` |
-| `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
+| `Io` | `Io.read_all`, `Io.read_line` (an Option) |
+| `Fs` | `read path`, `write path text`, `read_bytes path`, `write_bytes path bytes`, `read_dir path` (a sorted Vector of entries with `name`, `path`, `is_file`, `is_dir` and `is_link`), `mkdir_all path`, `remove path` (never a full folder), `rename from to`, `copy from to`: all give a Result. `exists path`, `is_file path` and `is_dir path` give a bool |
+| `Path` | A path is a String. `join folder name`, `parent path`, `file_name path`, `stem path`, `extension path` (Options), `canonicalize path` (a Result) |
+| `Env` | `get name` (an Option), `vars` (a Map), `args`, `current_dir` and `set_current_dir path` (Results) |
+| `Process` | `try Process.read "git" ["log", "-1"]` is the text it prints, and an error if it fails. `Process.run` takes the same, and gives `code`, `is_ok`, `stdout` and `stderr`. Both can take `~dir:folder`, `~env:[("LANG", "C")]` and `~input:text`, in this order. There is no shell |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Channel`, `Deque`, `Heap`, `Json`, `List`, `Math`, `Mutex`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
+`Channel`, `Deque`, `Env`, `Fs`, `Heap`, `Json`, `List`, `Math`, `Mutex`, `Net`, `Path`, `Process`,
+`Random`, `Set`, `SortedMap` or `Time`.
 
 ## Habits That Give Errors
 

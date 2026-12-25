@@ -105,7 +105,15 @@ static MEMORY: SmallBlocks = SmallBlocks;
 
 fn main() -> ExitCode {
     keep_blocks();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|arg| arg.into_string()).collect();
+    let args = match args {
+        Ok(args) => args,
+        Err(arg) => {
+            // As a built program says it.
+            eprintln!("error: the argument {arg:?} isn't valid UTF-8");
+            return ExitCode::from(2);
+        }
+    };
     // What follows the file of `nozomi run` is for the program.
     let is_run = args.first().is_some_and(|a| a == "run");
     if is_run && args.get(1).is_some_and(|a| a == "--check-unsafe") {

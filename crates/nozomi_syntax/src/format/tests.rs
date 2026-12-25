@@ -1760,3 +1760,15 @@ fn assert_keeps_the_parentheses_that_it_needs() {
         assert_eq!(format(source), source);
     }
 }
+
+#[test]
+fn the_first_line_of_a_script_stays_as_it_is() {
+    for first in ["#!/usr/bin/env -S nozomi run", "#!  /opt/my tools/nozomi  run,-x=a::b  ", "#!", "#!/bin/x // y"] {
+        assert_eq!(format(first), first);
+        for rest in ["let a = 1\n", "\nlet a = 1\n", "/// A doc.\nlet a = 1\n", "// A comment.\nlet a = 1\n"] {
+            let source = format!("{first}\n{rest}");
+            assert_eq!(format(&source), source);
+        }
+        assert_eq!(format(&format!("{first}\n\n\n\nlet a=1")), format!("{first}\n\nlet a = 1"));
+    }
+}

@@ -1,0 +1,24 @@
+/// The parts of a path, which is a `String`. Only `canonicalize` looks at the
+/// disk.
+
+/// `Path.join "src" "main.nz"` is `src/main.nz`. A second path that starts with
+/// `/` is given as it is: it doesn't need the first one.
+///
+/// So a path from outside, such as from a request, can lead anywhere, and `..`
+/// in it too.
+val join : &String -> &String -> String
+/// The folder it is in: `src` for `src/main.nz`, an empty text for `main.nz`,
+/// and `None` for `/` and an empty path.
+val parent : &String -> String?
+/// `main.nz` for `src/main.nz`, and `src` for `src/`. A path that ends in `..`
+/// has none, and neither has `/`.
+val file_name : &String -> String?
+/// The file name without its extension: `a.tar` for `a.tar.gz`, and all of
+/// `.gitignore`.
+val stem : &String -> String?
+/// What follows the last dot of the file name: `gz` for `a.tar.gz`. `Makefile`
+/// and `.gitignore` have none.
+val extension : &String -> String?
+/// The full path, without links, `.` and `..`. It is an error if nothing is
+/// there.
+val canonicalize : &String -> Result<String, Io.Error>

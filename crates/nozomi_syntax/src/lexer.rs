@@ -412,6 +412,8 @@ impl<'a> Lexer<'a> {
             None => {}
             Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => self.lex_whitespace(start),
             Some(b'/') if self.peek_at(1) == Some(b'/') => self.lex_comment(start),
+            // `#!/usr/bin/env -S nozomi run`, for the system.
+            Some(b'#') if start == 0 && self.peek_at(1) == Some(b'!') => self.lex_comment(start),
             Some(b'/') if self.peek_at(1) == Some(b'*') => self.lex_block_comment(start),
             Some(b'"') if self.source[start..].starts_with("\"\"\"") => self.lex_triple_quotes(start),
             Some(b'"') => self.lex_string(start),
@@ -441,7 +443,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_comment(&mut self, start: usize) {
-        let doc = self.peek_at(2) == Some(b'/');
+        let doc = self.source[start..].starts_with("///");
         while let Some(c) = self.peek() {
             if c == b'\n' {
                 break;
@@ -946,6 +948,19 @@ mod tests {
         assert_eq!(lexed.trivia.len(), 3);
         assert_eq!(lexed.trivia[1].kind, TriviaKind::DocComment);
         assert_eq!(lexed.tokens.len(), 1);
+    }
+
+    #[test]
+    fn a_script_starts_with_a_line_for_the_system() {
+        let lexed = lex("#!/usr/bin/env -S nozomi run\n/// doc\nx");
+        assert_lossless(&lexed);
+        assert!(lexed.errors.is_empty());
+        assert_eq!(lexed.trivia[0].kind, TriviaKind::LineComment);
+        assert_eq!(lexed.trivia[1].kind, TriviaKind::DocComment);
+        assert_eq!((lexed.tokens.len(), lexed.tokens[0].line), (1, 3));
+        for elsewhere in ["\n#!/bin/sh", " #!/bin/sh", "x\n#!/bin/sh"] {
+            assert!(lex(elsewhere).tokens.len() > 2, "{elsewhere:?}");
+        }
     }
 
     #[test]

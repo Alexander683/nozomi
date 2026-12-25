@@ -1,0 +1,50 @@
+/// Files and folders. A path is a `String`, and one that doesn't start with `/`
+/// is in the current folder.
+///
+/// Everything but `remove`, `rename` and `read_dir` follows links: it is about
+/// what the link points to.
+
+/// The whole text of a file. It is an error if that isn't UTF-8.
+///
+/// The errors of `read` and `write` don't name the path. This does:
+/// `try Fs.read path else "reading #{path}"`.
+val read : &String -> Result<String, Io.Error>
+/// Writes anything that can be printed. The old contents of the file are gone,
+/// and a file that isn't there is made, but not its folder.
+val write<T: Display> : &String -> &T -> Result<(), Io.Error>
+val read_bytes : &String -> Result<Vector<u8>, Io.Error>
+/// Like `write`, for bytes as they are.
+val write_bytes : &String -> &Vector<u8> -> Result<(), Io.Error>
+
+/// Is there anything? It is `false` too if the system doesn't let this program
+/// look, and for a link to something that is gone.
+val exists : &String -> bool
+val is_file : &String -> bool
+val is_dir : &String -> bool
+
+/// Something in a folder. At most one of the three is true, so a link is neither a
+/// file nor a folder: a program that goes into every `is_dir` never runs in
+/// circles. `Fs.is_dir entry.path` tells what a link points to.
+struct Entry deriving Clone, Eq
+  name: String
+  /// The path of the folder, as it was given, and the name.
+  path: String
+  is_file: bool
+  is_dir: bool
+  is_link: bool
+
+/// What is in a folder, sorted by name, without what is in the folders in it.
+/// It is an error if a name isn't UTF-8.
+val read_dir : &String -> Result<Vector<Entry>, Io.Error>
+
+/// Makes a folder, and those it is in. It is fine if they are there already.
+val mkdir_all : &String -> Result<(), Io.Error>
+/// Removes a file, a link or an empty folder. A folder with something in it is
+/// an error. Of a link, only the link itself is removed.
+val remove : &String -> Result<(), Io.Error>
+/// Gives a file or a folder another path: `Fs.rename old new`. A file that is at
+/// the new path is replaced. Both must be on the same disk.
+val rename : &String -> &String -> Result<(), Io.Error>
+/// Copies a file and its permissions: `Fs.copy from to`. A file that is there
+/// already is overwritten.
+val copy : &String -> &String -> Result<(), Io.Error>

@@ -222,6 +222,9 @@ let main () =
 Even [`Vector`](std/core/vector.nz), [`String`](std/core/string.nz) and the
 [hash map](std/core/map.nz). They are short, and meant to be read.
 
+For scripts and command-line tools there are [`Fs`](std/fs.nzi), [`Path`](std/path.nzi),
+[`Env`](std/env.nzi) and [`Process`](std/process.nzi), as in [`todos.nz`](examples/todos.nz).
+
 ## Install
 
 Before the first tagged release is published, build from source with

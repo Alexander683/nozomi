@@ -89,6 +89,8 @@ pub fn start(main: impl FnOnce() + Send + 'static) {
 
 // ---- the command line (D317)
 
+/// For `Env.args`.
+static GIVEN: std::sync::OnceLock<Vec<std::string::String>> = std::sync::OnceLock::new();
 pub struct Args {
     spec: &'static [(&'static str, bool, bool, bool)],
     positional: std::vec::IntoIter<std::string::String>,
@@ -108,7 +110,12 @@ fn usage(spec: &[(&str, bool, bool, bool)]) -> std::string::String {
 }
 impl Args {
     pub fn read(spec: &'static [(&'static str, bool, bool, bool)]) -> Args {
-        let all: Vec<std::string::String> = std::env::args().skip(1).collect();
+        let all: Result<Vec<_>, _> = std::env::args_os().skip(1).map(|arg| arg.into_string()).collect();
+        let all = all.unwrap_or_else(|arg| {
+            eprintln!("error: the argument {arg:?} isn't valid UTF-8");
+            std::process::exit(2)
+        });
+        _ = GIVEN.set(all.clone());
         let mut a = Args { spec, positional: vec![].into_iter(), flags: vec![] };
         if spec.is_empty() {
             return a;
@@ -1110,8 +1117,6 @@ impl<T> Show for *const T { fn debug(&self, out: &mut String) { out.push_str("*m
 pub fn default<T: Default>() -> T { T::default() }
 pub fn replace<T>(place: &mut T, new: T) -> T { std::mem::replace(place, new) }
 
-pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(&**path).map(String::from).map_err(|e| Error(e.to_string().into())) }
-pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(&**path, &*text).map_err(|e| Error(e.to_string().into())) }
 pub fn io_read_all() -> String {
     flush();
     std::io::read_to_string(std::io::stdin()).unwrap_or_else(|e| trap(&e.to_string(), "standard input")).into()

@@ -40,6 +40,10 @@ pub fn line_col(source: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// What the interpreter and built programs ask of the system.
+#[path = "runtime/system.rs"]
+pub mod system;
+
 /// The allocator of built programs, for the compiler and the interpreter too.
 pub mod small_blocks {
     use std::sync::atomic::{AtomicBool, Ordering as Order};

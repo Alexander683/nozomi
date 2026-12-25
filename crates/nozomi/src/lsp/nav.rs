@@ -1052,7 +1052,7 @@ fn resolve_member_on_type<'a>(
             }
         }
     }
-    // 4. Built-in method/static without an in-memory .nz body (e.g. `Vector.map`, `Fs.read`)
+    // 4. Built-in method/static without an in-memory .nz body (e.g. `Vector.map`)
     if let Some(sig) = builtin_signature(tn, member, is_static) {
         return Some(Resolved::BuiltinMethod {
             name: member.to_string(),

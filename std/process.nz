@@ -1,0 +1,17 @@
+let run program args ~dir ~env ~input =
+  let (code, signal, stdout, stderr) = try Intrinsics.process_run program args dir env input
+  Ok Output { code, signal, stdout, stderr }
+
+let read program args ~dir ~env ~input =
+  let output = try run program args ~dir ~env ~input
+  return Ok output.stdout if output.is_ok
+  let end =
+    match output.code with
+      | Some code -> "ended with code #{code}"
+      | None -> "was ended by signal #{output.signal.unwrap_or 0}"
+  let why = output.stderr.trim
+  fail Intrinsics.io_error "`#{program}` #{end}" if why.is_empty
+  fail Intrinsics.io_error "`#{program}` #{end}: #{why}"
+
+impl Output
+  let is_ok &self = self.code == Some 0

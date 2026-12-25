@@ -369,7 +369,6 @@ impl<'a> Checker<'a> {
                     self.deferred.push(Deferred::Scope { result, error, span: span.clone() });
                 }
                 (Ty::Fn(ps, _), "String", "from") => self.need(&ps[0].ty, "Display", span),
-                (Ty::Fn(ps, _), "Fs", "write") => self.need(&ps[1].ty, "Display", span),
                 (Ty::Fn(ps, _), _, "from" | "try_from" | "truncate_from") => {
                     self.conversions.push((span.clone(), tn.clone(), name.to_string(), ps[0].ty.clone()));
                 }
@@ -691,8 +690,6 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("String", "from_utf8") => "Vector<u8> -> String?",
         ("Task", "cores") => "usize",
         ("Task", "scope") => "(Tasks<E> -> T) -> async T",
-        ("Fs", "read") => "String -> Result<String, Io.Error>",
-        ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
         ("Io", "read_line") => "String?",
         ("Io", "read_all") => "String",
         ("Ptr", "null_mut") => "MutPtr<T>",
@@ -742,6 +739,22 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "net_close") => "MutPtr<u8> -> ()",
         ("Intrinsics", "net_problem") => "u8",
         ("Intrinsics", "net_message") => "String",
+        ("Intrinsics", "fs_read" | "fs_canonicalize") => "String -> Result<String, Io.Error>",
+        ("Intrinsics", "fs_write" | "fs_rename" | "fs_copy") => "String -> String -> Result<(), Io.Error>",
+        ("Intrinsics", "fs_read_bytes") => "String -> Result<Vector<u8>, Io.Error>",
+        ("Intrinsics", "fs_write_bytes") => "String -> Vector<u8> -> Result<(), Io.Error>",
+        ("Intrinsics", "fs_kind") => "String -> u8",
+        ("Intrinsics", "fs_read_dir") => "String -> Result<Vector<(String, u8)>, Io.Error>",
+        ("Intrinsics", "fs_mkdir_all" | "fs_remove" | "env_set_current_dir") => "String -> Result<(), Io.Error>",
+        ("Intrinsics", "env_get") => "String -> String?",
+        ("Intrinsics", "env_vars") => "Vector<(String, String)>",
+        ("Intrinsics", "env_current_dir") => "Result<String, Io.Error>",
+        ("Intrinsics", "env_args") => "Vector<String>",
+        ("Intrinsics", "io_error") => "String -> Io.Error",
+        ("Intrinsics", "process_run") => {
+            "String -> Vector<String> -> String -> Vector<(String, String)> -> String \
+             -> Result<(i32?, i32?, String, String), Io.Error>"
+        }
         ("Intrinsics", "hash") => "T -> u64 -> u64",
         ("Intrinsics", "replace") => "T -> T -> T",
         ("Intrinsics", "eight_bytes") => "Vector<u8> -> usize -> u64",

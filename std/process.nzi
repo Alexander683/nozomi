@@ -1,0 +1,34 @@
+/// Runs other programs.
+///
+/// The program and each of its arguments are separate texts, and no shell reads
+/// them: spaces, quotes, `*` and `$` in them mean nothing.
+
+/// Runs a program and gives what it prints, as `Fs.read` does for a file:
+/// `Process.read "git" ["status", "--short"]`.
+///
+/// It is an error if the program can't be started, and also if it fails: the
+/// error has its code and what it wrote to `stderr`, which is dropped if all is
+/// well. The labels are those of `run`.
+val read : &String -> &Vector<String> -> ~dir:&String = "." -> ~env:&Vector<(String, String)> = [] -> ~input:&String = "" -> Result<String, Io.Error>
+
+/// The same for a program that may fail: only one that can't be started is an
+/// error, so look at `is_ok` or `code`.
+///
+/// `~dir` is the folder it runs in, `~env` has variables it gets besides those of
+/// this program, and `~input` is what it reads from `stdin`.
+///
+/// It waits for the program to end, and so do the other tasks of an `async`
+/// program. Output that isn't UTF-8 is an error.
+val run : &String -> &Vector<String> -> ~dir:&String = "." -> ~env:&Vector<(String, String)> = [] -> ~input:&String = "" -> Result<Output, Io.Error>
+
+struct Output deriving Clone, Eq
+  /// `None` if a signal ended it.
+  code: i32?
+  /// The signal that ended it: 9 if it was killed.
+  signal: i32?
+  stdout: String
+  stderr: String
+
+impl Output
+  /// Did it end with code 0?
+  val is_ok : &self -> bool

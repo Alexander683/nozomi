@@ -548,6 +548,9 @@ impl<'a> Lowerer<'a> {
             ("Intrinsics", "waiters_new") => return std(Kind::Std("waiters.new", vec![])),
             ("Intrinsics", "net_problem") => return std(Kind::Std("net.problem", vec![])),
             ("Intrinsics", "net_message") => return std(Kind::Std("net.message", vec![])),
+            ("Intrinsics", "env_vars") => return std(Kind::Std("env.vars", vec![])),
+            ("Intrinsics", "env_current_dir") => return std(Kind::Std("env.current_dir", vec![])),
+            ("Intrinsics", "env_args") => return std(Kind::Std("env.args", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
             ("Io", "read_all") => return std(Kind::Std("io.read_all", vec![])),
             (_, "MAX") if int => return std(Kind::Limit("MAX")),
@@ -674,17 +677,6 @@ impl<'a> Lowerer<'a> {
                 let x = self.arg(&args[0].1, None);
                 let x = self.displayed(x);
                 std(Kind::Format(vec![Part::Hole(x, None)]))
-            }
-            ("Fs", "read") => {
-                let p = self.arg_as(&args[0].1, &Ty::Str.by_ref());
-                std(Kind::Std("fs.read", vec![p]))
-            }
-            ("Fs", "write") => {
-                let p = self.arg_as(&args[0].1, &Ty::Str.by_ref());
-                let x = self.arg(&args[1].1, None);
-                let x = self.displayed(x);
-                let text = ex(Kind::Format(vec![Part::Hole(x, None)]), Ty::Str, span);
-                std(Kind::Std("fs.write", vec![p, text]))
             }
             (_, "from" | "try_from" | "truncate_from") if int || float || tn == "char" => {
                 let x = self.arg(&args[0].1, None);
@@ -935,7 +927,7 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// What the runtime has for `std/channel.nz` and `std/net.nz`.
+/// What the runtime has for `std/channel.nz`, `std/net.nz` and those of the system.
 fn runtime_call(name: &str) -> Option<&'static str> {
     Some(match name {
         "select_2" => "select_2",
@@ -963,6 +955,21 @@ fn runtime_call(name: &str) -> Option<&'static str> {
         "net_address" => "net.address",
         "net_peer" => "net.peer",
         "net_close" => "net.close",
+        "fs_read" => "fs.read",
+        "fs_write" => "fs.write",
+        "fs_read_bytes" => "fs.read_bytes",
+        "fs_write_bytes" => "fs.write_bytes",
+        "fs_kind" => "fs.kind",
+        "fs_read_dir" => "fs.read_dir",
+        "fs_mkdir_all" => "fs.mkdir_all",
+        "fs_remove" => "fs.remove",
+        "fs_rename" => "fs.rename",
+        "fs_copy" => "fs.copy",
+        "fs_canonicalize" => "fs.canonicalize",
+        "env_get" => "env.get",
+        "env_set_current_dir" => "env.set_current_dir",
+        "process_run" => "process.run",
+        "io_error" => "io.error",
         _ => return None,
     })
 }

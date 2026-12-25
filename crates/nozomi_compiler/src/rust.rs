@@ -21,6 +21,8 @@ const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
 const NET: &str = include_str!("runtime/net.rs");
+const TOOLS: &str = include_str!("runtime/tools.rs");
+const SYSTEM: &str = include_str!("runtime/system.rs");
 const TASKS: &str = include_str!("runtime/tasks.rs");
 const LOCKS: &str = include_str!("runtime/locks.rs");
 const SMALL_BLOCKS: &str = include_str!("runtime/small_blocks.rs");
@@ -160,6 +162,10 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     if w.out.contains("nz::lock_") {
         w.out.push_str(LOCKS);
+    }
+    if ["nz::fs_", "nz::env_", "nz::process_"].iter().any(|n| w.out.contains(n)) {
+        w.out.push_str(TOOLS);
+        put!(w, "mod system {{\n{SYSTEM}}}\n");
     }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");

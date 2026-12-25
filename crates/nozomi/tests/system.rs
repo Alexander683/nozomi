@@ -1,0 +1,484 @@
+//! `Fs`, `Path`, `Env` and `Process`, and scripts that start with `#!`. Each
+//! program must do the same in `nozomi run` and when it is built.
+
+use std::ffi::OsStr;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const NOZOMI: &str = env!("CARGO_BIN_EXE_nozomi");
+
+/// A new folder for one test, which is gone afterwards.
+struct Folder(PathBuf);
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("system-{name}-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Folder(path)
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+/// Runs a program both ways, each in a folder of its own that `prepare` fills,
+/// and gives what it printed.
+fn both(name: &str, source: &str, prepare: impl Fn(&Path), start: impl Fn(&mut Command) -> Output) -> Output {
+    let folder = Folder::new(name);
+    let file = folder.0.join("main.nz");
+    std::fs::write(&file, source).unwrap();
+    let program = folder.0.join("program");
+    let built = Command::new(NOZOMI).arg("build").arg(&file).arg("-o").arg(&program).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut outputs = [("run", NOZOMI.as_ref()), ("built", program.as_path())].map(|(way, command)| {
+        let work = folder.0.join(way);
+        std::fs::create_dir(&work).unwrap();
+        prepare(&work);
+        let mut command = Command::new(command);
+        command.current_dir(&work);
+        if way == "run" {
+            command.arg("run").arg(&file);
+        }
+        start(&mut command)
+    });
+    let [run, built] = &mut outputs;
+    assert_eq!(said(run), said(built), "`nozomi run` and the built program differ");
+    assert_eq!(run.status.code(), built.status.code());
+    let [run, _] = outputs;
+    run
+}
+fn said(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+}
+fn works(name: &str, source: &str, prepare: impl Fn(&Path)) -> String {
+    let out = both(name, source, prepare, |command| command.output().unwrap());
+    assert!(out.status.success(), "{}", said(&out));
+    said(&out)
+}
+
+/// The names have a space, an `é`, an emoji, and what a shell would read.
+const FILES: &str = r##"
+let main () =
+  let folder = "my files/é 🎉"
+  try Fs.mkdir_all folder
+  try Fs.mkdir_all folder
+  let file = Path.join folder "a $b 'c' *.txt"
+  assert !(Fs.exists file)
+  try Fs.write &file "one"
+  try Fs.write &file "two"
+  assert try Fs.read &file == "two"
+  assert Fs.exists &file && Fs.is_file &file && !(Fs.is_dir &file)
+  assert Fs.is_dir folder && !(Fs.is_file folder)
+
+  let empty = Path.join folder "empty"
+  try Fs.write &empty ""
+  assert try Fs.read &empty == ""
+  assert (try Fs.read_bytes &empty).is_empty
+
+  let bytes: Vector<u8> = [0, 255, 10, 13, 200, 0]
+  let binary = Path.join folder "binary"
+  try Fs.write_bytes &binary &bytes
+  assert try Fs.read_bytes &binary == bytes
+  assert Fs.read(&binary).is_err
+
+  let copy = Path.join folder "copy"
+  try Fs.write &copy "something longer that is overwritten"
+  try Fs.copy &binary &copy
+  assert try Fs.read_bytes &copy == bytes
+  assert (Fs.copy &copy &copy).is_err
+  assert try Fs.read_bytes &copy == bytes
+
+  try Fs.rename &copy &empty
+  assert !(Fs.exists &copy)
+  assert try Fs.read_bytes &empty == bytes
+
+  try Fs.mkdir_all (Path.join folder "Z")
+  for entry in try Fs.read_dir folder
+    assert entry.path == Path.join folder entry.name
+    print "#{entry.name}|#{entry.is_file} #{entry.is_dir} #{entry.is_link}"
+
+  assert (Fs.remove "my files").is_err
+  assert (try Fs.read_dir folder).len == 4
+  for entry in try Fs.read_dir folder
+    try Fs.remove entry.path
+  assert (try Fs.read_dir folder).is_empty
+  try Fs.remove folder
+  assert !(Fs.exists folder)
+"##;
+
+#[test]
+fn files_and_folders() {
+    let shown = works("files", FILES, |_| {});
+    assert_eq!(
+        shown,
+        "Z|false true false\na $b 'c' *.txt|true false false\nbinary|true false false\nempty|true false false\n"
+    );
+}
+
+const FILE_ERRORS: &str = r##"
+let show name (result: Result<(), Io.Error>) =
+  match result with
+    | Ok _ -> print "#{name}: fine"
+    | Err why -> print "#{name}: #{why}"
+
+let main () =
+  let nothing: Vector<u8> = []
+  show "read" (Fs.read "gone" |> .map (fun _ -> ()))
+  show "write" (Fs.write "gone/file" "x")
+  show "read_bytes" (Fs.read_bytes "gone" |> .map (fun _ -> ()))
+  show "read_bytes of a folder" (Fs.read_bytes "folder" |> .map (fun _ -> ()))
+  show "write_bytes" (Fs.write_bytes "folder" &nothing)
+  show "read_dir" (Fs.read_dir "gone" |> .map (fun _ -> ()))
+  show "read_dir of a file" (Fs.read_dir "file" |> .map (fun _ -> ()))
+  show "mkdir_all" (Fs.mkdir_all "file/folder")
+  show "remove" (Fs.remove "gone")
+  show "remove of a full folder" (Fs.remove "folder")
+  show "rename" (Fs.rename "gone" "new")
+  show "copy" (Fs.copy "gone" "new")
+  show "copy of a folder" (Fs.copy "folder" "new")
+  show "canonicalize" (Path.canonicalize "gone" |> .map (fun _ -> ()))
+  show "set_current_dir" (Env.set_current_dir "file")
+  show "an empty path" (Fs.remove "")
+  show "a zero" (Fs.remove "a\0b")
+  assert try Fs.read "folder/kept" == "kept"
+"##;
+
+#[test]
+fn errors_name_the_path() {
+    let shown = works("file-errors", FILE_ERRORS, |work| {
+        std::fs::create_dir(work.join("folder")).unwrap();
+        std::fs::write(work.join("folder/kept"), "kept").unwrap();
+        std::fs::write(work.join("file"), "").unwrap();
+    });
+    // The rest of each line is what the system says, and Linux and macOS have
+    // other words for some of it.
+    let starts = [
+        "read: No such file or directory",
+        "write: No such file or directory",
+        "read_bytes: gone: No such file or directory",
+        "read_bytes of a folder: folder: Is a directory",
+        "write_bytes: folder: Is a directory",
+        "read_dir: gone: No such file or directory",
+        "read_dir of a file: file: Not a directory",
+        "mkdir_all: file/folder: Not a directory",
+        "remove: gone: No such file or directory",
+        "remove of a full folder: folder: Directory not empty",
+        "rename: gone to new: No such file or directory",
+        "copy: gone to new: No such file or directory",
+        "copy of a folder: folder to new: ",
+        "canonicalize: gone: No such file or directory",
+        "set_current_dir: file: Not a directory",
+        "an empty path: an empty path: No such file or directory",
+        "a zero: a\0b: ",
+    ];
+    assert_eq!(shown.lines().count(), starts.len(), "{shown}");
+    for (line, start) in shown.lines().zip(starts) {
+        assert!(line.starts_with(start), "{line:?} should start with {start:?}");
+    }
+}
+
+#[test]
+fn a_file_that_may_not_be_read() {
+    let source = r##"
+let main () =
+  print (Fs.read "secret").is_err
+  let Err why = Fs.read_bytes "secret" else return
+  print why
+"##;
+    let is_root = std::cell::Cell::new(false);
+    let shown = works("permission", source, |work| {
+        let file = work.join("secret");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        is_root.set(std::fs::read(&file).is_ok());
+    });
+    // `root` may read everything.
+    if !is_root.get() {
+        assert!(shown.starts_with("true\nsecret: Permission denied"), "{shown}");
+    }
+}
+
+const LINKS: &str = r##"
+let main () =
+  for entry in try Fs.read_dir "."
+    print "#{entry.name} #{entry.is_file} #{entry.is_dir} #{entry.is_link} #{Fs.exists entry.path}"
+  assert Fs.is_dir "to_folder" && Fs.is_file "to_file"
+
+  try Fs.remove "to_folder/"
+  try Fs.remove "to_empty/"
+  try Fs.remove "to_file"
+  try Fs.remove "to_nothing"
+  assert (Fs.remove "file/").is_err
+  assert try Fs.read "folder/kept" == "kept"
+  assert Fs.is_dir "empty" && Fs.is_file "file"
+
+  assert (Fs.copy "file" "same_file").is_err
+  assert try Fs.read "file" == "text"
+
+  assert try Path.canonicalize "circle/circle/./kept" == try Path.canonicalize "folder/../folder/kept"
+"##;
+
+#[test]
+fn links_are_not_followed_by_accident() {
+    let shown = works("links", LINKS, |work| {
+        std::fs::create_dir(work.join("folder")).unwrap();
+        std::fs::create_dir(work.join("empty")).unwrap();
+        std::fs::write(work.join("folder/kept"), "kept").unwrap();
+        std::fs::write(work.join("file"), "text").unwrap();
+        std::fs::hard_link(work.join("file"), work.join("same_file")).unwrap();
+        symlink("folder", work.join("to_folder")).unwrap();
+        symlink("empty", work.join("to_empty")).unwrap();
+        symlink("file", work.join("to_file")).unwrap();
+        symlink("gone", work.join("to_nothing")).unwrap();
+        symlink("folder", work.join("circle")).unwrap();
+        symlink("../folder", work.join("folder/circle")).unwrap();
+    });
+    let expected = "circle false false true true
+empty false true false true
+file true false false true
+folder false true false true
+same_file true false false true
+to_empty false false true true
+to_file false false true true
+to_folder false false true true
+to_nothing false false true false
+";
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn a_name_that_is_not_utf_8() {
+    let source = "let main () =\n  let Err why = Fs.read_dir \".\" else return print \"none\"\n  print why\n";
+    let is_there = std::cell::Cell::new(false);
+    let shown = works("odd-name", source, |work| {
+        // macOS refuses such a name.
+        is_there.set(std::fs::write(work.join(OsStr::from_bytes(b"caf\xe9")), "").is_ok());
+    });
+    let expected = if is_there.get() { ".: the name \"caf\\xE9\" isn't valid UTF-8\n" } else { "none\n" };
+    assert_eq!(shown, expected);
+}
+
+/// Every text of up to six of these characters, in `Path` and in Rust.
+#[test]
+fn paths_have_the_parts_that_rust_gives_them() {
+    let source = r##"
+let main () =
+  for path in Io.read_all.split "\n"
+    print "#{Path.parent path:?} #{Path.file_name path:?} #{Path.stem path:?} #{Path.extension path:?}"
+    print "#{Path.join path "b/c"} #{Path.join path "/b"} #{Path.join path ""} #{Path.join "a" path}"
+"##;
+    let mut paths = vec![String::new()];
+    let mut last = paths.clone();
+    for _ in 0..6 {
+        last = last.iter().flat_map(|path| ["a", ".", "/"].map(|c| format!("{path}{c}"))).collect();
+        paths.extend(last.clone());
+    }
+    paths.extend(["é/🎉.tar.gz", "my files/a b.txt", "/usr/bin/env", ".gitignore"].map(String::from));
+    let input = paths.join("\n");
+    let out = both(
+        "paths",
+        source,
+        |_| {},
+        |command| {
+            let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+            child.wait_with_output().unwrap()
+        },
+    );
+    let shown = said(&out);
+    let mut lines = shown.lines();
+    for path in &paths {
+        let of = Path::new(path);
+        let part = |part: Option<&OsStr>| part.map(|p| p.to_str().unwrap().to_string());
+        let parts = [of.parent().map(Path::as_os_str), of.file_name(), of.file_stem(), of.extension()].map(part);
+        let expected = parts.map(|p| p.map_or("None".into(), |p| format!("Some {p:?}"))).join(" ");
+        assert_eq!(lines.next(), Some(expected.as_str()), "{path:?}");
+        let joined = [of.join("b/c"), of.join("/b"), of.join(""), Path::new("a").join(path)];
+        let expected = joined.map(|p| p.to_str().unwrap().to_string()).join(" ");
+        assert_eq!(lines.next(), Some(expected.as_str()), "{path:?}");
+    }
+    assert_eq!(lines.next(), None);
+}
+
+const ENVIRONMENT: &str = r##"
+let main () =
+  print "#{Env.args:?}"
+  print "#{Env.get "PLAIN":?} #{Env.get "EMPTY":?} #{Env.get "GONE":?} #{Env.get "ODD":?} #{Env.get "A=B":?} #{Env.get "":?}"
+  let vars = Env.vars
+  assert vars.get "PLAIN" == Some &"é 🎉"
+  assert !(vars.contains_key "ODD")
+  let names = vars.keys
+  let mut sorted = names.clone
+  sorted.sort
+  assert names == sorted
+
+  let before = try Env.current_dir
+  try Fs.mkdir_all "inside/é"
+  try Env.set_current_dir "inside/é"
+  assert try Env.current_dir == Path.join before "inside/é"
+  try Fs.write "here" "x"
+  assert Fs.is_file (Path.join before "inside/é/here")
+"##;
+
+#[test]
+fn the_environment() {
+    let start = |command: &mut Command| {
+        command.args(["two words", "--flag", "é🎉", "", "--help", "*"]);
+        command.env("PLAIN", "é 🎉").env("EMPTY", "").env("ODD", OsStr::from_bytes(b"\xff")).env_remove("GONE");
+        command.output().unwrap()
+    };
+    let out = both("environment", ENVIRONMENT, |_| {}, start);
+    let expected = r#"["two words", "--flag", "é🎉", "", "--help", "*"]
+Some "é 🎉" Some "" None None None None
+"#;
+    assert_eq!(said(&out), expected);
+    assert!(out.status.success());
+}
+
+#[test]
+fn an_argument_that_is_not_utf_8() {
+    let start = |command: &mut Command| command.arg("fine").arg(OsStr::from_bytes(b"caf\xe9")).output().unwrap();
+    let out = both("odd-argument", "let main () = print \"#{Env.args:?}\"\n", |_| {}, start);
+    assert_eq!(said(&out), "error: the argument \"caf\\xE9\" isn't valid UTF-8\n");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+const PROCESSES: &str = r##"
+let show (result: Result<String, Io.Error>) =
+  match result with
+    | Ok text -> print "ok #{text:?}"
+    | Err why -> print "error #{why}"
+
+let shell script = Process.run "sh" ["-c", script]
+
+let main () =
+  // No shell reads these.
+  show (Process.read "printf" ["%s|", "a b", "$HOME", "; echo bad", "*", "'", "é🎉", ""])
+  show (Process.read "sh" ["-c", "echo out; echo why >&2; exit 3"])
+  show (Process.read "false" [])
+  show (Process.read "sh" ["-c", "kill -9 $$"])
+  show (Process.read "sh" ["-c", "printf '\\377'"])
+
+  let output = try shell "echo out; echo why >&2; exit 3"
+  print "#{output:?} #{output.is_ok}"
+  let killed = try shell "kill -9 $$"
+  print "#{killed.code:?} #{killed.signal:?} #{killed.is_ok}"
+  assert (try shell "true").is_ok
+
+  // More than a pipe holds, on both at once.
+  let long = "i=0; while [ $i -lt 20000 ]; do echo 0123456789; echo 0123456789 >&2; i=$((i+1)); done"
+  let output = try shell long
+  print "#{output.stdout.len} #{output.stderr.len}"
+  let input = "0123456789".repeat 50000
+  assert try Process.read "cat" [] ~input:&input == input
+  // It doesn't read what it gets.
+  show (Process.read "true" [] ~input:&input)
+  // And without input there is nothing to wait for.
+  show (Process.read "cat" [])
+
+  try Fs.mkdir_all "a folder"
+  let here = try Process.read "pwd" ["-P"] ~dir:"a folder"
+  assert here.trim == try Path.canonicalize "a folder"
+  show (Process.read "sh" ["-c", "echo $FIRST, $SECOND, $KEPT"] ~env:[("FIRST", "a b"), ("SECOND", "$HOME")])
+
+  show (Process.read "true" [] ~env:[("A=B", "c")])
+  show (Process.read "true" [] ~dir:"a file")
+"##;
+
+#[test]
+fn other_programs() {
+    let start = |command: &mut Command| command.env("KEPT", "kept").output().unwrap();
+    let out = both("processes", PROCESSES, |work| std::fs::write(work.join("a file"), "").unwrap(), start);
+    let expected = r#"ok "a b|$HOME|; echo bad|*|'|é🎉||"
+error `sh` ended with code 3: why
+error `false` ended with code 1
+error `sh` was ended by signal 9
+error `sh` printed something that isn't valid UTF-8
+Output { code: Some 3, signal: None, stdout: "out\n", stderr: "why\n" } false
+None Some 9 false
+220000 220000
+ok ""
+ok ""
+ok "a b, $HOME, kept\n"
+error `A=B` can't be the name of a variable
+error a file: this isn't a folder
+"#;
+    assert_eq!(said(&out), expected);
+}
+
+#[test]
+fn a_program_that_is_not_there() {
+    let source = r##"
+let main () =
+  for (program, folder) in [("no-such-program", "."), ("true", "gone"), ("", ".")]
+    let Err why = Process.run program [] ~dir:folder else continue
+    print why
+"##;
+    let shown = works("no-program", source, |_| {});
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 3, "{shown}");
+    assert!(lines[0].starts_with("cannot run `no-such-program`: No such file or directory"), "{shown}");
+    assert!(lines[1].starts_with("gone: No such file or directory"), "{shown}");
+    assert!(lines[2].starts_with("cannot run ``: "), "{shown}");
+}
+
+/// The program prints into the file that the one it starts adds to.
+#[test]
+fn what_was_printed_comes_first() {
+    let source = "let main () =
+  print \"before\"
+  _ = try Process.read \"sh\" [\"-c\", \"echo child >> log\"]
+  print \"after\"
+";
+    let start = |command: &mut Command| {
+        let log = command.get_current_dir().unwrap().join("log");
+        let file = std::fs::File::options().create(true).append(true).open(&log).unwrap();
+        let mut out = command.stdout(file).output().unwrap();
+        out.stdout = std::fs::read(log).unwrap();
+        out
+    };
+    assert_eq!(said(&both("order", source, |_| {}, start)), "before\nchild\nafter\n");
+}
+
+/// The system starts `examples/todos.nz`, which `/usr/bin/env` gives to the
+/// `nozomi` in the `PATH`.
+#[test]
+fn a_script_that_the_system_starts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let own = Path::new(NOZOMI).parent().unwrap().to_path_buf();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([own].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    let out = Command::new("./examples/todos.nz")
+        .arg("examples/project")
+        .env("PATH", path)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert_eq!(said(&out), include_str!("../../../examples/todos.out"));
+}
+
+/// An error after the first line is where it is in the file.
+#[test]
+fn errors_in_a_script_have_the_right_place() {
+    let folder = Folder::new("script");
+    let file = folder.0.join("script.nz");
+    let script = |rest: &str| std::fs::write(&file, format!("#!/usr/bin/env -S nozomi run\n{rest}")).unwrap();
+    let nozomi = |command: &str| said(&Command::new(NOZOMI).arg(command).arg(&file).output().unwrap());
+    script("let main () = print nme\n");
+    for command in ["run", "check"] {
+        let shown = nozomi(command);
+        assert!(shown.contains("script.nz:2:21\n") && shown.contains("2 | let main () = print nme"), "{shown}");
+    }
+    script("\n#!/bin/sh\nlet main () = print 1.5\n");
+    assert!(nozomi("run").contains("script.nz:3:"), "only the first line is special");
+    // What `nozomi fix` adds at the top comes after it.
+    script("let main () =\n  let mut heap = Heap.new\n  heap.push \"a\"\n  print heap.len\n");
+    nozomi("fix");
+    let fixed = std::fs::read_to_string(&file).unwrap();
+    assert!(fixed.starts_with("#!/usr/bin/env -S nozomi run\n\nuse Nozomi.Heap\n"), "{fixed}");
+    assert_eq!(nozomi("run"), "1\n");
+}

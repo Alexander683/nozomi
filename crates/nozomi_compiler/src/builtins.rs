@@ -19,6 +19,7 @@ use steps::Steps;
 
 pub mod lanes;
 pub mod steps;
+mod tools;
 
 pub type Span = std::ops::Range<usize>;
 
@@ -31,7 +32,7 @@ pub const STAND_INS: &[&str] = &[
     "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
     "Vector.new Vector.from Vector.filled Map.new String.new String.from, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
-    "Fs.read Fs.write Io.read_line Io.read_all",
+    "Io.read_line Io.read_all",
     "Atomic.new; Atomic: load store swap fetch_add fetch_sub",
     "f32x8.all f32x8.load f32x8.from; f32x8: store equal less greater min max abs sqrt sum largest smallest; boolx8: any all count places choose",
 ];
@@ -57,7 +58,6 @@ pub fn is_builtin_type(n: &str) -> bool {
                 | "Ptr"
                 | "Intrinsics"
                 | "Task"
-                | "Fs"
                 | "Io"
                 | "Option"
                 | "Result"
@@ -749,7 +749,8 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from" | "from_utf8") => format!("String.{name}"),
         ("Atomic", "new") => "Atomic.new".to_string(),
-        ("Fs", "read" | "write") => format!("Fs.{name}"),
+        ("Intrinsics", _) if tools::NO_ARGUMENTS.contains(&name) => return tools::call(it, name, &[], span),
+        ("Intrinsics", _) if tools::NAMES.contains(&name) => format!("Intrinsics.{name}"),
         (t, "from" | "try_from") if INTS.contains(&t) || matches!(t, "f32" | "f64" | "char") => {
             format!("{t}.{name}")
         }
@@ -1488,21 +1489,10 @@ pub fn call<'a>(
             Ok(Value::variant(&v.name, vec![mapped]))
         }
 
-        // ---- files and input
-        "Fs.read" => {
-            let path = as_str(&a(0)?, span)?;
-            Ok(match std::fs::read_to_string(&path) {
-                Ok(s) => Value::ok(Value::str(s)),
-                Err(e) => Value::err(Value::str(e.to_string())),
-            })
-        }
-        "Fs.write" => {
-            let path = as_str(&a(0)?, span)?;
-            let data = display(&it.displayed(a(1)?, span)?);
-            Ok(match std::fs::write(&path, data) {
-                Ok(()) => Value::ok(Value::Unit),
-                Err(e) => Value::err(Value::str(e.to_string())),
-            })
+        // ---- the system
+        _ if name.strip_prefix("Intrinsics.").is_some_and(|name| tools::NAMES.contains(&name)) => {
+            let args: Vec<Value> = args.iter().map(|a| a.1.clone()).collect();
+            tools::call(it, &name["Intrinsics.".len()..], &args, span)
         }
         "Io.read_all" => {
             it.flush();

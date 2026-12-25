@@ -62,6 +62,8 @@ pub struct Interp<'a> {
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
     main_types: Vec<Ty>,
+    /// For `Env.args`.
+    pub args: Vec<String>,
     /// What the function that just returned left in its receiver and its
     /// parameters, if it borrows any of them with `&mut`.
     lent: Lent<'a>,
@@ -140,6 +142,7 @@ impl<'a> Interp<'a> {
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
             main_types: Vec::new(),
+            args: Vec::new(),
             lent: Lent::default(),
             wants_steps: false,
             named: HashMap::new(),
@@ -181,6 +184,7 @@ impl<'a> Interp<'a> {
     fn run_file(&mut self, file: &'a File, start: &str, args: Vec<String>) -> Result<i32, RtError> {
         let globals = self.globals.clone();
         self.library = file.library.clone();
+        self.args = args.clone();
         self.register_items(&file.items, &globals);
         for stmt in &file.items {
             if is_item(stmt) {

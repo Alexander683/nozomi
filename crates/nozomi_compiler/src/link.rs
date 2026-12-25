@@ -45,6 +45,10 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Channel", true, include_str!("../../../std/channel.nz"), include_str!("../../../std/channel.nzi")),
     ("Mutex", true, include_str!("../../../std/mutex.nz"), include_str!("../../../std/mutex.nzi")),
     ("Net", true, include_str!("../../../std/net.nz"), include_str!("../../../std/net.nzi")),
+    ("Fs", true, include_str!("../../../std/fs.nz"), include_str!("../../../std/fs.nzi")),
+    ("Path", true, include_str!("../../../std/path.nz"), include_str!("../../../std/path.nzi")),
+    ("Env", true, include_str!("../../../std/env.nz"), include_str!("../../../std/env.nzi")),
+    ("Process", true, include_str!("../../../std/process.nz"), include_str!("../../../std/process.nzi")),
     ("List", false, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
@@ -1220,17 +1224,24 @@ impl Linker {
     /// Adds a `use` line to the file that `at` is in.
     fn with_use_line(&self, line: &str, at: &Span) -> Option<Fix> {
         let module = self.modules.iter().find(|m| m.range.contains(&at.start))?;
-        let (place, end) = match module.use_lines.first() {
-            Some((_, first)) => (first.start, "\n"),
+        let (place, gap, end) = match module.use_lines.first() {
+            Some((_, first)) => (first.start, "", "\n"),
             None => {
-                // Below a comment that heads the file, if a blank line ends it.
                 let text = self.sources.text(&module.range);
-                let head: usize = text.split_inclusive('\n').take_while(|l| l.starts_with("//")).map(str::len).sum();
-                let after = if head > 0 && text[head..].starts_with('\n') { head + 1 } else { 0 };
-                (module.range.start + after, "\n\n")
+                // `#!/usr/bin/env -S nozomi run` stays the first line.
+                let script = text.split_inclusive('\n').next().filter(|l| l.starts_with("#!")).map_or(0, str::len);
+                // Below a comment that heads the file, if a blank line ends it.
+                let head: usize =
+                    text[script..].split_inclusive('\n').take_while(|l| l.starts_with("//")).map(str::len).sum();
+                let head = script + head;
+                let (after, gap) = match text[head..].starts_with('\n') {
+                    true if head > 0 => (head + 1, ""),
+                    _ => (script, if script > 0 { "\n" } else { "" }),
+                };
+                (module.range.start + after, gap, "\n\n")
             }
         };
-        Fix::replace(Applies::Machine, place..place, format!("{line}{end}"))
+        Fix::replace(Applies::Machine, place..place, format!("{gap}{line}{end}"))
     }
 
     fn use_line(&mut self, path: &[String], span: &Span) {

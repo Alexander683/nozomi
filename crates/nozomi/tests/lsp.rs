@@ -867,3 +867,34 @@ fn coalesces_burst_of_changes_without_publishing_stale_diagnostics() {
 
     assert_eq!(c.shutdown_and_exit(), 0);
 }
+
+#[test]
+fn a_script_with_a_line_for_the_system() {
+    let dir = workspace("script");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    let source = "#!/usr/bin/env -S nozomi run\nlet main () =\n  print (try Fs.read_dir \".\").len\n";
+    c.did_open(&uri, 1, source);
+    let diags = c.next_diagnostics_for(&uri);
+    assert!(diags.is_empty(), "expected a clean script, got: {diags:?}");
+
+    // `read_dir` on the third line.
+    let hover = c.call("textDocument/hover", td_pos(&uri, 2, 17));
+    let val = hover.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+    assert!(val.contains("val read_dir : &String") && val.contains("sorted by name"), "unexpected hover:\n{val}");
+    let definition = c.call("textDocument/definition", td_pos(&uri, 2, 17));
+    let place = format!("{:?}", definition.get("result").unwrap());
+    assert!(place.contains("std/fs.nz"), "unexpected definition: {place}");
+
+    let options = Json::Object(vec![("tabSize".into(), Json::Int(2)), ("insertSpaces".into(), Json::Bool(true))]);
+    let document = Json::Object(vec![("uri".into(), Json::Str(uri.clone()))]);
+    let params = Json::Object(vec![("textDocument".into(), document), ("options".into(), options)]);
+    let formatted = c.call("textDocument/formatting", params);
+    assert!(formatted.get("result").unwrap().items().is_empty(), "it is formatted already");
+
+    c.did_change_full(&uri, 2, &source.replace("read_dir", "red_dir"));
+    let diags = format!("{:?}", c.next_diagnostics_for(&uri));
+    assert!(diags.contains("has no `red_dir`") && diags.contains("(\"line\", Int(2))"), "{diags}");
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
