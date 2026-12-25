@@ -82,6 +82,8 @@ struct Parser<'s> {
     /// The next `else` belongs to the `if` or `let` being parsed, not to a
     /// `try` inside it (D342).
     else_taken: bool,
+    /// Between the brackets of `xs[…]`, where a range needs no end.
+    in_index: bool,
 }
 
 type PResult<T> = Result<T, ()>;
@@ -118,6 +120,7 @@ impl<'s> Parser<'s> {
             type_lines: 0,
             statement_at: usize::MAX,
             else_taken: false,
+            in_index: false,
         }
     }
 
@@ -196,6 +199,11 @@ impl<'s> Parser<'s> {
     }
     fn error_here(&mut self, msg: impl Into<String>) -> PResult<()> {
         let span = self.peek().span.clone();
+        let msg = msg.into();
+        if let (K::Kw(_), "expected a name" | "expected a pattern") = (self.kind(), msg.as_str()) {
+            self.error(span, format!("`{}` is a word of the language, so it can't be a name", self.text()));
+            return Err(());
+        }
         let found = match self.kind() {
             K::Newline => "the end of the line".to_string(),
             K::Indent => "an indented block".to_string(),
@@ -203,7 +211,7 @@ impl<'s> Parser<'s> {
             K::Eof => "the end of the file".to_string(),
             _ => format!("`{}`", self.text()),
         };
-        self.error(span, format!("{}, found {found}", msg.into()));
+        self.error(span, format!("{msg}, found {found}"));
         Err(())
     }
     fn expect_p(&mut self, p: Punct) -> PResult<Tok> {

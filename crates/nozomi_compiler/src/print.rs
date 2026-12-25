@@ -165,6 +165,7 @@ pub fn expr(e: &Expr) -> String {
             },
         },
         ExprKind::Await(a) => format!("(await {})", expr(a)),
+        ExprKind::End => "end".into(),
         ExprKind::Range { start, end, inclusive } => {
             format!("({} {} {})", if *inclusive { "..=" } else { ".." }, expr(start), expr(end))
         }

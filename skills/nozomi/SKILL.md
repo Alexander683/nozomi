@@ -130,8 +130,9 @@ HEY
 
 ## Text
 
-`"#{x}"` puts a value in text, and needs `Display`. `#{x:?}` shows any value.
-Formats are as in Rust: `#{n:>5}`, `#{price:.2}`. Raw text is `r"\d+"`.
+`"#{x}"` puts a value in text. Like `print x`, it needs `Display`; `#{x:?}` shows
+any value. Formats are as in Rust: `#{n:>5}`, `#{n:03}`, `#{n:x}`, `#{price:.2}`.
+Raw text is `r"\d+"`.
 
 Text can span lines. The indentation that its lines share isn't part of it, and
 neither are the line breaks next to the quotes.
@@ -369,13 +370,13 @@ value is marked with `!`, which isn't part of its name.
 | Type | What it has |
 | --- | --- |
 | `String` | `len` (bytes), `is_empty`, `trim`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
-| `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `extend ys`!, `clear`!, `truncate n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
+| `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `xs[2..]`, `xs[..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `extend ys`!, `clear`!, `truncate n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `sort_with order`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `min_with order`, `max_with order`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
 | `Map<K, V>` | `len`, `is_empty`, `get k`, `contains_key k`, `insert k v`!, `remove k`!, `keys`, `values`, `to_vector`, `top n`, `retain f`!, `clear`!. It keeps the order in which things were added |
 | `Set<T>` | `from xs`, `len`, `contains x`, `insert x`!, `remove x`!, `union s`, `intersection s`, `difference s`, `to_vector` |
 | `Option<T>` | `is_some`, `is_none`, `unwrap`, `unwrap_or x`, `unwrap_or_else f`, `expect why`, `map f`, `and_then f`, `or other`, `ok_or error` |
 | `Result<T, E>` | `is_ok`, `is_err`, `unwrap`, `unwrap_or x`, `expect why`, `map f`, `map_err f` |
 | Whole numbers | `abs`, `pow n`, `min n`, `max n`, `u32.from x` (always fits), `u8.try_from x` (a Result), `u8.truncate_from x`, `u32.MAX`, `+%` wraps around |
-| Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `f64.from n`, `f64.PI` |
+| Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `total_cmp x`, `f64.from n`, `f64.PI`. They have no `Ord`: `xs.sort_with f64.total_cmp` |
 | `char` | `is_digit`, `is_alphabetic`, `is_whitespace`, `is_uppercase`, `is_lowercase`, `to_digit`, `lower`, `upper` |
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_line` (an Option) |
 
@@ -404,7 +405,7 @@ value is marked with `!`, which isn't part of its name.
 | `begin … end`, `x :: rest`, `fst p` | indentation, a loop, `p.0` |
 | `a & b`, `a \| b` on numbers | `a && b`, `a \|\| b` |
 | `a <> b`, `not x` | `a != b`, `!x` |
-| `loop { … }`, `xs[1..]` | `while true`, `xs[1..xs.len]` |
+| `loop { … }` | `while true` |
 | `x.iter().map(f).collect()` | `x.map f` |
 
 There is no `panic`, `assert`, macro, `unsafe impl`, async or garbage collection.

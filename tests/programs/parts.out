@@ -1,0 +1,4 @@
+["a", "bcd"] ["ef", "ghi"] ["a", "bcd", "ef", "ghi"]
+["a", "bcd"] ["bcd", "ef", "ghi"] ["y"]
+Some ["ef", "ghi"] None
+["ef"] ["BCD", "EF", "GHI"] ["a", "bcd", "ef"]

@@ -91,7 +91,13 @@ impl<'a> Lowerer<'a> {
             ast::Stmt::Return { value, guard, span } => {
                 let ret = self.cx.ret.last().cloned().unwrap_or(Ty::Unit);
                 let v = match value {
-                    Some(v) => self.tail(v, &ret),
+                    Some(v) => {
+                        // A closure can run again.
+                        if self.cx.ret.len() == 1 {
+                            last_steps(v, &mut self.last_steps);
+                        }
+                        self.tail(v, &ret)
+                    }
                     None => unit(span),
                 };
                 self.guarded(guard, ex(Kind::Return(bx(v)), Ty::Unit, span), out);

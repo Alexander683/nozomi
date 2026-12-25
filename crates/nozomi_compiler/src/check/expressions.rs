@@ -336,6 +336,7 @@ impl<'a> Checker<'a> {
                 self.require_kind(&a, Kind::Int, span, "a range");
                 Ty::Con("Range".into(), vec![a])
             }
+            ExprKind::End => con("usize"),
             ExprKind::Todo => {
                 let t = self.fresh(Kind::Any, span);
                 self.holes.push((span.clone(), t.clone()));
@@ -563,9 +564,13 @@ impl<'a> Checker<'a> {
                     return con("String");
                 }
                 self.expect(&lt, &rt, &b.span);
-                self.require_kind(&lt, Kind::Num, span, &format!("`{}`", op.text()));
+                let fits = self.require_kind(&lt, Kind::Num, span, &format!("`{}`", op.text()));
                 self.int_ops.push((span.clone(), lt.clone()));
-                lt
+                if fits {
+                    lt
+                } else {
+                    Ty::Error
+                }
             }
             WrapAdd | WrapSub | WrapMul | Shl | Xor => {
                 self.expect(&lt, &rt, &b.span);
@@ -573,8 +578,12 @@ impl<'a> Checker<'a> {
                 if op == Xor && matches!(self.resolve(&lt), Ty::Con(ref n, _) if n == "bool") {
                     return lt;
                 }
-                self.require_kind(&lt, Kind::Int, span, &format!("`{}`", op.text()));
-                lt
+                let fits = self.require_kind(&lt, Kind::Int, span, &format!("`{}`", op.text()));
+                if fits {
+                    lt
+                } else {
+                    Ty::Error
+                }
             }
             Shr | Compose => {
                 if let (Ty::Fn(..), _) | (_, Ty::Fn(..)) = (self.resolve(&lt), self.resolve(&rt)) {
@@ -587,8 +596,12 @@ impl<'a> Checker<'a> {
                     return fn_ty(vec![x], r);
                 }
                 self.expect(&lt, &rt, &b.span);
-                self.require_kind(&lt, Kind::Int, span, "`>>`");
-                lt
+                let fits = self.require_kind(&lt, Kind::Int, span, "`>>`");
+                if fits {
+                    lt
+                } else {
+                    Ty::Error
+                }
             }
             And | Or => {
                 if matches!(self.resolve(&lt), Ty::Con(ref n, _) if INTS.contains(&n.as_str())) {
@@ -771,7 +784,12 @@ impl<'a> Checker<'a> {
                     None => Ty::Error,
                 };
             }
-            "print" | "eprint" | "log" | "drop" => return self.sig("T -> ()", span),
+            "print" | "eprint" | "log" => {
+                let shown = self.fresh(Kind::Any, span);
+                self.need(&shown, "Display", span);
+                return fn_ty(vec![shown], unit());
+            }
+            "drop" => return self.sig("T -> ()", span),
             _ => {}
         }
         if self.is_type_name(n) {

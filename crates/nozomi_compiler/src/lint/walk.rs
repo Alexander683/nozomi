@@ -397,6 +397,7 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
             | ExprKind::Bytes(_)
             | ExprKind::Variant(_)
             | ExprKind::OpRef(_)
+            | ExprKind::End
             | ExprKind::Todo => {}
         }
     }

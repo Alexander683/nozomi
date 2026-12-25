@@ -94,6 +94,9 @@ impl<'a> Checker<'a> {
                 let mut binds = Vec::new();
                 self.pat(pat, &elem, &mut binds);
                 self.bind_all(binds, &pat.span);
+                if matches!(pat.kind, PatKind::Wild) {
+                    self.never_seen.push(elem);
+                }
                 let t = self.infer(body);
                 self.ignore(body, t);
                 self.scopes.pop();

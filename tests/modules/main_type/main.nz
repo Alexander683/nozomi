@@ -1,0 +1,18 @@
+/// The module `Order` also stands for its type `Order`.
+mod Order
+
+let label (order: &Order) =
+  match order with
+    | Order { id: 1, .. } -> "first"
+    | Order { id, .. } -> "number #{id}"
+
+let main () =
+  let mut first = Order.new 1
+  let second = Order { id: 2, state: .Open }
+  first.close
+  let state: Order.State = .Open
+  match state with
+    | .Open -> print "open"
+    | .Closed -> print "closed"
+  for order in Order.both first second
+    print "#{label order} #{order.is_open} #{Order.LIMIT}"

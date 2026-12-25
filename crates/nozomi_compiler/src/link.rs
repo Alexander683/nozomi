@@ -693,12 +693,20 @@ impl Linker {
         Some(m)
     }
     /// A library module named like its one type stands for the type: `Set`.
-    /// DESIGN-Q: should a program's own modules do this too?
     fn std_target(&self, m: usize, name: &str) -> Target {
         match self.modules[m].declared.get(name) {
             Some(item) => Target::Item(self.modules[m].full(name), *item),
             None => Target::Module(m),
         }
+    }
+
+    /// The type `Order` of the module `Order`: `Order.new` is the type's, unless
+    /// the module has a `new` too.
+    fn main_type(&self, m: usize) -> Option<Target> {
+        let module = &self.modules[m];
+        let name = short_name(&module.name);
+        let item = module.declared.get(name).filter(|item| **item != Item::Value)?;
+        Some(Target::Item(module.full(name), *item))
     }
 
     fn add_std_methods(&mut self) {
@@ -804,6 +812,9 @@ impl Linker {
         while let Target::Module(m) = t {
             let Some(next) = names.get(used) else { break };
             let Some(found) = self.inside(m, next) else {
+                if self.main_type(m).is_some() {
+                    break;
+                }
                 let module = self.modules[m].name.clone();
                 let listed = |d: &String| self.modules[m].interface.as_ref().is_none_or(|l| l.names.contains(d));
                 let near = self.modules[m]
@@ -823,6 +834,13 @@ impl Linker {
             self.visible(m, next, span);
             t = found;
             used += 1;
+        }
+        if let Target::Module(m) = t {
+            if let Some(main) = self.main_type(m) {
+                let name = short_name(&self.modules[m].name).to_string();
+                self.visible(m, &name, span);
+                t = main;
+            }
         }
         Some((t, used))
     }
@@ -1372,7 +1390,11 @@ impl Linker {
         }
     }
     fn struct_name(&mut self, name: &mut String) {
-        if let Some(Target::Item(full, item)) = self.global(name) {
+        let target = match self.global(name) {
+            Some(Target::Module(m)) => self.main_type(m),
+            other => other,
+        };
+        if let Some(Target::Item(full, item)) = target {
             if item == Item::Struct || self.aliases.contains_key(&full) {
                 *name = self.item_meaning(full);
             }
@@ -1463,6 +1485,7 @@ impl Linker {
             | ExprKind::Name(_)
             | ExprKind::Variant(_)
             | ExprKind::OpRef(_)
+            | ExprKind::End
             | ExprKind::Todo => {}
             ExprKind::Str(parts) => self.parts(parts),
             ExprKind::Tagged { tag, parts } => {

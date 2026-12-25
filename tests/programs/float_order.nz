@@ -1,0 +1,20 @@
+/// Floats have no `Ord`, so the order is given.
+struct Shape deriving Clone
+  area: f64
+  name: String
+
+let main () =
+  let mut xs = [2.5, 1.0, 9.0, -0.0, 0.0, 9.0]
+  xs.sort_with f64.total_cmp
+  print (xs.join " ")
+  print (xs.max_with f64.total_cmp |> .unwrap)
+  print (xs.min_with f64.total_cmp |> .unwrap)
+  xs.sort_with fun a b -> b.total_cmp a
+  print (xs.join " ")
+  let mut shapes = [Shape { area: 2.0, name: "b" }, Shape { area: 1.5, name: "a" }, Shape { area: 2.0, name: "c" }]
+  shapes.sort_with fun a b -> b.area.total_cmp a.area
+  print (shapes.map .name.clone |> .join " ")
+  let largest = shapes.max_with fun a b -> a.area.total_cmp b.area
+  print largest.unwrap.name
+  let none: Vector<f64> = []
+  print (none.max_with f64.total_cmp |> .is_none)

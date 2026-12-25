@@ -11,14 +11,13 @@ impl Parser<'_> {
     pub fn expr(&mut self) -> PResult<Expr> {
         let start = self.peek().span.start;
         let e = self.binary(0)?;
-        // `a..b`, `a..=b`: exactly two dots (`...` is a body placeholder).
-        if self.at_p(Punct::Dot)
-            && self.peek_at(1).kind == K::P(Punct::Dot)
-            && self.peek_at(1).touches
-            && self.peek_at(2).kind != K::P(Punct::Dot)
-        {
-            self.bump();
-            self.bump();
+        if self.at_two_dots() {
+            let dots = self.bump().span.start..self.bump().span.end;
+            if self.in_index && self.at_p(Punct::RBracket) {
+                let end = Box::new(Expr { kind: ExprKind::End, span: dots });
+                let kind = ExprKind::Range { start: Box::new(e), end, inclusive: false };
+                return Ok(Expr { kind, span: self.span_from(start) });
+            }
             let inclusive = self.at_p(Punct::Assign) && self.peek().touches;
             if inclusive {
                 self.bump();
@@ -30,6 +29,33 @@ impl Parser<'_> {
             });
         }
         Ok(e)
+    }
+
+    /// Exactly two dots: `...` is a body that isn't written yet.
+    fn at_two_dots(&self) -> bool {
+        self.at_p(Punct::Dot)
+            && self.peek_at(1).kind == K::P(Punct::Dot)
+            && self.peek_at(1).touches
+            && self.peek_at(2).kind != K::P(Punct::Dot)
+    }
+
+    /// What stands between the brackets: also `2..` and `..2`.
+    fn index(&mut self) -> PResult<Expr> {
+        let start = self.peek().span.start;
+        if self.at_two_dots() {
+            let dots = self.bump().span.start..self.bump().span.end;
+            let inclusive = self.at_p(Punct::Assign) && self.peek().touches;
+            if inclusive {
+                self.bump();
+            }
+            let end = Box::new(self.binary(0)?);
+            let zero = Box::new(Expr { kind: ExprKind::Int(0.into()), span: dots });
+            return Ok(Expr { kind: ExprKind::Range { start: zero, end, inclusive }, span: self.span_from(start) });
+        }
+        let outer = std::mem::replace(&mut self.in_index, true);
+        let index = self.expr();
+        self.in_index = outer;
+        index
     }
 
     pub(super) fn binop(&self) -> Option<(BinOp, u8)> {
@@ -448,7 +474,7 @@ impl Parser<'_> {
                 K::P(Punct::LBracket) => {
                     let idx = self.node(NodeKind::Index, |p| {
                         p.bump();
-                        let idx = p.expr()?;
+                        let idx = p.index()?;
                         p.expect_p(Punct::RBracket)?;
                         Ok(idx)
                     })?;

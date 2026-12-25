@@ -1,0 +1,25 @@
+/// `take`, `skip` and `filter` leave the Vector as it is, and a function can
+/// return a part of its own.
+let first_two (words: Vector<String>) = words.take 2
+
+let long_ones (words: Vector<String>) =
+  if words.len > 2 then words.filter (_.len > 1) else words.skip 1
+
+let after (words: Vector<String>) (word: String) : Vector<String>? =
+  for (i, other) in words.enumerate
+    return Some (words.skip (i + 1)) if other == word
+  None
+
+let last_long (words: Vector<String>) = words.filter (_.len > 1) |> .skip 1 |> .take 1
+
+let others (words: Vector<String>) = words.filter (fun w -> w != words[0]) |> .map .upper
+
+let without_last (words: Vector<String>) = words.take (words.len - 1)
+
+let main () =
+  let words = ["a", "bcd", "ef", "ghi"]
+  let two = words.take 2
+  print "#{two:?} #{words.skip 2:?} #{words:?}"
+  print "#{first_two words.clone:?} #{long_ones words.clone:?} #{long_ones ["x", "y"]:?}"
+  print "#{after words.clone "bcd":?} #{after words.clone "z":?}"
+  print "#{last_long words.clone:?} #{others words.clone:?} #{without_last words:?}"

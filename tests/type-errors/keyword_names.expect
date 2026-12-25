@@ -1,0 +1,3 @@
+error[syntax]: `type` is a word of the language, so it can't be a name
+error[syntax]: `match` is a word of the language, so it can't be a name
+error[syntax]: `while` is a word of the language, so it can't be a name

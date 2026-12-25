@@ -342,6 +342,8 @@ pub struct Checker<'a> {
     int_lits: Vec<(Span, Whole, Ty)>,
     /// The values that nothing takes: a statement, or the end of a loop's body.
     ignored: Vec<(Span, Ty)>,
+    /// The items of `for _ in 0..10`.
+    never_seen: Vec<Ty>,
     /// What the call around the next closure passes it.
     closure_params: Vec<Ty>,
     /// `u32.from x`: where, `u32`, `from`, and the type of `x`.
@@ -498,6 +500,7 @@ impl<'a> Checker<'a> {
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
             ignored: Vec::new(),
+            never_seen: Vec::new(),
             closure_params: Vec::new(),
             conversions: Vec::new(),
             vars: Vec::new(),
@@ -625,6 +628,13 @@ impl<'a> Checker<'a> {
     }
 
     fn finish(&mut self) {
+        for t in std::mem::take(&mut self.never_seen) {
+            if let Ty::Var(v) = self.resolve(&t) {
+                if self.vars[v as usize].kind == Kind::Int {
+                    self.expect(&con("i64"), &t, &NOWHERE);
+                }
+            }
+        }
         // Literals that don't fit their type (D44).
         for (span, t) in std::mem::take(&mut self.ignored) {
             let t = self.resolve(&t);
@@ -733,7 +743,10 @@ pub fn changes_in_place(name: &str) -> bool {
 /// Does this method of a built-in type change its receiver?
 pub fn changes_builtin(ty: &str, name: &str) -> bool {
     match ty {
-        "Vector" => matches!(name, "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "extend"),
+        "Vector" => matches!(
+            name,
+            "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "sort_with" | "extend"
+        ),
         "Map" => matches!(name, "insert" | "remove"),
         "String" => matches!(name, "push" | "push_str"),
         _ => false,

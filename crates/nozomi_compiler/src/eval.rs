@@ -238,8 +238,7 @@ impl<'a> Interp<'a> {
         for p in &def.params {
             let hint = arg_hint(p);
             match &p.label {
-                // DESIGN-Q: a Vector takes the arguments that are left (D317
-                // doesn't mention it).
+                // A Vector takes the arguments that are left.
                 None if matches!(&p.ty, Some(Type::Path { segments, .. }) if segments == &["Vector"]) => {
                     let Some(Type::Path { args, .. }) = &p.ty else { unreachable!() };
                     let mut items = Vec::new();
@@ -872,7 +871,14 @@ impl<'a> Interp<'a> {
             | ExprKind::Await(expr) => self.eval(expr, env),
             ExprKind::Index(base, idx) => {
                 let b = self.eval(base, env)?;
-                let i = self.eval(idx, env)?;
+                let i = match (&b, &idx.kind) {
+                    (Value::List(list), ExprKind::Range { start, end, .. }) if matches!(end.kind, ExprKind::End) => {
+                        let length = list.borrow().len() as i64;
+                        let Value::Int(start) = self.eval(start, env)? else { unreachable!("an index is a number") };
+                        Value::Range(start, length)
+                    }
+                    _ => self.eval(idx, env)?,
+                };
                 match (&b, &i) {
                     (Value::List(list), Value::Range(lo, hi)) => {
                         let list = list.borrow();
@@ -987,6 +993,7 @@ impl<'a> Interp<'a> {
                     }
                 }
             }
+            ExprKind::End => err(&e.span, "only a Vector has an end"),
             ExprKind::Todo => err(&e.span, "reached an unfinished part of the program (`...` or `???`)"),
         }
     }
