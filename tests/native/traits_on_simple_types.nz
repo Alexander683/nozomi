@@ -1,0 +1,33 @@
+/// A program's own trait on numbers, `bool` and `char`. `nozomi run` builds
+/// this program, because the interpreter doesn't know a number's size.
+trait Named
+  val name : &self -> String
+  default val twice : &self -> String
+  let twice &self = "#{self.name}, #{self.name}"
+
+impl Named for u32
+  let name &self = "u32 #{self}"
+
+impl Named for i64
+  let name &self = "i64 #{self}"
+
+impl Named for bool
+  let name &self = "bool #{self}"
+
+impl Named for char
+  let name &self = "char #{self}"
+
+impl Named for String
+  let name &self = "text #{self}"
+
+let show<T: Named> (value: &T) = print value.twice
+
+let main () =
+  let small: u32 = 7
+  let large: i64 = -7
+  show small
+  show large
+  show true
+  show 'n'
+  show "nozomi"
+  print small.name

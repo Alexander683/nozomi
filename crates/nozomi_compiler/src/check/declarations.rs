@@ -56,6 +56,7 @@ impl<'a> Checker<'a> {
                     let vals = t.items.iter().filter_map(|i| if let Stmt::Val(v) = i { Some(v) } else { None });
                     self.once("in this trait", vals.map(|v| (&v.name, &v.span)));
                     self.once("in this trait", functions(&t.items).map(|f| (&f.name, &f.span)));
+                    self.check_trait(t);
                 }
                 Stmt::Impl(i) => {
                     let of = format!("{:?} {:?}", i.trait_name, i.ty);
@@ -107,6 +108,25 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_trait(&mut self, t: &'a TraitDef) {
+        for s in &t.supers {
+            if !STD_TRAITS.contains(&s.as_str()) && !self.traits.contains_key(s) {
+                self.error("unknown-name", &t.span, format!("no trait named `{s}`"));
+            }
+        }
+        let supers = self.with_supers(&t.supers);
+        if supers.contains(&t.name) {
+            self.error("type-mismatch", &t.span, format!("the trait `{}` builds on itself", t.name));
+        }
+        for f in functions(&t.items) {
+            if self.trait_val(&t.name, &f.name).is_none() {
+                let e =
+                    self.error("annotation-needed", &f.span, format!("`{}` has no `val` line in its trait", f.name));
+                e.help = Some(format!("write its type above it, as in `default val {} : &self -> String`", f.name));
+            }
+        }
+    }
+
     pub(super) fn check_impls(&mut self) {
         for imp in self.impl_defs.clone() {
             let Some(tr) = imp.trait_name.as_ref().and_then(crate::eval::type_last_name) else { continue };
@@ -121,6 +141,19 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             };
+            let of = crate::eval::type_last_name(&imp.ty).unwrap_or_default();
+            for s in info.supers.to_vec() {
+                if self.implements(&Ty::Con(of.clone(), vec![]), &s) == Some(false) {
+                    let add = if self.traits.contains_key(&s) || BY_HAND.iter().any(|b| b.0 == s && s != "Clone") {
+                        format!("write `impl {s} for {of}` too")
+                    } else {
+                        format!("add `deriving {s}` to `{of}`")
+                    };
+                    let e = self.error("missing-impl", &imp.span, format!("`{of}` must be a `{s}` to be a `{tr}`"));
+                    e.help = Some(format!("the trait is `{tr}: {s}`, so {add}"));
+                }
+            }
+            let info = &self.traits[&tr];
             let has_body = |name: &String| info.bodies.iter().any(|b| b.name == *name);
             let vals = info.vals.iter().map(|v| (v.name.clone(), v.receiver, !v.default && !has_body(&v.name)));
             let is_val = |name: &String| info.vals.iter().any(|v| v.name == *name);

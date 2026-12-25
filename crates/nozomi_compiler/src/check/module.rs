@@ -235,7 +235,7 @@ impl<'a> Checker<'a> {
                     self.impls.entry(e.name.clone()).or_default().extend(e.deriving.iter().cloned());
                 }
                 Stmt::Trait(t) => {
-                    let mut info = TraitInfo { vals: Vec::new(), bodies: Vec::new() };
+                    let mut info = TraitInfo { supers: &t.supers, vals: Vec::new(), bodies: Vec::new() };
                     for it in &t.items {
                         match it {
                             Stmt::Val(v) => info.vals.push(v),
@@ -283,6 +283,19 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+    }
+
+    /// These traits, and every trait they build on.
+    pub(super) fn with_supers(&self, traits: &[String]) -> Vec<String> {
+        let mut all = traits.to_vec();
+        let mut i = 0;
+        while let Some(tr) = all.get(i) {
+            let supers = self.traits.get(tr).map_or(&[][..], |t| t.supers);
+            let new: Vec<String> = supers.iter().filter(|s| !all.contains(s)).cloned().collect();
+            all.extend(new);
+            i += 1;
+        }
+        all
     }
 
     pub(super) fn trait_val(&self, tr: &str, name: &str) -> Option<&'a ValDef> {
@@ -407,13 +420,17 @@ impl<'a> Checker<'a> {
         }
         match self.resolve(ty) {
             Ty::Error => Some(true),
+            Ty::Var(_) if self.traits.contains_key(tr) => None,
             Ty::Var(v) => match self.vars[v as usize].kind {
                 Kind::Int => Some(int_traits.contains(&tr)),
                 Kind::Float => Some(float_traits.contains(&tr)),
                 Kind::Num if float_traits.contains(&tr) => Some(true),
                 _ => None,
             },
-            Ty::Param(p) => Some(tr == "Debug" || self.params[p as usize].bounds.iter().any(|b| b == tr)),
+            Ty::Param(p) => {
+                let bounds = self.with_supers(&self.params[p as usize].bounds);
+                Some(tr == "Debug" || bounds.iter().any(|b| b == tr))
+            }
             Ty::Fn(..) => Some(matches!(tr, "Debug" | "Clone" | "Copy")),
             Ty::Tuple(items) => {
                 if tr == "Display" {
@@ -424,6 +441,10 @@ impl<'a> Checker<'a> {
             }
             Ty::Con(n, args) => {
                 let n = n.as_str();
+                let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
+                if self.traits.contains_key(tr) {
+                    return Some(has(tr));
+                }
                 if INTS.contains(&n) || n == "bool" || n == "char" {
                     Some(int_traits.contains(&tr))
                 } else if FLOATS.contains(&n) {
@@ -440,7 +461,6 @@ impl<'a> Checker<'a> {
                 } else if n == "Atomic" {
                     Some(tr == "Debug")
                 } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
-                    let has = |t: &str| self.impls.get(n).is_some_and(|v| v.iter().any(|x| x == t));
                     Some(tr == "Debug" || has(tr) || (tr == "Clone" && has("Copy")))
                 } else {
                     // A type the checker doesn't know yet (`Io.Error`).

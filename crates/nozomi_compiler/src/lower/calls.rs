@@ -610,14 +610,7 @@ impl<'a> Lowerer<'a> {
                     return if args.is_empty() { x } else { self.call_value(x, args, span) };
                 }
             }
-            let mut def = self.t.methods.get(n).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
-            if def.is_none() {
-                for tr in self.t.impls.get(n).into_iter().flatten() {
-                    def = def
-                        .or_else(|| self.t.defaults.get(tr).and_then(|ds| ds.iter().find(|d| d.name == name)).copied());
-                }
-            }
-            if let Some(def) = def {
+            if let Some(def) = self.method_of(n, name) {
                 if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                     return self.function_value(f, want);
                 }
@@ -650,19 +643,19 @@ impl<'a> Lowerer<'a> {
                 return self.call_rust(def, None, None, args, Some(t), span);
             }
         }
-        // Methods the standard library adds to a built-in type.
+        // Methods that the program or the library adds to a built-in type.
         let builtin = match &base {
             Ty::Vector(_) => Some("Vector"),
             Ty::Map(..) => Some("Map"),
             Ty::Str => Some("String"),
             Ty::Option(_) => Some("Option"),
+            Ty::Result(..) => Some("Result"),
+            Ty::Int(n) | Ty::Float(n) => Some(*n),
+            Ty::Bool => Some("bool"),
+            Ty::Char => Some("char"),
             _ => None,
         };
-        let def = builtin
-            .and_then(|n| self.t.methods.get(n))
-            .and_then(|ms| ms.iter().find(|(d, _)| d.name == name))
-            .map(|m| m.0);
-        if let Some(def) = def {
+        if let Some(def) = builtin.and_then(|n| self.method_of(n, name)) {
             if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                 return self.function_value(f, want);
             }
@@ -672,5 +665,13 @@ impl<'a> Lowerer<'a> {
             return self.function_value(f, want);
         }
         self.std_method(recv, name, args, t, span)
+    }
+
+    /// A method of a type, or one that a trait of the type gives it.
+    fn method_of(&self, tn: &str, name: &str) -> Option<&'a FnDef> {
+        let own = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
+        let traits = self.t.impls.get(tn).into_iter().flatten();
+        let mut defaults = traits.filter_map(|tr| self.t.defaults.get(tr)).flatten();
+        own.or_else(|| defaults.find(|d| d.name == name).copied())
     }
 }

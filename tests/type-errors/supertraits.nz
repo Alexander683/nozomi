@@ -1,0 +1,28 @@
+trait Named
+  val name : &self -> String
+
+trait Shape: Named + Clone
+  val area : &self -> f64
+  let twice &self = self.area * 2.0
+
+trait Loop: Pool
+  val a : &self -> u32
+
+trait Pool: Loop
+  val b : &self -> u32
+
+trait Lost: Nowhere
+  val c : &self -> u32
+
+struct Square
+  side: f64
+
+impl Shape for Square
+  let area &self = self.side * self.side
+
+let show<T: Named> (shape: &T) = print shape.area
+
+let need_shape<T: Shape> (shape: &T) = print shape.name
+
+let main () =
+  need_shape "text"

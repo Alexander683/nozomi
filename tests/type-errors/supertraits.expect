@@ -1,0 +1,8 @@
+error[annotation-needed]: `twice` has no `val` line in its trait
+error[type-mismatch]: the trait `Loop` builds on itself
+error[type-mismatch]: the trait `Pool` builds on itself
+error[unknown-name]: no trait named `Nowhere`
+error[missing-impl]: `Square` must be a `Named` to be a `Shape`
+error[missing-impl]: `Square` must be a `Clone` to be a `Shape`
+error[missing-impl]: `T` has no method `area`
+error[missing-impl]: `String` doesn't implement `Shape`, which this call needs (`T: Shape`)

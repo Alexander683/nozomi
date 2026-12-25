@@ -31,7 +31,7 @@ impl<'a> Checker<'a> {
         }
         if let Ty::Param(p) = &rt {
             let bounds = self.params[*p as usize].bounds.clone();
-            for b in &bounds {
+            for b in &self.with_supers(&bounds) {
                 if let Some(v) = self.trait_val(b, name) {
                     return self.val_member(v, &rt, span);
                 }

@@ -116,6 +116,7 @@ struct ParamInfo {
 }
 
 struct TraitInfo<'a> {
+    supers: &'a [String],
     vals: Vec<&'a ValDef>,
     bodies: Vec<&'a FnDef>,
 }

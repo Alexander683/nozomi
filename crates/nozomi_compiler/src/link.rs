@@ -926,6 +926,8 @@ impl Linker {
                 d.name = self.modules[at].full(&d.name);
             }
             Stmt::Trait(d) => {
+                let span = d.span.clone();
+                self.traits(&mut d.supers, &span);
                 d.items.iter_mut().for_each(|i| self.member_item(i, &[]));
                 d.name = self.modules[at].full(&d.name);
             }
@@ -1010,7 +1012,12 @@ impl Linker {
     }
 
     fn bounds(&mut self, bounds: &mut [Bound], span: &Span) {
-        for t in bounds.iter_mut().flat_map(|b| &mut b.traits) {
+        bounds.iter_mut().for_each(|b| self.traits(&mut b.traits, span));
+    }
+
+    fn traits(&mut self, traits: &mut [String], span: &Span) {
+        for t in traits {
+            *t = t.strip_prefix("Std.").unwrap_or(t).to_string();
             let names: Vec<String> = t.split('.').map(String::from).collect();
             let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
             if let Some((Target::Item(full, _), _)) = self.path(&names, span) {

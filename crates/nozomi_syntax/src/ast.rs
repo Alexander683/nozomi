@@ -92,6 +92,8 @@ pub struct ImplDef {
 #[derive(Debug, Clone)]
 pub struct TraitDef {
     pub name: String,
+    /// `trait Shape: Named`: what every `Shape` must be too.
+    pub supers: Vec<String>,
     pub items: Vec<Stmt>,
     pub span: Span,
 }

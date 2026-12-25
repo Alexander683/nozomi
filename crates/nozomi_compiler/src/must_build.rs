@@ -3,7 +3,7 @@
 //! dies, or point into the middle of one.
 
 use crate::ast::*;
-use crate::check::refs_stmt;
+use crate::check::{refs_stmt, INTS};
 use crate::eval::type_last_name;
 use std::collections::HashSet;
 
@@ -23,7 +23,12 @@ pub fn must_build(file: &File) -> bool {
     file.items.iter().any(|item| match item {
         Stmt::Impl(d) if !is_library(&d.span) => {
             let is_destructor = d.trait_name.as_ref().and_then(type_last_name).is_some_and(|t| t == "Drop");
-            is_destructor || d.items.iter().any(|i| is_beyond(i, &shared))
+            // It gives a method to a value by its kind, and a number doesn't
+            // know its size.
+            let of = type_last_name(&d.ty).unwrap_or_default();
+            let is_for_simple =
+                INTS.contains(&of.as_str()) || matches!(of.as_str(), "f32" | "f64" | "bool" | "char" | "Result");
+            is_destructor || is_for_simple || d.items.iter().any(|i| is_beyond(i, &shared))
         }
         Stmt::Fns { fns, .. } if fns.first().is_some_and(|f| is_library(&f.span)) => false,
         item => is_beyond(item, &shared),

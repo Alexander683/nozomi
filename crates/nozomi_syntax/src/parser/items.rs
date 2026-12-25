@@ -84,34 +84,7 @@ impl Parser<'_> {
                 }
                 K::Ident => {
                     let param = self.bump_text();
-                    let mut traits = Vec::new();
-                    if self.eat_p(Punct::Colon) {
-                        // Each bound is a path, maybe with arguments
-                        // (`Iterator<Item = u32>`): keep its last name.
-                        let mut depth = 0;
-                        let mut want = true;
-                        loop {
-                            match self.kind() {
-                                K::P(Punct::Lt) => depth += 1,
-                                K::P(Punct::Gt) if depth == 0 => break,
-                                K::P(Punct::Gt) => depth -= 1,
-                                K::P(Punct::Comma) if depth == 0 => break,
-                                K::P(Punct::Plus) if depth == 0 => want = true,
-                                K::Ident if depth == 0 => {
-                                    if want {
-                                        traits.push(self.text().to_string());
-                                        want = false;
-                                    } else if let Some(last) = traits.last_mut() {
-                                        // `Std.Display`: the last segment.
-                                        *last = self.text().to_string();
-                                    }
-                                }
-                                K::Eof | K::Newline => break,
-                                _ => {}
-                            }
-                            self.bump();
-                        }
-                    }
+                    let traits = self.trait_list();
                     out.push(Bound { param, traits });
                 }
                 _ => {
@@ -120,6 +93,35 @@ impl Parser<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `: Shape + Std.Display`, up to a comma, a `>` or the end of the line. A
+    /// trait may have arguments (`Iterator<Item = u32>`), which it skips.
+    pub(super) fn trait_list(&mut self) -> Vec<String> {
+        let (mut traits, mut depth, mut is_new) = (Vec::<String>::new(), 0, true);
+        if !self.eat_p(Punct::Colon) {
+            return traits;
+        }
+        loop {
+            match self.kind() {
+                K::P(Punct::Lt) => depth += 1,
+                K::P(Punct::Gt | Punct::Comma) if depth == 0 => break,
+                K::P(Punct::Gt) => depth -= 1,
+                K::P(Punct::Plus) if depth == 0 => is_new = true,
+                K::Ident if depth == 0 => {
+                    let name = self.text().to_string();
+                    match traits.last_mut() {
+                        Some(last) if !is_new => *last = format!("{last}.{name}"),
+                        _ => traits.push(name),
+                    }
+                    is_new = false;
+                }
+                K::Eof | K::Newline | K::Indent => break,
+                _ => {}
+            }
+            self.bump();
+        }
+        traits
     }
 
     /// A `val` line, or, in a form not parsed yet, a skipped declaration.
@@ -330,12 +332,12 @@ impl Parser<'_> {
         self.bump(); // trait
         let name = self.ident()?;
         self.generic_names()?;
-        // `trait Shape: Debug` — bounds are for the checker.
+        let supers = self.trait_list();
         while !self.at_line_end() && self.kind() != K::Indent {
             self.bump();
         }
         let items = self.item_block();
-        Ok(Stmt::Trait(TraitDef { name, items, span: self.span_from(start) }))
+        Ok(Stmt::Trait(TraitDef { name, supers, items, span: self.span_from(start) }))
     }
 
     pub(super) fn const_item(&mut self, start: usize) -> PResult<Stmt> {
