@@ -1,0 +1,4 @@
+24: error[use-after-move]: `walk` was moved, so it can't be used here
+31: error[borrow-outlives-value]: the items of a `Growing` are borrowed from it only until the next one
+36: error[borrow-conflict]: `names` is still borrowed, so it can't be changed or moved here
+39: error[borrow-outlives-value]: this value doesn't live long enough for this borrow

@@ -359,9 +359,8 @@ pub enum Kind {
         place: Box<Expr>,
         body: Box<Expr>,
     },
-    /// What a Rust iterator over items of this type still has, as a Vector:
-    /// all of it, or at most so many.
-    Collect(RustTy, Box<Expr>, Option<Box<Expr>>),
+    /// The items of a Rust iterator, which are of this type, one by one.
+    Each(RustTy, Box<Expr>),
 }
 
 #[derive(Debug, Clone)]

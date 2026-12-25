@@ -1,5 +1,6 @@
 //! A function of the core as a graph of steps.
 
+use super::CheckError;
 use crate::ast::Span;
 use crate::core::*;
 use std::collections::HashMap;
@@ -112,6 +113,8 @@ pub struct Graph {
     /// Stand-ins for what the parameters borrow, with the parameter's number
     /// and whether it is about the borrows inside its value.
     pub origins: Vec<(usize, usize, bool)>,
+    /// Errors that need no more than one step to see.
+    pub errors: Vec<CheckError>,
 }
 
 struct Scope {
@@ -144,6 +147,7 @@ struct Builder<'a> {
     /// Does it matter where borrows come from that the caller has?
     is_open: bool,
     origins: Vec<(usize, usize, bool)>,
+    errors: Vec<CheckError>,
 }
 
 pub fn build(p: &Program, f: &Function) -> Graph {
@@ -168,11 +172,18 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
         lasts: false,
         is_open,
         origins: Vec::new(),
+        errors: Vec::new(),
     };
     b.body(&f.params, &f.body);
     let nodes = std::mem::take(&mut b.nodes);
     b.bodies.push(nodes);
-    Graph { locals: b.locals, keeps_mut_borrow: b.keeps_mut_borrow, bodies: b.bodies, origins: b.origins }
+    Graph {
+        locals: b.locals,
+        keeps_mut_borrow: b.keeps_mut_borrow,
+        bodies: b.bodies,
+        origins: b.origins,
+        errors: b.errors,
+    }
 }
 
 /// Everything else in a call can be worked out after `&mut xs`.
@@ -486,11 +497,8 @@ impl Builder<'_> {
                 b.use_all(&[there], span);
                 value
             }),
-            Kind::Collect(_, x, limit) => {
+            Kind::Each(_, x) => {
                 self.value(x);
-                if let Some(n) = limit {
-                    self.value(n);
-                }
                 self.holds(&e.ty).then(|| self.held(vec![], span))
             }
         }
@@ -649,6 +657,9 @@ impl Builder<'_> {
             if matches!(name, "vector.insert" | "vector.append" | "replace") {
                 b.store(xs, &values, |_| name == "vector.append", &e.span);
             }
+            if let ("steps.next", [walk, Expr { kind: Kind::Closure { body, .. }, .. }]) = (name, xs) {
+                b.check_items(&walk.ty, body, &e.span);
+            }
             // The steps of a chain keep all they use until the last one.
             if name.starts_with("steps.") || matches!(name, "items.copied" | "items.borrowed" | "items.owned") {
                 let from = values.iter().flatten().map(|v| From::Same(*v)).collect();
@@ -662,6 +673,18 @@ impl Builder<'_> {
             let from = given.iter().map(|(x, v)| if lends { From::Same(*v) } else { inside(x, *v) }).collect();
             Some(b.held(from, &e.span))
         })
+    }
+
+    /// A step can keep an item while it asks for the next one.
+    fn check_items(&mut self, of: &Ty, next: &Expr, span: &Span) {
+        let Kind::Call(next, _) = &next.kind else { return };
+        if self.fns.get(next.as_str()).is_some_and(|f| f.lending.returned.contains(&(0, false))) {
+            let message = format!("the items of a `{of}` are borrowed from it only until the next one");
+            self.errors.push(CheckError {
+                help: Some("use a loop, which is done with an item before it asks for the next".into()),
+                ..CheckError::new("borrow-outlives-value", span, message)
+            });
+        }
     }
 
     /// The first argument can keep the others: `names.push name`.

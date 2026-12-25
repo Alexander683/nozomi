@@ -42,6 +42,8 @@ type Before<'a> = Rc<Steps<'a>>;
 enum Step<'a> {
     Items(std::vec::IntoIter<Value<'a>>),
     Range(i64, i64),
+    /// A value with a `next`.
+    Next(Value<'a>, Span),
     Map(Before<'a>, Value<'a>, Span),
     Filter(Before<'a>, Value<'a>, Span),
     Enumerate(Before<'a>, i64),
@@ -56,6 +58,7 @@ impl<'a> Steps<'a> {
             Value::Steps(steps) => return Ok(steps.clone()),
             Value::List(l) => Step::Items(l.borrow().clone().into_iter()),
             Value::Range(a, b) => Step::Range(*a, *b),
+            Value::Struct(_) | Value::Variant(_) => Step::Next(v.copied(), span.clone()),
             other => return err(span, format!("expected a Vector, found {}", other.type_name())),
         };
         Ok(Rc::new(Steps(RefCell::new(first))))
@@ -82,6 +85,7 @@ impl<'a> Steps<'a> {
                 *start += 1;
                 Value::Int(*start - 1)
             }),
+            Step::Next(walk, span) => it.next_item(walk, span)?,
             Step::Map(before, f, span) => match before.next(it)? {
                 Some(x) => Some(it.apply(f, vec![(None, x)], span)?),
                 None => None,

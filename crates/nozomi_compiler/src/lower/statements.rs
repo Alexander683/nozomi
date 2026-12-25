@@ -271,7 +271,7 @@ impl<'a> Lowerer<'a> {
             _ if par => self.borrow_place(x),
             _ => super::library::lazy(self.borrow_place(x)),
         };
-        while let Some(items) = self.items_of(&x, out) {
+        while let Some(items) = self.lasting_items(&x, out) {
             if in_place || matches!(iter.kind, ExprKind::Move(_)) {
                 let word = if in_place { "mut" } else { "move" };
                 let e = self.error(
@@ -332,25 +332,18 @@ impl<'a> Lowerer<'a> {
         let stmt = self.for_body(par, pat, &elem, iter, body);
         out.push(stmt);
     }
-    /// What the `iter` of a type gives: a loop over a value goes over that.
-    fn items_of(&mut self, x: &Expr, out: &mut Vec<Stmt>) -> Option<Expr> {
-        let t @ Ty::Named(of, _) = x.ty.strip() else { return None };
-        let methods = self.t.methods.get(of)?;
-        if methods.iter().any(|(f, _)| f.name == "next") {
-            return None;
+    /// What a loop over `x` goes over, if `x` has an `iter`.
+    fn lasting_items(&mut self, x: &Expr, out: &mut Vec<Stmt>) -> Option<Expr> {
+        let has_iter = matches!(x.ty.strip(), Ty::Named(n, _) if self.method_of(n, "iter").is_some());
+        if !has_iter || matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) {
+            return self.items_of(x);
         }
-        let def = methods.iter().find(|(f, _)| f.name == "iter")?.0;
-        let mut x = x.clone();
-        if !matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) {
-            // It has to last as long as the loop.
-            let name = self.fresh("items");
-            let kept = ex(Kind::Local(name.clone()), x.ty.clone(), &x.span);
-            out.push(Stmt::Let { pat: Pat::Bind(name, x.ty.clone(), false), value: x, else_: None });
-            x = self.borrow(kept);
-        }
-        let (name, _, items) = self.instance(def, Some(of.clone()), None, vec![t.clone()], None);
-        let span = x.span.clone();
-        Some(ex(Kind::Call(name, vec![x]), items, &span))
+        // It has to last as long as the loop.
+        let name = self.fresh("items");
+        let kept = ex(Kind::Local(name.clone()), x.ty.clone(), &x.span);
+        let items = self.items_of(&kept)?;
+        out.push(Stmt::Let { pat: Pat::Bind(name, x.ty.clone(), false), value: x.clone(), else_: None });
+        Some(items)
     }
 
     pub(super) fn for_body(&mut self, par: bool, pat: &'a APat, elem: &Ty, iter: Iter, body: E<'a>) -> Stmt {

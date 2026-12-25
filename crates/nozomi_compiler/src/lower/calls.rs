@@ -1,5 +1,6 @@
 //! Calls of functions, methods and variants.
 
+use super::library::collect;
 use super::types::builtin_name;
 use super::*;
 
@@ -155,7 +156,7 @@ impl<'a> Lowerer<'a> {
                     // what the result borrows from too soon.
                     let x = self.arg(a, None);
                     // And the steps of a chain have to follow each other.
-                    let is_new = !is_place(&x) && matches!(x.ty, Ty::Vector(_) | Ty::Range(_));
+                    let is_new = !is_place(&x);
                     if let (true, Some((f, name, rest))) = (is_new || is_rust(x.ty.strip()), section(params, body)) {
                         let rest = rest.iter().map(|a| (a.label.clone(), Arg::Ast(&a.value))).collect();
                         return self.member(x, name, f, rest, Some(t), body, want);
@@ -586,11 +587,9 @@ impl<'a> Lowerer<'a> {
         let span = &site.span;
         let base = recv.ty.strip().clone();
         let mut recv = recv;
-        // Only as many as it needs, of an `impl Iterator`.
-        if let ("take", Some((_, n)), Kind::Rust(f, _)) = (name, args.first(), &recv.kind) {
-            if let (RustTy::Iter(_), Some((x, item))) = (&f.ret, lent_items(&recv)) {
-                let limit = self.arg_as(n, &Ty::Int("usize"));
-                return ex(Kind::Collect(item, bx(x), Some(bx(limit))), recv.ty.clone(), span);
+        if let Some(RustTy::Iter(_)) = recv.from_rust() {
+            if let Some((x, item)) = lent_items(&recv) {
+                recv = collect(ex(Kind::Each(item, bx(x)), recv.ty.clone(), span));
             }
         }
         if self.crates.is_used() && self.method_changes(&base, name) {
@@ -632,14 +631,13 @@ impl<'a> Lowerer<'a> {
             if let Some(item) = self.rust_item(&base) {
                 let recv = self.own_as(recv, &base);
                 let items = vector(self.taken(&item, span));
-                let limit = match (name, args.first()) {
-                    ("take", Some((_, n))) => Some(bx(self.arg_as(n, &Ty::Int("usize")))),
-                    _ => None,
-                };
-                let limited = limit.is_some();
-                let all = ex(Kind::Collect(item, bx(recv), limit), items, span);
-                return if limited { all } else { self.member(all, name, f, args, hint, site, want) };
+                let all = collect(ex(Kind::Each(item, bx(recv)), items, span));
+                return self.member(all, name, f, args, hint, site, want);
             }
+        }
+        let makes_items = !self.t.trait_calls.contains(&f.span) && !matches!(name, "clone" | "share" | "cmp");
+        if let Some(items) = Some(&recv).filter(|_| makes_items).and_then(|x| self.own_items(x.clone())) {
+            return self.member(items, name, f, args, hint, site, want);
         }
         let t = hint.unwrap_or_else(|| self.type_of(site));
         if self.t.trait_calls.contains(&f.span) {

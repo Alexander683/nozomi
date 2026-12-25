@@ -39,7 +39,7 @@ pub fn warnings(p: &Program, library: &[Span]) -> Vec<CheckError> {
 
 /// The errors in the functions that aren't part of the library.
 pub fn check(p: &Program, library: &[Span]) -> Vec<CheckError> {
-    let mut errors: Vec<CheckError> = graphs(p, library).flat_map(|g| flow::errors(&g)).collect();
+    let mut errors: Vec<CheckError> = graphs(p, library).flat_map(|g| [flow::errors(&g), g.errors].concat()).collect();
     errors.sort_by_key(|e| (e.span.start, e.span.end));
     // A generic function is here once for each type.
     errors.dedup_by(|a, b| a.span == b.span && a.code == b.code);

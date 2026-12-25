@@ -277,13 +277,18 @@ let main () =
   let path = Path { steps: [5, -2, 4] }
   for place in path
     print place
+  print "#{path.max:?} #{path.count}"
 ```
 
 ```text
 5
 3
 7
+Some 7 3
 ```
+
+Such a type also has the methods of a chain, like the `max` here: `map`, `filter`,
+`sum`, `take_while`, and so on.
 
 `deriving Ord` compares field by field and brings `Eq` with it. For another
 order, write the `cmp` yourself: it gives a number below zero when `self` comes
