@@ -538,7 +538,7 @@ pub fn places(end: usize, gaps: usize, gone: &[u64]) -> impl Iterator<Item = usi
 /// Moves the entries out. The memory from `start` on is no longer the caller's.
 pub unsafe fn together<T>(start: *mut T, size: usize, end: usize, gaps: usize, gone: Vector<u64>) -> Items<T> {
     let mut items: Vector<T> = Vector::default();
-    (items.f_block.f_start, items.f_block.f_size) = (start, size);
+    (items.f_block.f_start, items.f_block.f_size) = (start_of(start), size);
     for i in places(end, gaps, &gone) {
         // SAFETY: the entry is there, and it stays or moves into a gap.
         unsafe { start.add(items.f_count).copy_from(start.add(i), 1) }
@@ -552,11 +552,11 @@ pub unsafe fn together<T>(start: *mut T, size: usize, end: usize, gaps: usize, g
 impl<T> std::ops::Deref for Vector<T> {
     type Target = [T];
     #[inline(always)]
-    fn deref(&self) -> &[T] { unsafe { std::slice::from_raw_parts(self.f_block.f_start, self.f_count) } }
+    fn deref(&self) -> &[T] { unsafe { std::slice::from_raw_parts(self.f_block.f_start.as_ptr(), self.f_count) } }
 }
 impl<T> std::ops::DerefMut for Vector<T> {
     #[inline(always)]
-    fn deref_mut(&mut self) -> &mut [T] { unsafe { std::slice::from_raw_parts_mut(self.f_block.f_start, self.f_count) } }
+    fn deref_mut(&mut self) -> &mut [T] { unsafe { std::slice::from_raw_parts_mut(self.f_block.f_start.as_ptr(), self.f_count) } }
 }
 /// It owns its items, so it is as safe to send and to share as they are.
 unsafe impl<T: Send> Send for Vector<T> {}
@@ -582,7 +582,7 @@ impl<T> FromIterator<T> for Vector<T> {
         let known = items.size_hint().0;
         let mut v: Vector<T> = super::vector_with_capacity(known);
         // There is room for the ones that were announced, so they need no check.
-        let (start, mut count) = (v.f_block.f_start, 0);
+        let (start, mut count) = (v.f_block.f_start.as_ptr(), 0);
         items.by_ref().take(known).for_each(|x| {
             unsafe { start.add(count).write(x) }
             count += 1;
@@ -638,7 +638,7 @@ impl From<std::string::String> for String {
 #[inline(always)]
 const fn with_room(start: *mut u8, len: usize, room: usize) -> String {
     use std::marker::PhantomData as P;
-    let block = super::Block { f_start: start, f_size: room, items: P };
+    let block = super::Block { f_start: start_of(start), f_size: room, items: P };
     String { f_bytes: Vector { f_block: block, f_count: len, items: P } }
 }
 
@@ -708,7 +708,7 @@ pub fn lend_text(x: &str) -> Lent<'_, String> { Lent(std::mem::ManuallyDrop::new
 #[inline(always)]
 pub fn lend_list<T>(x: &[T]) -> Lent<'_, Vector<T>> {
     use std::marker::PhantomData as P;
-    let block = super::Block { f_start: x.as_ptr().cast_mut(), f_size: 0, items: P };
+    let block = super::Block { f_start: start_of(x.as_ptr().cast_mut()), f_size: 0, items: P };
     Lent(std::mem::ManuallyDrop::new(Vector { f_block: block, f_count: x.len(), items: P }), P)
 }
 // Rust and Nozomi get memory from the same place and describe it to it the
@@ -724,13 +724,13 @@ pub fn rust_text(text: String) -> std::string::String {
 pub fn vector_from<T>(items: Vec<T>) -> Vector<T> {
     use std::marker::PhantomData as P;
     let mut items = std::mem::ManuallyDrop::new(items);
-    let block = super::Block { f_start: items.as_mut_ptr(), f_size: items.capacity(), items: P };
+    let block = super::Block { f_start: start_of(items.as_mut_ptr()), f_size: items.capacity(), items: P };
     Vector { f_block: block, f_count: items.len(), items: P }
 }
 pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
     let items = std::mem::ManuallyDrop::new(items);
     // SAFETY: the memory is from the same allocator, with this many slots.
-    unsafe { Vec::from_raw_parts(items.f_block.f_start, items.f_count, items.f_block.f_size) }
+    unsafe { Vec::from_raw_parts(items.f_block.f_start.as_ptr(), items.f_count, items.f_block.f_size) }
 }
 pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
     let count = items.len();
@@ -871,6 +871,13 @@ pub fn alloc<T>(count: usize) -> *mut T {
     if p.is_null() { std::alloc::handle_alloc_error(layout) }
     p.cast()
 }
+/// For the start of a `Block`: `alloc` never gives a null pointer. So Rust can
+/// use null for the `None` of a `String?`.
+#[inline(always)]
+pub const fn start_of<T>(p: *mut T) -> std::ptr::NonNull<T> {
+    unsafe { std::ptr::NonNull::new_unchecked(p) }
+}
+const _: () = assert!(size_of::<Option<String>>() == size_of::<String>());
 pub fn free<T>(p: *mut T, count: usize) {
     let Ok(layout) = std::alloc::Layout::array::<T>(count) else { return };
     if layout.size() > 0 { unsafe { std::alloc::dealloc(p.cast(), layout) } }

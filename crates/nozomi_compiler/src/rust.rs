@@ -308,7 +308,10 @@ impl<'a> Printer<'a> {
                 let is_map = matches!(&t.ty, Ty::Named(n, _) if n == crate::link::CORE_MAP);
                 put!(self, "struct {name}{args} {{\n");
                 for f in fields {
-                    let ty = self.field_ty(f);
+                    let ty = match &f.ty {
+                        Ty::Ptr(of, _) if is_start(&t.ty, &f.name) => format!("std::ptr::NonNull<{}>", self.ty(of)),
+                        _ => self.field_ty(f),
+                    };
                     put!(self, "    f_{}: {ty},\n", f.name);
                 }
                 if !params.is_empty() {
@@ -325,7 +328,9 @@ impl<'a> Printer<'a> {
                 }
                 let bounds = bounded("nz::Show");
                 put!(self, "}}\nimpl{bounds} nz::Show for {name}{args} {{\n    fn debug(&self, out: &mut String) {{\n        out.push_str(\"{source} {{ \");\n");
-                self.show_fields(fields, |f| format!("self.f_{}", f.name));
+                self.show_fields(fields, |f| {
+                    format!("self.f_{}{}", f.name, if is_start(&t.ty, &f.name) { ".as_ptr()" } else { "" })
+                });
                 put!(self, "        out.push_str(\" }}\");\n    }}\n}}\n\n");
             }
             TypeKind::Enum(variants) => {
@@ -567,7 +572,10 @@ impl nz::Show for {name} {{
                 self.expr(value);
                 put!(self, ";\n");
                 self.place_mut(place);
-                put!(self, " = {v};\n");
+                match &place.kind {
+                    Kind::Field(of, n, _) if is_start(&of.ty, n) => put!(self, " = nz::start_of({v});\n"),
+                    _ => put!(self, " = {v};\n"),
+                }
             }
             Stmt::Update(place, op, value, span) => {
                 let v = self.fresh("by_");
@@ -1049,7 +1057,7 @@ impl nz::Show for {name} {{
                 let f = field_name(&b.ty, n);
                 put!(self, "({}", if *boxed { "*" } else { "" });
                 self.expr(b);
-                put!(self, ".{f})");
+                put!(self, ".{f}{})", if is_start(&b.ty, n) { ".as_ptr()" } else { "" });
             }
             Kind::Index(b, i) => {
                 put!(self, "(*nz::at(");
@@ -1196,7 +1204,13 @@ impl nz::Show for {name} {{
                 for (n, x) in fields {
                     put!(self, "f_{n}: ");
                     let f = self.fields_of(&e.ty, None).iter().find(|f| f.name == *n);
-                    self.field(x, f);
+                    if is_start(&e.ty, n) {
+                        put!(self, "nz::start_of(");
+                        self.expr(x);
+                        put!(self, ")");
+                    } else {
+                        self.field(x, f);
+                    }
                     put!(self, ", ");
                 }
                 if !generics(&e.ty).is_empty() {
@@ -1500,6 +1514,14 @@ impl nz::Show for {name} {{
     }
 }
 
+/// Where a Block starts, which is never null. Rust keeps the `None` of a
+/// `String?` there, so it needs no more memory than a String. A Map has other
+/// places for it, and its entries stay out: they made `insert` 10% slower.
+fn is_start(of: &Ty, field: &str) -> bool {
+    let Ty::Named(name, items) = of else { return false };
+    let is_entries = matches!(items.first(), Some(Ty::Named(n, _)) if n == "Nozomi.Core.Map.Entry");
+    field == "start" && crate::link::BLOCK.contains(&name.as_str()) && !is_entries
+}
 /// How Rust names a field of this type.
 fn field_name(of: &Ty, name: &str) -> String {
     match of.strip() {
