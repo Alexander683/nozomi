@@ -668,13 +668,37 @@ impl<'a> Lowerer<'a> {
             Ty::Map(k, v) => Ty::Named(core.into(), vec![(**k).clone(), (**v).clone()]),
             t => t.clone(),
         };
-        let def = self.t.methods[core].iter().find(|(d, _)| d.name == name).expect("a method of the core Map").0;
         let mut actual: Vec<Ty> = args.iter().map(|a| a.ty.strip().clone()).collect();
         if let Some(map) = actual.first_mut() {
             *map = as_core(map);
         }
         let hint = as_core(&ty);
-        let (name, params, _) = self.instance(def, Some(core.into()), None, actual, Some(&hint));
+        self.library_method(core, name, args, actual, &hint, ty, span)
+    }
+
+    /// The key and value types of a Map or a SortedMap, whose entries are
+    /// places (D267).
+    pub(super) fn entries_of(&self, t: &Ty) -> Option<(Ty, Ty)> {
+        match t.strip() {
+            Ty::Map(k, v) => Some(((**k).clone(), (**v).clone())),
+            Ty::Named(n, args) if self.t.sorted_map.as_ref() == Some(n) => Some((args[0].clone(), args[1].clone())),
+            _ => None,
+        }
+    }
+    /// A call of a method of a type in the library: `owner.name args`.
+    #[allow(clippy::too_many_arguments)]
+    fn library_method(
+        &mut self,
+        owner: &str,
+        name: &str,
+        args: Vec<Expr>,
+        actual: Vec<Ty>,
+        hint: &Ty,
+        ty: Ty,
+        span: &Span,
+    ) -> Expr {
+        let def = self.t.methods[owner].iter().find(|(d, _)| d.name == name).expect("a method of the library").0;
+        let (name, params, _) = self.instance(def, Some(owner.into()), None, actual, Some(hint));
         let args = args
             .into_iter()
             .zip(params)
@@ -682,6 +706,17 @@ impl<'a> Lowerer<'a> {
             .map(|(i, (a, p))| if i == 0 { a } else { self.own_as(a, &p) })
             .collect();
         ex(Kind::Call(name, args), ty, span)
+    }
+
+    /// A call of a method of a Map, or of the same one of a SortedMap.
+    pub(super) fn map_method(&mut self, name: &str, args: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
+        match args[0].ty.strip().clone() {
+            Ty::Named(owner, _) if self.t.sorted_map.as_ref() == Some(&owner) => {
+                let actual = args.iter().map(|a| a.ty.strip().clone()).collect();
+                self.library_method(&owner, name, args, actual, &ty.clone(), ty, span)
+            }
+            _ => self.core_map(name, args, ty, span),
+        }
     }
     /// A call of a method in `std/core/vector.nz`, with its arguments passed as
     /// it takes them.
@@ -699,16 +734,17 @@ impl<'a> Lowerer<'a> {
     /// The place of `m[k]`, which starts out empty or 0 (D267).
     pub(super) fn map_entry(&mut self, m: Expr, key: Expr, v: &Ty, span: &Span) -> Expr {
         let start = ex(Kind::Std("default", vec![]), v.clone(), span);
-        deref(self.core_map("entry", vec![m, key, start], Ty::RefMut(bx(v.clone())), span))
+        deref(self.map_method("entry", vec![m, key, start], Ty::RefMut(bx(v.clone())), span))
     }
 
     /// `m[k].push x` changes the entry of `k`, and makes one first when there
     /// is none (D267).
     pub(super) fn receiver(&mut self, e: E<'a>, name: &str) -> Expr {
         if let ExprKind::Index(base, idx) = &e.kind {
-            if check::changes_in_place(name) && matches!(self.type_of(base), Ty::Map(..)) {
+            let of = self.type_of(base);
+            if check::changes_in_place(name) && self.entries_of(&of).is_some() {
                 let m = self.expr(base, None);
-                let Ty::Map(_, v) = m.ty.strip().clone() else { return unit(&e.span) };
+                let Some((_, v)) = self.entries_of(&m.ty) else { return unit(&e.span) };
                 let key = self.expr(idx, None);
                 let (m, key) = (self.borrow_mut(m), self.borrow(key));
                 return self.map_entry(m, key, &v, &e.span);

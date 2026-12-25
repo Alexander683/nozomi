@@ -415,7 +415,7 @@ impl<'a> Checker<'a> {
                 self.expect(&con("usize"), idx, span);
                 con(lanes(n).expect("a SIMD type").0)
             }
-            Ty::Con(n, _) if n == "Map" => {
+            Ty::Con(n, _) if self.has_entries(n) => {
                 let _ = self.unify(idx, &Ty::Error, span);
                 let e = self.error("type-mismatch", span, "reading `m[k]` isn't allowed");
                 e.help = Some("write `m.get k`, which returns an Option (D267)".into());

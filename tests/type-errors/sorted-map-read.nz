@@ -1,0 +1,6 @@
+use Nozomi.SortedMap
+
+let main () =
+  let mut m: SortedMap<String, u32> = SortedMap.new
+  m["a"] += 1
+  print "#{m["a"]}"

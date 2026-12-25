@@ -229,6 +229,12 @@ impl<'a> Checker<'a> {
     pub(super) fn check(&mut self, file: &'a File) {
         self.interfaces = &file.interfaces;
         self.library = &file.library;
+        self.sorted_map = file.items.iter().find_map(|item| match item {
+            Stmt::Struct(d) if matches!(d.name.as_str(), "SortedMap" | "Nozomi.SortedMap") => {
+                file.library.iter().any(|l| l.contains(&d.span.start)).then(|| d.name.clone())
+            }
+            _ => None,
+        });
         self.refused = Some(&file.refused);
         self.unnamed = Some(&file.unnamed);
         self.aliased = Some(&file.aliased);

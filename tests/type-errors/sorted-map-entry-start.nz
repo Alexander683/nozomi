@@ -1,0 +1,12 @@
+use Nozomi.SortedMap
+
+struct P
+  n: u32
+
+impl P
+  let push &mut self (n: u32) =
+    self.n += n
+
+let main () =
+  let mut m: SortedMap<u32, P> = SortedMap.new
+  m[1].push 2

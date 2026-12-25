@@ -52,11 +52,30 @@ impl<K: Ord, V> SortedMap<K, V>
   let insert &mut self (key: K) (value: V) : V? =
     let old = self.root.insert key value
     if old.is_none then self.count += 1
-    if self.root.keys.len > MOST then
-      let full = Intrinsics.replace (&mut self.root) Node.new
-      self.root.nodes.push full
-      self.root.split 0
+    if self.root.keys.len > MOST then self.grow
     old
+
+  /// The value under the key, which is `start` if the key is new: what
+  /// `m[k] += 1` and `m[k].push x` change (D267). A full node on the way down
+  /// is split first, so a new key has room in its leaf.
+  let entry &mut self (key: &K) (start: V) : &mut V =
+    if self.root.keys.len == MOST then self.grow
+    let mut node = &mut self.root
+    while true
+      let place = node.place_of key
+      return &mut node.values[place] if node.has key place
+      if node.is_leaf then
+        self.count += 1
+        node.keys.insert place key.clone
+        node.values.insert place start
+        return &mut node.values[place]
+      if node.nodes[place].keys.len == MOST then node.split place else node = &mut node.nodes[place]
+
+  /// Puts the root under a new one, and splits it.
+  let grow &mut self =
+    let full = Intrinsics.replace (&mut self.root) Node.new
+    self.root.nodes.push full
+    self.root.split 0
 
   let remove &mut self (key: &K) : V? =
     let (_, value) = try self.taken (self.root.remove key)

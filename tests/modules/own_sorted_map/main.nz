@@ -1,0 +1,13 @@
+/// A `SortedMap` of its own, next to the one of the library, which keeps its
+/// `m[k]`.
+mod Counts
+use Crate.Counts
+
+struct SortedMap
+  n: u32
+
+let main () =
+  Counts.print_counts
+  let mut own = SortedMap { n: 2 }
+  own.n += 1
+  print "#{own.n}"

@@ -1,0 +1,96 @@
+/// `m[k] += v`, `m[k] = v` and `m[k].push x` on a SortedMap (D267).
+use Nozomi.SortedMap
+
+struct Totals
+  by_name: SortedMap<String, i64>
+
+impl Totals
+  let add &mut self (name: &String) (amount: i64) =
+    self.by_name[name] += amount
+
+let add (counts: &mut SortedMap<u8, u32>) (key: u8) =
+  counts[key] += 1
+
+let small () =
+  let mut totals = Totals { by_name: SortedMap.new }
+  for line in "eve 3\nann 4\neve 5\nbob 1".lines
+    let parts = line.words
+    let Ok amount: Result<i64, _> = parts[1].parse else next
+    totals.add parts[0] amount
+  totals.by_name["ann"] = 10
+  totals.by_name["cy"] = 7
+  totals.by_name["cy"] -= 2
+  totals.by_name["cy"] *= 3
+  print "#{totals.by_name.to_vector:?}"
+
+  let mut counts: SortedMap<u8, u32> = SortedMap.new
+  add &mut counts 2
+  add &mut counts 1
+  add &mut counts 2
+  print "#{counts.to_vector:?}"
+
+  let mut groups: SortedMap<char, Vector<String>> = SortedMap.new
+  for word in "bean apple beet avocado".words
+    groups[word.chars[0]].push word.clone
+  groups['c'].extend ["cress"]
+  print "#{groups.to_vector:?}"
+
+  let mut text: SortedMap<u8, String> = SortedMap.new
+  text[2].push_str "two"
+  text[1].push 'a'
+  text[2].push '!'
+  print "#{text.to_vector:?}"
+
+  let mut maps: SortedMap<u8, Map<String, u32>> = SortedMap.new
+  _ = maps[1].insert "x" 1
+  _ = maps[1].insert "y" 2
+  print "#{maps.to_vector:?}"
+
+/// Enough keys to split nodes, up, down and in between, also for keys that are
+/// there.
+let big () =
+  let mut sorted: SortedMap<u32, u32> = SortedMap.new
+  let mut plain: Map<u32, u32> = Map.new
+  let mut state: u64 = 7
+  for i in 0..20000
+    state = (state *% 6364136223846793005) +% 1442695040888963407
+    let key = if i < 3000 then
+      u32.truncate_from i
+    else if i < 6000 then
+      20000 - u32.truncate_from i
+    else
+      u32.truncate_from ((state >> 33) % 30000)
+    sorted[key] += i % 7
+    plain[key] += i % 7
+    if i % 11 == 0 then
+      _ = sorted.remove (key / 2)
+      _ = plain.remove (key / 2)
+  let mut keys = plain.keys
+  keys.sort
+  let mut found: Vector<u32> = []
+  for (key, value) in sorted
+    found.push key
+    if plain.get key != Some value then print "value of #{key}"
+  print "#{found == keys} #{sorted.len == keys.len} #{sorted.len > 5000}"
+
+  let mut lists: SortedMap<u32, Vector<u32>> = SortedMap.new
+  for i in 0..5000
+    lists[i % 1700].push i
+  print "#{lists.len} #{lists.first:?} #{lists.last:?}"
+
+/// A full node whose keys are there stays in order.
+let again () =
+  let mut counts: SortedMap<u32, u32> = SortedMap.new
+  for round in 0..3
+    for key in 0..1000
+      counts[key] = round
+      counts[key] += 1
+  let mut sum = 0
+  for (_, count) in counts
+    sum += count
+  print "#{counts.len} #{sum}"
+
+let main () =
+  small
+  big
+  again

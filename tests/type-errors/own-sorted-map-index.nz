@@ -1,0 +1,6 @@
+struct SortedMap
+  n: u32
+
+let main () =
+  let mut m = SortedMap { n: 1 }
+  m[1] += 1

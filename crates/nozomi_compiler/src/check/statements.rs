@@ -185,8 +185,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The type of an assignment target. `m[k]` is a place on a map
-    /// (D267), unlike a read.
+    /// Is `m[k]` a place on a value of this type (D267)?
+    pub(super) fn has_entries(&self, ty: &str) -> bool {
+        ty == "Map" || self.sorted_map.as_deref() == Some(ty)
+    }
+
+    /// The type of an assignment target. `m[k]` is a place on a Map or a
+    /// SortedMap (D267), unlike a read.
     pub(super) fn place(&mut self, target: &'a Expr) -> Ty {
         if let ExprKind::Index(base, idx) = &target.kind {
             let bt = self.infer(base);
@@ -204,7 +209,7 @@ impl<'a> Checker<'a> {
                 if lanes(&n).is_some() {
                     self.error("type-mismatch", &target.span, "one lane can't be changed on its own");
                 }
-                if n == "Map" {
+                if self.has_entries(&n) {
                     let it = self.infer(idx);
                     self.expect(&args[0], &it, &idx.span);
                     return args[1].clone();
@@ -244,7 +249,7 @@ impl<'a> Checker<'a> {
             let bt = self.infer(base);
             let it = self.infer(idx);
             let t = match self.resolve(&bt) {
-                Ty::Con(n, args) if n == "Map" => {
+                Ty::Con(n, args) if self.has_entries(&n) => {
                     self.expect(&args[0], &it, &idx.span);
                     self.check_race(base, &base.span);
                     self.map_entries.push((e.span.clone(), args[1].clone()));

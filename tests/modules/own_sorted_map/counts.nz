@@ -1,0 +1,7 @@
+use Nozomi.SortedMap
+
+let print_counts () =
+  let mut counts: SortedMap<u32, u32> = SortedMap.new
+  counts[2] += 1
+  counts[1] = 5
+  print "#{counts.to_vector:?}"

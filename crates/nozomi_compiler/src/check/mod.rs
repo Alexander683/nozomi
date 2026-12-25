@@ -368,6 +368,9 @@ pub struct Typed<'a> {
     /// the first parameter.
     pub fns: HashMap<*const FnDef, Ty>,
     pub free_fns: HashMap<String, &'a FnDef>,
+    /// The name of the library's `SortedMap`, whose entries are places (D267).
+    /// The program may have a type of its own with that name.
+    pub sorted_map: Option<String>,
     /// Methods by type name, with the trait they implement.
     pub methods: HashMap<String, Vec<(&'a FnDef, Option<String>)>>,
     /// Default methods by trait name.
@@ -460,6 +463,8 @@ pub struct Checker<'a> {
     interfaces: &'a [Interface],
     /// The standard library's part of the text.
     library: &'a [Span],
+    /// See `Typed::sorted_map`.
+    sorted_map: Option<String>,
     /// Methods of Rust types that can't be used, and why.
     refused: Option<&'a HashMap<String, String>>,
     /// The types of Rust crates that the program never names.
@@ -606,6 +611,7 @@ impl<'a> Checker<'a> {
             trusted: false,
             interfaces: &[],
             library: &[],
+            sorted_map: None,
             refused: None,
             unnamed: None,
             shapes: None,
@@ -688,6 +694,7 @@ impl<'a> Checker<'a> {
         }
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
         t.awaits_at_top = self.awaits_at_top;
+        t.sorted_map = self.sorted_map.clone();
         t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
         t.versions = std::mem::take(&mut self.versions);

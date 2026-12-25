@@ -156,6 +156,10 @@ impl<'a> Lowerer<'a> {
                 }
                 return;
             }
+            if self.entries_of(&of).is_some() {
+                let m = if self.crates.is_used() { self.changing(base) } else { self.expr(base, None) };
+                return self.assign_entry(m, idx, op, value, span, out);
+            }
         }
         let is_borrow = matches!(value.kind, ExprKind::Ref { .. });
         let mut place = self.changing(target);
@@ -224,9 +228,9 @@ impl<'a> Lowerer<'a> {
         });
     }
 
-    /// `map[key] = value` and `map[key] += value`
+    /// `map[key] = value` and `map[key] += value`, of a Map or a SortedMap
     fn assign_entry(&mut self, m: Expr, key: E<'a>, op: Option<BinOp>, value: E<'a>, span: &Span, out: &mut Vec<Stmt>) {
-        let Ty::Map(k, v) = m.ty.strip().clone() else { return };
+        let Some((k, v)) = self.entries_of(&m.ty) else { return };
         let x = self.tail(value, &v);
         let key = self.expr(key, None);
         match op {
@@ -238,7 +242,7 @@ impl<'a> Lowerer<'a> {
             }
             None => {
                 let (m, key) = (self.borrow_mut(m), self.own_as(key, &k));
-                out.push(Stmt::Expr(self.core_map("insert", vec![m, key, x], option((*v).clone()), span)));
+                out.push(Stmt::Expr(self.map_method("insert", vec![m, key, x], option(v), span)));
             }
         }
     }

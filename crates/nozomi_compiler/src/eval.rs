@@ -680,6 +680,15 @@ impl<'a> Interp<'a> {
                         m.borrow_mut().insert(key, i, new);
                         Ok(())
                     }
+                    // The only struct with `m[k]` is a SortedMap.
+                    Value::Struct(_) => {
+                        let old = match op {
+                            Some(_) => self.sorted_get(&b, &i, span)?.unwrap_or_else(|| builtins::zero_like(&rhs)),
+                            None => Value::Unit,
+                        };
+                        let new = combine(self, old)?;
+                        self.sorted_insert(&b, i, new, span)
+                    }
                     other => err(&target.span, format!("can't index into a {}", other.type_name())),
                 }
             }
@@ -1423,17 +1432,41 @@ impl<'a> Interp<'a> {
         };
         let b = self.eval(base, env)?;
         let i = self.eval(idx, env)?;
-        let (Value::Map(m), Some(key)) = (&b, i.key()) else { return err(&idx.span, "this value can't be a map key") };
-        if let Some(v) = m.borrow().get(&key) {
-            return Ok(v.clone());
-        }
-        let new = match ty.as_str() {
+        let new = || match ty.as_str() {
             "Vector" => Value::list(vec![]),
             "Map" => Value::Map(Rc::new(RefCell::new(MapData::default()))),
             _ => Value::str(""),
         };
+        if matches!(b, Value::Struct(_)) {
+            if let Some(v) = self.sorted_get(&b, &i, &e.span)? {
+                return Ok(v);
+            }
+            let new = new();
+            self.sorted_insert(&b, i, new.clone(), &e.span)?;
+            return Ok(new);
+        }
+        let (Value::Map(m), Some(key)) = (&b, i.key()) else { return err(&idx.span, "this value can't be a map key") };
+        if let Some(v) = m.borrow().get(&key) {
+            return Ok(v.clone());
+        }
+        let new = new();
         m.borrow_mut().insert(key, i, new.clone());
         Ok(new)
+    }
+
+    /// `m.get k` of a SortedMap. It is shared, so nothing has to be given back.
+    fn sorted_get(&mut self, m: &Value<'a>, key: &Value<'a>, span: &Span) -> R<'a, Option<Value<'a>>> {
+        let get = self.member(m, "get", span)?;
+        Ok(match self.apply(&get, vec![(None, key.copied())], span)? {
+            Value::Variant(v) if v.name == "Some" => Some(v.fields.borrow()[0].clone()),
+            _ => None,
+        })
+    }
+
+    /// `m.insert k v` of a SortedMap: `m[k] = v`.
+    fn sorted_insert(&mut self, m: &Value<'a>, key: Value<'a>, value: Value<'a>, span: &Span) -> R<'a, ()> {
+        let insert = self.member(m, "insert", span)?;
+        self.apply(&insert, vec![(None, key.copied()), (None, value)], span).map(drop)
     }
 
     /// The enum the checker chose for this variant, and its place there.
