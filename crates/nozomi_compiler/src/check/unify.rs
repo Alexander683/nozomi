@@ -163,6 +163,7 @@ impl<'a> Checker<'a> {
             let (es, fs) = (self.show(&e), self.show(&f));
             let (inside_e, inside_f) = (self.wraps(&e), self.wraps(&f));
             let has_items = self.has_items(&f);
+            let wrapper = self.wrapper(&e, &f);
             let is_awaited_late = matches!(&f, Ty::Con(n, args) if n == ASYNC && self.could_be(&args[0], &e));
             let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
             err.label = Some(format!("this is a `{fs}`"));
@@ -176,6 +177,8 @@ impl<'a> Checker<'a> {
                 err.help = Some("`.collect` makes a Vector of its items".into());
             } else if is_awaited_late {
                 err.help = Some("`await` it first".into());
+            } else if let Some(wrapper) = wrapper {
+                err.help = Some(format!("make one with `{wrapper} (…)`"));
             }
             if let Some(o) = origin {
                 if o != *span {
@@ -183,6 +186,17 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+    }
+
+    /// What makes an `expected` of a `found`: `Ok` or `Some`.
+    pub(super) fn wrapper(&self, expected: &Ty, found: &Ty) -> Option<&'static str> {
+        let Ty::Con(name, args) = self.resolve(expected) else { return None };
+        let wrapper = match name.as_str() {
+            "Result" => "Ok",
+            "Option" => "Some",
+            _ => return None,
+        };
+        self.could_be(&args[0], found).then_some(wrapper)
     }
 
     /// The type in a `distinct` type.

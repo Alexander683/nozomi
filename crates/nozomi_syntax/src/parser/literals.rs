@@ -1,7 +1,7 @@
 //! Numbers and texts, with the `#{…}` holes in them.
 
 use super::tokens::{layout, Tok, K};
-use super::{PResult, Parser};
+use super::{is_layout, PResult, Parser};
 use crate::ast::*;
 
 impl Parser<'_> {
@@ -176,7 +176,7 @@ impl Parser<'_> {
         let mut errors = Vec::new();
         let mut toks = layout(&self.src[start..end], start, &mut errors);
         // A hole is one line: drop the layout's line events before EOF.
-        toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
+        toks.retain(|t| !is_layout(t.kind));
         let mut p = Parser::new(self.src, toks, errors);
         let e = p.expr();
         if e.is_ok() && p.kind() != K::Eof {

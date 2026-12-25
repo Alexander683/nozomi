@@ -16,6 +16,8 @@ pub struct Local {
     pub moves: bool,
     /// The header of a part of a Vector.
     pub is_part: bool,
+    /// The parts of it with a `drop` that can still use what they hold.
+    pub drops: Vec<Place>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,12 +240,7 @@ impl Builder<'_> {
             }
             Ty::Named(..) if !seen.contains(ty) => {
                 seen.push(ty.clone());
-                let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
-                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
-                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
-                    None => return false,
-                };
-                fields.iter().any(|f| self.holds_in(&f.ty, seen))
+                self.fields(ty).iter().any(|f| self.holds_in(&f.ty, seen))
             }
             _ => false,
         }
@@ -258,12 +255,7 @@ impl Builder<'_> {
             Ty::Named(n, _) if n == "Mutex.Guard" => true,
             Ty::Named(..) if !seen.contains(ty) => {
                 seen.push(ty.clone());
-                let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
-                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
-                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
-                    None => return false,
-                };
-                fields.iter().any(|f| self.has_lock(&f.ty, seen))
+                self.fields(ty).iter().any(|f| self.has_lock(&f.ty, seen))
             }
             _ => false,
         }
@@ -281,12 +273,7 @@ impl Builder<'_> {
             Ty::Tuple(ts) => ts.iter().any(|t| self.spawns_in(t, seen)),
             ty @ Ty::Named(..) if !seen.contains(ty) => {
                 seen.push(ty.clone());
-                let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
-                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
-                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
-                    None => return false,
-                };
-                fields.iter().any(|f| self.spawns_in(&f.ty, seen))
+                self.fields(ty).iter().any(|f| self.spawns_in(&f.ty, seen))
             }
             _ => false,
         }
@@ -301,6 +288,45 @@ impl Builder<'_> {
             Ty::Result(a, b) => self.is_moved(a) || self.is_moved(b),
             Ty::Tuple(ts) => ts.iter().any(|t| self.is_moved(t)),
             Ty::Named(..) => self.types.get(ty).is_some_and(|t| !t.copy),
+            _ => false,
+        }
+    }
+    fn fields(&self, ty: &Ty) -> Vec<&Field> {
+        match self.types.get(ty).map(|t| &t.kind) {
+            Some(TypeKind::Struct(fields)) => fields.iter().collect(),
+            Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
+            None => vec![],
+        }
+    }
+    fn find_drops(&self, ty: &Ty, place: Place, drops: &mut Vec<Place>) {
+        let def = self.types.get(ty);
+        match (ty, def.map(|t| &t.kind)) {
+            (Ty::Tuple(ts), _) => {
+                for (i, t) in ts.iter().enumerate() {
+                    self.find_drops(t, place.clone().then(Step::Field(i.to_string())), drops);
+                }
+            }
+            (_, Some(TypeKind::Struct(fields))) if def.is_some_and(|t| t.drop.is_none()) => {
+                for f in fields {
+                    self.find_drops(&f.ty, place.clone().then(Step::Field(f.name.clone())), drops);
+                }
+            }
+            _ if self.drop_uses(ty, &mut Vec::new()) => drops.push(place),
+            _ => {}
+        }
+    }
+    /// Can the end of such a value use what it holds? The end of a Vector of
+    /// borrows doesn't.
+    fn drop_uses(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Vector(t) | Ty::Option(t) => self.drop_uses(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.drop_uses(a, seen) || self.drop_uses(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.drop_uses(t, seen)),
+            Ty::Named(..) if !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let has_own = self.types.get(ty).is_some_and(|t| t.drop.is_some());
+                has_own && self.holds(ty) || self.fields(ty).iter().any(|f| self.drop_uses(&f.ty, seen))
+            }
             _ => false,
         }
     }
@@ -325,7 +351,9 @@ impl Builder<'_> {
     fn local(&mut self, name: Option<String>, ty: &Ty) -> usize {
         let holds = self.holds(ty);
         let moves = self.is_moved(ty);
-        self.locals.push(Local { name, ty: ty.clone(), holds, moves, is_part: false });
+        let mut drops = Vec::new();
+        self.find_drops(ty, Place::of(self.locals.len()), &mut drops);
+        self.locals.push(Local { name, ty: ty.clone(), holds, moves, is_part: false, drops });
         self.locals.len() - 1
     }
     fn declare(&mut self, name: &str, ty: &Ty, span: &Span) -> usize {
@@ -336,10 +364,13 @@ impl Builder<'_> {
         self.then(Act::Start(local), span);
         local
     }
+    fn unnamed(&mut self) -> usize {
+        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false, drops: vec![] });
+        self.locals.len() - 1
+    }
     /// A value that holds borrows for a while, and has no place of its own.
     fn held(&mut self, from: Vec<From>, span: &Span) -> usize {
-        self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
-        let to = self.locals.len() - 1;
+        let to = self.unnamed();
         self.then(Act::Hold { to, from }, span);
         to
     }
@@ -400,9 +431,9 @@ impl Builder<'_> {
     /// Lets a parameter start with a borrow of something outside.
     fn origin(&mut self, i: usize, param: usize, ty: &Ty, span: &Span) {
         let mut outside = |inside| {
-            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
-            self.origins.push((self.locals.len() - 1, i, inside));
-            self.locals.len() - 1
+            let to = self.unnamed();
+            self.origins.push((to, i, inside));
+            to
         };
         let (value, inside) = (outside(false), outside(true));
         let mut borrow = |to, of, mutable| {
@@ -868,10 +899,7 @@ impl Builder<'_> {
 
     /// What holds the result of a branch, whichever is taken.
     fn result(&mut self, ty: &Ty) -> Option<usize> {
-        self.holds(ty).then(|| {
-            self.locals.push(Local { name: None, ty: Ty::Unit, holds: true, moves: false, is_part: false });
-            self.locals.len() - 1
-        })
+        self.holds(ty).then(|| self.unnamed())
     }
     fn hold_result(&mut self, result: Option<usize>, value: Option<usize>, span: &Span) {
         if let (Some(to), Some(value)) = (result, value) {

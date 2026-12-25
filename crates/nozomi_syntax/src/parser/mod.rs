@@ -99,6 +99,9 @@ struct Parser<'s> {
 
 type PResult<T> = Result<T, ()>;
 
+fn is_layout(kind: K) -> bool {
+    matches!(kind, K::Newline | K::Indent | K::Dedent)
+}
 fn is_upper(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_uppercase())
 }
@@ -107,7 +110,7 @@ fn is_upper(name: &str) -> bool {
 pub fn parse_type(src: &str) -> Result<Type, Vec<ParseError>> {
     let mut errors = Vec::new();
     let mut toks = layout(src, 0, &mut errors);
-    toks.retain(|t| !matches!(t.kind, K::Newline | K::Indent | K::Dedent));
+    toks.retain(|t| !is_layout(t.kind));
     let mut p = Parser::new(src, toks, errors);
     let t = p.ty();
     if p.kind() != K::Eof {

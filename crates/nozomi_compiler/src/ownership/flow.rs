@@ -63,6 +63,8 @@ struct Flow<'a> {
     before: Vec<Vec<usize>>,
     /// The variables whose borrows are used after each step.
     used_after: Vec<BTreeSet<usize>>,
+    /// The variables whose `drop` still runs after each step.
+    dropped_after: Vec<BTreeSet<usize>>,
     errors: Vec<CheckError>,
     reported: HashSet<(usize, usize)>,
 }
@@ -74,7 +76,8 @@ impl<'a> Flow<'a> {
             node.next.iter().for_each(|&n| before[n].push(i));
         }
         let used_after = vec![BTreeSet::new(); nodes.len()];
-        Flow { locals, nodes, before, used_after, errors: Vec::new(), reported: HashSet::new() }
+        let dropped_after = used_after.clone();
+        Flow { locals, nodes, before, used_after, dropped_after, errors: Vec::new(), reported: HashSet::new() }
     }
 
     fn errors(mut self) -> Vec<CheckError> {
@@ -142,23 +145,34 @@ impl<'a> Flow<'a> {
     // ------------------------------------------------------------- facts
 
     fn find_uses(&mut self) {
+        self.used_after = self.after(|act| {
+            let uses = uses(act).into_iter();
+            uses.filter(|&l| self.locals[l].holds).collect()
+        });
+        self.dropped_after = self.after(|act| {
+            let gone = starts_over(act).into_iter();
+            gone.filter(|&l| !matches!(act, Act::Hold { .. }) && !self.locals[l].drops.is_empty()).collect()
+        });
+    }
+    /// The variables that these steps use, before each has a new value.
+    fn after(&self, uses: impl Fn(&Act) -> Vec<usize>) -> Vec<BTreeSet<usize>> {
+        let mut after = vec![BTreeSet::new(); self.nodes.len()];
         let mut work: Vec<usize> = (0..self.nodes.len()).collect();
         while let Some(i) = work.pop() {
-            let mut used = self.used_after[i].clone();
+            let mut used = after[i].clone();
             if let Some(new) = starts_over(&self.nodes[i].act) {
                 used.remove(&new);
             }
-            let uses = uses(&self.nodes[i].act);
-            used.extend(uses.into_iter().filter(|&l| self.locals[l].holds));
-            for b in 0..self.before[i].len() {
-                let b = self.before[i][b];
-                let known = self.used_after[b].len();
-                self.used_after[b].extend(&used);
-                if self.used_after[b].len() > known {
+            used.extend(uses(&self.nodes[i].act));
+            for &b in &self.before[i] {
+                let known = after[b].len();
+                after[b].extend(&used);
+                if after[b].len() > known {
                     work.push(b);
                 }
             }
         }
+        after
     }
 
     /// The state before each step that can be reached.
@@ -188,8 +202,11 @@ impl<'a> Flow<'a> {
 
     fn step(&self, i: usize, state: &mut State) {
         match &self.nodes[i].act {
-            Act::Move(_) => {
+            Act::Move(place) => {
                 state.moved.insert(i);
+                if place.path.is_empty() {
+                    state.holds.remove(&place.local);
+                }
             }
             Act::Write(place) => {
                 state.moved.retain(|&m| !self.moved_place(m).is_in(place));
@@ -368,7 +385,11 @@ impl<'a> Flow<'a> {
                 continue;
             }
             match act {
-                Act::End(_) => self.outlives(b, &place),
+                Act::End(_) => {
+                    let mut dropped = self.dropped_after[i].difference(&self.used_after[i]);
+                    let user = dropped.find(|&&l| self.reached(l, state, Borrows::new()).contains(&b));
+                    self.outlives(b, &place, user.copied())
+                }
                 _ => self.conflict(i, b, &place, how),
             }
         }
@@ -380,16 +401,24 @@ impl<'a> Flow<'a> {
             Act::Borrow { to, .. } => Some(*to),
             act => starts_over(act),
         };
-        let mut all = Borrows::new();
-        for &local in self.used_after[i].iter().filter(|&&l| Some(l) != new) {
-            let mut more = state.held(local);
-            while !more.is_empty() {
-                let inside = self.inside(state, &more, 0);
-                all.extend(&more);
-                more = inside.difference(&all).copied().collect();
-            }
+        let dropped = self.dropped_after[i].iter().filter(|&&l| !self.has_no_drops(l, state));
+        let used = self.used_after[i].iter().chain(dropped).filter(|&&l| Some(l) != new);
+        used.fold(Borrows::new(), |all, &local| self.reached(local, state, all))
+    }
+    /// What a variable holds, and what is held by what it leads to.
+    fn reached(&self, local: usize, state: &State, mut all: Borrows) -> Borrows {
+        let mut more = state.held(local);
+        while !more.is_empty() {
+            let inside = self.inside(state, &more, 0);
+            all.extend(&more);
+            more = inside.difference(&all).copied().collect();
         }
         all
+    }
+    /// Is every part with a `drop` moved out of it?
+    fn has_no_drops(&self, local: usize, state: &State) -> bool {
+        let is_moved = |part: &Place| state.moved.iter().any(|&m| part.is_in(self.moved_place(m)));
+        self.locals[local].drops.iter().all(is_moved)
     }
 
     /// Another task that wants the lock would stop the thread for ever.
@@ -439,8 +468,14 @@ impl<'a> Flow<'a> {
         }
     }
 
-    fn outlives(&mut self, borrow: usize, place: &Place) {
-        let e = self.too_short(place, &self.nodes[borrow].span);
+    /// `user` is what still uses the borrow in its `drop`.
+    fn outlives(&mut self, borrow: usize, place: &Place, user: Option<usize>) {
+        let mut e = self.too_short(place, &self.nodes[borrow].span);
+        if let (Some(user), Some(_)) = (user, &self.locals[place.local].name) {
+            let (user, name) = (self.name(&Place { local: user, path: vec![] }), self.name(place));
+            e.help =
+                Some(format!("{user} was made before {name}, and its `drop` still uses {name}: make {name} first"));
+        }
         self.errors.push(e);
     }
     fn too_short(&self, place: &Place, span: &Span) -> CheckError {

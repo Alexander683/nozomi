@@ -1,0 +1,3 @@
+error[syntax]: the arms of a `match` are indented
+error[syntax]: the arms of a `function` are indented
+error[syntax]: the arms of a `match` are indented

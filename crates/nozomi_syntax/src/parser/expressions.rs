@@ -2,7 +2,7 @@
 //! and `match`.
 
 use super::tokens::K;
-use super::{is_upper, PResult, Parser};
+use super::{is_layout, is_upper, PResult, Parser};
 use crate::ast::*;
 use crate::lexer::{Keyword, Punct};
 use crate::tree::NodeKind;
@@ -760,6 +760,8 @@ impl Parser<'_> {
     pub(super) fn arms_of(&mut self, is_select: bool) -> PResult<Vec<(Arm, Option<Expr>)>> {
         let mut arms = Vec::new();
         let block = self.kind() == K::Indent;
+        let start = self.pos;
+        let is_too_far_left = !block && self.starts_arms_too_far_left();
         if block {
             self.bump();
         }
@@ -773,7 +775,7 @@ impl Parser<'_> {
                 if self.kind() == K::Eof {
                     break;
                 }
-            } else if self.newline_then(|k, _| k == K::P(Punct::Pipe)) && !arms.is_empty() {
+            } else if self.newline_then(|k, _| k == K::P(Punct::Pipe)) && (is_too_far_left || !arms.is_empty()) {
                 self.skip_newlines();
             }
             if !self.at_p(Punct::Pipe) {
@@ -822,7 +824,28 @@ impl Parser<'_> {
                 Err(()) => return Err(()),
             }
         }
+        if is_too_far_left {
+            let lines =
+                (start + 1..self.pos).filter(|&i| is_layout(self.toks[i - 1].kind) && !is_layout(self.toks[i].kind));
+            let places: Vec<usize> = lines.map(|i| self.toks[i].span.start).collect();
+            let edits = places.iter().map(|&at| (at..at, "  ".to_string())).collect();
+            let word = match self.toks[start - 1].kind {
+                K::Kw(Keyword::Function) => "function",
+                _ if is_select => "select",
+                _ => "match",
+            };
+            let help = "put two more spaces before each `|`, and before the lines below it";
+            self.mistake(places[0]..places[0] + 1, &format!("the arms of a `{word}` are indented"), help, edits);
+        }
         Ok(arms)
+    }
+    /// Do the arms stand right under the line with the `match`, as in OCaml? Below another
+    /// arm they could be that one's.
+    fn starts_arms_too_far_left(&self) -> bool {
+        let line = self.toks[..self.pos].iter().rposition(|t| is_layout(t.kind)).map_or(0, |i| i + 1);
+        self.kind() == K::Newline
+            && self.toks[line].kind != K::P(Punct::Pipe)
+            && self.newline_then(|k, _| k == K::P(Punct::Pipe))
     }
 
     /// `( … )`: unit, an operator as a function, a group or a tuple. A

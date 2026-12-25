@@ -92,6 +92,52 @@ fn fix_translates_habits_from_other_languages() {
     assert_eq!(out, "1\n2\n3\n2 0.0\n31.0\n1.0 1\n", "{err}");
 }
 
+#[test]
+fn fix_indents_arms_and_adds_ok() {
+    let text = "\
+let sign (n: i32) : Result<String, String> =
+  if n < 0 then
+    fail \"negative\"
+  else if n == 0 then
+    \"zero\"
+  else
+    match n with
+    | 1 -> \"one\"
+    | _ ->
+      let text = \"many\"
+      text.upper
+
+let half (n: u32) =
+  fail \"#{n} is odd\" if n % 2 == 1
+  n / 2
+
+print \"#{sign 0:?} #{sign 1:?} #{sign 2:?} #{half 4:?}\"
+";
+    let path = file("ok", text);
+    let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+    let expected = "\
+let sign (n: i32) : Result<String, String> =
+  if n < 0 then
+    fail \"negative\"
+  else if n == 0 then
+    Ok \"zero\"
+  else
+    match n with
+      | 1 -> Ok \"one\"
+      | _ ->
+        let text = \"many\"
+        Ok text.upper
+
+let half (n: u32) =
+  fail \"#{n} is odd\" if n % 2 == 1
+  Ok (n / 2)
+
+print \"#{sign 0:?} #{sign 1:?} #{sign 2:?} #{half 4:?}\"
+";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+}
+
 /// `load("a").await`
 #[test]
 fn fix_puts_await_first() {

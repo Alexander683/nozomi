@@ -1,0 +1,63 @@
+/// A `drop` uses what its value holds, also when nothing names the value again.
+struct Noisy
+  name: &String
+
+impl Drop for Noisy
+  let drop &mut self = print self.name
+
+struct Pair
+  left: Noisy
+  right: Noisy
+
+let late () =
+  let mut all: Vector<Noisy> = []
+  let text = "local"
+  all.push (Noisy { name: text })
+
+let replaced (is_long: bool) =
+  let first = "first"
+  let mut one = Noisy { name: first }
+  if is_long then
+    let inner = "inner"
+    one = Noisy { name: inner }
+  one = Noisy { name: first }
+
+let changed () =
+  let mut text = "text"
+  let one = Noisy { name: text }
+  text.push '!'
+
+let moved_sometimes (is_long: bool) =
+  let mut all: Vector<Noisy> = []
+  let text = "local"
+  all.push (Noisy { name: text })
+  if is_long then
+    drop all
+
+let half_moved () =
+  let outside = "outside"
+  let mut pair = Pair { left: Noisy { name: outside }, right: Noisy { name: outside } }
+  let text = "local"
+  pair.left = Noisy { name: text }
+  drop pair.right
+
+let right (is_long: bool) =
+  let mut moved: Vector<Noisy> = []
+  let mut plain: Vector<&String> = []
+  let text = "local"
+  let after = Noisy { name: text }
+  moved.push (Noisy { name: text })
+  plain.push text
+  if is_long then
+    drop moved
+  else
+    moved.clear
+  print plain.len
+
+let main () =
+  late
+  replaced true
+  changed
+  moved_sometimes true
+  half_moved
+  right true
