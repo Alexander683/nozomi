@@ -222,15 +222,33 @@ let main () =
 Even [`Vector`](std/core/vector.nz), [`String`](std/core/string.nz) and the
 [hash map](std/core/map.nz). They are short, and meant to be read.
 
-## Try It
+## Install
 
-You need [Rust](https://rustup.rs) 1.99 or newer, which also compiles the
-programs you build: `nozomi build` translates Nozomi to Rust.
+Before the first tagged release is published, build from source with
+[Rust](https://rustup.rs) 1.99–1.102 (tested with `1.100.1` and `rust-src`):
 
 ```sh
 cargo build --release
 target/release/nozomi run examples/orders.nz
 ```
+
+Once a release is published (and the repository is public), prebuilt binaries
+for Linux and macOS can be installed without building from source:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nozomi-lang/nozomi/main/install.sh | sh
+```
+
+Or with Homebrew (once `nozomi-lang/homebrew-tap` is set up):
+
+```sh
+brew install nozomi-lang/tap/nozomi
+```
+
+`nozomi build` (and `nozomi run` for `async`, `par for`, and Rust crates) still
+needs `rustc` 1.99–1.102 on `PATH`, because it compiles Nozomi through Rust.
+
+## Try It
 
 | Command | What it does |
 | --- | --- |

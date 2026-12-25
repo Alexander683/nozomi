@@ -234,6 +234,13 @@ pub fn std_docs(name: &str) -> Result<String, String> {
     if let Ok(text) = std::fs::read_to_string(&kept) {
         return Ok(text);
     }
+    // Serialize in-process builds so parallel callers don't race on `work` or
+    // run `rustdoc` on the same library at once.
+    static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(text) = std::fs::read_to_string(&kept) {
+        return Ok(text);
+    }
     let sysroot = PathBuf::from(output(Command::new("rustc").args(["--print", "sysroot"]).output())?.trim());
     let source = sysroot.join("lib/rustlib/src/rust/library").join(name).join("src/lib.rs");
     if !source.is_file() {
@@ -241,7 +248,9 @@ pub fn std_docs(name: &str) -> Result<String, String> {
     }
     let host = output(Command::new("rustc").args(["--print", "host-tuple"]).output())?;
     let libraries = sysroot.join("lib/rustlib").join(host.trim()).join("lib");
-    let work = dir.join(format!("{name}-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let work =
+        dir.join(format!("{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot make `{}`: {e}", work.display()))?;
     let mut rustdoc = Command::new("rustdoc");
     rustdoc

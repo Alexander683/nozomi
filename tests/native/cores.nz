@@ -31,14 +31,17 @@ let share_a_listener () =
   let address = listener.address
   let served: Mutex<Vector<usize>> = Mutex.new []
   let total: Atomic<usize> = Atomic.new 0
-  let workers: Range<u32> = 0..4
-  par for worker in workers
-    if worker < 2 then
-      await serve listener served
+  let sides: Range<u32> = 0..2
+  par for side in sides
+    let pair: Range<u32> = 0..2
+    if side == 0 then
+      par for _ in pair
+        await serve listener served
     else
-      for _ in 0..25
-        let count = (await ask address).unwrap
-        _ = total.fetch_add count .Relaxed
+      par for _ in pair
+        for _ in 0..25
+          let count = (await ask address).unwrap
+          _ = total.fetch_add count .Relaxed
   print "#{total.load .Relaxed} bytes, #{served.lock.value.sum} connections"
 
 let async tick (ticks: &Channel<u32>) =
