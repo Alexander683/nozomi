@@ -80,7 +80,7 @@ const SHORTER: &[(&str, &str, &str)] = &[
 ];
 
 /// The standard library and the generated Rust. It takes a minute, so it only
-/// runs when asked: `scripts/test.sh -- --ignored miri`.
+/// runs when asked: `cargo test -- --ignored miri`.
 #[test]
 #[ignore]
 fn miri_finds_nothing_in_the_programs() {

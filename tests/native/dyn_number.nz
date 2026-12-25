@@ -19,5 +19,5 @@ let main () =
     print shape.area
   let sum: Atomic<u32> = Atomic.new 0
   par for shape in shapes
-    sum.fetch_add shape.area .Relaxed
+    _ = sum.fetch_add shape.area .Relaxed
   print (sum.load .Relaxed)

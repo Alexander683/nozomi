@@ -21,8 +21,8 @@ let main () =
   print "#{start.elapsed < Duration.from_secs 60}"
 
   let mut tree: BTreeMap<String, i32> = BTreeMap.new
-  tree.insert "b" 2
-  tree.insert "a" 1
+  _ = tree.insert "b" 2
+  _ = tree.insert "a" 1
   print "#{tree:?} #{tree.get "a":?} #{tree["b"]} #{tree.first_key_value:?}"
   for (k, v) in tree.iter
     print "#{k} #{v}"

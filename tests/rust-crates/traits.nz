@@ -50,14 +50,14 @@ let main () =
   print "#{kept:?}"
 
   let mut ages = BTreeMap.new
-  ages.insert "zoe" 30
-  ages.insert "ann" 41
+  _ = ages.insert "zoe" 30
+  _ = ages.insert "ann" 41
   let mut sum: u32 = 0
   for (name, age) in ages
     print "#{name} is #{age}"
     sum += age
   let mut seen = HashSet.new
-  seen.insert sum
+  _ = seen.insert sum
   for x in seen
     print x
   let list = RefCell.new ["x", "y"]

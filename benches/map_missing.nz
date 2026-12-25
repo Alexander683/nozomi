@@ -7,7 +7,7 @@ let main () =
   for i in 0..size
     state = (state *% 6364136223846793005) +% 1442695040888963407
     keys.push ((state >> 20) *% 2 +% 1)
-    map.insert ((state >> 20) *% 2) (u64.from i)
+    _ = map.insert ((state >> 20) *% 2) (u64.from i)
   keys.sort
   let mut found: usize = 0
   for _ in 0..rounds

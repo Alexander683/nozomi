@@ -10,7 +10,7 @@ let main () =
     keys.push "user-#{n}"
     others.push "guest-#{n}"
   for i in 0..size
-    map.insert keys[usize.from i].clone i
+    _ = map.insert keys[usize.from i].clone i
   let mut sum: usize = 0
   for _ in 0..rounds
     for key in keys

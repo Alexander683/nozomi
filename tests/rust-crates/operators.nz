@@ -31,7 +31,7 @@ let main () =
   print "#{grid[(0, 0)]} #{grid[name].items:?} #{grid[name][2]}"
 
   let mut guard = Guard.over 5
-  guard.skip_to 9
+  _ = guard.skip_to 9
   guard.left -= 1
   print "#{guard.left} #{guard.label}"
   let title = Title.of "north wind"

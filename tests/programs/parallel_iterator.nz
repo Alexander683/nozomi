@@ -12,8 +12,8 @@ let main () =
   let sum: Atomic<u64> = Atomic.new 0
   let letters: Atomic<usize> = Atomic.new 0
   par for (n, text) in Countdown { left: 10000, name: "no" }
-    sum.fetch_add (u64.from n) .Relaxed
-    letters.fetch_add text.len .Relaxed
+    _ = sum.fetch_add (u64.from n) .Relaxed
+    _ = letters.fetch_add text.len .Relaxed
   print "#{sum.load .Relaxed} #{letters.load .Relaxed}"
 
   // Many short loops share the same threads.
@@ -28,5 +28,5 @@ let main () =
   let pairs: Atomic<u32> = Atomic.new 0
   par for y in 0..20
     par for _ in Countdown { left: y, name: "" }
-      pairs.fetch_add 1 .Relaxed
+      _ = pairs.fetch_add 1 .Relaxed
   print "#{pairs.load .Relaxed}"

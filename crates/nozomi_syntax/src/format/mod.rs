@@ -72,6 +72,7 @@ const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("box_new_removal", box_new_removal),
     ("atom_paren_removal", atom_paren_removal),
     ("unless_removal", unless_removal),
+    ("discard_spelling", discard_spelling),
     ("match_borrow_removal", match_borrow_removal),
     ("closure_canonicalization", closure_canonicalization),
     ("wrapping_op_removal", wrapping_op_removal),

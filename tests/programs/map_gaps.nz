@@ -9,11 +9,11 @@ let main () =
   for i in 0..count
     map["k#{i}"] = i
   for i in 0..count
-    if i % 3 != 1 then map.remove "k#{i}"
+    if i % 3 != 1 then _ = map.remove "k#{i}"
   show "every third" map
   let mut copy = map.clone
   for i in 0..6
-    copy.insert "n#{i}" i
+    _ = copy.insert "n#{i}" i
   show "a copy" copy
   show "the first" map
   for key in copy.keys
@@ -32,7 +32,7 @@ let main () =
     if i >= 100 then sum += (last.remove (i - 100)).unwrap_or 0
   print "#{last.len} #{sum} #{last.keys.first:?} #{last.keys.last:?}"
   for i in 0..count * 250
-    last.remove i
+    _ = last.remove i
   print "#{last.is_empty} #{last:?}"
   last[7] += 7
   print "#{last:?}"

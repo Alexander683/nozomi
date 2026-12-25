@@ -2,5 +2,5 @@ let main () =
   let small: Atomic<u8> = Atomic.new 0
   let items: Range<u32> = 0..300
   par for _ in items
-    small.fetch_add 1 .Relaxed
+    _ = small.fetch_add 1 .Relaxed
   print "#{small.load .Relaxed}"
