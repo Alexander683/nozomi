@@ -128,7 +128,7 @@ impl<'a> Lowerer<'a> {
         let check::Ty::Fn(ps, _) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
         self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
         let tys = ps.iter().map(|p| self.ty(&p.ty)).collect();
-        self.instance(def, self_name, None, tys, None);
+        self.instance(def, self_name.map(Owner::from), None, tys, None);
     }
 
     /// The one method of `impl Drop for …`, or of `Clone`, `Eq` or `Ord`.
@@ -136,7 +136,7 @@ impl<'a> Lowerer<'a> {
         let Ty::Named(n, _) = ty else { return None };
         let def = self.t.methods.get(n)?.iter().find(|m| m.1.as_deref() == Some(tr))?.0;
         let actual = vec![ty.clone(); 1 + def.params.len()];
-        Some(self.instance(def, Some(n.clone()), None, actual, None).0)
+        Some(self.instance(def, Some(n.clone().into()), None, actual, None).0)
     }
 
     /// The methods of the types in `std/core/vector.nz` and
@@ -154,7 +154,7 @@ impl<'a> Lowerer<'a> {
         let check::Ty::Fn(ps, r) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
         let actual = ps.iter().map(|p| self.ty_with(&p.ty, &any)).collect();
         let ret = self.ty_with(&r, &any);
-        self.instance(def, Some(tn), None, actual, Some(&ret)).0
+        self.instance(def, Some(tn.into()), None, actual, Some(&ret)).0
     }
     /// The type parameters of an instance, with their bounds.
     fn generics(&self, actual: &[Ty], ret: &Ty, subst: &Subst) -> Vec<(String, Vec<String>)> {
@@ -175,7 +175,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn instance(
         &mut self,
         def: &'a FnDef,
-        self_name: Option<String>,
+        of: Option<Owner>,
         local: Option<&LocalFn<'a>>,
         actual: Vec<Ty>,
         hint: Option<&Ty>,
@@ -185,6 +185,11 @@ impl<'a> Lowerer<'a> {
         // A local function shares the type arguments of the function around it.
         let mut subst = if local.is_some() { self.cx.subst.clone() } else { Subst::default() };
         let mut actual: Vec<Ty> = actual.iter().map(|t| t.strip().clone()).collect();
+        if let (Some(own), Some(ty)) =
+            (self.t.self_types.get(&(def as *const _)), of.as_ref().and_then(|of| of.ty.as_ref()))
+        {
+            self.learn(own, ty, &mut subst);
+        }
         // `(key: &T -> K)`: the function is lent its arguments.
         let first = def.receiver.is_some() as usize;
         for (p, a) in def.params.iter().zip(actual.iter_mut().skip(first)) {
@@ -217,7 +222,11 @@ impl<'a> Lowerer<'a> {
             }
         }
         let ret = self.ty_with(r, &subst);
-        let key: Key = (def, actual.clone(), ret.clone());
+        // A function without `self` can ask its type for more than it takes and
+        // returns: `T.zero`.
+        let own_type = self.t.self_types.get(&(def as *const _)).cloned().map(|t| self.ty_with(&t, &subst));
+        let key: Key = (def, actual.clone(), ret.clone(), own_type);
+        let self_name = of.map(|of| of.name);
         // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
         let promised = self.t.promised.get(&(def as *const _)).copied();
         let ret = match def.ret.as_ref().or(promised.map(|v| &v.ret).filter(|t| has_borrow(t))) {

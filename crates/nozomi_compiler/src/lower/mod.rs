@@ -53,7 +53,27 @@ enum Mode {
     Own,
 }
 
-type Key = (*const FnDef, Vec<Ty>, Ty);
+type Key = (*const FnDef, Vec<Ty>, Ty, Option<Ty>);
+
+/// Whose method it is: the name of the type, and the type itself where only
+/// the call knows it, as in `T.zero`.
+#[derive(Clone)]
+struct Owner {
+    name: String,
+    ty: Option<Ty>,
+}
+
+impl From<&str> for Owner {
+    fn from(name: &str) -> Owner {
+        Owner { name: name.into(), ty: None }
+    }
+}
+
+impl From<String> for Owner {
+    fn from(name: String) -> Owner {
+        Owner { name, ty: None }
+    }
+}
 
 #[derive(Clone)]
 struct Var {

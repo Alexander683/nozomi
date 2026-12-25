@@ -1,6 +1,6 @@
 /// `items[0]` is the largest. The children of the item at `i` are at
 /// `2 * i + 1` and `2 * i + 2`, and are never larger than it.
-struct Heap<T>
+struct Heap<T> deriving Default
   items: Vector<T>
 
 impl<T: Ord> Heap<T>

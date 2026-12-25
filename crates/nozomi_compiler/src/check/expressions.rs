@@ -77,8 +77,12 @@ impl<'a> Checker<'a> {
                 if let ExprKind::Name(tn) = &base.kind {
                     // `Rust.shapes.Meters` is a function too.
                     let shadowed = self.lookup(tn).is_some() && !tn.starts_with("Rust.");
+                    let param = self.generics.iter().rev().find_map(|g| g.get(tn)).filter(|_| !shadowed);
+                    if let Some(t) = param.cloned() {
+                        return self.of_param(&t, name, &base.span, span);
+                    }
                     if !shadowed && self.is_type_name(tn) {
-                        return self.associated(tn, name, span);
+                        return self.associated(tn, name, &base.span, span);
                     }
                 }
                 let bt = if changes_in_place(name) { self.entry(base) } else { self.infer(base) };

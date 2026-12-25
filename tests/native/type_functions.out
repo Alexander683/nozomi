@@ -1,0 +1,16 @@
+cat cat
+dog dog
+""
+bag of dog bag of dog
+bag of cat bag of cat
+bag of bag of cat bag of bag of cat
+[Point { x: 0, y: 0.0 }, Point { x: 0, y: 0.0 }]
+[Big { item: 0, many: [], point: Point { x: 0, y: 0.0 }, level: Low, text: "", row: [], found: None, both: (0, false), map: {}, letter: '\0' }]
+Sack { items: [] }
+[(0, ("", [])), (0, ("", []))]
+6
+Sack { items: [Sack { items: [0, 0] }, Sack { items: [0, 0] }] }
+Sack { items: [Point { x: 3, y: 2.0 }] }
+(Point { x: 0, y: 1.0 }, Point { x: 7, y: 2.0 })
+0 "" Point { x: 0, y: 0.0 } 0.0
+[None]

@@ -54,6 +54,41 @@ fn traits_of(b: &Bound) -> String {
     let traits = b.traits.iter().enumerate();
     traits.map(|(i, tr)| if i == 0 { format!("{tr}{items}") } else { tr.clone() }).collect::<Vec<_>>().join(" + ")
 }
+
+/// What `struct Point deriving Default` stands for:
+/// `let default () = Self { x: i32.default }`.
+fn default_impl(s: &StructDef) -> String {
+    let fields: Vec<String> = s.fields.iter().map(|(name, ty)| format!("{name}: {}", default_of(ty))).collect();
+    let needed = |g: &String| s.fields.iter().any(|(_, ty)| needs_default_of(ty, g));
+    let bounds: Vec<String> = s.generics.iter().filter(|g| needed(g)).map(|g| format!("{g}: Default")).collect();
+    let bounds = if bounds.is_empty() { String::new() } else { format!("<{}>", bounds.join(", ")) };
+    let of = if s.generics.is_empty() { String::new() } else { format!("<{}>", s.generics.join(", ")) };
+    format!("impl{bounds} Default for {}{of}\n  let default () = Self {{ {} }}\n", s.name, fields.join(", "))
+}
+
+fn default_of(ty: &Type) -> String {
+    match ty {
+        Type::Path { segments, .. } => format!("{}.default", segments.join(".")),
+        Type::Option(_) => "None".into(),
+        Type::Array { .. } | Type::Slice(_) => "[]".into(),
+        Type::Tuple(ts) => format!("({})", ts.iter().map(default_of).collect::<Vec<_>>().join(", ")),
+        // The checker says that these have none.
+        _ => "()".into(),
+    }
+}
+
+/// Does a default of this type hold a default `param`?
+fn needs_default_of(ty: &Type, param: &str) -> bool {
+    match ty {
+        Type::Path { segments, args } => {
+            let is_empty = matches!(segments[0].as_str(), "Vector" | "Map" | "Option");
+            segments[0] == param || !is_empty && args.iter().any(|t| needs_default_of(t, param))
+        }
+        Type::Tuple(ts) => ts.iter().any(|t| needs_default_of(t, param)),
+        _ => false,
+    }
+}
+
 fn has_own_from(items: &[Stmt], of: &str) -> bool {
     let impls = items.iter().filter_map(|i| if let Stmt::Impl(i) = i { Some(i) } else { None });
     let own = impls.filter(|i| i.trait_name.is_none() && crate::eval::type_last_name(&i.ty).as_deref() == Some(of));
@@ -130,7 +165,7 @@ fn has(items: &[Stmt], ty: &Type, generics: &[String], tr: &str, depth: usize) -
                 "Map" => !matches!(tr, "Copy" | "Ord" | "Hash") && all(args),
                 "Option" | "Result" => all(args),
                 _ => items.iter().any(|item| match item {
-                    Stmt::Struct(s) if s.name == name && s.is_distinct => {
+                    Stmt::Struct(s) if s.name == name && s.is_distinct && tr != "Default" => {
                         has(items, &s.fields[0].1, &s.generics, tr, depth + 1)
                     }
                     Stmt::Struct(StructDef { name: n, deriving, .. })
@@ -174,6 +209,12 @@ impl Linker {
                 "impl{bounds} Eq for {}\n  let eq &self other = (self.cmp other) == 0\n",
                 crate::print::ty(ty)
             ));
+        }
+        for item in items.iter() {
+            let Stmt::Struct(s) = item else { continue };
+            if s.deriving.iter().any(|d| d == "Default") {
+                text.push_str(&default_impl(s));
+            }
         }
         for s in wrappers(items) {
             if has_own_from(items, &s.name) {

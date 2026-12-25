@@ -75,7 +75,7 @@ fn refs_block(stmts: &[Stmt], names: &mut Vec<String>, members: &mut Vec<String>
 }
 
 /// Names and member names an expression mentions, for the call graph.
-pub(super) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<String>) {
+pub(crate) fn refs_expr(e: &Expr, names: &mut Vec<String>, members: &mut Vec<String>) {
     match &e.kind {
         ExprKind::Name(n) => names.push(n.clone()),
         ExprKind::Field(a, m) => {

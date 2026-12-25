@@ -323,7 +323,7 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.own_as(x, t)
                 };
-                let (name, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.clone()], None);
+                let (name, _, ret) = self.instance(def, Some(n.clone().into()), None, vec![t.clone()], None);
                 let Ty::Option(item) = ret else { return };
                 (Iter::User(x, name), *item)
             }

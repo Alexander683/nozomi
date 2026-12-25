@@ -1,4 +1,4 @@
-struct Set<T>
+struct Set<T> deriving Default
   items: Map<T, ()>
 
 struct SetItems<T>

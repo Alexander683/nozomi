@@ -1,7 +1,7 @@
 /// A B-tree. The keys of a node are in order, and a node that isn't a leaf has
 /// one more node than keys: the first for what comes before its first key, the
 /// next for what comes between that and the second, and so on.
-struct Node<K, V> deriving Clone
+struct Node<K, V> deriving Clone, Default
   keys: Vector<K>
   values: Vector<V>
   nodes: Vector<Node<K, V>>
@@ -10,7 +10,7 @@ struct Node<K, V> deriving Clone
 const FEWEST: usize = 10
 const MOST: usize = 31
 
-struct SortedMap<K, V> deriving Clone
+struct SortedMap<K, V> deriving Clone, Default
   root: Node<K, V>
   count: usize
 

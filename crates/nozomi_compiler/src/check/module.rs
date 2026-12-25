@@ -117,6 +117,10 @@ impl<'a> Checker<'a> {
                 let e = self.error("unsupported", span, format!("`{tr}` can't be derived"));
                 e.help = Some(format!("a type can derive {}", list(&DERIVABLE)));
             }
+            if matches!(item, Stmt::Enum(_)) && deriving.iter().any(|tr| *tr == "Default") {
+                let e = self.error("unsupported", span, format!("the enum `{name}` can't derive `Default`"));
+                e.help = Some(format!("say which variant it is: `impl Default for {name}` with `let default () = …`"));
+            }
             let params = generics.iter().map(|g| (g.clone(), Ty::Error)).collect();
             for t in types {
                 let ty = self.conv_type(t, &params, span);
@@ -137,11 +141,15 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         // A borrow can be copied, whatever it points to.
-        let is_borrow = |tr: &str| matches!(tr, "Copy" | "Clone") && crate::lower::has_borrow(t);
-        let lacks = |tr: &&&String| !is_borrow(tr) && self.implements(ty, tr) == Some(false);
-        let missing: Vec<String> = deriving.iter().filter(lacks).map(|tr| format!("`{tr}`")).collect();
+        let has = |tr: &str| match tr {
+            "Copy" | "Clone" if crate::lower::has_borrow(t) => true,
+            "Default" if matches!(t, Type::Ref { .. } | Type::Ptr { .. }) => false,
+            _ => self.implements(ty, tr) != Some(false),
+        };
+        let missing: Vec<String> = deriving.iter().filter(|tr| !has(tr)).map(|tr| format!("`{tr}`")).collect();
         if !missing.is_empty() {
-            let (part, missing) = (self.show(ty), list(&missing));
+            let part = if let Type::Ref { .. } = t { crate::print::ty(t) } else { self.show(ty) };
+            let missing = list(&missing);
             self.error("missing-impl", span, format!("`{name}` can't derive {missing}, which `{part}` lacks"));
         }
     }
@@ -197,6 +205,9 @@ impl<'a> Checker<'a> {
             self.self_ty.push(st.clone());
             let outer = if let NodeId::Method(i) = n { self.impl_params(i) } else { HashMap::new() };
             let t = self.def_mono_type(def, outer);
+            if def.receiver.is_none() && !matches!(n, NodeId::Free(_)) {
+                self.self_types.insert(def, st.clone());
+            }
             // A `val` line fixes the type: a top-level one for a
             // function, the trait's for a method of a trait impl or a
             // default method.
@@ -294,7 +305,7 @@ impl<'a> Checker<'a> {
                         })
                         .collect();
                     self.enums.insert(e.name.clone(), EnumInfo { params: e.generics.clone(), variants });
-                    self.impls.entry(e.name.clone()).or_default().extend(e.deriving.iter().cloned());
+                    self.impls.entry(e.name.clone()).or_default().extend(derived(&e.deriving));
                 }
                 Stmt::Trait(t) => {
                     let mut info =
@@ -320,7 +331,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
             if let Stmt::Struct(s) = item {
-                self.impls.entry(s.name.clone()).or_default().extend(s.deriving.iter().cloned());
+                self.impls.entry(s.name.clone()).or_default().extend(derived(&s.deriving));
             }
         }
         for item in items {
@@ -436,16 +447,33 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A method found through a trait's `val` line, on a receiver of type
-    /// `recv`.
-    pub(super) fn val_member(&mut self, v: &'a ValDef, recv: &Ty, span: &Span) -> Ty {
+    /// A function without `self` that a trait's `val` line gives the type `of`.
+    pub(super) fn val_function(&mut self, v: &'a ValDef, of: &Ty, span: &Span) -> Ty {
+        if v.receiver.is_some() {
+            self.error("type-mismatch", span, format!("`{}` has a `self`: call it on a value", v.name));
+            return Ty::Error;
+        }
+        let t = self.val_of(v, of, span);
+        if matches!(&t, Ty::Fn(params, _) if params.is_empty()) {
+            return self.call(&t, vec![], span);
+        }
+        t
+    }
+
+    /// The type of a trait's `val` line for the type `of`.
+    fn val_of(&mut self, v: &'a ValDef, of: &Ty, span: &Span) -> Ty {
         let before = self.params.len() as u32;
-        let t = self.val_type(v, Some(recv.clone()));
+        let t = self.val_type(v, Some(of.clone()));
         // Not a `T.Item` of the receiver, which is what it is there.
         let is_own = |p: &u32| self.params[*p as usize].of.as_ref().is_none_or(|(of, _)| *of >= before);
         let own: Vec<u32> = (before..self.params.len() as u32).filter(is_own).collect();
-        let t = self.instantiate(&Scheme { vars: vec![], params: own, ty: t }, span);
-        let Ty::Fn(params, ret) = t else { return Ty::Error };
+        self.instantiate(&Scheme { vars: vec![], params: own, ty: t }, span)
+    }
+
+    /// A method found through a trait's `val` line, on a receiver of type
+    /// `recv`.
+    pub(super) fn val_member(&mut self, v: &'a ValDef, recv: &Ty, span: &Span) -> Ty {
+        let Ty::Fn(params, ret) = self.val_of(v, recv, span) else { return Ty::Error };
         if v.receiver.is_none() {
             self.error("type-mismatch", span, format!("`{}` has no `self`: call it on the type", v.name));
             return Ty::Error;
@@ -459,7 +487,7 @@ impl<'a> Checker<'a> {
 
     /// A trait that only an `impl` gives a type.
     fn is_own_trait(&self, tr: &str) -> bool {
-        self.traits.contains_key(tr) && !matches!(tr, "Eq" | "Ord")
+        self.traits.contains_key(tr) && !matches!(tr, "Eq" | "Ord" | "Default")
     }
 
     /// Whether `ty` implements trait `tr`: None while the type is unknown.
@@ -544,6 +572,7 @@ impl<'a> Checker<'a> {
                     Some(tr != "Copy")
                 } else if matches!(n, "Vector" | "Map" | "Option" | "Result" | "Range") {
                     match tr {
+                        "Default" => Some(!matches!(n, "Result" | "Range")),
                         "Display" => Some(false),
                         "Copy" if matches!(n, "Vector" | "Map") => Some(false),
                         "Ord" | "Hash" if n == "Map" => Some(false),
@@ -616,6 +645,9 @@ impl<'a> Checker<'a> {
                 format!("`{t}` doesn't implement `{tr}`, which this call needs (`{pname}: {tr}`)"),
             );
             e.help = match user {
+                Some((kind, n)) if kind == "struct" && DERIVABLE.contains(&tr) => {
+                    Some(format!("derive it: `struct {n} deriving {tr}`"))
+                }
                 Some((_, n)) => Some(format!("add `impl {tr} for {n}`")),
                 None if is_float && tr == "Ord" => Some(FLOAT_ORDER.into()),
                 None => None,
@@ -905,6 +937,11 @@ fn elsewhere(name: &str) -> Option<&'static str> {
         "void" | "unit" => "()",
         _ => return None,
     })
+}
+
+/// The linker writes an `impl Default`, so that one isn't derived any more.
+fn derived(deriving: &[String]) -> impl Iterator<Item = String> + '_ {
+    deriving.iter().filter(|tr| *tr != "Default").cloned()
 }
 
 /// `Eq, Ord and Hash`

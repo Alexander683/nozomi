@@ -1,6 +1,6 @@
 /// Two Vectors, floor to floor: the first item is the last one of `front`,
 /// so both ends grow and shrink at the end of a Vector.
-struct Deque<T>
+struct Deque<T> deriving Default
   front: Vector<T>
   back: Vector<T>
 

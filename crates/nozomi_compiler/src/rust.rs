@@ -1501,6 +1501,10 @@ impl{args} nz::Show for {name}{args} {{
                 }
                 put!(self, "nz::{n}(whole) }}");
             }
+            "default" => {
+                let ty = self.ty(&e.ty);
+                put!(self, "nz::default::<{ty}>()");
+            }
             "float.from" => {
                 let ty = self.ty(&e.ty);
                 put!(self, "(nz::Number::to_f64(");
