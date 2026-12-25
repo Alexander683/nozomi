@@ -52,7 +52,7 @@ let main () =
   for n in from..=8
     total += n
   par for n in from..8
-    _ = n
+    _ = n + 1
   print total
 
   // The largest `u64` was too large for `nozomi run`.

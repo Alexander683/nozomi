@@ -47,6 +47,13 @@ fn wrappers(items: &[Stmt]) -> impl Iterator<Item = &StructDef> {
     items.iter().filter_map(|i| if let Stmt::Struct(s) = i { s.is_distinct.then_some(s) } else { None })
 }
 
+/// `Container<Item = u32> + Eq`
+fn traits_of(b: &Bound) -> String {
+    let items: Vec<String> = b.items.iter().map(|(name, ty)| format!("{name} = {}", crate::print::ty(ty))).collect();
+    let items = if items.is_empty() { String::new() } else { format!("<{}>", items.join(", ")) };
+    let traits = b.traits.iter().enumerate();
+    traits.map(|(i, tr)| if i == 0 { format!("{tr}{items}") } else { tr.clone() }).collect::<Vec<_>>().join(" + ")
+}
 fn has_own_from(items: &[Stmt], of: &str) -> bool {
     let impls = items.iter().filter_map(|i| if let Stmt::Impl(i) = i { Some(i) } else { None });
     let own = impls.filter(|i| i.trait_name.is_none() && crate::eval::type_last_name(&i.ty).as_deref() == Some(of));
@@ -161,7 +168,7 @@ impl Linker {
             if is_by_hand(&by_hand, &name, "Eq") || items.iter().any(derives) {
                 continue;
             }
-            let bounds: Vec<String> = bounds.iter().map(|b| format!("{}: {}", b.param, b.traits.join(" + "))).collect();
+            let bounds: Vec<String> = bounds.iter().map(|b| format!("{}: {}", b.param, traits_of(b))).collect();
             let bounds = if bounds.is_empty() { String::new() } else { format!("<{}>", bounds.join(", ")) };
             text.push_str(&format!(
                 "impl{bounds} Eq for {}\n  let eq &self other = (self.cmp other) == 0\n",

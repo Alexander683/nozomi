@@ -527,6 +527,8 @@ const ZERO_ARG: &[&str] = &[
     "res.is_err",
     "res.unwrap",
     "range.len",
+    "range.collect",
+    "range.iter",
     "range.sum",
     "range.enumerate",
     "range.count",
@@ -959,6 +961,7 @@ pub fn call<'a>(
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.collect" | "list.iter" => Ok(r),
+        "range.collect" | "range.iter" => Ok(Value::Steps(Steps::of(&r, span)?)),
         "list.len" => match &r {
             Value::List(l) => Ok(Value::Int(l.borrow().len() as i64)),
             _ => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),

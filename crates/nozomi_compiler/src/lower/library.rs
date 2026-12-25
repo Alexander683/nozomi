@@ -302,6 +302,7 @@ impl<'a> Lowerer<'a> {
         let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
         let range = matches!(recv.ty.strip(), Ty::Range(_));
         match name {
+            "iter" | "collect" if range => return collect(self.items(recv, &t).0),
             "iter" | "collect" => return recv,
             "len" | "count" if Self::one_by_one(&recv).is_some() => {
                 return std("items.count", vec![Self::one_by_one(&recv).unwrap()], ty);
@@ -529,7 +530,7 @@ impl<'a> Lowerer<'a> {
             return (ex(Kind::Std("items.range", vec![r]), vector(t.clone()), &span), t.clone());
         }
         let recv = lazy(recv);
-        if is_lazy(&recv) {
+        if is_lazy(&recv) || matches!(recv.kind, Kind::Std("items.range", _)) {
             return (recv, t.clone());
         }
         let owned = !is_place(&recv) && matches!(recv.ty, Ty::Vector(_));

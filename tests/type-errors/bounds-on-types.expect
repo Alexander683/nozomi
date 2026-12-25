@@ -1,0 +1,2 @@
+error[syntax]: a type has no bounds: write `S: Shape` on its `impl`
+error[syntax]: a type has no bounds: write `T: Eq` on its `impl`

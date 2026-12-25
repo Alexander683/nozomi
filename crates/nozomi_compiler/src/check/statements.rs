@@ -3,6 +3,21 @@
 use super::*;
 
 impl<'a> Checker<'a> {
+    /// A variable or a field, and not a method without arguments.
+    fn is_plain_place(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(n) => self.lookup(n).is_some_and(|b| !b.auto_call && !matches!(b.scheme.ty, Ty::Fn(..))),
+            ExprKind::Field(base, field) if self.is_plain_place(base) => {
+                let ExprKind::Name(n) = &base.kind else { return false };
+                let Some(Ty::Con(of, _)) = self.lookup(n).map(|b| b.scheme.ty.clone()).map(|t| self.resolve(&t)) else {
+                    return false;
+                };
+                self.structs.get(&of).is_some_and(|s| s.fields.iter().any(|f| f.0 == *field))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn stmt(&mut self, s: &'a Stmt) {
         match s {
             Stmt::Let { pat, ty, value, else_, span } => {
@@ -10,6 +25,10 @@ impl<'a> Checker<'a> {
                 if let Some(t) = ty {
                     let at = self.conv_type(t, &HashMap::new(), &pat.span);
                     self.expect(&at, &vt, &value.span);
+                }
+                if matches!(pat.kind, PatKind::Wild) && self.is_plain_place(value) {
+                    let e = self.error("unused-result", span, "this does nothing: `_ =` is for what a call gives");
+                    e.help = Some("leave it out, or end the value early with `drop`".into());
                 }
                 // `_ = f x` has no place for a type.
                 if span.start < pat.span.start {

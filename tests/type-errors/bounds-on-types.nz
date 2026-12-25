@@ -1,0 +1,12 @@
+trait Shape
+  val area : &self -> f64
+
+struct Two<S: Shape>
+  first: S
+  second: S
+
+enum Maybe<T: Eq + Shape>
+  | Yes T
+  | No
+
+let main () = print "a"
