@@ -692,7 +692,8 @@ names the fields: `val note : &mut self { log } -> String -> ()`.
 no `use`. `Deque`, `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust
 crate, list it under `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
-a number in it: `Matrix<f64, 2, 3>`.
+a number in it: `Matrix<f64, 2, 3>`. Call a function through the name that says the
+most, `Matrix3.identity`, or annotate the result, so that all of its type is known.
 
 A Rust derive is written by its path, with no `use`:
 `struct User deriving Rust.serde.Serialize, Rust.serde.Deserialize`. Then

@@ -46,7 +46,11 @@ impl<'a> Checker<'a> {
                         while args.len() < n {
                             args.push(self.fresh(Kind::Any, span));
                         }
-                        Ty::Con(name, args)
+                        let t = Ty::Con(name, args);
+                        if self.is_scheme {
+                            return t;
+                        }
+                        self.with_families(t, span)
                     }
                 }
             }
@@ -248,12 +252,14 @@ impl<'a> Checker<'a> {
                 self.scopes[0].insert(name.clone(), Binding { scheme: Scheme::mono(vt), auto_call: false });
             }
         }
+        self.read_families(&file.families);
         // Function nodes: free functions and methods, callees first (D211).
         let mut nodes: Vec<NodeId> = (0..self.free_fns.len()).map(NodeId::Free).collect();
         nodes.extend((0..self.method_defs.len()).map(NodeId::Method));
         nodes.extend((0..self.default_defs.len()).map(NodeId::Default));
         for &n in &nodes {
             let def = self.node_def(n);
+            self.is_scheme = is_foreign(def);
             let st = self.node_self_ty(n, &def.span);
             self.self_ty.push(st.clone());
             let outer = if let NodeId::Method(i) = n { self.impl_params(i) } else { HashMap::new() };
@@ -280,6 +286,7 @@ impl<'a> Checker<'a> {
             self.self_ty.pop();
             self.node_ty.insert(n, Scheme::mono(t));
         }
+        self.is_scheme = false;
         self.check_impls();
         self.check_field_names(&file.items);
         self.check_endless(&file.items);

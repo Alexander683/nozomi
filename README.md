@@ -252,8 +252,8 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: macros, the attributes of a derive, async functions, and crates that lean on
-  associated types, such as `nalgebra`.
+- **Rust crates**: macros, the attributes of a derive, async functions, and functions whose types
+  use what Rust's own traits say, such as `IntoIterator`'s `IntoIter`.
 - **Nozomi libraries.** There is no package manager for them.
 - **C interop** is designed, but not built.
 - **`Net`** has TCP, but no TLS or HTTP yet, and has never run on Linux.

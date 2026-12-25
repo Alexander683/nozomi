@@ -1,0 +1,7 @@
+use Rust.shapes.grids.Own
+use Rust.shapes.grids.Square
+
+let main () =
+  let open = Own.empty
+  let a: Square<i32> = Square.of [1, 2, 3, 4]
+  let wrong: Vector<i32> = a.turned

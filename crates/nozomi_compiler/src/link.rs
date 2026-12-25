@@ -25,7 +25,9 @@ use crate::dyn_traits;
 use crate::fix::{Applies, Edit, Fix};
 pub use examples::has_examples;
 
-use crate::rust_crates::{is_number, Crates, Derives, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
+use crate::rust_crates::{
+    is_number, written_type, Crates, Derives, Found, Importer, RustFamily, INDEX, INDEX_MUT, NEG, NOT,
+};
 use nozomi_syntax::lexer::{lex, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -240,7 +242,14 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_example
     let mut tests: Vec<Test> = tests.collect();
     tests.sort_by_key(|t| t.span.start);
     let aliased = std::mem::take(&mut l.aliased);
-    let file = File { items, interfaces, library, refused, unnamed, aliased, shapes, tests };
+    let written = |f: &RustFamily| Family {
+        params: f.params.clone(),
+        args: f.args.iter().map(written_type).collect(),
+        is: written_type(&f.is),
+    };
+    let families = &imported.crates.families;
+    let families = families.iter().map(|(name, all)| (name.clone(), all.iter().map(written).collect())).collect();
+    let file = File { items, interfaces, library, refused, unnamed, aliased, shapes, families, tests };
     Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
 }
 
@@ -337,7 +346,7 @@ struct Linker {
     /// `type Row = Vector<u32>`, by the full name.
     aliases: HashMap<String, type_names::Alias>,
     /// See `File`.
-    aliased: HashMap<Span, Type>,
+    aliased: HashMap<Span, (Vec<String>, Type)>,
     /// Those whose meaning is being looked up.
     inside_aliases: Vec<String>,
     /// The text of the methods that `distinct` types get.

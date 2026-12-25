@@ -111,6 +111,12 @@ fn start(e: &mut Expr) -> &mut Expr {
 }
 
 impl<'a> Lowerer<'a> {
+    /// Is this Rust type that Nozomi type, borrowed or not?
+    fn is_type(&mut self, t: &RustTy, is: &Ty, span: &Span) -> bool {
+        // `plain` makes a type part of the program, so only for one that fits.
+        could_be(t, is) && self.plain(t, span) == *is
+    }
+
     /// The Nozomi type for a Rust one, without borrows.
     fn plain(&mut self, t: &RustTy, span: &Span) -> Ty {
         match t {
@@ -141,6 +147,12 @@ impl<'a> Lowerer<'a> {
             RustTy::Twin(t) => {
                 self.need_twin(t);
                 t.clone()
+            }
+            RustTy::Assoc(name, _) => {
+                let name = name.rsplit('.').next().unwrap_or_default();
+                self.error("annotation-needed", span, format!("the `{name}` of this Rust call isn't known")).help =
+                    Some("annotate the binding its result goes into".into());
+                Ty::Unit
             }
             RustTy::Param(p) => {
                 let e = self.error("annotation-needed", span, format!("the type `{p}` of this Rust call isn't known"));
@@ -360,15 +372,16 @@ impl<'a> Lowerer<'a> {
                 learn_lengths(t, e, &f.ret, &mut types);
             }
         }
+        let filled = |t: &RustTy| self.crates.settled(&t.with(&types));
         let path = match &f.path {
             Path::Method(of, tr, name) => {
-                let tr = tr.as_ref().map(|(p, ts)| (p.clone(), ts.iter().map(|t| t.with(&types)).collect()));
-                Path::Method(of.with(&types), tr, name.clone())
+                let tr = tr.as_ref().map(|(p, ts)| (p.clone(), ts.iter().map(|t| filled(t)).collect()));
+                Path::Method(filled(of), tr, name.clone())
             }
             p => p.clone(),
         };
-        let params: Vec<RustTy> = f.params.iter().map(|t| t.with(&types)).collect();
-        let ret = f.ret.with(&types);
+        let params: Vec<RustTy> = f.params.iter().map(filled).collect();
+        let ret = filled(&f.ret);
         let of = if let Path::Method(of, ..) = &path { Some(of) } else { None };
         if let Some(n) = params.iter().chain([&ret]).chain(of).find_map(|t| self.unknown_number(t)) {
             let e = self.error(
@@ -424,11 +437,13 @@ impl<'a> Lowerer<'a> {
     /// `Matrix<f64, 2>`, and of a `Matrix<f64, 3>`.
     fn rust_version(&mut self, n: &str, name: &str, of: &Ty) -> Option<&'a FnDef> {
         let of = Some(self.crates.inside(of)).filter(|_| is_rust(of))?;
-        let mut ms = self.t.methods.get(n)?.iter().map(|m| m.0).filter(|d| is_version_of(&d.name, name));
-        ms.find(|d| {
-            let path = &self.crates.fns[&format!("{n}.{}", d.name)][0].path;
-            matches!(path, Path::Method(is_for, ..) if is_for.covers(&of))
-        })
+        let ms = self.t.methods.get(n)?.iter().map(|m| m.0).filter(|d| is_version_of(&d.name, name));
+        let fits = ms.filter_map(|d| match &self.crates.fns[&format!("{n}.{}", d.name)][0].path {
+            Path::Method(is_for, ..) if is_for.covers(&of) => Some((is_for.params(), d)),
+            _ => None,
+        });
+        // The one that says most about the type, as in the checker.
+        fits.min_by_key(|f| f.0).map(|f| f.1)
     }
 
     /// The method that a Rust trait has for this type of the program.
@@ -442,12 +457,12 @@ impl<'a> Lowerer<'a> {
             self.learn(&ps[0].ty, x.ty.strip(), &mut subst);
             let types = subst.params.iter();
             let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), self.crates.inside(t))).collect();
-            let of = first.with(&types);
+            let of = self.crates.settled(&first.with(&types));
             let known = !of.any(&|t| matches!(t, RustTy::Param(_)));
             // `impl<T> Trait for T` comes after one for exactly this type.
             let any = matches!(&first, RustTy::Param(_))
                 || matches!(&first, RustTy::Ref(_, t) if matches!(**t, RustTy::Param(_)));
-            if known && self.plain(&of, span) == *x.ty.strip() && (best.is_none() || !any) {
+            if known && self.is_type(&of, x.ty.strip(), span) && (best.is_none() || !any) {
                 best = Some(def);
             }
         }
@@ -475,9 +490,9 @@ impl<'a> Lowerer<'a> {
             }
             let types = subst.params.iter();
             let types = types.map(|(id, t)| (self.t.params[*id as usize].0.clone(), self.crates.inside(t))).collect();
-            let params: Vec<RustTy> = f.params.iter().map(|p| p.with(&types)).collect();
+            let params: Vec<RustTy> = f.params.iter().map(|p| self.crates.settled(&p.with(&types))).collect();
             let known = |t: &RustTy| !t.any(&|t| matches!(t, RustTy::Param(_)));
-            let fits = params.iter().zip(args).all(|(p, a)| known(p) && self.plain(p, span) == *a.ty.strip());
+            let fits = params.iter().zip(args).all(|(p, a)| known(p) && self.is_type(p, a.ty.strip(), span));
             if !fits || params.len() != args.len() {
                 continue;
             }
@@ -620,7 +635,7 @@ impl<'a> Lowerer<'a> {
             _ => return None,
         };
         let types = generics.iter().cloned().zip(args.iter().map(|t| self.crates.inside(t))).collect();
-        Some(self.crates.types.get(n)?.fields.get(key)?.with(&types))
+        Some(self.crates.settled(&self.crates.types.get(n)?.fields.get(key)?.with(&types)))
     }
 
     pub(super) fn rust_variants(&mut self, t: &Ty) -> Vec<Variant> {
@@ -953,7 +968,7 @@ impl<'a> Lowerer<'a> {
             .zip(args)
             .filter_map(|(n, t)| if let RustTy::Param(p) = n { Some((p.clone(), self.crates.inside(t))) } else { None })
             .collect();
-        Some(f.ret.with(&types))
+        Some(self.crates.settled(&f.ret.with(&types)))
     }
 
     /// Can a value of this type be copied with `.clone`? Only a Rust type can
@@ -974,5 +989,17 @@ impl<'a> Lowerer<'a> {
             Ty::RefMut(_) => false,
             _ => true,
         }
+    }
+}
+
+/// Can this be that type, judging by the names of Rust's types in it?
+fn could_be(t: &RustTy, is: &Ty) -> bool {
+    match (t, is.strip()) {
+        (RustTy::Ref(_, t) | RustTy::Box(t) | RustTy::Impl(t), is) => could_be(t, is),
+        (RustTy::Named(n, xs), Ty::Named(m, ys)) => {
+            n == m && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| could_be(x, y))
+        }
+        (RustTy::Number(n), Ty::Named(m, _)) => n == m,
+        (t, is) => matches!(t, RustTy::Named(..)) == is_rust(is),
     }
 }

@@ -1,0 +1,35 @@
+use Rust.shapes.Solid
+use Rust.shapes.grids.Column
+use Rust.shapes.grids.Fixed
+use Rust.shapes.grids.Own
+use Rust.shapes.grids.Square
+use Rust.shapes.grids.Table
+use Rust.shapes.grids.count
+
+/// Types that a trait of the crate says: what a grid keeps its items in.
+let corner (g: &Square<i32>) : i32 = g.at 0 0
+
+let main () =
+  let a: Square<i32> = Square.of [1, 2, 3, 4]
+  let b: Square<i32> = Square.of [0, 1, 1, 0]
+  let c = a * b
+  print "#{c.items:?} #{corner &c} #{c.turned.items:?}"
+  let column: Column<i32, 2> = Column.of [5, 6]
+  print "#{column.turned.at 0 1} #{(c * column).items:?}"
+  let wide: Own<f64, Fixed<1>, Fixed<3>> = Own.empty
+  print "#{wide.items:?} #{wide.turned.items.len}"
+
+  // A size that only the value has: another `empty`, and other items.
+  let table: Table<u8> = Table.empty 2 3
+  print "#{table.items:?} #{table.turned.rows:?} #{table.columns:?}"
+
+  // What it is follows from an argument, or from where the result goes.
+  let small: f32 = 7.9
+  print "#{count 2.5 true:?} #{count small true:?} #{count small false:?}"
+  let n: i64? = count 9.9 true
+  print "#{n:?}"
+
+  // `Solid.x` is a function of the type, and `solid.x` is a field behind it.
+  let mut solid = Solid.x
+  solid.x += 1.0
+  print "#{solid.x} #{solid.at:?}"
