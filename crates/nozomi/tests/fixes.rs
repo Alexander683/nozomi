@@ -152,7 +152,9 @@ fn explain_last_shows_the_users_own_code() {
     std::fs::create_dir_all(&home).unwrap();
     let run = |args: &[&str]| {
         let mut nozomi = Command::new(env!("CARGO_BIN_EXE_nozomi"));
-        ["HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"].iter().for_each(|var| drop(nozomi.env(var, &home)));
+        for var in ["HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"] {
+            nozomi.env(var, &home);
+        }
         String::from_utf8(nozomi.args(args).output().unwrap().stdout).unwrap()
     };
     run(&["check", concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/nonex.nz")]);

@@ -779,6 +779,10 @@ pub fn vector_insert<T>(v: &mut Vector<T>, i: usize, x: T, at: &str) {
     super::vector_insert(v, i, x)
 }
 pub fn vector_remove<T>(v: &mut Vector<T>, i: usize, at: &str) -> T { let i = index(i, v.len(), at); super::vector_remove(v, i) }
+pub fn vector_split_off<T>(v: &mut Vector<T>, i: usize, at: &str) -> Vector<T> {
+    if i > v.len() { trap(&format!("index {i} is out of bounds for length {}", v.len()), at) }
+    super::vector_split_off(v, i)
+}
 pub fn vector_slice<T: Copy>(v: &Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
     if r.start > r.end || r.end > v.len() {
         trap(&format!("the range {}..{} is out of bounds for length {}", r.start, r.end, v.len()), at)

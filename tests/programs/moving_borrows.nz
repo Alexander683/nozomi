@@ -1,0 +1,53 @@
+/// Names for a borrow that move along a list.
+struct Node
+  name: String
+  next: Vector<Node>
+
+struct Walk
+  node: &Node
+
+let last (list: &Node) : &String =
+  let mut node = list
+  while !node.next.is_empty
+    node = &node.next[0]
+  &node.name
+
+let rename_last (list: &mut Node) (name: String) =
+  let mut node = &mut list
+  while !node.next.is_empty
+    node = &mut node.next[0]
+  node.name = name
+
+/// The end of the loop is never reached, so it needs no value.
+let find (list: &mut Node) (name: &String) : (&mut String)? =
+  let mut node = &mut list
+  while true
+    return Some &mut node.name if node.name == name
+    return None if node.next.is_empty
+    node = &mut node.next[0]
+
+let longest (names: &Vector<String>) : &String =
+  let mut best = &names[0]
+  for name in names
+    if name.len > best.len then best = name
+  best
+
+/// A parameter isn't moved along: this changes what the caller has.
+let reset (n: &mut u32) (node: &mut Node) =
+  n = 5
+  node = Node { name: "new", next: [] }
+
+let main () =
+  let mut list = Node { name: "a", next: [Node { name: "b", next: [Node { name: "c", next: [] }] }] }
+  print (last list)
+  rename_last (&mut list) "z"
+  print (last list)
+  if let Some name = find (&mut list) "b" then name.push '!'
+  print "#{(find (&mut list) "z").is_some} #{(find (&mut list) "c").is_some}"
+  print (longest ["a", "ccc", "bb"])
+  let mut walk = Walk { node: &list }
+  walk.node = &walk.node.next[0]
+  print walk.node.name
+  let mut n = 1
+  reset (&mut n) (&mut list)
+  print "#{n} #{list.name} #{last &list}"

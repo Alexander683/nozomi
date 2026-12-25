@@ -1,0 +1,19 @@
+/// A queue of 10,000 entries. Each step takes the first one out, adds a later
+/// one, and removes one from between.
+use Nozomi.SortedMap
+
+let main () =
+  let (steps, size): (u64, u64) = (1000000, 10000)
+  let mut state: u64 = 42
+  let mut queue: SortedMap<u64, u64> = SortedMap.new
+  let mut sum: u64 = 0
+  for i in 0..steps
+    state = (state *% 6364136223846793005) +% 1442695040888963407
+    _ = queue.insert (i * 1000 + (state >> 40)) i
+    if i >= size then
+      if let Some (time, value) = queue.pop_first then
+        sum = sum +% (time + value)
+        _ = queue.insert (time + (state >> 41)) value
+      if let Some value = queue.remove (i * 1000) then sum += value
+      if let Some (time, value) = queue.pop_first then sum = sum +% (time *% value)
+  print "#{sum} #{queue.len}"

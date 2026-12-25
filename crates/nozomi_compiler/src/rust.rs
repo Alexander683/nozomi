@@ -525,7 +525,8 @@ impl{args} nz::Show for {name}{args} {{
     /// The type of a parameter, with names for the lifetimes that matter.
     fn param(&self, lending: &Lending, i: usize, t: &Ty) -> String {
         let named = |inside| if is_named(lending, i, inside) { lifetime(i, inside) } else { "'_".into() };
-        self.lasting(t, &named(false), &named(true))
+        let outer = if let Ty::Option(_) = t { named(true) } else { named(false) };
+        self.lasting(t, &outer, &named(true))
     }
     fn returned(&self, f: &Function) -> String {
         if !self.program.holds(&f.ret) {
@@ -703,9 +704,13 @@ impl{args} nz::Show for {name}{args} {{
             }
             Stmt::While(c, b) => {
                 let label = self.fresh("'loop_");
-                put!(self, "{label}: while ");
-                self.expr(c);
-                put!(self, " {{\n");
+                if let Kind::Bool(true) = c.kind {
+                    put!(self, "{label}: loop {{\n");
+                } else {
+                    put!(self, "{label}: while ");
+                    self.expr(c);
+                    put!(self, " {{\n");
+                }
                 self.loops.push(label);
                 self.expr(b);
                 self.loops.pop();
@@ -1507,6 +1512,7 @@ impl{args} nz::Show for {name}{args} {{
             }
             "items.owned" => self.method(&xs[0], ".into_iter()"),
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
+            "option.lent" => self.method(&xs[0], ".as_ref()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),
             "items.range" => self.method(&xs[0], ".iter()"),
             _ => {
@@ -1524,6 +1530,7 @@ impl{args} nz::Show for {name}{args} {{
                     "debug_check"
                         | "vector.insert"
                         | "vector.remove"
+                        | "vector.split_off"
                         | "vector.slice"
                         | "vector.slice_from"
                         | "vector.append"

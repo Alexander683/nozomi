@@ -13,7 +13,7 @@ impl<'a> Lowerer<'a> {
             (Type::Ref { mutable: true, inner }, t) => Ty::RefMut(bx(self.with_borrows(inner, t))),
             (Type::Ref { inner, .. }, t) => {
                 let t = self.with_borrows(inner, t);
-                self.lent_or_none(t, inner)
+                self.lent(t)
             }
             (Type::Option(t), Ty::Option(ty)) => Ty::Option(bx(self.with_borrows(t, *ty))),
             (Type::Array { elem, .. } | Type::Slice(elem), Ty::Vector(ty)) => {
@@ -39,14 +39,7 @@ impl<'a> Lowerer<'a> {
             (_, ty) => ty,
         }
     }
-    /// `&Entry?` is a borrow, or `None`.
-    pub(super) fn lent_or_none(&self, t: Ty, written: &Type) -> Ty {
-        match t {
-            Ty::Option(t) if matches!(written, Type::Option(_)) => Ty::Option(bx(self.lent(*t))),
-            t => self.lent(t),
-        }
-    }
-    fn lent(&self, t: Ty) -> Ty {
+    pub(super) fn lent(&self, t: Ty) -> Ty {
         if self.is_copy(&t) {
             t
         } else {

@@ -1,0 +1,31 @@
+/// `&T?` is an option with a borrow inside. A borrow of an option is `&(T?)`.
+struct Node
+  name: String
+
+let changed (node: &mut Node) : &mut String? = Some &mut node.name
+
+let len_of (name: &String?) : usize = (name.map (fun x -> x.len)).unwrap_or 0
+
+let len_inside (name: &(String?)) : usize =
+  match name with
+    | Some x -> x.len
+    | None -> 0
+
+let clear (name: &mut (String?)) =
+  name = None
+
+let main () =
+  let mut node = Node { name: "a" }
+  if let Some name = changed &mut node then name.push '!'
+  print node.name
+  let mut name = Some "abc"
+  print "#{len_of name} #{len_of None} #{len_inside &name}"
+  if let Some x = name then print (len_of (Some &x))
+  clear &mut name
+  print (len_inside name)
+
+  let mut names: Map<u32, String> = Map.new
+  names[1] = "a"
+  for x in ["a", "b"]
+    print "#{names.get 1 == Some x} #{Some x == names.get 1}"
+  print "#{names.get 1 == Some "a"} #{names.get 1 == names.get 2}"

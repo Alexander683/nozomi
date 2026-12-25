@@ -35,6 +35,7 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),
+    ("SortedMap", false, include_str!("../../../std/sorted_map.nz"), include_str!("../../../std/sorted_map.nzi")),
 ];
 /// Methods the standard library adds to the built-in types. A file is read
 /// when the program uses the name of one of its methods.
@@ -185,6 +186,7 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let interfaces = l.interfaces();
     let library =
         l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).chain(l.written_for_types.clone()).collect();
+    type_names::order_includes_equality(&mut items);
     type_names::take_over_traits(&mut items);
     l.script(&mut items);
     match dyn_traits::impls(&items, &l.dyns) {

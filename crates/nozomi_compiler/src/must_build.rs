@@ -12,6 +12,7 @@ const ONLY_BUILT: &[&str] = &["from_mut", "from_ref", "replace", "hash", "eight_
 pub fn must_build(file: &File) -> bool {
     let is_library = |span: &Span| file.library.iter().any(|r| r.contains(&span.start));
     // The types whose values the interpreter shares instead of copying.
+    let mut lends: HashSet<&str> = HashSet::new();
     let mut shared: HashSet<&str> = HashSet::from(["Vector", "Map", "String"]);
     for item in &file.items {
         if let Stmt::Struct(s) = item {
@@ -19,6 +20,25 @@ pub fn must_build(file: &File) -> bool {
                 shared.insert(&s.name);
             }
         }
+    }
+    // A method of the library that gives a `&mut` to a value of the program.
+    let library_fns = file.items.iter().filter_map(|item| match item {
+        Stmt::Impl(d) if is_library(&d.span) => Some(&d.items),
+        _ => None,
+    });
+    for item in library_fns.flatten() {
+        let Stmt::Fns { fns, .. } = item else { continue };
+        lends.extend(
+            fns.iter().filter(|f| f.ret.as_ref().is_some_and(|t| lends_a_copy(t, &shared))).map(|f| f.name.as_str()),
+        );
+    }
+    let uses_one = |item: &Stmt| {
+        let (mut names, mut members) = (Vec::new(), Vec::new());
+        refs_stmt(item, &mut names, &mut members);
+        members.iter().any(|m| lends.contains(m.as_str()))
+    };
+    if file.items.iter().filter(|i| !is_library(&crate::link::stmt_span(i))).any(uses_one) {
+        return true;
     }
     file.items.iter().any(|item| match item {
         Stmt::Impl(d) if !is_library(&d.span) => {

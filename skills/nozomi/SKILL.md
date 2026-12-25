@@ -421,10 +421,10 @@ let main () =
 Everything in it is public, unless there is a `shapes.nzi` with the public
 types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 
-`Set`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`, `Heap` and
-`Block` do: `use Nozomi.Heap`. For a Rust crate, list it under `[rust]` in
-`package.toml`, and write `use Rust.regex.Regex`. Rust's own library is there
-without that, as in `use Rust.std.time.Instant`.
+`Set`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`, `Heap`,
+`SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
+`[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
+is there without that, as in `use Rust.std.time.Instant`.
 
 ## Library
 
@@ -434,8 +434,9 @@ value is marked with `!`, which isn't part of its name.
 | Type | What it has |
 | --- | --- |
 | `String` | `len` (bytes), `is_empty`, `trim`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
-| `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `xs[2..]`, `xs[..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `extend ys`!, `clear`!, `truncate n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `sort_with order`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `min_with order`, `max_with order`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
+| `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `xs[2..]`, `xs[..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `extend ys`!, `clear`!, `truncate n`!, `split_off n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `sort_with order`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `min_with order`, `max_with order`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
 | `Map<K, V>` | `len`, `is_empty`, `get k`, `contains_key k`, `insert k v`!, `remove k`!, `keys`, `values`, `to_vector`, `top n`, `retain f`!, `clear`!. It keeps the order in which things were added |
+| `SortedMap<K, V>` | What a Map has up to `remove`, and `first`, `last`, `pop_first`!, `pop_last`!, `before k`, `after k`, `starting k`, `between k l`. It keeps its keys in order |
 | `Set<T>` | `from xs`, `len`, `contains x`, `insert x`!, `remove x`!, `union s`, `intersection s`, `difference s`, `to_vector` |
 | `Option<T>` | `is_some`, `is_none`, `unwrap`, `unwrap_or x`, `unwrap_or_else f`, `expect why`, `map f`, `and_then f`, `or other`, `ok_or error` |
 | `Result<T, E>` | `is_ok`, `is_err`, `unwrap`, `unwrap_or x`, `expect why`, `map f`, `map_err f` |
@@ -445,7 +446,7 @@ value is marked with `!`, which isn't part of its name.
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Deque`, `Heap`, `Json`, `Math`, `Random` or `Set`.
+`Deque`, `Heap`, `Json`, `Math`, `Random`, `Set` or `SortedMap`.
 
 ## Habits That Give Errors
 

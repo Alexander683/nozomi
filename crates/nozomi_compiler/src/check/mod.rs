@@ -364,8 +364,8 @@ pub struct Checker<'a> {
     method_defs: Vec<(String, &'a FnDef, Option<String>)>,
     /// The impl each of them is in.
     method_impls: Vec<&'a ImplDef>,
-    /// The impl's type parameters, as each method sees them.
-    impl_params: HashMap<usize, HashMap<String, Ty>>,
+    /// The type parameters of each impl.
+    impl_params: HashMap<*const ImplDef, HashMap<String, Ty>>,
     node_ty: HashMap<NodeId, Scheme>,
     checked: HashSet<NodeId>,
     deferred: Vec<Deferred>,
@@ -375,6 +375,10 @@ pub struct Checker<'a> {
     /// How many scopes were open where the `par for` around this code
     /// began: names from those scopes are shared between its threads.
     par_depth: usize,
+    /// Does a `break` leave the loop around this code?
+    breaks: bool,
+    /// Does the last `while` only end with a `return`?
+    is_endless: bool,
     /// Inside an `unsafe`.
     trusted: bool,
     interfaces: &'a [Interface],
@@ -492,6 +496,8 @@ impl<'a> Checker<'a> {
             int_ops: Vec::new(),
             variant_enums: HashMap::new(),
             par_depth: 0,
+            breaks: false,
+            is_endless: false,
             trusted: false,
             interfaces: &[],
             library: &[],
@@ -753,7 +759,16 @@ pub fn changes_builtin(ty: &str, name: &str) -> bool {
     match ty {
         "Vector" => matches!(
             name,
-            "push" | "pop" | "insert" | "remove" | "reverse" | "sort" | "sort_by" | "sort_with" | "extend"
+            "push"
+                | "pop"
+                | "insert"
+                | "remove"
+                | "split_off"
+                | "reverse"
+                | "sort"
+                | "sort_by"
+                | "sort_with"
+                | "extend"
         ),
         "Map" => matches!(name, "insert" | "remove"),
         "String" => matches!(name, "push" | "push_str"),

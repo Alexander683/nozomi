@@ -1,0 +1,231 @@
+/// A B-tree. The keys of a node are in order, and a node that isn't a leaf has
+/// one more node than keys: the first for what comes before its first key, the
+/// next for what comes between that and the second, and so on.
+struct Node<K, V> deriving Clone
+  keys: Vector<K>
+  values: Vector<V>
+  nodes: Vector<Node<K, V>>
+
+/// How many keys a node has. The root can have fewer.
+const FEWEST: usize = 10
+const MOST: usize = 31
+
+struct SortedMap<K, V> deriving Clone
+  root: Node<K, V>
+  count: usize
+
+/// Walks from the entry at `at` in `node`. The entries at the places in
+/// `above` come after the ones in `node`, the last first.
+struct SortedItems<K, V>
+  node: &Node<K, V>
+  at: usize
+  above: Vector<(&Node<K, V>, usize)>
+
+struct SortedPart<K, V>
+  items: SortedItems<K, V>
+  end: &K
+
+impl<K: Ord, V> SortedMap<K, V>
+  let new () = Self { root: Node.new, count: 0 }
+
+  let len &self = self.count
+  let is_empty &self = self.count == 0
+
+  let get &self (key: &K) : &V? =
+    let mut node = &self.root
+    while true
+      let place = node.place_of key
+      return Some &node.values[place] if node.has key place
+      return None if node.is_leaf
+      node = &node.nodes[place]
+
+  let get_mut &mut self (key: &K) : &mut V? =
+    let mut node = &mut self.root
+    while true
+      let place = node.place_of key
+      return Some &mut node.values[place] if node.has key place
+      return None if node.is_leaf
+      node = &mut node.nodes[place]
+
+  let contains_key &self (key: &K) = (self.get key).is_some
+
+  let insert &mut self (key: K) (value: V) : V? =
+    let old = self.root.insert key value
+    if old.is_none then self.count += 1
+    if self.root.keys.len > MOST then
+      let full = Intrinsics.replace (&mut self.root) Node.new
+      self.root.nodes.push full
+      self.root.split 0
+    old
+
+  let remove &mut self (key: &K) : V? =
+    let (_, value) = try self.taken (self.root.remove key)
+    Some value
+
+  let pop_first &mut self : (K, V)? =
+    return None if self.is_empty
+    self.taken (Some self.root.take_first)
+
+  let pop_last &mut self : (K, V)? =
+    return None if self.is_empty
+    self.taken (Some self.root.take_last)
+
+  /// Counts an entry that was taken out, and leaves out a root without keys.
+  let taken &mut self (entry: (K, V)?) : (K, V)? =
+    if entry.is_some then self.count -= 1
+    if self.root.keys.is_empty then
+      if let Some node = self.root.nodes.pop then self.root = node
+    entry
+
+  let first &self : (&K, &V)? =
+    let mut items = self.iter
+    items.next
+
+  let last &self : (&K, &V)? =
+    let mut node = &self.root
+    while !node.is_leaf
+      node = &node.nodes[node.nodes.len - 1]
+    return None if node.keys.is_empty
+    Some (node.entry (node.keys.len - 1))
+
+  let before &self (key: &K) : (&K, &V)? =
+    let mut node = &self.root
+    let mut found: (&K, &V)? = None
+    while true
+      let place = node.place_of key
+      if place > 0 then found = Some (node.entry (place - 1))
+      break if node.is_leaf
+      node = &node.nodes[place]
+    found
+
+  let after &self (key: &K) : (&K, &V)? =
+    let mut items = self.starting key
+    let (found, value) = try items.next
+    if found == key then items.next else Some (found, value)
+
+  let iter &self : SortedItems<K, V> =
+    let mut items = SortedItems { node: &self.root, at: 0, above: [] }
+    items.go_down
+    items
+
+  let starting &self (key: &K) : SortedItems<K, V> =
+    let mut items = SortedItems { node: &self.root, at: self.root.place_of key, above: [] }
+    while !(items.node.is_leaf || items.node.has key items.at)
+      let node = &items.node.nodes[items.at]
+      items.above.push (items.node, items.at)
+      items.node = node
+      items.at = node.place_of key
+    items
+
+  let between &self (start: &K) (end: &K) : SortedPart<K, V> = SortedPart { items: self.starting start, end }
+
+impl<K, V> Iterator for SortedItems<K, V>
+  type Item = (&K, &V)
+
+  let next &mut self =
+    while self.at == self.node.keys.len
+      let (node, at) = try self.above.pop
+      self.node = node
+      self.at = at
+    let entry = self.node.entry self.at
+    self.at += 1
+    self.go_down
+    Some entry
+
+impl<K, V> SortedItems<K, V>
+  /// To the first entry of what comes before the one at `at`.
+  let go_down &mut self =
+    while !self.node.is_leaf
+      let node = &self.node.nodes[self.at]
+      self.above.push (self.node, self.at)
+      self.node = node
+      self.at = 0
+
+impl<K: Ord, V> Iterator for SortedPart<K, V>
+  type Item = (&K, &V)
+
+  let next &mut self =
+    let (key, value) = try self.items.next
+    if key < self.end then Some (key, value) else None
+
+impl<K, V> Node<K, V>
+  let new () = Self { keys: [], values: [], nodes: [] }
+
+  let is_leaf &self = self.nodes.is_empty
+  let entry &self (place: usize) : (&K, &V) = (&self.keys[place], &self.values[place])
+
+  /// Moves the entry in the middle of the node at `place` up into this one,
+  /// and what comes after it into a new node.
+  let split &mut self (place: usize) =
+    let full = &mut self.nodes[place]
+    let half = full.keys.len / 2
+    let nodes = if full.is_leaf then [] else full.nodes.split_off (half + 1)
+    let end = Node { keys: full.keys.split_off (half + 1), values: full.values.split_off (half + 1), nodes }
+    let key = full.keys.pop.unwrap
+    let value = full.values.pop.unwrap
+    self.keys.insert place key
+    self.values.insert place value
+    self.nodes.insert (place + 1) end
+
+  /// Joins the node at `place` with the one next to it if it has become small.
+  let fill &mut self (place: usize) =
+    return if self.nodes[place].keys.len >= FEWEST
+    let left = if place == 0 then 0 else place - 1
+    let { keys, values, nodes } = self.nodes.remove (left + 1)
+    let node = &mut self.nodes[left]
+    node.keys.push (self.keys.remove left)
+    node.values.push (self.values.remove left)
+    node.keys.extend keys
+    node.values.extend values
+    node.nodes.extend nodes
+    if node.keys.len > MOST then self.split left
+
+  let take_first &mut self : (K, V) =
+    return (self.keys.remove 0, self.values.remove 0) if self.is_leaf
+    let entry = self.nodes[0].take_first
+    self.fill 0
+    entry
+
+  let take_last &mut self : (K, V) =
+    return (self.keys.pop.unwrap, self.values.pop.unwrap) if self.is_leaf
+    let last = self.nodes.len - 1
+    let entry = self.nodes[last].take_last
+    self.fill last
+    entry
+
+impl<K: Ord, V> Node<K, V>
+  /// Where the first key is that isn't before `key`.
+  let place_of &self (key: &K) : usize =
+    let mut place = 0
+    for own in self.keys
+      return place if own >= key
+      place += 1
+    place
+
+  let has &self (key: &K) (place: usize) = place < self.keys.len && self.keys[place] == key
+
+  let insert &mut self (key: K) (value: V) : V? =
+    let place = self.place_of key
+    return Some (Intrinsics.replace (&mut self.values[place]) value) if self.has key place
+    if self.is_leaf then
+      self.keys.insert place key
+      self.values.insert place value
+      return None
+    let old = self.nodes[place].insert key value
+    if self.nodes[place].keys.len > MOST then self.split place
+    old
+
+  let remove &mut self (key: &K) : (K, V)? =
+    let place = self.place_of key
+    let is_here = self.has key place
+    if self.is_leaf then
+      return None if !is_here
+      return Some (self.keys.remove place, self.values.remove place)
+    let entry = if is_here then
+      // The entry before it takes its place.
+      let (before, value) = self.nodes[place].take_last
+      Some (Intrinsics.replace (&mut self.keys[place]) before, Intrinsics.replace (&mut self.values[place]) value)
+    else
+      self.nodes[place].remove key
+    self.fill place
+    entry

@@ -165,7 +165,11 @@ impl<'a> Checker<'a> {
             let s = self.generalize(&s.ty);
             return self.instantiate(&s, span);
         }
-        s.ty
+        // What is known already is for any `T`; the rest is worked out along
+        // with this function.
+        let mut params = Vec::new();
+        self.free_params(&s.ty, &mut params);
+        self.instantiate(&Scheme { params, ..s }, span)
     }
 }
 

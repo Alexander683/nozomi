@@ -849,6 +849,14 @@ impl<'a> Interp<'a> {
                 Ok(r)
             }
             ExprKind::Call(f, args) => {
+                if let (true, [place, value]) = (is_replace(f), args.as_slice()) {
+                    if let ExprKind::Ref { mutable: true, expr: place } = &place.value.kind {
+                        let old = self.eval(place, env)?;
+                        let new = self.eval(&value.value, env)?.copied();
+                        self.assign(place, None, new, env, &e.span)?;
+                        return Ok(old);
+                    }
+                }
                 let callee = self.eval(f, env)?;
                 let mut argv = Vec::with_capacity(args.len());
                 for a in args {
@@ -1881,4 +1889,10 @@ fn stmt_fallible(s: &Stmt) -> bool {
         Stmt::Expr(e) => expr_fallible(e),
         _ => false,
     }
+}
+
+/// `Intrinsics.replace`, which the interpreter has for `&mut self.items[i]`.
+fn is_replace(f: &Expr) -> bool {
+    matches!(&f.kind, ExprKind::Field(of, name)
+        if name == "replace" && matches!(&of.kind, ExprKind::Name(n) if n == "Intrinsics"))
 }

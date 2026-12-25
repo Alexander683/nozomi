@@ -647,7 +647,7 @@ impl Builder<'_> {
             if !b.holds(&e.ty) || name.starts_with("string.each_") {
                 return None;
             }
-            let lends = matches!(name, "map.keys" | "map.values" | "items.borrowed");
+            let lends = matches!(name, "map.keys" | "map.values" | "items.borrowed" | "option.lent");
             let from = given.iter().map(|(x, v)| if lends { From::Same(*v) } else { inside(x, *v) }).collect();
             Some(b.held(from, &e.span))
         })
@@ -865,7 +865,7 @@ impl Builder<'_> {
                 self.then(Act::Nothing, &test.span);
                 let head = self.at;
                 self.tail(test);
-                self.repeat(head, |b| {
+                self.repeat(head, !matches!(test.kind, Kind::Bool(true)), |b| {
                     b.tail(body);
                 });
             }
@@ -875,10 +875,13 @@ impl Builder<'_> {
         }
     }
 
-    /// Go round from `head`, or on after the loop.
-    fn repeat(&mut self, head: usize, body: impl FnOnce(&mut Self)) {
+    /// Go round from `head`, or on after the loop if it `ends` without a
+    /// `break`.
+    fn repeat(&mut self, head: usize, ends: bool, body: impl FnOnce(&mut Self)) {
         let exit = self.add(Act::Nothing, &(0..0));
-        self.go_to(exit);
+        if ends {
+            self.go_to(exit);
+        }
         self.loops.push(Loop { head, exit, scopes: self.scopes.len() });
         self.scope(false, body);
         self.go_to(head);
@@ -927,7 +930,7 @@ impl Builder<'_> {
         self.then(Act::Nothing, span);
         let head = self.at;
         self.use_all(&[items], span);
-        self.repeat(head, |b| {
+        self.repeat(head, true, |b| {
             let from = items.map(From::Same).into_iter().collect();
             let value = b.held(from, span);
             b.bind(pat, Place::of(value), &item, span);

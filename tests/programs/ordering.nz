@@ -7,6 +7,13 @@ enum Level deriving Eq, Ord, Debug
   | Low
   | High u32
 
+/// `Ord` brings `Eq` with it.
+struct Version deriving Ord
+  major: u32
+  minor: u32
+
+let same<T: Ord> (a: &T) (b: &T) : bool = a == b
+
 impl Display for Id
   let fmt &self = "user #{self.value}"
 
@@ -22,3 +29,5 @@ let main () =
   print "#{low < high} #{high < .High 2} #{low < .Low}"
   let some: u32? = Some 1
   print "#{some < None} #{some < Some 2}"
+  let version = Version { major: 1, minor: 2 }
+  print "#{version < Version { major: 1, minor: 3 }} #{version == Version { major: 1, minor: 2 }} #{same "a" "a"}"
