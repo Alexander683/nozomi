@@ -76,6 +76,7 @@ module.exports = grammar({
     $._chain_line,
     $.string_content,
     $.format_spec,
+    $._label_colon,
     $._type_arguments_start,
     $._block_comment_rest,
     $._error_sentinel,
@@ -503,7 +504,7 @@ module.exports = grammar({
     labelled_argument: ($) =>
       prec.right(
         PREC.argument,
-        seq('~', field('label', $.identifier), optional(seq(touching(':'), $._argument))),
+        seq('~', field('label', $.identifier), optional(seq(alias($._label_colon, ':'), $._argument))),
       ),
 
     assert_expression: ($) => prec.right(seq('assert', $._expression)),
@@ -789,7 +790,7 @@ module.exports = grammar({
 
     // The digits of `0b1010`, and the letters in it, are hex digits to the lexer.
     integer: (_) =>
-      new RustRegex('(0[xX][0-9A-Fa-f_]*|[0-9][0-9A-Fa-f_]*)' + NUMBER_SUFFIX),
+      new RustRegex('(0[xXo][0-9A-Fa-f_]*|[0-9][0-9A-Fa-f_]*)' + NUMBER_SUFFIX),
 
     float: (_) =>
       token(
@@ -801,7 +802,7 @@ module.exports = grammar({
         ),
       ),
 
-    character: (_) => token(seq("'", choice(/[^\\']/, /\\[^\n]/), "'")),
+    character: (_) => token(seq("'", choice(/[^\\']/, /\\u\{[0-9A-Fa-f]+\}/, /\\[^\n]/), "'")),
 
     string: ($) => seq('"', $._string_rest),
 

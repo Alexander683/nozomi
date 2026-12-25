@@ -3109,11 +3109,8 @@
                   {
                     "type": "ALIAS",
                     "content": {
-                      "type": "IMMEDIATE_TOKEN",
-                      "content": {
-                        "type": "STRING",
-                        "value": ":"
-                      }
+                      "type": "SYMBOL",
+                      "name": "_label_colon"
                     },
                     "named": false,
                     "value": ":"
@@ -5869,7 +5866,7 @@
     },
     "integer": {
       "type": "PATTERN",
-      "value": "(0[xX][0-9A-Fa-f_]*|[0-9][0-9A-Fa-f_]*)(_[A-Za-z][0-9A-Za-z_\\u{80}-\\u{10FFFF}]*)?"
+      "value": "(0[xXo][0-9A-Fa-f_]*|[0-9][0-9A-Fa-f_]*)(_[A-Za-z][0-9A-Za-z_\\u{80}-\\u{10FFFF}]*)?"
     },
     "float": {
       "type": "TOKEN",
@@ -5897,6 +5894,10 @@
               {
                 "type": "PATTERN",
                 "value": "[^\\\\']"
+              },
+              {
+                "type": "PATTERN",
+                "value": "\\\\u\\{[0-9A-Fa-f]+\\}"
               },
               {
                 "type": "PATTERN",
@@ -6149,6 +6150,10 @@
     {
       "type": "SYMBOL",
       "name": "format_spec"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_label_colon"
     },
     {
       "type": "SYMBOL",

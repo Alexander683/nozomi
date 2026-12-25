@@ -32,6 +32,10 @@ impl Parser<'_> {
             let s = unescape(inner).map_err(|m| self.error(t.span.clone(), m))?;
             let mut chars = s.chars();
             let c = chars.next().unwrap_or('\0');
+            if chars.next().is_some() {
+                self.error(t.span.clone(), "a character literal has one character: a text is in `\"`");
+                return Err(());
+            }
             return Ok(ExprKind::Char(c));
         }
         // A number. Strip `_` separators and a type suffix (`0_u32`).
@@ -40,10 +44,7 @@ impl Parser<'_> {
         let mut i = 0;
         let (radix, skip) = if text.starts_with("0x") || text.starts_with("0X") {
             (16, 2)
-        } else if text.starts_with("0b")
-            && text.len() > 2
-            && text[2..].chars().all(|c| c == '0' || c == '1' || c == '_' || c.is_ascii_alphabetic())
-        {
+        } else if text.starts_with("0b") {
             (2, 2)
         } else if text.starts_with("0o") {
             (8, 2)
@@ -82,6 +83,15 @@ impl Parser<'_> {
                 continue;
             }
             break;
+        }
+        if i < bytes.len() && Some(i) != suffix {
+            let why = match radix {
+                2 => ": after `0b` come the digits 0 and 1",
+                8 => ": after `0o` come the digits 0 to 7",
+                _ => "",
+            };
+            self.error(t.span.clone(), format!("`{text}` is not a number{why}"));
+            return Err(());
         }
         if float {
             // Each from the text: an `f64` made into an `f32` is rounded twice.
@@ -224,7 +234,8 @@ fn inner_lines(s: &str) -> (usize, usize, usize) {
 }
 
 /// `n:>5` → (`n`, `>5`). A spec is the text after the last `:` when it
-/// looks like one: alignment, width, precision, `?`.
+/// looks like one: alignment, width, precision, `?`. A `:` right after
+/// `~name` gives the label its value.
 fn split_spec(inner: &str) -> (&str, Option<&str>) {
     if let Some(pos) = inner.rfind(':') {
         let spec = &inner[pos + 1..];
@@ -233,11 +244,17 @@ fn split_spec(inner: &str) -> (&str, Option<&str>) {
                 c.is_ascii_digit()
                     || matches!(c, '<' | '>' | '^' | '.' | '?' | 'x' | 'X' | 'b' | 'o' | 'e' | '+' | '#' | '0')
             });
-        if looks && !inner[..pos].ends_with(':') {
+        if looks && !inner[..pos].ends_with(':') && !ends_in_label(&inner[..pos]) {
             return (&inner[..pos], Some(spec));
         }
     }
     (inner, None)
+}
+
+/// Does the text end in `~name`?
+fn ends_in_label(s: &str) -> bool {
+    let before = s.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    before.len() < s.len() && before.ends_with('~')
 }
 
 fn unescape(s: &str) -> Result<String, String> {
@@ -258,16 +275,27 @@ fn unescape(s: &str) -> Result<String, String> {
             Some('\'') => out.push('\''),
             Some('#') => out.push('#'),
             Some('u') => {
-                let rest: String = chars.by_ref().take_while(|&c| c != '}').collect();
-                let hex = rest.trim_start_matches('{');
-                let n = u32::from_str_radix(hex, 16).map_err(|_| format!("bad escape `\\u{rest}}}`"))?;
-                out.push(char::from_u32(n).ok_or("bad unicode escape")?);
+                let (c, rest) = unicode_escape(chars.as_str())?;
+                out.push(c);
+                chars = rest.chars();
             }
             Some(other) => return Err(format!("unknown escape `\\{other}`")),
             None => return Err("a string ends in `\\`".into()),
         }
     }
     Ok(out)
+}
+
+/// What follows `\u`: `{41}`. Gives the character, and the text behind the `}`.
+fn unicode_escape(s: &str) -> Result<(char, &str), String> {
+    let number = s.strip_prefix('{').and_then(|s| s.split_once('}'));
+    let is_hex = |hex: &str| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    let Some((hex, rest)) = number.filter(|(hex, _)| is_hex(hex)) else {
+        return Err("write the number of a character in hex, as in `\\u{41}`".into());
+    };
+    let c = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+    let c = c.ok_or_else(|| format!("no character has the number `\\u{{{hex}}}`"))?;
+    Ok((c, rest))
 }
 
 /// Where the `_u32` of `0_u32` starts. The `_` of `1_000` and of `0xdead_beef`

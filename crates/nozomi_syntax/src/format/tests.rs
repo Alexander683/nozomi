@@ -1860,3 +1860,9 @@ fn a_wrapping_method_keeps_its_place() {
         ("let x = -a.wrapping_sub(1)\n", "let x = -(a -% 1)\n"),
     ]);
 }
+
+#[test]
+fn new_literals_and_labels_in_holes_stay() {
+    let source = "let a = [1e-5, 1e+5, 1_000e3]\nlet b = [0o17]\nlet c = ['\\u{41}', '\\u{10FFFF}']\nlet d = \"#{f ~a:b:>5} #{f ~a:x}\"\n";
+    assert_eq!(format(source), source);
+}

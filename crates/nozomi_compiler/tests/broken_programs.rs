@@ -124,7 +124,18 @@ let main () = ()
 
 #[test]
 fn a_function_with_a_unit_parameter_as_main() {
-    // `nozomi run` interprets it; only the build can't.
+    // Nothing would call it, so it is refused before the build.
     let source = "let f () a = a\n\nlet main () = f\n";
-    assert_eq!(errors(source), ["3:15 unsupported: `nozomi build` can't compile a function whose type isn't known yet"]);
+    let [error] = &errors(source)[..] else { panic!("{:?}", errors(source)) };
+    assert!(error.starts_with("3:15 type-mismatch: `main` must be"), "{error}");
+}
+
+#[test]
+fn a_function_with_a_unit_parameter_as_a_value() {
+    // `nozomi run` interprets it; only the build can't.
+    let source = "let f () a = a\n\nlet main () =\n  let g = f\n  print \"x\"\n";
+    assert_eq!(
+        errors(source),
+        ["4:11 unsupported: `nozomi build` can't compile a function whose type isn't known yet"]
+    );
 }

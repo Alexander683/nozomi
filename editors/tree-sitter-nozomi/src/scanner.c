@@ -21,6 +21,8 @@ enum TokenType {
   CHAIN_LINE,
   STRING_CONTENT,
   FORMAT_SPEC,
+  // The `:` that touches `~name`, which starts no format spec.
+  LABEL_COLON,
   // The `<` of `query<Order>`, and not that of `size<limit`.
   TYPE_ARGUMENTS_START,
   // What follows `/*`, with the closing `*/`.
@@ -316,6 +318,12 @@ bool tree_sitter_nozomi_external_scanner_scan(void *payload, TSLexer *lexer, con
       skip_block_comment(lexer, &line);
       lexer->mark_end(lexer);
       lexer->result_symbol = BLOCK_COMMENT_REST;
+      return true;
+    }
+    if (valid_symbols[LABEL_COLON] && lexer->lookahead == ':') {
+      advance(lexer);
+      lexer->mark_end(lexer);
+      lexer->result_symbol = LABEL_COLON;
       return true;
     }
     if (valid_symbols[FORMAT_SPEC] && lexer->lookahead == ':') return scan_format_spec(lexer);

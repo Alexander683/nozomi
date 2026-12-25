@@ -128,7 +128,7 @@
         },
         {
           "name": "string.quoted.single.nozomi",
-          "match": "'(?:\\\\.|[^\\\\'])'"
+          "match": "'(?:\\\\u\\{[0-9A-Fa-f]+\\}|\\\\.|[^\\\\'])'"
         }
       ]
     },
@@ -434,7 +434,7 @@
       ]
     },
     "labels": {
-      "match": "(~)\\(?([a-z_]\\w*)",
+      "match": "(~)\\(?([a-z_]\\w*):?",
       "captures": {
         "1": {
           "name": "keyword.operator.nozomi"

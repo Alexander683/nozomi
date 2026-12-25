@@ -310,3 +310,37 @@ fn assert_takes_a_whole_expression() {
     }
     check("let all = xs.map assert\nlet f = assert\n");
 }
+
+#[test]
+fn exponents_octal_and_character_numbers() {
+    check("let a = [1e-5, 1e5, 1E5, 1e+5, 1_000e3, 1e-5_f32]\n");
+    check("let a = [0o17, 0o7_7, 0o17_u8, 0x1e-5, 0b1_0]\n");
+    check("let a = ['\\u{41}', '\\u{10FFFF}', '\\'', '\\\\']\n");
+    check("let a = (2.e, 2.max 7, 1.5e-5)\n");
+}
+
+#[test]
+fn wrong_numbers_and_escapes_are_errors() {
+    let one = |literal: &str| {
+        let errors = parse(&format!("let a = {literal}\n")).errors;
+        assert_eq!(errors.len(), 1, "{literal}: {errors:?}");
+        errors[0].message.clone()
+    };
+    for literal in ["0o8", "0o19", "0o"] {
+        assert!(one(literal).starts_with(&format!("`{literal}` is not a number")), "{literal}");
+    }
+    for literal in ["0b12", "0b", "0B1", "12ab", "1e", "1e+"] {
+        assert!(one(literal).contains("is not a number"), "{literal}");
+    }
+    for literal in ["'\\u{110000}'", "'\\u{d800}'", "\"\\u{110000}\""] {
+        assert!(one(literal).starts_with("no character has the number"), "{literal}");
+    }
+    for literal in ["'\\u{}'", "'\\u{41'", "'\\u41'", "'\\u{+41}'", "'\\u{4g}'", "\"\\u{}\"", "\"\\u{41\"", "\"\\u41\""]
+    {
+        assert!(one(literal).contains("`\\u{41}`"), "{literal}");
+    }
+    assert!(one("'\\q'").starts_with("unknown escape"));
+    assert!(one("'\\nab'").contains("one character"));
+    assert!(one("'\\n").contains("closing `'`"));
+    assert!(one("''").contains("no character"));
+}

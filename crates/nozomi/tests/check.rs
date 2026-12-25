@@ -237,3 +237,9 @@ fn it_says_its_version() {
     let (code, stdout, _) = check(&["--version"]);
     assert_eq!((code, stdout), (Some(0), format!("nozomi {}\n", env!("CARGO_PKG_VERSION"))));
 }
+
+#[test]
+fn a_script_can_call_the_function_it_names_main() {
+    let (code, stdout, stderr) = check(&["run", &fixture("script-calls-main.nz")]);
+    assert_eq!((code, stdout.as_str()), (Some(0), "called\n"), "{stderr}");
+}

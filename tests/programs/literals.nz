@@ -1,0 +1,37 @@
+let same ~(a: u32) = a
+
+let add ~(a: u32) ~(b: u32) = a + b
+
+let main () =
+  let small: f64 = 1e-5
+  print (small * 1e5)
+  let big: f64 = 1E5
+  let signed: f64 = 1e+5
+  let grouped: f64 = 1_000e3
+  print "#{big} #{signed} #{grouped}"
+  print (2.5.max 7.0)
+  let octal: u32 = 0o17
+  let spaced: u32 = 0o7_7
+  print "#{octal} #{spaced}"
+  print '\u{41}'
+  print "#{['\u{e9}', '\u{10FFFF}', '\'']:?}"
+  print "\u{41}\u{0000042}"
+
+  let b: u32 = 3
+  let x: u32 = 4
+  let o: u32 = 5
+  let e: u32 = 6
+  print "#{same ~a:b} #{same ~a:x} #{same ~a:o} #{same ~a:e}"
+  print "#{same ~a:8} #{same ~a:0o17}"
+  print "#{same ~a:b:>5}|#{same ~a:x:03}|#{same ~a:e:x}"
+  print "#{(same ~a:b)} #{(same ~a:b):>3}|"
+  print "#{add ~a:(same ~a:b) ~b:e}"
+  print "#{add ~a:x ~b:(add ~a:o ~b:e):x}"
+  print "#{[same ~a:b]:?}"
+
+  let n: u32 = 42
+  let price = 2.5
+  print "#{n:>5}|#{n:<5}|#{n:^6}|#{n:05}|#{n:x}|"
+  print "#{price:.2} #{price:8.3}| #{price:?}"
+  let a: u32 = 9
+  print "#{same ~a}|#{same ~a }|"

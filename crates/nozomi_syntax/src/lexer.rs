@@ -578,16 +578,16 @@ impl<'a> Lexer<'a> {
     /// and a closing quote; otherwise it opens a lifetime.
     fn lex_quote(&mut self, start: usize) {
         self.bump(); // opening quote
-        let escaped = self.peek() == Some(b'\\');
-        if escaped {
-            self.bump(); // the backslash
-                         // The escaped character itself, a whole character: `'\é'`.
-            self.next_char();
-        } else if let Some(c) = self.next_char() {
-            // Consume a whole character: `'é'` is one character, not two
-            // bytes.
-            let _ = c;
+        if self.peek() == Some(b'\\') {
+            return self.lex_escaped_char(start);
         }
+        if self.peek() == Some(b'\'') && self.peek_at(1) != Some(b'\'') {
+            self.bump();
+            self.error(start, "there is no character between the quotes: a space is `' '`, an empty text `\"\"`");
+            return self.push_token(TokenKind::Literal, start);
+        }
+        // A whole character: `'é'` is one character, not two bytes.
+        self.next_char();
         if self.peek() == Some(b'\'') {
             self.bump();
             self.push_token(TokenKind::Literal, start);
@@ -607,9 +607,25 @@ impl<'a> Lexer<'a> {
         self.push_token(TokenKind::Lifetime, start);
     }
 
+    /// A `\` starts no lifetime, so this is a character up to the next quote.
+    fn lex_escaped_char(&mut self, start: usize) {
+        self.bump(); // the backslash
+        self.next_char(); // it can be a quote: `'\''`
+        while !matches!(self.peek(), None | Some(b'\'') | Some(b'\n')) {
+            self.bump();
+        }
+        if self.peek() == Some(b'\'') {
+            self.bump();
+        } else {
+            self.error(start, "this character has no closing `'`");
+        }
+        self.push_token(TokenKind::Literal, start);
+    }
+
     fn lex_number(&mut self, start: usize) {
-        let hex = self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'x') | Some(b'X'));
-        if hex {
+        let prefixed = self.peek() == Some(b'0') && matches!(self.peek_at(1), Some(b'x' | b'X' | b'o'));
+        let is_binary = self.source[start..].starts_with("0b");
+        if prefixed {
             self.bump();
             self.bump();
         }
@@ -618,6 +634,8 @@ impl<'a> Lexer<'a> {
                 // A `_` followed by a letter starts a type suffix (`0_u32`);
                 // it is consumed below, after the whole number.
                 Some(b'_') if self.peek_at(1).is_some_and(|n| n.is_ascii_alphabetic()) => break,
+                // The `e` of `1e-5` is no hex digit.
+                Some(b'e' | b'E') if !prefixed && !is_binary && self.exponent_ahead() => break,
                 Some(c) if c.is_ascii_hexdigit() || c == b'_' => {
                     self.bump();
                 }
@@ -625,7 +643,7 @@ impl<'a> Lexer<'a> {
             }
         }
         // A float needs a digit after the dot; `1.foo()` is not a float.
-        if !hex && self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
+        if !prefixed && self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
             self.bump();
             while let Some(c) = self.peek() {
                 if c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead()) {
@@ -635,22 +653,22 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        if matches!(self.peek(), Some(b'e') | Some(b'E')) {
-            let save = self.pos;
-            self.bump();
-            if matches!(self.peek(), Some(b'+') | Some(b'-')) {
+        if self.exponent_ahead() {
+            self.bump(); // the `e`
+            self.bump(); // the sign or the first digit
+            while self.peek().is_some_and(|c| c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead())) {
                 self.bump();
-            }
-            if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                while self.peek().is_some_and(|c| c.is_ascii_digit() || (c == b'_' && !self.suffix_ahead())) {
-                    self.bump();
-                }
-            } else {
-                self.pos = save;
             }
         }
         self.suffix();
         self.push_token(TokenKind::Literal, start);
+    }
+
+    /// Do `e5`, `E+5` or `e-5` come next?
+    fn exponent_ahead(&self) -> bool {
+        let digit_at = |offset| self.peek_at(offset).is_some_and(|c| c.is_ascii_digit());
+        matches!(self.peek(), Some(b'e' | b'E'))
+            && (digit_at(1) || matches!(self.peek_at(1), Some(b'+' | b'-')) && digit_at(2))
     }
 
     /// Is the next byte a `_` that starts a type suffix (`0_u32`)? A `_`
@@ -872,6 +890,7 @@ mod tests {
         // The source has six literals: the count used to be 7, but each
         // character literal is one token.
         assert_eq!(kinds("1 1.5 0x_ff 1e6 'a' '\\n'"), vec![TokenKind::Literal; 6]);
+        assert_eq!(kinds("1e-5 1E+5 0o17 '\\u{41}' '\\''"), vec![TokenKind::Literal; 5]);
         assert_eq!(kinds("'a"), vec![TokenKind::Lifetime]);
         // A type suffix (`0_u32`) is part of the literal token (the
         // formatter moves the suffix to the binding).

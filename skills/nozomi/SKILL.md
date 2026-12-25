@@ -83,7 +83,8 @@ lamp for 250
 - A function without arguments is `let greet () = …`, and is called by its name:
   `greet`. The same goes for methods: `xs.len`, `text.trim`.
 - Types can mostly be left out. Numbers have no suffix and no default type: if
-  nothing says which one it is, write `let n: u32 = 5`. Floats are `f64`.
+  nothing says which one it is, write `let n: u32 = 5`. Floats are `f64`. Numbers can
+  be `1_000`, `0xff`, `0o17`, `0b1010` or `1e-5`, and a character `'\u{41}'`.
 - `~name` is a named argument, `~(name = 3)` has a default.
 
 ```nozomi
@@ -136,6 +137,7 @@ HEY
 
 `"#{x}"` puts a value in text. Like `print x`, it needs `Display`; `#{x:?}` shows
 any value. Formats are as in Rust: `#{n:>5}`, `#{n:03}`, `#{n:x}`, `#{price:.2}`.
+A `:` right after `~name` gives the label its value: `#{area ~side:n:>5}`.
 Raw text is `r"\d+"`.
 
 Text can span lines. The indentation that its lines share isn't part of it, and
@@ -636,8 +638,9 @@ Some 3
 A file is either a script, with statements at the top level, or it has a `main`.
 The arguments of `main` come from the command line: `let main path ~(top = 3)`
 runs as `nozomi run words.nz notes.txt --top 5`. For a list, write
-`let main (args: Vector<String>) = …`. A `.nz` file that starts with the line
-`#!/usr/bin/env -S nozomi run` can be started by its name, after `chmod +x`.
+`let main (args: Vector<String>) = …`. `main` can't give back a function. A `.nz`
+file that starts with the line `#!/usr/bin/env -S nozomi run` can be started by its
+name, after `chmod +x`.
 
 What is typed or piped in comes from `Io`: `Io.read_all` gives all of it as text, and
 `Io.read_line` the next line.

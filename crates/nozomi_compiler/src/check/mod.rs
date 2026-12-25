@@ -554,6 +554,13 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
     let mut c = Checker::new();
     c.check(file);
     let typed = c.typed();
+    let main = file.items.iter().rev().find_map(|item| match item {
+        Stmt::Fns { fns, .. } => fns.iter().find(|f| f.name == "main"),
+        _ => None,
+    });
+    if let Some(main) = main {
+        c.check_main(main, &typed);
+    }
     let mut found = Found::default();
     if c.errors.is_empty() {
         found = crate::lint::walk(file, &typed, |t| c.show(t));
@@ -570,10 +577,6 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
             }
         }
     }
-    let main = file.items.iter().rev().find_map(|item| match item {
-        Stmt::Fns { fns, .. } => fns.iter().find(|f| f.name == "main"),
-        _ => None,
-    });
     if let Some(Ty::Fn(params, _)) = main.and_then(|main| typed.fns.get(&(main as *const _))) {
         facts.main = params.iter().map(|p| p.ty.clone()).collect();
     }
@@ -622,6 +625,17 @@ macro_rules! by_int_type {
     };
 }
 pub(crate) use by_int_type;
+
+/// What a call gives in the end: the value in a future or a `Result`.
+fn unwrapped(mut t: &Ty) -> &Ty {
+    while let Ty::Con(n, of) = t {
+        if n != ASYNC && n != "Result" {
+            break;
+        }
+        t = &of[0];
+    }
+    t
+}
 
 /// The smallest and largest number of an integer type.
 pub fn int_range(name: &str) -> (Whole, Whole) {
@@ -822,13 +836,7 @@ impl<'a> Checker<'a> {
     fn check_test(&mut self, name: &str, typed: &Typed) {
         let Some(def) = typed.free_fns.get(name) else { return };
         let Some(Ty::Fn(_, ret)) = typed.fns.get(&(*def as *const _)) else { return };
-        let mut ret = &**ret;
-        while let Ty::Con(n, of) = ret {
-            if n != ASYNC && n != "Result" {
-                break;
-            }
-            ret = &of[0];
-        }
+        let ret = unwrapped(ret);
         if matches!(ret, Ty::Error | Ty::Var(_)) || *ret == unit() {
             return;
         }
@@ -839,6 +847,31 @@ impl<'a> Checker<'a> {
             format!("nothing looks at this `{shown}`"),
         );
         e.help = Some("a test says what has to be true with `assert …`".into());
+    }
+
+    /// Nothing calls what `main` gives, so a function there never runs.
+    fn check_main(&mut self, main: &FnDef, typed: &Typed) {
+        let Some(Ty::Fn(_, ret)) = typed.fns.get(&(main as *const _)) else { return };
+        // A script that ends with `let main = fun …` binds it and stops.
+        let bound = match &main.body.kind {
+            ExprKind::Block(stmts) if crate::lower::is_script(main) => match stmts.last() {
+                Some(Stmt::Let { pat, value, .. }) => {
+                    matches!(&pat.kind, PatKind::Bind { name, .. } if name == "main").then_some(value)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let (ty, span) = match bound {
+            Some(value) => (&typed.exprs[&(value as *const _)], value.span.clone()),
+            None => (&**ret, expressions::last_expr_span(&main.body)),
+        };
+        if matches!(unwrapped(ty), Ty::Fn(..)) {
+            let message = "`main` must be a function with no parameters, or with the arguments of the command \
+                           line: this one gives a function, which nothing calls";
+            let e = self.error("type-mismatch", &span, message);
+            e.help = Some("write `let main () =`, with what the program does on the lines below it".into());
+        }
     }
 
     fn finish(&mut self) {
