@@ -432,6 +432,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "zip") => "Vector<T> -> Vector<U> -> Vector<(T, U)>",
         ("Vector", "sort_by") => "Vector<T> -> (T -> K) -> ()",
         ("Vector", "sort_with") => "Vector<T> -> (T -> T -> i32) -> ()",
+        ("Vector", "split_off") => "Vector<T> -> usize -> Vector<T>",
         ("Vector", "extend") => "Vector<T> -> Vector<T> -> ()",
         ("Vector", "take" | "skip") => "Vector<T> -> usize -> Vector<T>",
         ("MutPtr", "read") => "MutPtr<T> -> T",

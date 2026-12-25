@@ -435,8 +435,21 @@ impl<'a> Lowerer<'a> {
                 l.own_as(r, ret)
             });
         }
-        let x = self.expr(a, None);
-        let y = self.expr(b, None);
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            // `ages.get name == Some age`, where `age` is a borrow too.
+            let is_some =
+                matches!(&a.kind, ExprKind::Call(f, _) if matches!(&f.kind, ExprKind::Name(n) if n == "Some"));
+            let (x, y) = if is_some {
+                let y = self.expr(b, None);
+                (self.expr(a, Some(y.ty.strip())), y)
+            } else {
+                let x = self.expr(a, None);
+                let y = self.expr(b, Some(x.ty.strip()));
+                (x, y)
+            };
+            return self.operate(op, x, y, span);
+        }
+        let (x, y) = (self.expr(a, None), self.expr(b, None));
         self.operate(op, x, y, span)
     }
 

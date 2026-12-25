@@ -189,6 +189,14 @@ impl<'a> Lowerer<'a> {
         if matches!(e.ty, Ty::Ref(_) | Ty::RefMut(_)) {
             return self.own_as(deref(e), want);
         }
+        // `&String?` is a borrow, or `None`.
+        if let (Ty::Option(t), Ty::Option(lent)) = (&e.ty, want) {
+            if matches!(&**lent, Ty::Ref(l) if l == t) {
+                let span = e.span.clone();
+                let e = self.borrow(e);
+                return ex(Kind::Std("option.lent", vec![e]), want.clone(), &span);
+            }
+        }
         // A deliberate `Range` where a Vector is wanted.
         if let (Ty::Range(_), Ty::Vector(_)) = (&e.ty, want) {
             let span = e.span.clone();

@@ -53,6 +53,27 @@ fn has_own_from(items: &[Stmt], of: &str) -> bool {
     own.flat_map(|i| &i.items).any(|i| matches!(i, Stmt::Fns { fns, .. } if fns.iter().any(|f| f.name == "from")))
 }
 
+/// A type with an order can be compared with `==` too.
+pub(super) fn order_includes_equality(items: &mut [Stmt]) {
+    let last = crate::eval::type_last_name;
+    let by_hand = |i: &Stmt| match i {
+        Stmt::Impl(i) if last(i.trait_name.as_ref()?)? == "Eq" => last(&i.ty),
+        _ => None,
+    };
+    let by_hand: Vec<String> = items.iter().filter_map(by_hand).collect();
+    for item in items {
+        let (name, deriving) = match item {
+            Stmt::Struct(s) => (&s.name, &mut s.deriving),
+            Stmt::Enum(e) => (&e.name, &mut e.deriving),
+            _ => continue,
+        };
+        let has = |tr: &str| deriving.iter().any(|d| d == tr);
+        if has("Ord") && !has("Eq") && !by_hand.contains(name) {
+            deriving.push("Eq".into());
+        }
+    }
+}
+
 /// Give each `distinct` type the traits of the type in it.
 pub(super) fn take_over_traits(items: &mut [Stmt]) {
     let mut found = HashMap::new();

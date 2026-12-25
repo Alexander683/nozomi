@@ -326,7 +326,10 @@ impl<'a> Checker<'a> {
         let mut i = 0;
         while let Some(tr) = all.get(i) {
             let supers = self.traits.get(tr).map_or(&[][..], |t| t.supers);
-            let new: Vec<String> = supers.iter().filter(|s| !all.contains(s)).cloned().collect();
+            let mut new: Vec<String> = supers.iter().filter(|s| !all.contains(s)).cloned().collect();
+            if tr == "Ord" && !all.iter().any(|t| t == "Eq") {
+                new.push("Eq".into());
+            }
             all.extend(new);
             i += 1;
         }
@@ -610,10 +613,10 @@ impl<'a> Checker<'a> {
     /// `impl<T: Eq> Set<T>`: the parameters are rigid in the methods, which
     /// know only what the bounds say.
     pub(super) fn impl_params(&mut self, method: usize) -> HashMap<String, Ty> {
-        if let Some(m) = self.impl_params.get(&method) {
+        let imp = self.method_impls[method];
+        if let Some(m) = self.impl_params.get(&(imp as *const _)) {
             return m.clone();
         }
-        let imp = self.method_impls[method];
         let mut map = HashMap::new();
         self.new_params(&imp.bounds, &mut map, &imp.span);
         let mut letters = Vec::new();
@@ -624,7 +627,7 @@ impl<'a> Checker<'a> {
                 map.insert(l, t);
             }
         }
-        self.impl_params.insert(method, map.clone());
+        self.impl_params.insert(imp, map.clone());
         map
     }
 

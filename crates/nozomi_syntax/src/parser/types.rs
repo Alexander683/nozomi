@@ -23,15 +23,26 @@ impl Parser<'_> {
         Ok(first)
     }
 
+    /// A `?` is for the whole type before it, so `&T?` can be left out and
+    /// `&(T?)` can't (D140).
     pub(super) fn ty_atom(&mut self) -> PResult<Type> {
-        let mut t = match self.kind() {
+        let mut t = self.ty_whole()?;
+        while self.at_p(Punct::Question) && self.peek().touches {
+            self.node(NodeKind::TypeOptional, |p| p.bump());
+            t = Type::Option(Box::new(t));
+        }
+        Ok(t)
+    }
+
+    fn ty_whole(&mut self) -> PResult<Type> {
+        Ok(match self.kind() {
             K::P(Punct::Amp) => self.node(NodeKind::TypeRef, |p| {
                 p.bump();
                 if p.kind() == K::Lifetime {
                     p.bump();
                 }
                 let mutable = p.eat_kw(Keyword::Mut);
-                Ok(Type::Ref { mutable, inner: Box::new(p.ty_atom()?) })
+                Ok(Type::Ref { mutable, inner: Box::new(p.ty_whole()?) })
             })?,
             K::P(Punct::LParen) => self.node(NodeKind::TypeTuple, |p| {
                 p.bump();
@@ -57,11 +68,11 @@ impl Parser<'_> {
                 p.bump();
                 let mutable = p.eat_kw(Keyword::Mut);
                 p.eat_kw(Keyword::Const);
-                Ok(Type::Ptr { mutable, inner: Box::new(p.ty_atom()?) })
+                Ok(Type::Ptr { mutable, inner: Box::new(p.ty_whole()?) })
             })?,
             K::Lifetime => {
                 self.bump();
-                return self.ty_atom();
+                return self.ty_whole();
             }
             K::Ident if self.text() == "_" => {
                 self.bump();
@@ -91,12 +102,7 @@ impl Parser<'_> {
                 self.error_here("expected a type")?;
                 unreachable!()
             }
-        };
-        while self.at_p(Punct::Question) && self.peek().touches {
-            self.node(NodeKind::TypeOptional, |p| p.bump());
-            t = Type::Option(Box::new(t));
-        }
-        Ok(t)
+        })
     }
 
     /// `<T, U>` after a type's or a function's name.

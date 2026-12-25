@@ -24,7 +24,7 @@ pub type Span = std::ops::Range<usize>;
 pub const STAND_INS: &[&str] = &[
     "print x", "eprint x", "log x", "drop x",
     "String: len is_empty lower upper trim lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find",
-    "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove map filter fold any all find join zip sort_by sort_with extend take skip",
+    "Vector: len is_empty pop first last clone share sum count max min reverse sort enumerate push get contains insert remove split_off map filter fold any all find join zip sort_by sort_with extend take skip",
     "Map: len is_empty keys values clone get insert remove contains_key",
     "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max total_cmp; char: is_digit is_alphabetic is_whitespace is_uppercase is_lowercase to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
@@ -627,6 +627,7 @@ const WITH_ARGS: &[&str] = &[
     "list.sort_by",
     "list.sort_with",
     "list.extend",
+    "list.split_off",
     "list.take",
     "list.skip",
     "map.get",
@@ -994,6 +995,15 @@ pub fn call<'a>(
             let len = l.borrow().len();
             let i = index_of(&a(0)?, len, span)?;
             Ok(l.borrow_mut().remove(i))
+        }
+        "list.split_off" => {
+            let Value::List(l) = &r else { unreachable!() };
+            let (i, len) = (as_int(&a(0)?, span)?, l.borrow().len());
+            if i as usize > len {
+                return err(span, format!("index {i} is out of bounds for length {len}"));
+            }
+            let end = l.borrow_mut().split_off(i as usize);
+            Ok(Value::list(end))
         }
         "list.reverse" => {
             let Value::List(l) = &r else { unreachable!() };

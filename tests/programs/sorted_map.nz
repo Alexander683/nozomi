@@ -1,0 +1,95 @@
+/// Does the same to a SortedMap and to a Map, and compares them.
+use Nozomi.SortedMap
+
+struct Both
+  sorted: SortedMap<u64, String>
+  plain: Map<u64, String>
+  state: u64
+
+impl Both
+  let new () = Self { sorted: SortedMap.new, plain: Map.new, state: 7 }
+
+  let random &mut self (below: u64) : u64 =
+    self.state = (self.state *% 6364136223846793005) +% 1442695040888963407
+    (self.state >> 33) % below
+
+  let insert &mut self (key: u64) =
+    let value = "v#{key} #{self.state % 10}"
+    let old = self.sorted.insert key value.clone
+    if old != self.plain.insert key value then print "insert #{key}"
+
+  let remove &mut self (key: u64) =
+    if self.sorted.remove key != self.plain.remove key then print "remove #{key}"
+
+  let check &self =
+    let mut keys = self.plain.keys
+    keys.sort
+    let mut found: Vector<u64> = []
+    for (key, value) in self.sorted
+      found.push key
+      if self.plain.get key != Some value then print "value of #{key}"
+    if found != keys then print "keys: #{found.len} and #{keys.len}"
+    if self.sorted.len != keys.len then print "len #{self.sorted.len}"
+
+  /// What is next to a key, and between two.
+  let look &self (low: u64) (high: u64) =
+    let mut before: u64? = None
+    let mut after: u64? = None
+    let mut between: usize = 0
+    for key in self.plain.keys
+      if key < low then before = Some (key.max (before.unwrap_or 0))
+      if key > low then after = Some (key.min (after.unwrap_or key))
+      if key >= low && key < high then between += 1
+    if (self.sorted.after low).map (fun x -> x.0) != after then print "after #{low}"
+    if (self.sorted.before low).map (fun x -> x.0) != before then print "before #{low}"
+    let mut count = 0
+    for (key, _) in self.sorted.between low high
+      count += 1
+      if key < low || key >= high then print "between #{key}"
+    if count != between then print "between: #{count} and #{between}"
+
+let small () =
+  let mut ages: SortedMap<String, u32> = SortedMap.new
+  for (i, name) in ["dora", "ann", "carl", "bob", "eve"].enumerate
+    _ = ages.insert name (u32.truncate_from i)
+  for (name, age) in ages
+    print "#{name} #{age}"
+  print "#{ages.len} #{ages.first:?} #{ages.last:?}"
+  print "#{ages.before "carl":?} #{ages.after "carl":?} #{ages.after "eve":?} #{ages.before "ann":?} #{ages.after "c":?}"
+  for (name, _) in ages.between "b" "d"
+    print name
+  print "#{ages.remove "bob":?} #{ages.remove "bob":?} #{ages.contains_key "bob"} #{ages.get "eve":?}"
+  print "#{ages.pop_first:?} #{ages.pop_last:?} #{ages.len}"
+
+let main () =
+  small
+  let mut both = Both.new
+  both.check
+  // Up, down and in any order, until there are three levels.
+  for key in 0..3000
+    both.insert (key * 2)
+  both.check
+  for i in 0..3000
+    both.insert (20000 - i)
+  both.check
+  for _ in 0..4000
+    let key = both.random 20000
+    if both.random 3 == 0 then both.remove key else both.insert key
+  both.check
+  for _ in 0..20
+    let low = both.random 21000
+    let high = low + both.random 3000
+    both.look low high
+  let copy = both.sorted.clone
+  while both.sorted.len > 100
+    let key = both.random 21000
+    both.remove key
+    if let Some (key, _) = both.sorted.after key then both.remove key
+  both.check
+  while !both.sorted.is_empty
+    if let Some (key, value) = both.sorted.pop_first then
+      if both.plain.remove key != Some value then print "first #{key}"
+    if let Some (key, value) = both.sorted.pop_last then
+      if both.plain.remove key != Some value then print "last #{key}"
+  both.check
+  print "#{both.plain.len} #{copy.len > 5000} #{both.sorted.first.is_none} #{both.sorted.last.is_none}"

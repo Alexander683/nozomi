@@ -84,7 +84,7 @@ impl<'a> Checker<'a> {
                 let elem = self.fresh(Kind::Any, &iter.span);
                 self.deferred.push(Deferred::Iter { coll: ct, elem: elem.clone(), span: iter.span.clone() });
                 self.solve(false);
-                let outside = (self.par_depth, self.jumps);
+                let outside = (self.par_depth, self.jumps, self.breaks);
                 if *par {
                     (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
                 } else {
@@ -100,16 +100,17 @@ impl<'a> Checker<'a> {
                 let t = self.infer(body);
                 self.ignore(body, t);
                 self.scopes.pop();
-                (self.par_depth, self.jumps) = outside;
+                (self.par_depth, self.jumps, self.breaks) = outside;
             }
             Stmt::While { cond, body, .. } => {
                 let c = self.infer(cond);
                 self.expect(&con("bool"), &c, &cond.span);
-                let jumps = self.jumps;
-                self.jumps = jumps.in_loop();
+                let outside = (self.jumps, self.breaks);
+                (self.jumps, self.breaks) = (self.jumps.in_loop(), false);
                 let t = self.infer(body);
                 self.ignore(body, t);
-                self.jumps = jumps;
+                self.is_endless = matches!(cond.kind, ExprKind::Bool(true)) && !self.breaks;
+                (self.jumps, self.breaks) = outside;
             }
             Stmt::Return { value, guard, span } => {
                 self.check_jump("return", span);
@@ -128,6 +129,7 @@ impl<'a> Checker<'a> {
             }
             Stmt::Break { guard, span } => {
                 self.check_jump("break", span);
+                self.breaks = true;
                 self.guard(guard);
             }
             Stmt::Fail { value, guard, span } => {

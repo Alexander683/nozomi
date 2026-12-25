@@ -1,0 +1,38 @@
+/// A map that keeps its keys in order. It also finds the keys next to another
+/// one, and all between two others.
+struct SortedMap<K, V>
+
+/// The entries of a sorted map, one after another.
+struct SortedItems<K, V>
+/// Those with a key before a last one.
+struct SortedPart<K, V>
+
+impl SortedMap<K, V>
+  val new : () -> Self
+  val len : &self -> usize
+  val is_empty : &self -> bool
+  val get : &self -> &K -> &V?
+  /// The value of a key, to change it.
+  val get_mut : &mut self -> &K -> &mut V?
+  val contains_key : &self -> &K -> bool
+  /// Puts a value under a key, and gives the one that was there.
+  val insert : &mut self -> K -> V -> V?
+  val remove : &mut self -> &K -> V?
+
+  /// The entry with the smallest key.
+  val first : &self -> (&K, &V)?
+  /// The entry with the largest key.
+  val last : &self -> (&K, &V)?
+  val pop_first : &mut self -> (K, V)?
+  val pop_last : &mut self -> (K, V)?
+  /// The last entry with a smaller key than this one.
+  val before : &self -> &K -> (&K, &V)?
+  /// The first entry with a larger key than this one.
+  val after : &self -> &K -> (&K, &V)?
+
+  /// What a loop over the map uses: `for (key, value) in map`.
+  val iter : &self -> SortedItems<K, V>
+  /// The entries from a key on, whether it is there or not.
+  val starting : &self -> &K -> SortedItems<K, V>
+  /// The entries from the first key on, up to but not with the second.
+  val between : &self -> &K -> &K -> SortedPart<K, V>

@@ -318,7 +318,8 @@ impl<'a> Checker<'a> {
                     }
                     self.stmt(s);
                 }
-                if stmts.last().is_some_and(always_jumps) {
+                let is_endless = |s: &Stmt| matches!(s, Stmt::While { .. }) && self.is_endless;
+                if stmts.last().is_some_and(|s| always_jumps(s) || is_endless(s)) {
                     last = self.fresh(Kind::Any, span);
                 }
                 self.scopes.pop();

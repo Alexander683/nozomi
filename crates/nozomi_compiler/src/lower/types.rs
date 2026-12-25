@@ -148,7 +148,7 @@ impl<'a> Lowerer<'a> {
             }
             Type::Ref { inner, .. } => {
                 let t = self.written(inner, generics);
-                self.lent_or_none(t, inner)
+                self.lent(t)
             }
             Type::Dyn(name) => self.named(&dyn_type(name), vec![]),
             Type::Ptr { mutable, inner } => Ty::Ptr(bx(self.written(inner, generics)), *mutable),

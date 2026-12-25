@@ -146,8 +146,17 @@ impl<'a> Lowerer<'a> {
                 return;
             }
         }
-        let t = self.changing(target);
-        let mut place = deref_all(t);
+        let is_borrow = matches!(value.kind, ExprKind::Ref { .. });
+        let mut place = self.changing(target);
+        // A name for a `&mut` is the place itself, unless it gets another one.
+        while matches!(&place.ty, Ty::RefMut(_)) && !is_borrow
+            || matches!(&place.ty, Ty::RefMut(t) if matches!(**t, Ty::Ref(_)))
+        {
+            place = deref(place);
+        }
+        if op.is_some() {
+            place = deref_all(place);
+        }
         if is_rust(&place.ty) && !self.changes_itself(&place, op, value, span) {
             if let Some(held) = self.rust_target(&place, true, span) {
                 place = deref_all(held);
