@@ -360,17 +360,16 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The `fmt` of a type's own `Display`.
-    pub(super) fn own_display(&mut self, t: &Ty) -> Option<(String, Ty)> {
+    pub(super) fn own_display(&mut self, t: &Ty) -> Option<(String, Vec<Ty>, Ty)> {
         let Ty::Named(n, _) = t.strip() else { return None };
         let methods = self.t.methods.get(n)?;
         let def = methods.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display"))?.0;
-        let (name, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.strip().clone()], None);
-        Some((name, ret))
+        Some(self.instance(def, Some(n.clone()), None, vec![t.strip().clone()], None))
     }
 
-    pub(super) fn shown_by(&mut self, (fmt, text): (String, Ty), x: Expr) -> Expr {
+    pub(super) fn shown_by(&mut self, (fmt, params, text): (String, Vec<Ty>, Ty), x: Expr) -> Expr {
         let span = x.span.clone();
-        let arg = self.borrow(x);
+        let arg = self.own_as(x, &params[0]);
         ex(Kind::Call(fmt, vec![arg]), text, &span)
     }
 

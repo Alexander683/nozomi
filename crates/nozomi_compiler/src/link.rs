@@ -16,6 +16,8 @@
 //! All the files' text is joined too: a `Span` is a range in the whole, and
 //! `Sources::locate` turns it back into a file and a place in it.
 
+mod type_names;
+
 use crate::ast::*;
 use crate::check::CheckError;
 use crate::dyn_traits;
@@ -181,7 +183,9 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)]) -> Linked {
     let imported = l.rust.take().map(|rust| rust.finish(&l.members)).unwrap_or_default();
     items.splice(..0, imported.items);
     let interfaces = l.interfaces();
-    let library = l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).collect();
+    let library =
+        l.modules.iter().filter(|m| m.std).map(|m| m.range.clone()).chain(l.written_for_types.clone()).collect();
+    type_names::take_over_traits(&mut items);
     l.script(&mut items);
     match dyn_traits::impls(&items, &l.dyns) {
         Ok(impls) => items.extend(impls),
@@ -207,6 +211,7 @@ struct Module {
     /// Where its own `mod` files are.
     dir: PathBuf,
     items: Vec<Stmt>,
+    use_lines: Vec<(Vec<String>, Span)>,
     /// What it declares, by short name.
     declared: HashMap<String, Item>,
     mods: HashMap<String, usize>,
@@ -262,6 +267,12 @@ struct Linker {
     names: Names,
     /// The traits after a `dyn`, and where one of those is.
     dyns: Vec<(String, Span)>,
+    /// `type Row = Vector<u32>`, by the full name.
+    aliases: HashMap<String, type_names::Alias>,
+    /// Those whose meaning is being looked up.
+    inside_aliases: Vec<String>,
+    /// The text of the methods that `distinct` types get.
+    written_for_types: Vec<Span>,
     /// Every `x.name` in the program, and every operator.
     members: HashSet<String>,
     /// The file the program starts at.
@@ -301,6 +312,7 @@ impl Linker {
             let listed = self.parse(start..start + text.len());
             self.apply_interface(&nzi, listed, &mut items)
         });
+        self.add_from(&mut items);
         let mut declared = HashMap::new();
         for item in &items {
             match item {
@@ -309,10 +321,14 @@ impl Linker {
                 Stmt::Struct(s) => drop(declared.insert(s.name.clone(), Item::Struct)),
                 Stmt::Enum(e) => drop(declared.insert(e.name.clone(), Item::Type)),
                 Stmt::Trait(t) => drop(declared.insert(t.name.clone(), Item::Type)),
+                Stmt::Type(t) => drop(declared.insert(t.name.clone(), Item::Type)),
                 _ => {}
             }
         }
+        let use_line =
+            |i: &Stmt| if let Stmt::Use { path, span } = i { Some((path.clone(), span.clone())) } else { None };
         self.modules.push(Module {
+            use_lines: items.iter().filter_map(use_line).collect(),
             name: name.to_string(),
             std,
             dir,
@@ -322,13 +338,14 @@ impl Linker {
             range,
             interface,
         });
+        self.add_aliases(self.modules.len() - 1);
         self.modules.len() - 1
     }
 
     fn parse(&mut self, part: Span) -> Vec<Stmt> {
         let (file, errors) = nozomi_syntax::parser::parse_part(&self.sources.text[..part.end], part.start);
         self.errors.extend(errors.into_iter().map(|e| CheckError::new("syntax", &e.range, e.message)));
-        file.items
+        type_names::wrappers_as_structs(file.items)
     }
 
     /// Check what `order.nzi` lists against the items of `order.nz`, and give
@@ -384,7 +401,8 @@ impl Linker {
                         );
                     }
                     out.names.insert(name.clone());
-                    out.types.insert(name.clone(), Listed { fields: true, methods: HashSet::new() });
+                    let from = matches!(&item, Stmt::Struct(s) if s.is_distinct).then(|| "from".to_string());
+                    out.types.insert(name.clone(), Listed { fields: true, methods: from.into_iter().collect() });
                     moved.push(item);
                 }
                 Stmt::Trait(mut t) => {
@@ -394,6 +412,16 @@ impl Linker {
                         self.add_bodies(&file, &mut t, own);
                     }
                     moved.push(Stmt::Trait(t));
+                }
+                Stmt::Type(TypeItem { ref name, ref span, .. }) => {
+                    if items.iter().any(|i| matches!(i, Stmt::Type(own) if own.name == *name)) {
+                        let message = format!("`{name}` is written in `{file}` and in `{source}`");
+                        let help =
+                            format!("a type the interface shows is written only there: remove it from `{source}`");
+                        self.error("duplicate-name", span, message, Some(help));
+                    }
+                    out.names.insert(name.clone());
+                    moved.push(item);
                 }
                 Stmt::Use { .. } => moved.push(item),
                 other => rest.push(other),
@@ -954,11 +982,7 @@ impl Linker {
         self.uses.clear();
         self.locals.clear();
         let mut items = std::mem::take(&mut self.modules[at].items);
-        for item in &items {
-            if let Stmt::Use { path, span } = item {
-                self.use_line(path, span);
-            }
-        }
+        self.use_lines(at);
         let module = &self.modules[at];
         let own = module.declared.iter().map(|(name, item)| (name, module.full(name), *item));
         let used = self.uses.iter().filter_map(|(name, target)| match target {
@@ -979,6 +1003,12 @@ impl Linker {
         }
         items.retain(|i| !matches!(i, Stmt::Use { .. } | Stmt::Mod { .. }));
         self.modules[at].items = items;
+    }
+
+    fn use_lines(&mut self, module: usize) {
+        for (path, span) in self.modules[module].use_lines.clone() {
+            self.use_line(&path, &span);
+        }
     }
 
     fn item(&mut self, s: &mut Stmt) {
@@ -1025,6 +1055,14 @@ impl Linker {
                     }
                 }
                 let short = crate::eval::type_last_name(&d.ty).unwrap_or_default();
+                if self.aliases.contains_key(&self.modules[at].full(&short)) {
+                    self.error(
+                        "foreign-impl",
+                        &d.span,
+                        format!("`{short}` is only another name for a type, so it can't have its own methods"),
+                        Some(format!("make it a type of its own: `type {short} = distinct …`")),
+                    );
+                }
                 if d.trait_name.is_none() && !self.modules[at].std && !self.modules[at].declared.contains_key(&short) {
                     self.error(
                         "foreign-impl",
@@ -1056,7 +1094,16 @@ impl Linker {
                 self.val(v, &[]);
                 v.name = self.modules[at].full(&v.name);
             }
-            Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Decl { .. } | Stmt::Type(_) => {}
+            Stmt::Type(t) => {
+                if let Some(ty) = &mut t.ty {
+                    self.ty(ty, &t.generics, &t.span);
+                } else {
+                    let help = Some("write what it stands for, as in `type Row = Vector<u32>`".into());
+                    self.error("syntax", &t.span, format!("`type {}` needs a type", t.name), help);
+                }
+                t.name = self.modules[at].full(&t.name);
+            }
+            Stmt::Mod { .. } | Stmt::Use { .. } | Stmt::Decl { .. } => {}
             other => {
                 if at != 0 {
                     let span = stmt_span(other);
@@ -1157,6 +1204,17 @@ impl Linker {
                 let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                 match self.path(&names, span) {
                     Some((Target::Item(full, _), used)) => {
+                        if let Some((names, mut meant)) = self.meaning(&full) {
+                            if names.len() == args.len() {
+                                type_names::fill_in(&mut meant, &names, args);
+                            } else {
+                                let count = if names.len() == 1 { "a type" } else { &format!("{} types", names.len()) };
+                                let message = format!("`{}` needs {count}, but has {}", short_name(&full), args.len());
+                                self.error("type-mismatch", span, message, None);
+                            }
+                            *t = meant;
+                            return;
+                        }
                         segments.splice(..used, [full]);
                     }
                     Some((Target::Module(m), _)) => {
@@ -1262,13 +1320,15 @@ impl Linker {
                 guard(self, g);
             }
             Stmt::Expr(e) => self.expr(e),
-            Stmt::Struct(_)
-            | Stmt::Enum(_)
-            | Stmt::Impl(_)
-            | Stmt::Trait(_)
-            | Stmt::Type(_)
-            | Stmt::Decl { .. }
-            | Stmt::Val(_) => {}
+            Stmt::Struct(StructDef { span, .. })
+            | Stmt::Enum(EnumDef { span, .. })
+            | Stmt::Impl(ImplDef { span, .. })
+            | Stmt::Trait(TraitDef { span, .. })
+            | Stmt::Type(TypeItem { span, .. }) => {
+                let help = Some("move it out of the function".into());
+                self.error("syntax", span, "a type or trait goes at the top level of the file".into(), help);
+            }
+            Stmt::Decl { .. } | Stmt::Val(_) => {}
             Stmt::Use { span, .. } | Stmt::Mod { span, .. } => {
                 let span = span.clone();
                 self.error(
@@ -1312,8 +1372,10 @@ impl Linker {
         }
     }
     fn struct_name(&mut self, name: &mut String) {
-        if let Some(Target::Item(full, Item::Struct)) = self.global(name) {
-            *name = full;
+        if let Some(Target::Item(full, item)) = self.global(name) {
+            if item == Item::Struct || self.aliases.contains_key(&full) {
+                *name = self.item_meaning(full);
+            }
         }
     }
 
@@ -1376,7 +1438,7 @@ impl Linker {
                         let ExprKind::Field(b, _) = &mut at.kind else { unreachable!() };
                         at = b;
                     }
-                    at.kind = ExprKind::Name(full);
+                    at.kind = ExprKind::Name(self.item_meaning(full));
                 }
                 Some((Target::Module(m), _)) => {
                     let name = self.modules[m].name.clone();
@@ -1434,7 +1496,7 @@ impl Linker {
                     let names: Vec<String> = name.clone();
                     let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
                     if let Some((Target::Item(full, _), used)) = self.path(&names, &e.span) {
-                        name.splice(..used, [full]);
+                        name.splice(..used, [self.item_meaning(full)]);
                     }
                 }
                 fields.iter_mut().for_each(|(_, x)| self.expr(x));

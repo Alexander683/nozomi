@@ -249,7 +249,15 @@ impl Parser<'_> {
                 Ok(())
             })
         });
-        Ok(Stmt::Struct(StructDef { name, generics, fields, deriving, attributes, span: self.span_from(start) }))
+        Ok(Stmt::Struct(StructDef {
+            name,
+            generics,
+            fields,
+            deriving,
+            attributes,
+            is_distinct: false,
+            span: self.span_from(start),
+        }))
     }
 
     pub(super) fn enum_item(&mut self, start: usize) -> PResult<Stmt> {

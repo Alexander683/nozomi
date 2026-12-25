@@ -1,0 +1,24 @@
+/// `<` and `sort` on structs, enums and Options, and the `Display` of a `Copy`
+/// type.
+struct Id deriving Copy, Eq, Ord, Hash, Debug
+  value: u64
+
+enum Level deriving Eq, Ord, Debug
+  | Low
+  | High u32
+
+impl Display for Id
+  let fmt &self = "user #{self.value}"
+
+let main () =
+  let ada = Id { value: 7 }
+  let bob = Id { value: 8 }
+  print "#{ada < bob} #{ada}"
+  let mut ids = [bob, ada]
+  ids.sort
+  print "#{ids:?} #{ids.max:?} #{("a", "b") < ("a", "c")}"
+  let low: Level = .Low
+  let high: Level = .High 3
+  print "#{low < high} #{high < .High 2} #{low < .Low}"
+  let some: u32? = Some 1
+  print "#{some < None} #{some < Some 2}"

@@ -145,16 +145,31 @@ impl<'a> Checker<'a> {
         };
         if let Err((e, f)) = self.unify(expected, found, span) {
             let (es, fs) = (self.show(&e), self.show(&f));
+            let (inside_e, inside_f) = (self.wraps(&e), self.wraps(&f));
             let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
             err.label = Some(format!("this is a `{fs}`"));
             if is_dyn(&es) && !is_dyn(&fs) {
                 err.help = Some("make one with `dyn &…`".into());
+            } else if inside_e.is_some_and(|t| t == f || fs.starts_with('{')) {
+                err.help = Some(format!("make one with `{es}.from`"));
+            } else if inside_f.is_some_and(|t| t == e) {
+                err.help = Some(format!("the `{es}` in it is `.value`"));
             }
             if let Some(o) = origin {
                 if o != *span {
                     err.notes.push((o, format!("this makes it a `{es}`")));
                 }
             }
+        }
+    }
+
+    /// The type in a `distinct` type.
+    pub(super) fn wraps(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Con(name, _) = self.resolve(t) else { return None };
+        let info = self.structs.get(&name).filter(|s| s.is_distinct)?;
+        match info.fields[0].1 {
+            Type::Path { segments, args } if args.is_empty() => Some(Ty::Con(segments.join("."), vec![])),
+            _ => None,
         }
     }
 

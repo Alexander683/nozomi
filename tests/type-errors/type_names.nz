@@ -1,0 +1,13 @@
+type Loop = Vector<Again>
+type Again = Loop?
+type Name = String
+type Row<T> = Vector<T>
+type Nothing
+
+impl Name
+  let shout &self = "#{self}!"
+
+let main () =
+  let wrong: Row = [1]
+  type Local = u32
+  let pair: Again = None

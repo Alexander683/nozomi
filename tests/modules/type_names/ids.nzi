@@ -1,0 +1,6 @@
+use Crate.Shapes.Point
+
+type TicketId = distinct u32
+val next : &TicketId -> TicketId
+type Path = Vector<Point>
+val start : () -> Path

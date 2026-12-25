@@ -1114,6 +1114,7 @@ impl Importer {
                 fields: shown,
                 deriving,
                 attributes: vec![],
+                is_distinct: false,
                 span: self.span.clone(),
             }));
         } else {

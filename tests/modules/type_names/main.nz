@@ -1,0 +1,56 @@
+/// `type` gives a type another name, or makes a type of its own.
+mod Shapes
+mod Ids
+
+use Crate.Shapes.Point
+use Crate.Ids.TicketId
+
+type UserId = distinct u64
+type Row<T> = Vector<T?>
+type Spot = Point
+type Lookup = Map<UserId, String>
+type Test = &i32 -> bool
+type Stack<T> = distinct Vector<T>
+type Percent = distinct f64
+
+impl Display for UserId
+  let fmt &self = "user #{self.value}"
+
+impl Percent
+  let of part whole = Percent.from (part / whole * 100.0)
+
+impl Stack<T>
+  let push &mut self item = self.value.push item
+  let pop &mut self = self.value.pop
+
+let count_some<T> (row: &Row<T>) =
+  let mut count: usize = 0
+  for cell in row
+    if cell.is_some then count += 1
+  count
+
+let keep numbers (test: Test) =
+  let mut kept: Vector<i32> = []
+  for n in numbers
+    if test n then kept.push n
+  kept
+
+let main () =
+  let ada = UserId.from 7
+  let bob = UserId.from 9
+  print "#{ada} #{ada:?} #{ada == bob} #{ada < bob} #{ada.value + 1}"
+  let mut names: Lookup = Lookup.new
+  names[ada] = "Ada"
+  print "#{names.get (&ada):?} #{names.get (&bob):?}"
+  let row: Row<u8> = [Some 1, None, Some 3]
+  print (count_some row)
+  let spot = Spot { x: 3, y: 4 }
+  let Spot { x, .. } = spot
+  print "#{x} #{spot:?}"
+  print "#{keep [1, -2, 3] (_ > 0):?}"
+  let mut stack: Stack<String> = Stack.from ["a"]
+  stack.push "b"
+  print "#{stack.pop:?} #{stack.value.len} #{(Percent.of 1.0 4.0).value}"
+  let first = TicketId.from 1
+  let second = Ids.next first
+  print "#{first == second} #{second.value} #{Ids.start:?}"

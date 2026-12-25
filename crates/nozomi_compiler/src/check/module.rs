@@ -235,6 +235,7 @@ impl<'a> Checker<'a> {
                         StructInfo {
                             params: s.generics.clone(),
                             fields: s.fields.iter().map(|(n, t)| (n.clone(), t)).collect(),
+                            is_distinct: s.is_distinct,
                         },
                     );
                 }
