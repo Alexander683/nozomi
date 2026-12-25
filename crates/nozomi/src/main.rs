@@ -37,10 +37,12 @@
 //! `nozomi check --json <file.nz>` — one line of JSON for each error, with its
 //! fix as edits. `nozomi fix <file.nz>` makes the fixes that need no decision
 //! (`fix.rs`), and `nozomi explain <code>` explains an error (`explain.rs`).
+//! `nozomi guide` teaches the language to an AI (`guide.rs`).
 
 mod bench;
 mod explain;
 mod fix;
+mod guide;
 mod report;
 
 use nozomi_compiler::build::BuildError;
@@ -61,6 +63,8 @@ nozomi lint <file.nz>           the same, but a warning fails too: --pedantic
                                 adds stricter ones
 nozomi fix <file.nz>            make the fixes that need no decision
 nozomi explain <code>           explain an error, such as `use-after-move`
+nozomi guide                    how to write Nozomi, for an AI: a name, such as
+                                `Json`, shows a module of the library
 nozomi types <file.nz>          show the file with every type written out
 nozomi fmt <file.nz>            format the file
 nozomi bench [name…]            time the benchmarks: --against <commit>
@@ -89,6 +93,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|a| a == "explain") {
         return explain::command(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "guide") {
+        return guide::command(&args[1..]);
     }
     if args.first().is_some_and(|a| a == "fix") {
         return fix::command(&args[1..]);

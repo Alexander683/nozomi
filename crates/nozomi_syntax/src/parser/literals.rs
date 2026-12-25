@@ -12,6 +12,9 @@ impl Parser<'_> {
         if quotes == 1 {
             return Err(()); // the lexer has said that it isn't closed
         }
+        if text.starts_with("\"\"\"") {
+            return Err(()); // the lexer has said what is wrong
+        }
         if first == b'"' {
             return Ok(ExprKind::Str(self.string_parts(t.span.start + 1, t.span.end - 1, true)?));
         }
@@ -107,7 +110,9 @@ impl Parser<'_> {
         }
     }
 
-    /// The text between a string's quotes, with `#{expr:spec}` holes.
+    /// The text between a string's quotes, with `#{expr:spec}` holes. In a text
+    /// over several lines, the indentation that its lines share isn't part of it,
+    /// and neither are the line breaks next to the quotes (D53).
     pub(super) fn string_parts(&mut self, start: usize, end: usize, escapes: bool) -> PResult<Vec<StrPart>> {
         if end < start {
             return Err(()); // a lone quote
@@ -116,8 +121,16 @@ impl Parser<'_> {
         let bytes = s.as_bytes();
         let mut parts = Vec::new();
         let mut text = String::new();
-        let mut i = 0;
+        let (first, last, margin) = inner_lines(s);
+        let bytes = &bytes[..last];
+        let margin_at = |at: usize| s[at..].bytes().take(margin).take_while(|&b| b == b' ').count();
+        let mut i = if first > 0 { first + margin_at(first) } else { 0 };
         while i < bytes.len() {
+            if bytes[i] == b'\n' {
+                text.push('\n');
+                i += 1 + margin_at(i + 1);
+                continue;
+            }
             if bytes[i] == b'\\' && escapes {
                 let len = s[i + 1..].chars().next().map(|c| c.len_utf8()).unwrap_or(0);
                 let mut esc_end = i + 1 + len;
@@ -132,25 +145,8 @@ impl Parser<'_> {
                 continue;
             }
             if bytes[i] == b'#' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                // Find the matching `}`.
                 let hole_start = i + 2;
-                let mut depth = 1;
-                let mut j = hole_start;
-                let mut in_str = false;
-                while j < bytes.len() {
-                    match bytes[j] {
-                        b'"' => in_str = !in_str,
-                        b'{' if !in_str => depth += 1,
-                        b'}' if !in_str => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    j += 1;
-                }
+                let j = hole_end(bytes, hole_start);
                 if j >= bytes.len() {
                     self.error(start + i..end, "unclosed `#{` in string");
                     return Err(());
@@ -189,6 +185,48 @@ impl Parser<'_> {
         self.errors.append(&mut p.errors);
         e
     }
+}
+
+/// Where the `}` of a hole is.
+fn hole_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = 1;
+    let mut in_str = false;
+    for (i, b) in bytes.iter().enumerate().skip(start) {
+        match b {
+            b'"' => in_str = !in_str,
+            b'{' if !in_str => depth += 1,
+            b'}' if !in_str => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return i;
+        }
+    }
+    bytes.len()
+}
+
+/// Where the text between two quotes starts and ends, without the line breaks
+/// next to the quotes, and how many spaces all its lines start with.
+fn inner_lines(s: &str) -> (usize, usize, usize) {
+    let bytes = s.as_bytes();
+    let mut breaks = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'#' if bytes.get(i + 1) == Some(&b'{') => i = hole_end(bytes, i + 2),
+            b'\n' => breaks.push(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(&last) = breaks.last() else { return (0, s.len(), 0) };
+    let spaces = |at: usize| s[at + 1..].bytes().take_while(|&b| b == b' ').count();
+    let is_blank = |at: usize| s[at + 1 + spaces(at)..].starts_with(['\n', '\r']);
+    let margin = breaks.iter().filter(|&&at| !is_blank(at)).map(|&at| spaces(at)).min().unwrap_or(0);
+    let first = if breaks[0] == 0 { 1 } else { 0 };
+    let ends_alone = last + 1 + spaces(last) == s.len();
+    (first, if ends_alone { last.max(first) } else { s.len() }, margin)
 }
 
 /// `n:>5` → (`n`, `>5`). A spec is the text after the last `:` when it

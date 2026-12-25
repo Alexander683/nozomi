@@ -369,7 +369,16 @@ impl<'a> Lowerer<'a> {
             }
             "join" => {
                 let sep = self.arg_as(&a(0), &Ty::Str.by_ref());
-                std("items.join", vec![items, sep], Ty::Str)
+                let Some(fmt) = self.own_display(&elem) else {
+                    return std("items.join", vec![items, sep], Ty::Str);
+                };
+                let item = self.fresh("arg");
+                let text = self.shown_by(fmt, ex(Kind::Local(item.clone()), elem.clone(), span));
+                let to_text = Ty::Fn(vec![elem.clone()], bx(text.ty.clone()));
+                let f = ex(Kind::Closure { params: vec![(item, elem)], body: bx(text), moves: false }, to_text, span);
+                let texts = std("items.map", vec![items, f], vector(Ty::Str));
+                let (texts, _) = self.items(texts, &Ty::Str);
+                std("items.join", vec![texts, sep], Ty::Str)
             }
             "map" => {
                 let Ty::Vector(u) = &ty else { return self.no_std(name, span) };

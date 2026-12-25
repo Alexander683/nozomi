@@ -1244,11 +1244,8 @@ impl<'a> Interp<'a> {
                 StrPart::Text(t) => s.push_str(t),
                 StrPart::Hole { expr, spec } => {
                     let mut v = self.eval(expr, env)?;
-                    // A user type shows itself through `impl Display`'s
-                    // `fmt` (a stand-in until the owner's std defines
-                    // Display).
-                    if !spec.as_deref().is_some_and(|s| s.ends_with('?')) && self.has_method(&v, "fmt") {
-                        v = self.member(&v, "fmt", &expr.span)?;
+                    if !spec.as_deref().is_some_and(|s| s.ends_with('?')) {
+                        v = self.displayed(v, &expr.span)?;
                     }
                     s.push_str(&builtins::format_spec(&v, spec.as_deref(), &expr.span)?);
                 }
@@ -1383,6 +1380,15 @@ impl<'a> Interp<'a> {
 
     /// `v.name`: a field, a method (called now when it takes no arguments,
     /// D310), or an item of a type.
+    /// A type with its own `Display` as that text, and any other value as it is.
+    pub fn displayed(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
+        if self.has_method(&v, "fmt") {
+            self.member(&v, "fmt", span)
+        } else {
+            Ok(v)
+        }
+    }
+
     fn has_method(&self, v: &Value<'a>, name: &str) -> bool {
         let ty = match v {
             Value::Struct(o) => Some(o.ty.clone()),

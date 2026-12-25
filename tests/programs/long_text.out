@@ -1,0 +1,21 @@
+[Dear you,
+
+  you ordered 2 x tea.]
+[usage: head [file]
+
+  -n  how many
+    by default 10
+
+See also: man]
+[    starts with two spaces
+  ends here]
+no
+margin
+one
+    escaped break
+C:\new\#{x}
+polite
+2 x tea
+2 x tea
+2 x tea, 2 x tea
+[Order { name: "tea", count: 2 }, Order { name: "tea", count: 2 }]

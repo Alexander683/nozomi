@@ -410,16 +410,17 @@ impl<'a> Lexer<'a> {
             Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => self.lex_whitespace(start),
             Some(b'/') if self.peek_at(1) == Some(b'/') => self.lex_comment(start),
             Some(b'/') if self.peek_at(1) == Some(b'*') => self.lex_block_comment(start),
-            Some(b'"') => self.lex_string(start, false),
+            Some(b'"') if self.source[start..].starts_with("\"\"\"") => self.lex_triple_quotes(start),
+            Some(b'"') => self.lex_string(start),
             Some(b'b') if self.peek_at(1) == Some(b'"') => {
                 self.bump();
-                self.lex_string(start, true)
+                self.lex_string(start)
             }
             // D53: `r"…"` is a raw string literal (regexes, paths), one
             // token like any other string.
             Some(b'r') if self.peek_at(1) == Some(b'"') => {
                 self.bump();
-                self.lex_string(start, false)
+                self.lex_raw_string(start)
             }
             Some(b'\'') => self.lex_quote(start),
             Some(b'0') if matches!(self.peek_at(1), Some(b'x') | Some(b'X')) => self.lex_number(start),
@@ -496,9 +497,28 @@ impl<'a> Lexer<'a> {
         self.trivia.push(Trivia { kind: TriviaKind::BlockComment, range: start..self.pos });
     }
 
+    /// `r"…"`: nothing in it has a meaning, and the next quote ends it.
+    fn lex_raw_string(&mut self, start: usize) {
+        let end = self.source[self.pos + 1..].find('"');
+        self.pos = end.map_or(self.source.len(), |end| self.pos + 1 + end + 1);
+        if end.is_none() {
+            self.error(start, "unterminated string");
+        }
+        self.push_token(TokenKind::Literal, start);
+    }
+
+    /// `"""…"""` isn't Nozomi, but Python, Swift and Java have it.
+    fn lex_triple_quotes(&mut self, start: usize) {
+        self.pos += 3;
+        self.error(start, "text has one `\"` on each side, also when it spans several lines");
+        let end = self.source[self.pos..].find("\"\"\"");
+        self.pos = end.map_or(self.source.len(), |end| self.pos + end + 3);
+        self.push_token(TokenKind::Literal, start);
+    }
+
     /// Lex a `"` or `b"` string, tracking `#{…}` interpolation so the whole
     /// string stays one token even when it spans lines.
-    fn lex_string(&mut self, start: usize, byte_string: bool) {
+    fn lex_string(&mut self, start: usize) {
         self.bump(); // opening quote
         let mut interp_depth = 0usize;
         loop {
@@ -539,7 +559,6 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        let _ = byte_string;
         self.push_token(TokenKind::Literal, start);
     }
 
@@ -858,6 +877,19 @@ mod tests {
         assert_lossless(&lexed);
         assert!(lexed.tokens[0].multiline);
         assert_eq!(lexed.tokens.len(), 2);
+    }
+
+    #[test]
+    fn a_raw_string_ends_at_the_next_quote() {
+        assert_eq!(kinds(r##"r"C:\" r"#{""##), vec![TokenKind::Literal, TokenKind::Literal]);
+    }
+
+    #[test]
+    fn three_quotes_are_one_error() {
+        let lexed = lex("let a = \"\"\"\n  b \"c\"\n\"\"\"\nlet d = \"\"");
+        assert_lossless(&lexed);
+        assert_eq!(lexed.errors.len(), 1);
+        assert_eq!(lexed.tokens.len(), 8);
     }
 
     #[test]

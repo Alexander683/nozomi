@@ -194,6 +194,7 @@ target/release/nozomi run examples/orders.nz
 | `nozomi lint file.nz` | The same, but a warning fails too, for CI. `--pedantic` adds stricter ones |
 | `nozomi fix file.nz` | Makes the fixes that need no decision, for errors and warnings |
 | `nozomi explain code` | Explains an error or a warning, such as `use-after-move` |
+| `nozomi guide` | Teaches Nozomi to an AI. It is also a [skill](skills/nozomi/SKILL.md) |
 | `nozomi types file.nz` | Shows the file with every type written out |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |

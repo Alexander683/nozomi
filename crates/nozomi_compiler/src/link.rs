@@ -43,6 +43,15 @@ const STD_METHODS: &[(&str, &str)] = &[
     ("Option", include_str!("../../../std/option.nz")),
 ];
 
+pub fn library_modules() -> impl Iterator<Item = &'static str> {
+    STD.iter().map(|m| m.0)
+}
+
+/// The types and docs of a library module.
+pub fn library_types(module: &str) -> Option<&'static str> {
+    STD.iter().find(|m| m.0.eq_ignore_ascii_case(module)).map(|m| m.3)
+}
+
 pub struct Source {
     pub path: String,
     start: usize,
@@ -918,11 +927,14 @@ impl Linker {
                 }
             }
             _ => {
+                let is_std = path[0].eq_ignore_ascii_case("std");
+                let start = if is_std { "Nozomi" } else { "Crate" };
+                let rest = if is_std { &path[1..] } else { &path[..] };
                 return bad(
                     self,
                     format!("`{}` isn't a place `use` can start from", path[0]),
-                    &format!("write `use Crate.{}`", path.join(".")),
-                )
+                    &format!("write `use {start}.{}`", rest.join(".")),
+                );
             }
         };
         if self.modules[self.at].declared.contains_key(last) {

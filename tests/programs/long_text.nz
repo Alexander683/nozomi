@@ -1,0 +1,46 @@
+/// Text over several lines, and a type's own `Display` in every place that
+/// makes text.
+struct Order deriving Clone, Debug
+  name: String
+  count: u32
+
+impl Display for Order
+  let fmt &self = "#{self.count} x #{self.name}"
+
+let usage program =
+  "usage: #{program} [file]
+
+    -n  how many
+      by default 10
+
+  See also: man"
+
+let main () =
+  let order = Order { name: "tea", count: 2 }
+  let letter =
+    "
+    Dear #{"you"},
+
+      you ordered #{order}.
+    "
+  print "[#{letter}]"
+  print "[#{usage "head"}]"
+  let deeper = "
+      starts with two spaces
+    ends here
+  "
+  print "[#{deeper}]"
+  print "
+no
+margin
+"
+  print "one\n    escaped break"
+  print r"C:\new\#{x}"
+  match letter.lines.first.unwrap_or "" with
+    | "Dear you," -> print "polite"
+    | _ -> print "rude"
+  print order
+  print (String.from order)
+  let orders = [order.clone, order]
+  print (orders.join ", ")
+  print "#{orders:?}"
