@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinSet, LocalSet};
 
 pub fn races() -> Vec<crate::Race> {
-    vec![("channels", "tokio", channels), ("echo", "tokio", echo), ("tasks", "tokio", tasks)]
+    vec![("channels", "tokio", channels), ("echo", "tokio", echo), ("echo_cores", "tokio", echo_cores), ("tasks", "tokio", tasks)]
 }
 
 fn run(main: impl Future<Output = ()>) {
@@ -40,32 +40,52 @@ fn channels() {
     });
 }
 
-fn echo() {
-    async fn echo(mut socket: TcpStream) {
-        let mut buffer = vec![0; 8192];
-        loop {
+async fn send_back(mut socket: TcpStream) {
+    let mut buffer = vec![0; 8192];
+    loop {
+        let count = socket.read(&mut buffer).await.unwrap();
+        if count == 0 {
+            return;
+        }
+        socket.write_all(&buffer[..count]).await.unwrap();
+    }
+}
+async fn ask(address: std::net::SocketAddr, rounds: usize) -> usize {
+    let mut socket = TcpStream::connect(address).await.unwrap();
+    socket.set_nodelay(true).unwrap();
+    let (message, mut buffer, mut total) = ([7; 64], vec![0; 8192], 0);
+    for _ in 0..rounds {
+        socket.write_all(&message).await.unwrap();
+        let mut left = message.len();
+        while left > 0 {
             let count = socket.read(&mut buffer).await.unwrap();
-            if count == 0 {
-                return;
-            }
-            socket.write_all(&buffer[..count]).await.unwrap();
+            left -= count;
+            total += count;
         }
     }
-    async fn ask(address: std::net::SocketAddr, rounds: usize) -> usize {
-        let mut socket = TcpStream::connect(address).await.unwrap();
-        socket.set_nodelay(true).unwrap();
-        let (message, mut buffer, mut total) = ([7; 64], vec![0; 8192], 0);
-        for _ in 0..rounds {
-            socket.write_all(&message).await.unwrap();
-            let mut left = message.len();
-            while left > 0 {
-                let count = socket.read(&mut buffer).await.unwrap();
-                left -= count;
-                total += count;
-            }
+    total
+}
+fn echo_cores() {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let count = 7 * std::thread::available_parallelism().unwrap().get();
+        let mut clients = JoinSet::new();
+        let mut servers = JoinSet::new();
+        for _ in 0..count {
+            clients.spawn(ask(address, 2000));
         }
-        total
-    }
+        for _ in 0..count {
+            let (socket, _) = listener.accept().await.unwrap();
+            socket.set_nodelay(true).unwrap();
+            servers.spawn(send_back(socket));
+        }
+        println!("{}", clients.join_all().await.iter().sum::<usize>());
+        servers.join_all().await;
+    });
+}
+
+fn echo() {
     run(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -77,7 +97,7 @@ fn echo() {
         for _ in 0..50 {
             let (socket, _) = listener.accept().await.unwrap();
             socket.set_nodelay(true).unwrap();
-            servers.spawn_local(echo(socket));
+            servers.spawn_local(send_back(socket));
         }
         println!("{}", clients.join_all().await.iter().sum::<usize>());
         servers.join_all().await;

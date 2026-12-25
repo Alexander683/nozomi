@@ -1,0 +1,6 @@
+let main () =
+  let count: Mutex<u32> = Mutex.new 0
+  let mut first = count.lock
+  *first.value += 1
+  *count.lock.value += 1
+  print first.value

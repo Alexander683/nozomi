@@ -1,2 +1,2 @@
-6: error[data-race]: `listener` can't be used in a `par for`: a `Net.TcpListener` stays on the thread that made it
-7: error[data-race]: this can't be used in a `par for`: a `Net.TcpListener` stays on the thread that made it
+8: error[data-race]: `stream` can't be used in a `par for`: a `Net.TcpStream` stays on the thread that made it
+9: error[data-race]: this can't be used in a `par for`: a `Net.TcpStream` stays on the thread that made it

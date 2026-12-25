@@ -1,0 +1,86 @@
+// A `par for` that waits: each thread runs the tasks of its items (D123).
+
+let async echo (socket: Net.TcpStream) : Result<(), Net.Error> =
+  let mut buffer = []
+  while true
+    let bytes = try await socket.read &mut buffer
+    return Ok () if bytes.is_empty
+    try await socket.write bytes
+
+/// Until nothing has come for a while.
+let async serve (listener: &Net.TcpListener) (served: &Mutex<Vector<usize>>) =
+  let mut mine: usize = 0
+  await Task.scope fun tasks ->
+    while true
+      let Ok socket = await within (millis 500) listener.accept else break
+      mine += 1
+      tasks.spawn_isolated (echo socket)
+  served.lock.value.push mine
+
+let async ask (address: &String) : Result<usize, Net.Error> =
+  let socket = try await Net.connect address
+  let mut buffer = []
+  let mut total = 0
+  for _ in 0..20
+    try await socket.write_text "hello"
+    total += (try await socket.read &mut buffer).len
+  Ok total
+
+let share_a_listener () =
+  let listener = (Net.listen "127.0.0.1:0").unwrap
+  let address = listener.address
+  let served: Mutex<Vector<usize>> = Mutex.new []
+  let total: Atomic<usize> = Atomic.new 0
+  let workers: Range<u32> = 0..4
+  par for worker in workers
+    if worker < 2 then
+      await serve listener served
+    else
+      for _ in 0..25
+        let count = (await ask address).unwrap
+        _ = total.fetch_add count .Relaxed
+  print "#{total.load .Relaxed} bytes, #{served.lock.value.sum} connections"
+
+let async tick (ticks: &Channel<u32>) =
+  for i in 0..3
+    _ = await ticks.send i
+  ticks.close
+
+let async count_ticks () : u32 =
+  let ticks: Channel<u32> = Channel.new 1
+  let mut sum = 0
+  await Task.scope fun tasks ->
+    tasks.spawn (tick ticks)
+    while true
+      let Ok i = await ticks.recv else break
+      sum += i
+  sum
+
+let async late (texts: &Channel<String>) =
+  _ = await Time.sleep (millis 5)
+  _ = await texts.send "late"
+
+let async main () =
+  share_a_listener
+
+  // The tasks around it wait meanwhile, and go on after it.
+  let sums: Mutex<Vector<u32>> = Mutex.new []
+  let texts: Channel<String> = Channel.new 1
+  await Task.scope fun tasks ->
+    tasks.spawn (late texts)
+    par for _ in 0..40
+      let sum = await count_ticks
+      sums.lock.value.push sum
+    print "#{sums.lock.value.len} #{sums.lock.value.sum}"
+    print "#{await texts.recv:?}"
+
+  // One in another one, and over a Vector.
+  let names: Mutex<Vector<String>> = Mutex.new []
+  let words = ["a", "b", "c"]
+  let digits: Range<u32> = 0..3
+  par for word in words
+    par for i in digits
+      _ = await Time.sleep (millis 1)
+      names.lock.value.push "#{word}#{i}"
+  print "#{names.lock.value.sorted:?}"
+  print "#{Task.cores > 0}"

@@ -224,7 +224,7 @@ impl<'a> Flow<'a> {
                 state.moved.retain(|&m| self.moved_place(m).local != *local);
                 self.forget(state, |at| at.local == *local);
             }
-            Act::Read(_) | Act::Change(_) | Act::Use(_) | Act::Return(_) | Act::Nothing => {}
+            Act::Read(_) | Act::Change(_) | Act::Use(_) | Act::Wait(_) | Act::Return(_) | Act::Nothing => {}
         }
     }
 
@@ -347,6 +347,7 @@ impl<'a> Flow<'a> {
             }
             Act::Write(p) => self.check_moved(i, p, state, |m, p| p.is_in(m) && p != m),
             Act::Return(value) => self.check_returned(i, *value, state),
+            Act::Wait(locks) => self.check_locks(i, locks, state),
             _ => {}
         }
         let (place, how) = match act {
@@ -389,6 +390,17 @@ impl<'a> Flow<'a> {
             }
         }
         all
+    }
+
+    /// Another task that wants the lock would stop the thread for ever.
+    fn check_locks(&mut self, i: usize, locks: &[usize], state: &State) {
+        let is_moved = |l: usize| state.moved.iter().any(|&m| *self.moved_place(m) == Place { local: l, path: vec![] });
+        if locks.iter().any(|&l| !is_moved(l)) {
+            self.errors.push(CheckError {
+                help: Some("let it go first: `drop` it, or use it in a function that doesn't wait".into()),
+                ..CheckError::new("lock-while-waiting", &self.nodes[i].span, "a lock can't be held during an `await`")
+            });
+        }
     }
 
     fn check_moved(&mut self, i: usize, place: &Place, state: &State, overlaps: impl Fn(&Place, &Place) -> bool) {
@@ -434,8 +446,11 @@ impl<'a> Flow<'a> {
     fn too_short(&self, place: &Place, span: &Span) -> CheckError {
         let message = format!("{} doesn't live long enough for this borrow", self.name(place));
         let mut e = CheckError::new("borrow-outlives-value", span, message);
-        if self.locals[place.local].is_part {
+        let local = &self.locals[place.local];
+        if local.is_part {
             e.help = Some("give the part a name first, as in `let part = &xs[1..]`, or copy it with `.clone`".into());
+        } else if local.name.is_none() {
+            e.help = Some("give the value a name first, in a `let` of its own".into());
         }
         e
     }
@@ -555,6 +570,6 @@ fn uses(act: &Act) -> Vec<usize> {
         Act::Store { into, from } => from.iter().map(of).chain([*into]).collect(),
         Act::StoreAt { into, from } if into.is_behind_reference() => vec![*from, into.local],
         Act::StoreAt { from, .. } | Act::Use(from) | Act::Return(from) => vec![*from],
-        Act::Write(_) | Act::Start(_) | Act::End(_) | Act::Nothing => vec![],
+        Act::Write(_) | Act::Start(_) | Act::End(_) | Act::Wait(_) | Act::Nothing => vec![],
     }
 }

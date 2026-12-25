@@ -90,6 +90,8 @@ pub enum Act {
         from: usize,
     },
     Use(usize),
+    /// Other tasks run here, while these may have a lock.
+    Wait(Vec<usize>),
     Start(usize),
     End(usize),
     Return(usize),
@@ -242,6 +244,26 @@ impl Builder<'_> {
                     None => return false,
                 };
                 fields.iter().any(|f| self.holds_in(&f.ty, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// Is there a guard of a `Mutex` in this type?
+    fn has_lock(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Vector(t) | Ty::Option(t) => self.has_lock(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.has_lock(a, seen) || self.has_lock(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.has_lock(t, seen)),
+            Ty::Named(n, _) if n == "Mutex.Guard" => true,
+            Ty::Named(..) if !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
+                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
+                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
+                    None => return false,
+                };
+                fields.iter().any(|f| self.has_lock(&f.ty, seen))
             }
             _ => false,
         }
@@ -472,15 +494,23 @@ impl Builder<'_> {
             }
             Kind::Std(name, xs) => self.std(name, xs, e),
             Kind::Closure { params, body, moves } => Some(self.closure(params, body, *moves, span)),
-            Kind::Await(x) => match &x.kind {
-                Kind::Call(name, xs) => self.call(name, xs, e),
-                _ => {
-                    let value = self.value(x);
-                    self.use_all(&[value], span);
-                    let from = value.map(From::Same).into_iter().collect();
-                    self.holds(&e.ty).then(|| self.held(from, span))
+            Kind::Await(x) => {
+                let result = match &x.kind {
+                    Kind::Call(name, xs) => self.call(name, xs, e),
+                    _ => {
+                        let value = self.value(x);
+                        self.use_all(&[value], span);
+                        let from = value.map(From::Same).into_iter().collect();
+                        self.holds(&e.ty).then(|| self.held(from, span))
+                    }
+                };
+                let all = self.scopes.iter().flat_map(|s| &s.locals).copied();
+                let locks: Vec<usize> = all.filter(|l| self.has_lock(&self.locals[*l].ty, &mut Vec::new())).collect();
+                if !locks.is_empty() {
+                    self.then(Act::Wait(locks), span);
                 }
-            },
+                result
+            }
             Kind::Scope(name, body) => {
                 let Ty::Future(result) = &e.ty else { unreachable!() };
                 let error = if let Ty::Result(_, e) = &**result { e.clone() } else { Box::new(Ty::Unit) };
@@ -679,6 +709,13 @@ impl Builder<'_> {
     }
 
     fn call(&mut self, name: &str, xs: &[Expr], e: &Expr) -> Option<usize> {
+        // The borrows in a guard would have to last exactly as long as these.
+        if matches!(&e.ty, Ty::Named(n, of) if n == "Mutex" && self.holds(&of[0])) {
+            self.errors.push(CheckError {
+                help: Some("give it a value of its own, such as a copy made with `.clone`".into()),
+                ..CheckError::new("move-out-of-borrow", &e.span, "a `Mutex` can't hold borrowed values")
+            });
+        }
         let f = self.fns.get(name).copied();
         self.scope(false, |b| {
             let values = b.arguments(xs);
@@ -964,7 +1001,11 @@ impl Builder<'_> {
                     self.stop();
                     self.at = test;
                 }
-                self.bind(pat, on, &value.ty, &value.span);
+                self.bind(pat, on.clone(), &value.ty, &value.span);
+                if self.locals[on.local].name.is_none() && self.has_lock(&value.ty, &mut Vec::new()) {
+                    // The names of the pattern have it now.
+                    self.then(Act::Move(on), &value.span);
+                }
             }
             Stmt::Assign(place, value) => {
                 self.lasts = true;

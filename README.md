@@ -208,8 +208,7 @@ More programs are in [`examples/`](examples).
   associated types, such as `nalgebra`.
 - **Nozomi libraries.** There is no package manager for them.
 - **C interop** is designed, but not built.
-- **`async`** works on one core. `Net` has TCP, but no TLS or HTTP yet, and has never
-  run on Linux.
+- **`Net`** has TCP, but no TLS or HTTP yet, and has never run on Linux.
 - **Editors** have no Nozomi plugin yet.
 
 ## Inside the Repo

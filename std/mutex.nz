@@ -1,0 +1,35 @@
+use Nozomi.Block
+
+/// `number` is where the lock is in memory. Not a pointer, because every core
+/// can use it.
+struct Mutex<T>
+  inside: Block<T>
+  number: usize
+
+struct Guard<T>
+  inside: &mut T
+  number: usize
+
+impl Mutex<T>
+  let new value =
+    let mut inside = Block.new 1
+    // SAFETY: it has one slot, which is empty.
+    unsafe inside.write 0 value
+    Self { inside, number: Intrinsics.lock_new }
+
+  let lock &self =
+    Intrinsics.lock_take self.number
+    // SAFETY: only the thread that has the lock gets here.
+    Guard { inside: unsafe &mut *(self.inside.place 0), number: self.number }
+
+impl Guard<T>
+  let value &mut self = &mut *self.inside
+
+impl Drop for Mutex<T>
+  let drop &mut self =
+    // SAFETY: `new` has filled it, and all guards are gone.
+    unsafe self.inside.drop_at 0
+    Intrinsics.lock_free self.number
+
+impl Drop for Guard<T>
+  let drop &mut self = Intrinsics.lock_give_back self.number

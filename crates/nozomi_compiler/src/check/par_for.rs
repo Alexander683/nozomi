@@ -7,6 +7,9 @@ impl<'a> Checker<'a> {
     pub(super) fn shared_root<'e>(&self, mut e: &'e Expr) -> Option<&'e str> {
         loop {
             match &e.kind {
+                // What a method gives isn't shared. If it changes `b`, that is an
+                // error of its own.
+                ExprKind::Field(b, name) if self.known(b).is_some_and(|t| self.is_own_method(&t, name)) => return None,
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Unary(UnOp::Deref, b) => e = b,
                 ExprKind::Name(n) => {
                     let depth = self.scopes.iter().rposition(|s| s.contains_key(n))?;
@@ -52,6 +55,9 @@ impl<'a> Checker<'a> {
     pub(super) fn known(&self, e: &Expr) -> Option<Ty> {
         let (_, t) = self.expr_types.iter().rev().find(|(p, _)| std::ptr::eq(*p, e))?;
         Some(self.resolve(t))
+    }
+    fn is_own_method(&self, t: &Ty, name: &str) -> bool {
+        matches!(t, Ty::Con(n, _) if self.methods.get(n).is_some_and(|ms| ms.iter().any(|(m, _)| m == name)))
     }
     /// Does this method change its receiver?
     pub(super) fn changes(&self, t: &Ty, name: &str) -> bool {

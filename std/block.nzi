@@ -16,6 +16,8 @@ impl Block<T>
   /// Drops an item where it is and leaves its slot empty.
   unsafe val drop_at : &mut self -> usize -> ()
   unsafe val at : &self -> usize -> &T
+  /// Where a slot is, for changing it through a shared borrow.
+  unsafe val place : &self -> usize -> *mut T
   unsafe val at_mut : &mut self -> usize -> &mut T
   /// Moves `count` items from one place in the Block to another:
   /// `block.shift source target count`.

@@ -11,7 +11,7 @@ publish = false
 compact_str = "0.10"
 hashbrown = "0.17"
 memchr = "2.8"
-tokio = { version = "1.55", features = ["net", "rt", "time", "io-util", "macros", "sync"] }
+tokio = { version = "1.55", features = ["net", "rt", "rt-multi-thread", "time", "io-util", "macros", "sync"] }
 
 [build-dependencies]
 cc = "1"

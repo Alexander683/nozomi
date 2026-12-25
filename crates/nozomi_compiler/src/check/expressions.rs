@@ -465,14 +465,10 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
         };
-        let is_in_par = self.par_depth > 0;
         let awaits = self.ret.last().map_or(Awaits::No, |r| r.awaits);
         self.awaits_at_top |= awaits == Awaits::AtTop;
-        if is_in_par || matches!(awaits, Awaits::No | Awaits::Closure) {
+        if matches!(awaits, Awaits::No | Awaits::Closure) {
             let (around, help) = match awaits {
-                _ if is_in_par => {
-                    ("a `par for`", "its items run on several threads: use `Task.scope` for work that waits")
-                }
                 Awaits::Closure => ("a `fun`", "use a loop, or a function made with `let async`"),
                 _ => ("this function", "make it one that can: `let async name … =`"),
             };

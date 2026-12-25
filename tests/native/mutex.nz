@@ -1,0 +1,37 @@
+struct Stats
+  hits: u64
+  names: Vector<String>
+
+struct Noisy
+  name: String
+
+impl Drop for Noisy
+  let drop &mut self = print "dropped #{self.name}"
+
+let longest (names: &Mutex<Vector<String>>) : usize =
+  let mut all = names.lock
+  all.value.map .len |> .max |> .unwrap_or 0
+
+let main () =
+  let stats = Mutex.new Stats { hits: 0, names: [] }
+  par for i in 0..1000
+    let mut all = stats.lock
+    all.value.hits += i
+    if i % 250 == 0 then all.value.names.push "#{i}"
+  print "#{stats.lock.value.hits} #{stats.lock.value.names.sorted:?}"
+
+  // Every thread wants it all the time.
+  let count: Mutex<u32> = Mutex.new 0
+  par for _ in 0..16
+    for _ in 0..500
+      *count.lock.value += 1
+  print count.lock.value
+
+  let names = Mutex.new ["a", "bcd"]
+  names.lock.value.push "efghij"
+  print "#{longest names} #{names.lock.value:?}"
+
+  // The value goes with the Mutex.
+  let noisy = Mutex.new Noisy { name: "a" }
+  *noisy.lock.value = Noisy { name: "b" }
+  print "changed"

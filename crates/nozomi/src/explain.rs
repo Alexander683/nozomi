@@ -7,6 +7,7 @@ use std::process::ExitCode;
 const PAGES: &[(&str, &str)] = &[
     ("annotation-needed", include_str!("../explain/annotation-needed.md")),
     ("atomic-ordering", include_str!("../explain/atomic-ordering.md")),
+    ("lock-while-waiting", include_str!("../explain/lock-while-waiting.md")),
     ("atomic-type", include_str!("../explain/atomic-type.md")),
     ("await-outside-async", include_str!("../explain/await-outside-async.md")),
     ("backend", include_str!("../explain/backend.md")),

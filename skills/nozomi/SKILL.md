@@ -513,8 +513,9 @@ task 2
 - `join a b` runs two at once, `try_join a b` stops at the first error,
   `join_all xs` takes a Vector, and `race a b` gives the first result and stops the
   other. The type of a future is `async T`.
-- All tasks share one thread: use `par for` for long calculations. A `fun` can't
-  `await`, and an `async` method can't be called through a `dyn`.
+- All tasks share one thread, so a long calculation stops them all: use `par for`
+  for it. A `fun` can't `await`, and an `async` method can't be called through a
+  `dyn`.
 
 ## Channels
 
@@ -592,6 +593,37 @@ Some "hello"
 `read` gives what has arrived, which may be a part of a message, and nothing (an
 empty Vector) when the other side has finished. `nozomi guide Net` shows the rest.
 
+## Every Core
+
+A `par for` may `await`: each item has a thread for itself and for the tasks it
+starts. All cores can share a `Net.TcpListener`, so a server that uses the whole
+computer is one more line: `par for _ in 0..Task.cores`, and `await serve listener`
+in it.
+
+Threads can change a value in a `Mutex` together. `lock` waits until no other thread
+has it, and `value` is what is in it. The lock is free again at the end of the
+statement, or when the variable it is in goes out of scope:
+
+```nozomi
+let main () =
+  let words = ["tea", "lamp", "tea", "oak", "tea"]
+  let counts: Mutex<Map<String, u32>> = Mutex.new Map.new
+  par for word in words
+    _ = await Time.sleep (millis 1)
+    let mut all = counts.lock
+    all.value[word.clone] += 1
+  print "#{counts.lock.value.get "tea":?}"
+```
+
+```text
+Some 3
+```
+
+- A lock can't be held during an `await`. For a number or a `bool`, an `Atomic` is
+  simpler and faster.
+- Sockets, channels and futures stay on the thread that made them. The tasks around
+  a `par for` go on when it has ended.
+
 ## Files, Modules and Crates
 
 A file is either a script, with statements at the top level, or it has a `main`.
@@ -655,9 +687,9 @@ types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 write a type for each `_`. A listed method borrows all of `self`, unless its line
 names the fields: `val note : &mut self { log } -> String -> ()`.
 
-`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Channel`, `Net`, `Fs` and `Io` need no `use`. `Deque`,
-`Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
-`[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
+`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Channel`, `Mutex`, `Net`, `Fs` and `Io` need
+no `use`. `Deque`, `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust
+crate, list it under `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
 a number in it: `Matrix<f64, 2, 3>`.
 
@@ -684,7 +716,7 @@ value is marked with `!`, which isn't part of its name.
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Channel`, `Deque`, `Heap`, `Json`, `List`, `Math`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
+`Channel`, `Deque`, `Heap`, `Json`, `List`, `Math`, `Mutex`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
 
 ## Habits That Give Errors
 

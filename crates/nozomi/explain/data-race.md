@@ -19,6 +19,17 @@ let main () =
   print "#{sum.load .Relaxed}"
 ```
 
+For anything else that all threads change, put it in a `Mutex`:
+
+```nozomi
+let main () =
+  let words = ["tea", "lamp", "oak"]
+  let long: Mutex<Vector<String>> = Mutex.new []
+  par for word in words
+    if word.len > 3 then long.lock.value.push word.clone
+  print long.lock.value.len
+```
+
 A socket, a future or a value with a raw pointer stays on the thread that made
 it, so a `par for` can't use one at all.
 

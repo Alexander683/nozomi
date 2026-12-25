@@ -1,0 +1,46 @@
+/// What a lock can't do.
+let async bad (total: &Mutex<u32>) =
+  let mut held = total.lock
+  _ = await Time.sleep (millis 1)
+  *held.value += 1
+
+let async temporary (total: &Mutex<u32>) =
+  *total.lock.value += (await number)
+
+let async number () : u32 = 1
+
+let async good (total: &Mutex<u32>) =
+  let mut held = total.lock
+  *held.value += 1
+  drop held
+  _ = await Time.sleep (millis 1)
+  *total.lock.value += 1
+  _ = await Time.sleep (millis 1)
+  if true then
+    let mut held = total.lock
+    *held.value += 1
+  _ = await Time.sleep (millis 1)
+
+let async main () =
+  let total: Mutex<u32> = Mutex.new 0
+  await good total
+  await bad total
+  await temporary total
+  await matched total
+  kept total
+  let empty: Vector<&String> = []
+  let names = Mutex.new empty
+  if true then
+    let text = "local"
+    names.lock.value.push text
+  print names.lock.value.len
+
+let async matched (total: &Mutex<u32>) =
+  let mut held = total.lock
+  match held.value with
+    | 0 -> _ = await Time.sleep (millis 1)
+    | _ -> ()
+
+let kept (total: &Mutex<u32>) =
+  let value = total.lock.value
+  value += 1
