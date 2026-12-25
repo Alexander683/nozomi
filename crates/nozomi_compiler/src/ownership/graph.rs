@@ -559,6 +559,7 @@ impl Builder<'_> {
     fn parts<'e>(&mut self, xs: impl Iterator<Item = &'e Expr>, e: &Expr, lasts: bool) -> Option<usize> {
         let mut values = Vec::new();
         for x in xs {
+            self.keeps_mut_borrow |= matches!(x.ty, Ty::RefMut(_));
             self.lasts = lasts;
             values.push(self.value(x));
         }

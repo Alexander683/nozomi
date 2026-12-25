@@ -1,0 +1,50 @@
+/// Through a plain borrow of the enum, a `&mut` in it is read-only.
+struct Counter<T>
+  place: &mut T
+  steps: u32
+
+enum Target
+  | Number (&mut u32)
+  | Text { text: &mut String }
+  | Nothing
+
+let hit (t: &mut Target) =
+  match &mut t with
+    | .Number n -> n += 1
+    | .Text { text } -> text.push '.'
+    | .Nothing -> print "nothing"
+
+let set<T> (c: &mut Counter<T>) (x: T) =
+  *c.place = x
+  c.steps += 1
+
+let main () =
+  let mut n: u32 = 1
+  let mut c = Counter { place: &mut n, steps: 0 }
+  set (&mut c) 5
+  set (&mut c) 7
+  *c.place += 1
+  print "#{c.steps}"
+  print "#{n}"
+  let mut text = "a"
+  let mut targets = [.Number &mut n, .Text { text: &mut text }, .Nothing]
+  for mut t in targets
+    hit &mut t
+  look targets[0]
+  look targets[1]
+  _ = targets.pop
+  for t in move targets
+    take t
+  print "#{n} #{text}"
+
+let look (t: &Target) =
+  match t with
+    | .Number n -> print "number #{*n + 1}"
+    | .Text { text } -> print "text #{text} #{text.len}"
+    | .Nothing -> print "nothing"
+
+let take (t: Target) =
+  match move t with
+    | .Number n -> n *= 2
+    | .Text { text } -> text.push_str "end"
+    | .Nothing -> print "nothing"

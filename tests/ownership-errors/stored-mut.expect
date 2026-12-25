@@ -1,0 +1,4 @@
+10: error[borrow-conflict]: `words` is still borrowed with `&mut`, so it can't be used here
+16: error[borrow-conflict]: `words` is still borrowed, so it can't be changed or moved here
+22: error[borrow-outlives-value]: `words` doesn't live long enough for this borrow
+26: error[borrow-conflict]: `n` is still borrowed, so it can't be changed or moved here

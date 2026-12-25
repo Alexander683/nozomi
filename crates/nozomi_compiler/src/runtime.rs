@@ -469,6 +469,11 @@ impl<T: Show + ?Sized> Show for &T {
     fn display(&self, out: &mut String) { (**self).display(out) }
     fn compound(&self) -> bool { (**self).compound() }
 }
+impl<T: Show + ?Sized> Show for &mut T {
+    fn debug(&self, out: &mut String) { (**self).debug(out) }
+    fn display(&self, out: &mut String) { (**self).display(out) }
+    fn compound(&self) -> bool { (**self).compound() }
+}
 impl<T: Show> Show for Box<T> {
     fn debug(&self, out: &mut String) { (**self).debug(out) }
     fn compound(&self) -> bool { (**self).compound() }

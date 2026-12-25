@@ -1,0 +1,6 @@
+14: error[missing-impl]: this can't be copied
+17: error[not-mutable]: `e` is a read-only borrow, so it can't be changed
+21: error[not-mutable]: `shared` is a read-only borrow, so it can't be changed
+22: error[not-mutable]: `shared` is a read-only borrow, so it can't be changed
+26: error[not-mutable]: `n` can't be changed
+31: error[type-mismatch]: one branch gives a `&mut`, and another one a value

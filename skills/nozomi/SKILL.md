@@ -375,7 +375,8 @@ there.
 
 A borrow can be stored in a struct, an enum, a tuple, a Vector or a Map, and
 returned in one. The compiler works out what it borrows from, and refuses the
-program when that ends or changes too early. A field can't be a `&mut`.
+program when that ends or changes too early. A `&mut` can be stored too: then
+nothing else uses the value until the last use of what holds it.
 
 ```nozomi
 struct Search

@@ -187,6 +187,11 @@ impl<'a> Lowerer<'a> {
             }
             return;
         }
+        if !is_place(&place) && !matches!(place.kind, Kind::Unit) {
+            let e = self.error("not-mutable", &place.span, "this is a value, so it can't be changed");
+            e.help = Some("a variable, a field, an item or what a `&mut` borrows can be".into());
+            return;
+        }
         self.need_mut(&place);
         if let Some(op) = op.filter(|_| is_rust(&place.ty)) {
             let x = self.expr(value, None);

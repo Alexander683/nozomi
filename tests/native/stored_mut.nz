@@ -1,0 +1,48 @@
+/// A `&mut` in a struct, also a generic one, and given out again.
+struct Editor<T>
+  items: &mut Vector<T>
+  at: usize
+
+impl Editor<T>
+  let next &mut self : &mut T? =
+    return None if self.at >= self.items.len
+    self.at += 1
+    Some &mut self.items[self.at - 1]
+  let current &self : &T? = self.items.get (self.at - 1)
+  let all &self : &Vector<T> = self.items
+  let grow &mut self : &mut Vector<T> = self.items
+  let inner self : &mut Vector<T> = self.items
+
+struct Pair
+  left: &mut String
+  right: &mut String
+  name: &String
+
+let longer (p: Pair) : &mut String =
+  if p.left.len > p.right.len then p.left else p.right
+
+let swap_in (p: &mut Pair) (other: &mut String) =
+  p.left.push_str p.right
+  other.push_str p.name
+
+let editor<T> (items: &mut Vector<T>) : Editor<T> = Editor { items, at: 0 }
+
+let main () =
+  let mut words = ["b", "a"]
+  let mut e = editor &mut words
+  while true
+    let Some w = e.next else break
+    w.push '!'
+  print "#{e.current:?} #{e.all:?}"
+  e.grow.push "c"
+  e.items.sort
+  let rest = e.inner
+  rest.push "d"
+  print "#{words:?}"
+  let (mut a, mut b, name) = ("one", "three", "n")
+  let mut p = Pair { left: &mut a, right: &mut b, name: &name }
+  let mut other = ""
+  swap_in (&mut p) (&mut other)
+  let l = longer p
+  l.push '?'
+  print "#{a} #{b} #{other}"

@@ -774,6 +774,7 @@ impl<'a> Lowerer<'a> {
             Ty::Vector(t) | Ty::Option(t) => self.cloneable(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.cloneable(a, seen) && self.cloneable(b, seen),
             Ty::Tuple(ts) => ts.iter().all(|t| self.cloneable(t, seen)),
+            Ty::RefMut(_) => false,
             _ => true,
         }
     }

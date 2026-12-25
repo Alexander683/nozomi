@@ -128,6 +128,10 @@ impl<'a> Lowerer<'a> {
             }
             Kind::Deref(b) => {
                 if matches!(b.ty, Ty::RefMut(_)) {
+                    // A `&mut` that is itself behind a `&` can't change anything.
+                    if let Some(shared) = behind_shared(b) {
+                        self.need_mut(shared);
+                    }
                     return;
                 }
                 if let Kind::Local(n) = &b.kind {
@@ -185,6 +189,10 @@ impl<'a> Lowerer<'a> {
     pub(super) fn own_as(&mut self, e: Expr, want: &Ty) -> Expr {
         if matches!(want, Ty::Ref(_)) && self.is_part(&e) {
             return self.borrow(e);
+        }
+        if matches!(want, Ty::RefMut(_)) && is_place(&e) {
+            let e = self.borrow_mut(e);
+            return self.same_borrows(e, want);
         }
         if &e.ty == want || diverges(&e) {
             return self.take(e);
@@ -264,5 +272,15 @@ impl<'a> Lowerer<'a> {
         } else {
             self.borrow(e)
         }
+    }
+}
+
+/// The nearest place under `e` that a `&` leads to.
+fn behind_shared(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        Kind::Field(b, ..) | Kind::Index(b, _) => behind_shared(b),
+        Kind::Deref(b) if matches!(b.ty, Ty::Ref(_)) => Some(e),
+        Kind::Deref(b) => behind_shared(b),
+        _ => None,
     }
 }
