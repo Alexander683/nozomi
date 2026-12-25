@@ -4,7 +4,7 @@ use Crate.Shops.Shop
 
 let main () =
   let mut shop = Shop.new
-  let orders = shop.all
+  let orders = shop.orders
   shop.note "#{orders.len} orders"
   shop.send_all
   shop.print_log

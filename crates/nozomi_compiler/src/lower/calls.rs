@@ -705,7 +705,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         if let Ty::Named(n, _) = &base {
-            if self.structs.contains_key(n) {
+            if self.structs.contains_key(n) && !self.t.method_calls.contains(&f.span) {
                 let field =
                     self.variants(&base).into_iter().next().and_then(|v| v.fields.into_iter().find(|f| f.name == name));
                 if let Some(fd) = field {

@@ -7,6 +7,19 @@ impl<'a> Checker<'a> {
     /// `t.name`: a field, a method (called when it takes no arguments,
     /// D310), or a tuple element.
     pub(super) fn member(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {
+        let is_method = self.hides_fields(&self.resolve(t), name, span);
+        if is_method {
+            self.method_calls.insert(span.clone());
+        }
+        self.field_or_method(t, name, is_method, span)
+    }
+
+    /// A method that the compiler calls, as `next` in a loop.
+    fn method(&mut self, t: &Ty, name: &str, span: &Span) -> Ty {
+        self.field_or_method(t, name, true, span)
+    }
+
+    fn field_or_method(&mut self, t: &Ty, name: &str, is_method: bool, span: &Span) -> Ty {
         let rt = self.resolve(t);
         match &rt {
             Ty::Error => return Ty::Error,
@@ -63,7 +76,8 @@ impl<'a> Checker<'a> {
             self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`"));
             return Ty::Error;
         };
-        if self.structs.get(tn).is_some_and(|s| s.fields.iter().any(|(f, _)| f == name)) {
+        let is_field = || self.structs.get(tn).is_some_and(|s| s.fields.iter().any(|(f, _)| f == name));
+        if !is_method && is_field() {
             return self.field_type(&rt, name, span);
         }
         if let Some(id) = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
@@ -404,6 +418,15 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Can only a method have this name here? A `T: Named` has no fields, and
+    /// those of an abstract struct are private.
+    fn hides_fields(&self, of: &Ty, name: &str, span: &Span) -> bool {
+        let Ty::Con(tn, _) = of else { return matches!(of, Ty::Param(_)) };
+        let of_trait = || self.impls.get(tn).into_iter().flatten().any(|tr| self.trait_val(tr, name).is_some());
+        let is_public = |of: &Listed| of.methods.contains(name) || of_trait();
+        is_dyn(tn) || self.interface(tn, span).is_some_and(|(_, listed)| !listed.fields && is_public(listed))
+    }
+
     fn has_method(&self, tn: &str, name: &str) -> bool {
         self.methods.get(tn).is_some_and(|ms| ms.iter().any(|(m, _)| m == name))
     }
@@ -413,7 +436,7 @@ impl<'a> Checker<'a> {
     fn elem_of_iter(&mut self, c: &Ty, span: &Span) -> Ty {
         let mut seen = vec![c.clone()];
         loop {
-            let items = self.member(seen.last().unwrap(), "iter", span);
+            let items = self.method(seen.last().unwrap(), "iter", span);
             let items = self.resolve(&items);
             match &items {
                 Ty::Var(_) => {
@@ -451,7 +474,7 @@ impl<'a> Checker<'a> {
                 self.member(c, key, span)
             }
             Ty::Con(n, _) if self.has_method(n, "next") => {
-                let nt = self.member(c, "next", span);
+                let nt = self.method(c, "next", span);
                 let item = self.fresh(Kind::Any, span);
                 self.expect(&Ty::Con("Option".into(), vec![item.clone()]), &nt, span);
                 item

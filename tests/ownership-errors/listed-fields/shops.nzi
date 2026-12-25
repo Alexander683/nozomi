@@ -6,4 +6,4 @@ impl Shop
   val note : &mut self { log } -> String -> ()
   val write : &mut self -> String -> ()
   val clear : &mut self -> ()
-  val sent : &self { orders } -> &Vector<u32>
+  val orders : &self { orders } -> &Vector<u32>
