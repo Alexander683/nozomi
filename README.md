@@ -1,4 +1,9 @@
-# Nozomi
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/nozomi-wordmark-dark.svg">
+    <img src="assets/nozomi-wordmark.svg" width="280" alt="Nozomi">
+  </picture>
+</h1>
 
 A programming language that aims to run like Rust and read like OCaml and
 Ruby. It has no garbage collector, checks memory and threads before a program

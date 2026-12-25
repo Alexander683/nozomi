@@ -4,6 +4,7 @@
   "description": "Colours, errors, hover, go to definition, formatting and quick fixes for the Nozomi language.",
   "version": "0.1.0",
   "publisher": "nozomi-lang",
+  "icon": "icon.png",
   "license": "Apache-2.0 WITH LLVM-exception",
   "repository": {
     "type": "git",
@@ -29,9 +30,23 @@
       {
         "id": "nozomi",
         "aliases": ["Nozomi"],
-        "extensions": [".nz", ".nzi"],
+        "extensions": [".nz"],
         "firstLine": "^#!.*\\bnozomi\\b",
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/nz-file.svg",
+          "dark": "./icons/nz-file-dark.svg"
+        }
+      },
+      {
+        "id": "nozomi-interface",
+        "aliases": ["Nozomi Interface"],
+        "extensions": [".nzi"],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/nzi-file.svg",
+          "dark": "./icons/nzi-file.svg"
+        }
       }
     ],
     "grammars": [
@@ -40,6 +55,11 @@
         "scopeName": "source.nozomi",
         "path": "./syntaxes/nozomi.tmLanguage.json",
         "embeddedLanguages": { "meta.embedded.expression.nozomi": "nozomi" }
+      },
+      {
+        "language": "nozomi-interface",
+        "scopeName": "source.nozomi",
+        "path": "./syntaxes/nozomi.tmLanguage.json"
       }
     ],
     "configuration": {
@@ -54,7 +74,7 @@
       }
     },
     "configurationDefaults": {
-      "[nozomi]": { "editor.tabSize": 2, "editor.insertSpaces": true }
+      "[nozomi][nozomi-interface]": { "editor.tabSize": 2, "editor.insertSpaces": true }
     },
     "commands": [
       {

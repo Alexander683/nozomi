@@ -12,6 +12,9 @@ const { LanguageClient } = require('vscode-languageclient/node');
 
 const INSTALL = 'https://github.com/nozomi-lang/nozomi#install';
 
+// Two, because an icon in VS Code belongs to a language and not to a file name.
+const LANGUAGES = ['nozomi', 'nozomi-interface'];
+
 let client;
 let output;
 // Each start and stop waits for the one before.
@@ -73,7 +76,10 @@ async function start() {
     'nozomi',
     'Nozomi',
     { command, args: ['lsp'], options: { shell: false } },
-    { documentSelector: [{ scheme: 'file', language: 'nozomi' }], outputChannel: output },
+    {
+      documentSelector: LANGUAGES.map((language) => ({ scheme: 'file', language })),
+      outputChannel: output,
+    },
   );
   await client.start();
 }
