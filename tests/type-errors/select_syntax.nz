@@ -1,0 +1,9 @@
+/// `<-` belongs to the arms of a `select`, and only there.
+let async main () =
+  let jobs: Channel<u32> = Channel.new 2
+  select
+    | Ok job <- jobs.recv -> print job
+    | Err _ -> print "closed"
+  match await jobs.recv with
+    | Ok job <- jobs.recv -> print job
+    | Err _ -> print "closed"

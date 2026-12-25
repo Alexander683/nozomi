@@ -274,6 +274,49 @@ async fn breathe() {
     .await;
 }
 
+/// What an operation that may not have to wait begins with.
+pub async fn turn() -> u8 {
+    breathe().await;
+    HERE.with(|h| h.limits.borrow().stopped()).unwrap_or(DONE)
+}
+
+/// Tasks that wait for another one, for `std/channel.nz`.
+#[derive(Default)]
+struct Waiters { all: RefCell<VecDeque<Rc<Waiter>>> }
+struct Waiter {
+    task: Rc<Task>,
+    is_woken: Cell<bool>,
+}
+impl Waiters {
+    fn wake_one(&self) -> bool {
+        let first = self.all.borrow_mut().pop_front();
+        if let Some(waiter) = &first {
+            waiter.is_woken.set(true);
+            wake(&waiter.task);
+        }
+        first.is_some()
+    }
+}
+/// The caller frees it when nothing waits.
+fn waiters(at: *mut u8) -> &'static Waiters { unsafe { &*at.cast() } }
+pub fn waiters_new() -> *mut u8 { Box::into_raw(Box::<Waiters>::default()).cast() }
+pub fn waiters_free(at: *mut u8) { drop(unsafe { Box::<Waiters>::from_raw(at.cast()) }) }
+pub fn waiters_wake(at: *mut u8, all: bool) { while waiters(at).wake_one() && all {} }
+pub async fn waiters_wait(at: *mut u8) -> u8 {
+    let all = waiters(at);
+    let me = Rc::new(Waiter { task: task(), is_woken: Cell::new(false) });
+    all.all.borrow_mut().push_back(me.clone());
+    let why = pause(None, || me.is_woken.get()).await;
+    if me.is_woken.get() {
+        if why != DONE {
+            all.wake_one();
+        }
+    } else {
+        all.all.borrow_mut().retain(|w| !Rc::ptr_eq(w, &me));
+    }
+    why
+}
+
 // ---- side by side (D290, D291)
 
 /// The tasks of a `Task.scope`, which can fail with an `E`.
@@ -402,6 +445,38 @@ pub async fn race<T>(a: impl Future<Output = T>, b: impl Future<Output = T>) -> 
     let (x, y) = both(under(of_a.clone(), a), under(of_b.clone(), b), look).await;
     if b_is_first == Some(true) { y } else { x }
 }
+/// Runs them until one is done, the first ones first, and then stops the others.
+/// Those can all stop without a trace.
+macro_rules! select {
+    ($name:ident: $($work:ident $result:ident $type:ident),*) => {
+        pub async fn $name<$($type),*>($($work: impl Future<Output = $type>),*) -> ($(Option<$type>,)*) {
+            let losers = Limits::inside(None);
+            $(let mut $work = pin!($work);)*
+            let mut results = ($(None::<$type>,)*);
+            poll_fn(|context| {
+                let ($($result,)*) = &mut results;
+                let outside = HERE.with(|h| h.limits.replace(losers.clone()));
+                let mut is_done = false;
+                $(if !is_done { step($work.as_mut(), $result, context); is_done = $result.is_some(); })*
+                HERE.with(|h| *h.limits.borrow_mut() = outside);
+                if is_done { Poll::Ready(()) } else { Poll::Pending }
+            })
+            .await;
+            losers.cancel();
+            let ($($result,)*) = &results;
+            $(if $result.is_none() { under(losers.clone(), $work).await; })*
+            results
+        }
+    };
+}
+select!(select_2: a x A, b y B);
+select!(select_3: a x A, b y B, c z C);
+select!(select_4: a x A, b y B, c z C, d w D);
+select!(select_5: a x A, b y B, c z C, d w D, e v E);
+select!(select_6: a x A, b y B, c z C, d w D, e v E, f u F);
+select!(select_7: a x A, b y B, c z C, d w D, e v E, f u F, g t G);
+select!(select_8: a x A, b y B, c z C, d w D, e v E, f u F, g t G, h s H);
+
 /// Each one is a task, so that one which goes on doesn't touch the others.
 pub async fn join_all<T>(all: Vector<Fut<'_, T>>) -> Vector<T> {
     let results: Rc<Vec<Cell<Option<T>>>> = Rc::new(all.iter().map(|_| Cell::new(None)).collect());

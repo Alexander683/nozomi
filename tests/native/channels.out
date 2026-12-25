@@ -1,0 +1,13 @@
+Ok 338350
+3 Some "a"
+Ok ()
+Ok () Err 2 1 false
+Err 3 Err Closed true
+Ok 1 Err Closed None
+first: timed out
+second got one
+third got two
+took a
+dropped a
+dropped b
+dropped c

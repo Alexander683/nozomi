@@ -1,8 +1,8 @@
 //! Which borrows a function returns, and which ones it keeps in something
-//! that a `&mut` parameter leads to.
+//! that a borrowed parameter leads to.
 //!
-//! The steps of the function tell. The ones of `std/core` don't, because
-//! that works with pointers, so a rule about their types does.
+//! The steps of the function tell. The ones that work with pointers don't, such
+//! as those of `std/core`, so a rule about their types does.
 
 use super::{flow, graph};
 use crate::ast::Span;
@@ -14,7 +14,12 @@ pub fn find(p: &mut Program, library: &[Span]) {
     for i in 0..p.fns.len() {
         let f = &p.fns[i];
         let returns = p.holds(&f.ret);
-        if !returns && !f.params.iter().any(|(_, t)| matches!(t, Ty::RefMut(t) if p.holds(t))) {
+        let can_keep = |t: &Ty| match t {
+            Ty::RefMut(t) => p.holds(t),
+            Ty::Ref(t) => p.holds(t) && points(p, t),
+            _ => false,
+        };
+        if !returns && !f.params.iter().any(|(_, t)| can_keep(t)) {
             continue;
         }
         if is_core(f, library) {
@@ -27,7 +32,8 @@ pub fn find(p: &mut Program, library: &[Span]) {
     loop {
         let mut is_done = true;
         for &i in &open {
-            let found = flow::lending(&graph::build_open(p, &p.fns[i]));
+            let mut found = flow::lending(&graph::build_open(p, &p.fns[i]));
+            found.kept.extend(kept_behind_pointer(p, &p.fns[i]));
             if p.fns[i].lending != found {
                 p.fns[i].lending = found;
                 is_done = false;
@@ -47,6 +53,25 @@ pub fn find(p: &mut Program, library: &[Span]) {
             p.fns[i].lending.returned = returned;
         }
     }
+}
+
+/// Does a `t` keep things behind a pointer, where a shared borrow can change
+/// them?
+fn points(p: &Program, t: &Ty) -> bool {
+    let kind = p.types.iter().find(|d| d.ty == *t).map(|d| &d.kind);
+    matches!(kind, Some(TypeKind::Struct(fields)) if fields.iter().any(|f| matches!(&f.ty, Ty::Ptr(t, _) if p.holds(t))))
+}
+
+/// `jobs.try_send job` keeps the job, though it only borrows the channel.
+fn kept_behind_pointer(p: &Program, f: &Function) -> Vec<(usize, usize, bool)> {
+    let Some((this, Ty::Ref(of))) = f.params.first() else { return Vec::new() };
+    let Ty::Named(_, stored) = &**of else { return Vec::new() };
+    if !this.starts_with("self_") || !points(p, of) {
+        return Vec::new();
+    }
+    let is_kept = |t: &Ty| p.holds(t) && stored.contains(t);
+    let all = f.params.iter().enumerate().skip(1).filter(|(_, (_, t))| is_kept(t));
+    all.map(|(i, (_, t))| (0, i, !matches!(t, Ty::Ref(_)))).collect()
 }
 
 /// The parameters with a borrow, and whether it is inside a value.

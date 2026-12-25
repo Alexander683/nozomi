@@ -1,0 +1,30 @@
+/// A channel keeps the borrows that are sent to it, though `send` only borrows it.
+let fill (ch: &Channel<&String>) =
+  let text = "local"
+  _ = ch.try_send text
+
+let pass (ch: &Channel<&String>) (text: &String) : Result<(), &String> = ch.try_send text
+
+let async send_it (ch: &Channel<&String>) =
+  let text = "local"
+  _ = await ch.send text
+
+let async main () =
+  let ch: Channel<&String> = Channel.new 2
+  for i in ["a", "b"]
+    let text = "text #{i}"
+    _ = ch.try_send text
+  print "#{ch.try_recv:?}"
+  fill ch
+  await send_it ch
+  let kept = "kept"
+  _ = ch.try_send kept
+  drop kept
+  print "#{ch.try_recv:?}"
+  let passed = "passed"
+  _ = pass ch passed
+  drop passed
+  let sent = "sent"
+  _ = await ch.send sent
+  drop sent
+  print "#{ch.try_recv:?}"

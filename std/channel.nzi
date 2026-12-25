@@ -1,0 +1,27 @@
+/// A queue between tasks, for work that some of them make and others do.
+
+enum Error deriving Copy, Eq
+  /// The task was cancelled, or its time is over.
+  | Stopped Stopped from
+  /// `close` was called, and nothing is left.
+  | Closed
+
+/// Any number of tasks can send to it and receive from it. It holds only so many
+/// items, so a fast sender waits for the others.
+struct Channel<T>
+
+impl Channel<T>
+  /// Room for this many items, and at least one.
+  val new : usize -> Channel<T>
+  /// Waits until there is room.
+  val send : &self -> T -> async Result<(), Error>
+  /// Waits for the next item.
+  val recv : &self -> async Result<T, Error>
+  /// Gives the item back if there is no room now, or if the channel is closed.
+  val try_send : &self -> T -> Result<(), T>
+  val try_recv : &self -> T?
+  /// Nothing more can be sent. What is in it can still be received.
+  val close : &self -> ()
+  val is_closed : &self -> bool
+  val len : &self -> usize
+  val is_empty : &self -> bool

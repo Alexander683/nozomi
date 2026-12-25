@@ -207,12 +207,11 @@ impl Parser<'_> {
             }
             K::Kw(Keyword::Type) => self.node(NodeKind::TypeAlias, |p| p.type_item(start)),
             K::Ident if self.text() == "select" && self.peek_at(1).kind == K::Indent => {
-                // `select` arms (M9, concurrency): not run by the interpreter.
-                self.node(NodeKind::SelectStmt, |p| {
+                let select = self.node(NodeKind::SelectStmt, |p| {
                     p.bump();
-                    p.node(NodeKind::Block, |p| p.arms())
+                    p.select(start)
                 })?;
-                Ok(Stmt::Decl { kind: "select", span: self.span_from(start) })
+                Ok(Stmt::Expr(select))
             }
             K::Ident if self.text() == "extern" => {
                 self.flat_node(NodeKind::ExternItem, |p| p.skip_line());

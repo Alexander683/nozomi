@@ -1,5 +1,5 @@
 another program listens at this address
-nothing listens at this address
+refused 1000 times
 `localhost` needs a port up to 65535, as in `example.org:80`
 Err (Other "`127.0.0.1:99999` needs a port up to 65535, as in `example.org:80`")
 connected to false

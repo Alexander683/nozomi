@@ -740,6 +740,10 @@ impl Parser<'_> {
 
     /// `| pat [when guard] -> body`, inline or one per line in a block.
     pub(super) fn arms(&mut self) -> PResult<Vec<Arm>> {
+        Ok(self.arms_of(false)?.into_iter().map(|(arm, _)| arm).collect())
+    }
+    /// The arms, and what each arm of a `select` waits for.
+    pub(super) fn arms_of(&mut self, is_select: bool) -> PResult<Vec<(Arm, Option<Expr>)>> {
         let mut arms = Vec::new();
         let block = self.kind() == K::Indent;
         if block {
@@ -769,6 +773,17 @@ impl Parser<'_> {
             let r = self.node(NodeKind::Arm, |p| {
                 p.bump(); // |
                 let pat = p.node(NodeKind::Pattern, |p| p.pattern_without_commas())?;
+                // `| job <- jobs.recv -> …`: a `select` arm waits.
+                let mut waits_for = None;
+                if p.at_p(Punct::Lt) && p.peek_at(1).kind == K::P(Punct::Minus) {
+                    let start = p.peek().span.start;
+                    p.bump();
+                    p.bump();
+                    if !is_select {
+                        p.error(p.span_from(start), "only an arm of a `select` can wait for something with `<-`");
+                    }
+                    waits_for = Some(p.expr()?);
+                }
                 if p.at_kw(Keyword::If) {
                     let span = p.peek().span.clone();
                     let edit = (span.clone(), "when".to_string());
@@ -784,14 +799,8 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                // `| job <- jobs.recv -> …`: a `select` arm waits.
-                if p.at_p(Punct::Lt) && p.peek_at(1).kind == K::P(Punct::Minus) {
-                    p.bump();
-                    p.bump();
-                    p.expr()?;
-                }
                 p.expect_p(Punct::Arrow)?;
-                Ok(Arm { pat, guard, body: p.body()? })
+                Ok((Arm { pat, guard, body: p.body()? }, waits_for))
             });
             match r {
                 Ok(arm) => arms.push(arm),

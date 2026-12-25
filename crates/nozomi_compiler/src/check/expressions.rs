@@ -98,6 +98,9 @@ impl<'a> Checker<'a> {
                 self.is_scope = is_scope(&ft) && matches!(args[0].value.kind, ExprKind::Closure { .. });
                 let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
+                if matches!(&f.kind, ExprKind::Field(_, name) if name.starts_with("select_")) {
+                    self.events.extend(args.iter().map(|a| &a.value));
+                }
                 let t = self.call(&ft, argv, span);
                 if let (ExprKind::Field(_, name), [given]) = (&f.kind, args.as_slice()) {
                     if matches!(name.as_str(), "zip" | "extend") {
@@ -163,7 +166,7 @@ impl<'a> Checker<'a> {
             ExprKind::Move(expr) => self.infer(expr),
             ExprKind::Await(expr) => {
                 let t = self.infer(expr);
-                self.awaited(&t, span)
+                self.awaited(&t, span, expr)
             }
             ExprKind::Unsafe(expr) => {
                 let outer = std::mem::replace(&mut self.trusted, true);
@@ -319,7 +322,7 @@ impl<'a> Checker<'a> {
                 let r = self.fresh(Kind::Any, span);
                 let head = scrutinee.span.start..scrutinee.span.end;
                 let span = e.span.start..head.end;
-                self.arms(arms, &st, &r, &span, "`match`");
+                self.arms(arms, &st, &r, &span, if is_event_result(scrutinee) { "`select`" } else { "`match`" });
                 r
             }
             ExprKind::Block(stmts) => {
@@ -438,8 +441,8 @@ impl<'a> Checker<'a> {
         self.matches.push(MatchRecord { span: span.clone(), ty: st.clone(), arms: rec, what: what.to_string() });
     }
 
-    /// What awaiting a `t` gives.
-    pub(super) fn awaited(&mut self, t: &Ty, span: &Span) -> Ty {
+    /// What awaiting `expr`, which is a `t`, gives.
+    pub(super) fn awaited(&mut self, t: &Ty, span: &Span, expr: &Expr) -> Ty {
         self.is_async = true;
         if self.is_open(t) {
             self.solve(false);
@@ -456,7 +459,9 @@ impl<'a> Checker<'a> {
                 let found = self.show(&found);
                 let e = self.error("type-mismatch", span, format!("there is nothing to await: this is a `{found}`"));
                 e.help = Some("leave out the `await`: only what an `async` function gives needs one".into());
-                e.fix = Fix::replace(Applies::Machine, span.start..span.start + "await ".len(), "");
+                // Not from the start of the span: that may be a bracket.
+                let start = expr.span.start;
+                e.fix = Fix::replace(Applies::Machine, start - "await ".len()..start, "");
                 return Ty::Error;
             }
         };
@@ -479,6 +484,23 @@ impl<'a> Checker<'a> {
 
     pub(super) fn is_future(&self, t: &Ty) -> bool {
         matches!(self.resolve(t), Ty::Con(n, _) if n == ASYNC)
+    }
+
+    /// Something that `select` can wait for: it either happens or leaves
+    /// everything as it was (D291).
+    pub(super) fn is_event(&self, e: &Expr) -> bool {
+        let f = if let ExprKind::Call(f, _) = &e.kind { f } else { e };
+        match &f.kind {
+            ExprKind::Name(name) => name == "Time.sleep",
+            ExprKind::Field(of, name) => match self.known(of) {
+                Some(Ty::Con(of, _)) => {
+                    let events = [("Channel", "recv"), ("Net.TcpListener", "accept"), ("Net.TcpStream", "read")];
+                    events.contains(&(of.as_str(), name))
+                }
+                _ => matches!(&of.kind, ExprKind::Name(n) if n == "Time") && name == "sleep",
+            },
+            _ => false,
+        }
     }
 
     pub(super) fn unused_future(&mut self, span: &Span, help: &str) {
@@ -611,7 +633,7 @@ impl<'a> Checker<'a> {
             if awaits {
                 // `x |> await f`: the type before the `await`.
                 self.expr_types.push((step, r.clone()));
-                r = self.awaited(&r, &awaiting.span);
+                r = self.awaited(&r, &awaiting.span, step);
             }
             if label.is_some() {
                 self.expr_types.push((b, r.clone()));
@@ -960,4 +982,13 @@ pub(super) fn last_expr_span(e: &Expr) -> Span {
         }
     }
     e.span.clone()
+}
+
+/// Is this the result of an event of a `select`? The parser names those.
+fn is_event_result(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Move(of) | ExprKind::Field(of, _) => is_event_result(of),
+        ExprKind::Name(name) => name.starts_with("_event"),
+        _ => false,
+    }
 }

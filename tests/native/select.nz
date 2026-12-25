@@ -1,0 +1,76 @@
+// `select` waits for the first of several events (D291).
+
+let async sum_of (jobs: &Channel<u32>) (stop: &Channel<bool>) : Result<u32, Channel.Error> =
+  let mut sum: u32 = 0
+  while true
+    select
+      | Ok _ <- stop.recv -> break
+      | Err e <- stop.recv -> fail e
+      | Ok job <- jobs.recv when job > 100 -> print "big #{job}"
+      | Ok job <- jobs.recv -> sum += job
+      | Err _ <- jobs.recv ->
+        print "no more jobs"
+        break
+      | _ <- Time.sleep (millis 100) -> print "tick"
+  Ok sum
+
+let async feed (jobs: &Channel<u32>) : Result<(), Channel.Error> =
+  for job in [1, 2, 300, 4]
+    try await jobs.send job
+  _ = await Time.sleep (millis 150)
+  jobs.close
+  Ok ()
+
+let async greet (stream: Net.TcpStream) : Result<(), Net.Error> =
+  try await stream.write_text "hello"
+  stream.finish
+
+let async serve (listener: &Net.TcpListener) (stop: &Channel<()>) : Result<u32, Net.Error> =
+  let mut served = 0
+  while true
+    select
+      | Ok stream <- listener.accept ->
+        served += 1
+        try await greet stream
+      | Err e <- listener.accept -> fail e
+      | _ <- stop.recv -> return Ok served
+
+let async visit address (stop: &Channel<()>) : Result<(), Net.Error> =
+  for _ in 0..3
+    let stream = try await Net.connect address
+    print (String.from_utf8 (try await stream.read_all)).unwrap
+  stop.close
+  Ok ()
+
+let async main () =
+  let jobs: Channel<u32> = Channel.new 2
+  let stop: Channel<bool> = Channel.new 1
+  print "#{await join (sum_of &jobs &stop) (feed &jobs):?}"
+
+  // The first arm wins when several events are ready.
+  let jobs: Channel<u32> = Channel.new 2
+  _ = jobs.try_send 1
+  _ = stop.try_send true
+  print "#{await sum_of &jobs &stop:?} #{jobs.len}"
+
+  let text =
+    select
+      | _ <- Time.sleep (secs 60) -> "slept long"
+      | _ <- Time.sleep (millis 5) -> "slept"
+  print text
+
+  // One that doesn't win takes nothing from its channel.
+  let quiet: Channel<String> = Channel.new 1
+  select
+    | r <- quiet.recv -> print "#{r:?}"
+    | _ <- Time.sleep (millis 5) -> print "nothing yet"
+  _ = quiet.try_send "kept"
+  select
+    | Ok text <- quiet.recv -> print text
+    | Err e <- quiet.recv -> print "#{e}"
+
+  // A server that stops when it is told to.
+  let listener = (Net.listen "127.0.0.1:0").unwrap
+  let address = listener.address
+  let ended: Channel<()> = Channel.new 1
+  print "#{await join (serve &listener &ended) (visit address &ended):?}"

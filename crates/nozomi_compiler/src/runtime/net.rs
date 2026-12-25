@@ -38,8 +38,9 @@ impl Socket {
     }
     fn of_stream(stream: TcpStream, peer: Option<SocketAddr>, is_ready: bool) -> io::Result<Rc<Socket>> {
         stream.set_nonblocking(true)?;
-        // Small messages leave at once.
-        stream.set_nodelay(true)?;
+        // Small messages leave at once. It fails if the other side is gone, which the
+        // first use tells.
+        let _ = stream.set_nodelay(true);
         Socket::new(stream.into(), peer, is_ready)
     }
     fn stream(&self) -> ManuallyDrop<TcpStream> { ManuallyDrop::new(unsafe { FromRawFd::from_raw_fd(self.file.as_raw_fd()) }) }

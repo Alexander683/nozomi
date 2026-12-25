@@ -1,0 +1,22 @@
+/// What a `select` can't wait for, and arms that are missing.
+let async slow (n: u32) =
+  _ = await Time.sleep (millis 1)
+  n
+
+let async main () =
+  let jobs: Channel<u32> = Channel.new 2
+  select
+    | Ok job <- jobs.recv -> print job
+    | _ <- Time.sleep (millis 5) -> print "late"
+    | n <- slow 5 -> print n
+    | _ <- jobs.send 5 -> print "sent"
+  select
+    | Ok job <- jobs.recv when job > 5 -> print job
+    | Err _ <- jobs.recv -> print "closed"
+  let x = (await (jobs.try_send 1)).is_ok
+  print x
+
+let not_async (jobs: &Channel<u32>) =
+  select
+    | _ <- jobs.recv -> print "a job"
+    | _ <- Time.sleep (secs 1) -> print "late"

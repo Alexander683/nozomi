@@ -643,6 +643,28 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "entropy") => "u32",
         ("Intrinsics", "now") => "u64",
         ("Intrinsics", "sleep") => "u64 -> async u8",
+        ("Intrinsics", "select_2") => "async A -> async B -> async (A?, B?)",
+        ("Intrinsics", "select_3") => "async A -> async B -> async C -> async (A?, B?, C?)",
+        ("Intrinsics", "select_4") => "async A -> async B -> async C -> async D -> async (A?, B?, C?, D?)",
+        ("Intrinsics", "select_5") => {
+            "async A -> async B -> async C -> async D -> async E -> async (A?, B?, C?, D?, E?)"
+        }
+        ("Intrinsics", "select_6") => {
+            "async A -> async B -> async C -> async D -> async E -> async F -> async (A?, B?, C?, D?, E?, F?)"
+        }
+        ("Intrinsics", "select_7") => {
+            "async A -> async B -> async C -> async D -> async E -> async F -> async G \
+             -> async (A?, B?, C?, D?, E?, F?, G?)"
+        }
+        ("Intrinsics", "select_8") => {
+            "async A -> async B -> async C -> async D -> async E -> async F -> async G -> async H \
+             -> async (A?, B?, C?, D?, E?, F?, G?, H?)"
+        }
+        ("Intrinsics", "turn") => "async u8",
+        ("Intrinsics", "waiters_new") => "MutPtr<u8>",
+        ("Intrinsics", "waiters_wait") => "MutPtr<u8> -> async u8",
+        ("Intrinsics", "waiters_wake") => "MutPtr<u8> -> bool -> ()",
+        ("Intrinsics", "waiters_free") => "MutPtr<u8> -> ()",
         ("Intrinsics", "net_listen") => "String -> MutPtr<u8>",
         ("Intrinsics", "net_connect") => "String -> async MutPtr<u8>",
         ("Intrinsics", "net_accept") => "MutPtr<u8> -> async MutPtr<u8>",

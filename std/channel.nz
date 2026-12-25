@@ -1,0 +1,101 @@
+use Nozomi.Deque
+
+/// Tasks that wait until another one wakes them.
+struct Waiters
+  list: *mut u8
+
+impl Waiters
+  let new () = Self { list: Intrinsics.waiters_new }
+  let async wait &self = checked (await Intrinsics.waiters_wait self.list)
+  /// Wakes the one that has waited longest. If something stops that one first,
+  /// the next one wakes.
+  let wake_one &self = Intrinsics.waiters_wake self.list false
+  let wake_all &self = Intrinsics.waiters_wake self.list true
+
+impl Drop for Waiters
+  let drop &mut self = Intrinsics.waiters_free self.list
+
+let checked (why: u8) : Result<(), Error> =
+  match why with
+    | 0 -> Ok ()
+    | 1 -> Err (.Stopped .Cancelled)
+    | _ -> Err (.Stopped .TimedOut)
+
+/// An error if something has stopped this task. Lets the others go on after a
+/// while.
+let async turn () = checked (await Intrinsics.turn)
+
+struct State<T>
+  items: Deque<T>
+  is_closed: bool
+
+/// All tasks of a channel run on one thread, and none of them keeps a borrow of
+/// the state while it waits.
+struct Channel<T>
+  state: *mut State<T>
+  room: usize
+  has_items: Waiters
+  has_room: Waiters
+
+impl Channel<T>
+  let new room =
+    let state = Intrinsics.alloc 1
+    // SAFETY: it is new, and has room for one.
+    unsafe state.write (State { items: Deque.new, is_closed: false })
+    Self { state, room: room.max 1, has_items: Waiters.new, has_room: Waiters.new }
+
+  let try_send &self item =
+    // SAFETY: the borrow ends before another task runs.
+    let state = unsafe &mut *self.state
+    if state.is_closed || state.items.len == self.room then fail item
+    state.items.push_back item
+    self.has_items.wake_one
+    Ok ()
+
+  let try_recv &self =
+    // SAFETY: as in `try_send`.
+    let state = unsafe &mut *self.state
+    let item = try state.items.pop_front
+    self.has_room.wake_one
+    Some item
+
+  let async send &self item =
+    let mut left = item
+    while true
+      try await turn
+      match self.try_send left with
+        | Ok () -> return Ok ()
+        | Err item -> left = item
+      fail Error.Closed if self.is_closed
+      try await self.has_room.wait
+
+  let async recv &self =
+    while true
+      try await turn
+      if let Some item = self.try_recv then return Ok item
+      fail Error.Closed if self.is_closed
+      try await self.has_items.wait
+
+  let close &self =
+    // SAFETY: as in `try_send`.
+    unsafe (*self.state).is_closed = true
+    self.has_items.wake_all
+    self.has_room.wake_all
+
+  // SAFETY of these: as in `try_send`.
+  let is_closed &self = unsafe (*self.state).is_closed
+  let len &self = unsafe (*self.state).items.len
+  let is_empty &self = self.len == 0
+
+impl Drop for Channel<T>
+  let drop &mut self =
+    // SAFETY: nothing else has the pointer.
+    unsafe
+      self.state.drop_in_place
+      Intrinsics.free self.state 1
+
+impl Display for Error
+  let fmt &self =
+    match self with
+      | .Stopped why -> "#{why}"
+      | .Closed -> "the channel is closed"
