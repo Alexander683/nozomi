@@ -228,7 +228,7 @@ For scripts and command-line tools there are [`Fs`](std/fs.nzi), [`Path`](std/pa
 ## Install
 
 Before the first tagged release is published, build from source with
-[Rust](https://rustup.rs) 1.99–1.102 (tested with `1.100.1` and `rust-src`):
+[Rust](https://rustup.rs) 1.95 or newer:
 
 ```sh
 cargo build --release
@@ -249,7 +249,8 @@ brew install nozomi-lang/tap/nozomi
 ```
 
 `nozomi build` (and `nozomi run` for `async`, `par for`, and Rust crates) still
-needs `rustc` 1.99–1.102 on `PATH`, because it compiles Nozomi through Rust.
+needs `rustc` on `PATH`, because it compiles Nozomi through Rust. Any version from
+1.85 on works, and SIMD types and Rust crates need 1.95 or newer.
 
 ## First Steps
 

@@ -3,10 +3,11 @@
 //! Only what a program can reach is read: the items it names, the types in
 //! their signatures, and the methods whose names appear in the program.
 
-use super::cargo::{find_manifest, std_docs, Package};
+use super::cargo::{find_manifest, rustc_version, std_docs, Package};
 use super::docs::{id, ids, inner, name, Docs, Id};
 use super::*;
 use crate::ast::*;
+use crate::build::{rustc_number, OLDEST_WITH_UNSTABLE};
 use crate::json::Json;
 use std::collections::HashSet;
 use std::path::Path as File;
@@ -34,6 +35,8 @@ pub struct Importer {
     /// Cargo couldn't build the crates, and an error says so.
     pub failed: bool,
     docs: HashMap<String, Rc<Docs>>,
+    /// A help line, once `rustdoc` wrote something newer than Nozomi knows.
+    pub newer_docs: Option<String>,
     crates: Crates,
     /// The Nozomi name of each type, by where it was declared.
     names: HashMap<Vec<String>, String>,
@@ -153,6 +156,7 @@ impl Importer {
             package: None,
             failed: false,
             docs: HashMap::new(),
+            newer_docs: None,
             crates: Crates::default(),
             names: HashMap::new(),
             homes: HashMap::new(),
@@ -313,10 +317,12 @@ impl Importer {
             let refused = |what: &str| Err((format!("`{full}` is {what}, which can't be used yet"), None));
             let found = match kind(id) {
                 "module" => {
-                    // `std::rc` is a module of `alloc`.
-                    if let Some(d) = docs.declared(id).filter(|d| !d.own) {
-                        at = d.path.join("::");
-                        docs = self.docs(&d.path[0]).map_err(|e| (e, None))?;
+                    // `std::rc` is a module of `alloc`, which may keep it in a
+                    // private one.
+                    if let Some(path) = docs.declared(id).filter(|d| !d.own).map(|d| d.path.clone()) {
+                        docs = self.docs(&path[0]).map_err(|e| (e, None))?;
+                        let public = docs.find(&path).and_then(|id| docs.public(id));
+                        at = public.map_or(path.join("::"), String::from);
                     }
                     continue;
                 }
@@ -375,12 +381,22 @@ impl Importer {
         if let Some(d) = self.docs.get(name) {
             return Ok(d.clone());
         }
+        if let Some((number, _)) = rustc_number(&rustc_version()).filter(|n| n.1 < OLDEST_WITH_UNSTABLE) {
+            return Err(format!(
+                "`rustc` {number} is too old: Rust crates need 1.{OLDEST_WITH_UNSTABLE} or newer (`rustup update`)"
+            ));
+        }
         let text = match &self.package {
             _ if STD.contains(&name) => std_docs(name)?,
             Some(package) => package.docs(name)?,
             None => return Err(format!("there is no crate `{name}`")),
         };
-        let docs = Docs::read(name, &text).ok_or("this version of its JSON is unknown")?;
+        let docs = Docs::read(name, &text).ok_or_else(super::docs::unknown_format)?;
+        if let Some(format) = docs.newer_format {
+            let known = "Nozomi doesn't know this version of `rustdoc` yet";
+            self.newer_docs =
+                Some(format!("{known} (its JSON has format {format}), which may be why: try an older Rust"));
+        }
         let docs = Rc::new(docs);
         self.docs.insert(name.to_string(), docs.clone());
         Ok(docs)

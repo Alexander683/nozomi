@@ -659,6 +659,74 @@ impl<T> DoubleEndedIterator for Items<T> {
     fn next_back(&mut self) -> Option<T> { super::items_next_back(self) }
 }
 
+/// A Vector whose items have borrows in them. Dropping it doesn't use them, so
+/// what they borrow from may already be gone, as with Rust's own `Vec`. Rust
+/// only allows that where the destructor's type has no such borrow. So this
+/// owns a Vector of `E`, which is `T` as if every borrow in it lasted forever,
+/// and only `Deref` lends it, as the Vector of `T` that it is. The marker keeps
+/// what `T` itself needs when it is dropped.
+#[repr(transparent)]
+pub(super) struct Borrows<T, E>(Vector<E>, std::marker::PhantomData<T>);
+/// What is left of one that a loop takes apart.
+pub(super) struct BorrowsLeft<T, E>(Items<E>, std::marker::PhantomData<T>);
+
+/// The compiler writes the `E` that belongs to `T`.
+#[inline(always)]
+pub(super) fn borrows<T, E>(items: impl Into<Vector<T>>) -> Borrows<T, E> {
+    // SAFETY: the types only differ in how long their borrows last.
+    Borrows(unsafe { same(items.into()) }, std::marker::PhantomData)
+}
+#[inline(always)]
+pub(super) fn lent_borrows<T, E>(items: &Vector<T>) -> &Borrows<T, E> {
+    // SAFETY: as in `borrows`, and it is nothing but a Vector.
+    unsafe { &*std::ptr::from_ref(items).cast() }
+}
+/// The same value as another type.
+#[inline(always)]
+unsafe fn same<A, B>(x: A) -> B {
+    let x = std::mem::ManuallyDrop::new(x);
+    unsafe { std::ptr::from_ref(&x).cast::<B>().read() }
+}
+impl<T, E> std::ops::Deref for Borrows<T, E> {
+    type Target = Vector<T>;
+    #[inline(always)]
+    fn deref(&self) -> &Vector<T> { unsafe { &*std::ptr::from_ref(self).cast() } }
+}
+impl<T, E> std::ops::DerefMut for Borrows<T, E> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Vector<T> { unsafe { &mut *std::ptr::from_mut(self).cast() } }
+}
+impl<T, E> From<Borrows<T, E>> for Vector<T> {
+    #[inline(always)]
+    fn from(items: Borrows<T, E>) -> Self { unsafe { same(items.0) } }
+}
+impl<T, E> IntoIterator for Borrows<T, E> {
+    type Item = T;
+    type IntoIter = BorrowsLeft<T, E>;
+    fn into_iter(self) -> Self::IntoIter { BorrowsLeft(self.0.into_iter(), self.1) }
+}
+impl<T, E> Iterator for BorrowsLeft<T, E> {
+    type Item = T;
+    #[inline]
+    fn next(&mut self) -> Option<T> { self.0.next().map(|x| unsafe { same(x) }) }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.0.size_hint() }
+}
+impl<T, E> DoubleEndedIterator for BorrowsLeft<T, E> {
+    #[inline]
+    fn next_back(&mut self) -> Option<T> { self.0.next_back().map(|x| unsafe { same(x) }) }
+}
+impl<T, E> FromIterator<T> for Borrows<T, E> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self { borrows(items.into_iter().collect::<Vector<T>>()) }
+}
+impl<T, E> Default for Borrows<T, E> { fn default() -> Self { borrows(Vector::default()) } }
+impl<T: Clone, E> Clone for Borrows<T, E> { fn clone(&self) -> Self { borrows((**self).clone()) } }
+impl<T: PartialEq, E> PartialEq for Borrows<T, E> { fn eq(&self, o: &Self) -> bool { **self == **o } }
+impl<T: Eq, E> Eq for Borrows<T, E> {}
+impl<T: PartialOrd, E> PartialOrd for Borrows<T, E> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { (**self).partial_cmp(&**o) } }
+impl<T: Ord, E> Ord for Borrows<T, E> { fn cmp(&self, o: &Self) -> Ordering { (**self).cmp(&**o) } }
+impl<T: Hash, E> Hash for Borrows<T, E> { fn hash<H: std::hash::Hasher>(&self, h: &mut H) { (**self).hash(h) } }
+impl<T: Show, E> Show for Borrows<T, E> { fn debug(&self, out: &mut String) { (**self).debug(out) } }
+
 // ---- String: what Rust needs to know about `std/core/string.nz`
 
 impl std::ops::Deref for String {
@@ -778,8 +846,8 @@ pub fn vector_from<T>(items: Vec<T>) -> Vector<T> {
     let block = super::Block { f_start: start_of(items.as_mut_ptr()), f_size: items.capacity(), items: P };
     Vector { f_block: block, f_count: items.len(), items: P }
 }
-pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
-    let items = std::mem::ManuallyDrop::new(items);
+pub fn rust_vec<T>(items: impl Into<Vector<T>>) -> Vec<T> {
+    let items = std::mem::ManuallyDrop::new(items.into());
     // SAFETY: the memory is from the same allocator, with this many slots.
     unsafe { Vec::from_raw_parts(items.f_block.f_start.as_ptr(), items.f_count, items.f_block.f_size) }
 }
@@ -877,12 +945,14 @@ fn is_inside(r: &Range<usize>, len: usize, at: &str) {
         trap(&format!("the range {}..{} is out of bounds for length {len}", r.start, r.end), at)
     }
 }
-pub fn vector_cut<T>(mut v: Vector<T>, r: Range<usize>, at: &str) -> Vector<T> {
+pub fn vector_cut<T>(v: impl Into<Vector<T>>, r: Range<usize>, at: &str) -> Vector<T> {
+    let mut v = v.into();
     is_inside(&r, v.len(), at);
     drop(super::vector_split_off(&mut v, r.end));
     if r.start == 0 { v } else { super::vector_split_off(&mut v, r.start) }
 }
-pub fn vector_cut_from<T>(v: Vector<T>, start: usize, at: &str) -> Vector<T> {
+pub fn vector_cut_from<T>(v: impl Into<Vector<T>>, start: usize, at: &str) -> Vector<T> {
+    let v = v.into();
     let end = v.len();
     vector_cut(v, Range { start, end }, at)
 }
@@ -913,6 +983,16 @@ pub(super) fn vector_part<'a, T>(v: &'a Vector<T>, r: Range<usize>, at: &str) ->
 #[inline(always)]
 pub(super) fn vector_part_from<'a, T>(v: &'a Vector<T>, start: usize, at: &str) -> Part<'a, T> {
     vector_part(v, Range { start, end: v.len() }, at)
+}
+/// The same for items with borrows in them. It has the header itself, so a
+/// `let` of a borrow of it keeps that.
+pub(super) struct BorrowsPart<'a, T, E>(Part<'a, T>, std::marker::PhantomData<E>);
+#[inline(always)]
+pub(super) fn borrows_part<'a, T, E>(part: Part<'a, T>) -> BorrowsPart<'a, T, E> { BorrowsPart(part, std::marker::PhantomData) }
+impl<T, E> std::ops::Deref for BorrowsPart<'_, T, E> {
+    type Target = Borrows<T, E>;
+    #[inline(always)]
+    fn deref(&self) -> &Borrows<T, E> { lent_borrows(&self.0) }
 }
 /// The compiler only writes this where what comes out can't have the borrow
 /// of the header in it, by its type.

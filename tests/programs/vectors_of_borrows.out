@@ -1,0 +1,25 @@
+["bcd", "a", "ef", "ghi", "a"] bcd Some "a" 3 true
+["ef", "ghi", "a"] ["ghi", "a"] ["ef", "ghi", "a"] true true
+["a", "ef", "ghi"] ["bcd", "ef", "ghi"] Some "bcd" Some "ghi" bcd-ef-ghi Some "ghi"
+[1, 2, 3, 3, 2, 3] ["ef", "ef"] ["a", "ef"] ["ef", "ghi", "bcd", "ef", "ghi"]
+0 a
+1 ef
+2 ghi
+3 bcd
+4 ef
+5 ghi
+["a", "a", "a", "a", "a", "a"] Some "bcd" [["a", "a", "a", "a", "a", "a"], ["bcd", "ef", "ghi"]]
+1
+1 bcd
+["ef", "ghi"] 3
+1 Some ["bcd"] ["a"]
+Some ["bcd", "ef", "ghi"] ["bcd", "ef", "ghi"] ["bcd", "ef", "ghi"] bcd
+{1: ["a"], 3: ["bcd", "ghi"], 2: ["ef"]}
+[["bcd", "ef", "ghi"], ["a"]] ef [3, 1]
+leaf a
+leaf bcd
+["yy", "x"] [["yy"]] true
+yy
+[]
+["late 4"] 1
+2

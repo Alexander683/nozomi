@@ -26,7 +26,7 @@ use crate::fix::{Applies, Edit, Fix};
 pub use examples::has_examples;
 
 use crate::rust_crates::{
-    is_number, written_type, Crates, Derives, Found, Importer, RustFamily, INDEX, INDEX_MUT, NEG, NOT,
+    is_number, written_type, Crates, Derives, Found, Importer, Problem, RustFamily, INDEX, INDEX_MUT, NEG, NOT,
 };
 use crate::program::same_file;
 use nozomi_syntax::lexer::{lex, TokenKind};
@@ -1169,7 +1169,7 @@ impl Linker {
             match rust.derive(&path[1..], (!is_generic).then_some(name), span) {
                 Ok(path) if paths.contains(&path) => {}
                 Ok(path) => paths.push(path),
-                Err((message, help)) => self.error("rust-crate", span, message, help),
+                Err(problem) => self.rust_error(span, problem),
             }
         }
         if !paths.is_empty() {
@@ -1181,6 +1181,11 @@ impl Linker {
         let program = &self.program;
         let rust = self.rust.get_or_insert_with(|| Importer::new(program));
         (!rust.failed).then_some(rust)
+    }
+
+    fn rust_error(&mut self, span: &Span, (message, help): Problem) {
+        let help = help.or_else(|| self.rust.as_ref()?.newer_docs.clone());
+        self.error("rust-crate", span, message, help);
     }
 
     /// The item of a Rust crate that `regex.Regex.new` starts with.
@@ -1195,8 +1200,8 @@ impl Linker {
                 self.add_rust_alias(full.clone(), generics, ty, span);
                 Some((Target::Item(full, Item::Type), used))
             }
-            Err((message, help)) => {
-                self.error("rust-crate", span, message, help);
+            Err(problem) => {
+                self.rust_error(span, problem);
                 None
             }
         }

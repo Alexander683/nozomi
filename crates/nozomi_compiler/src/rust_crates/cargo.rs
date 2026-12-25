@@ -212,7 +212,7 @@ impl Package {
         let own = self.own_names.get(id).map_or(name, |n| n.as_str());
         let file = self.dir.join(format!("target/docs/doc/{own}.json"));
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let text = super::docs::slim(&text).ok_or("this version of rustdoc's JSON is unknown")?;
+        let text = super::docs::slim(&text).ok_or_else(super::docs::unknown_format)?;
         let _ = std::fs::create_dir_all(self.dir.join("docs"));
         let _ = std::fs::write(&kept, &text).and_then(|_| std::fs::write(&stamp, built));
         Ok(text)
@@ -277,7 +277,7 @@ pub fn std_docs(name: &str) -> Result<String, String> {
     output(rustdoc.arg(&source).output())?;
     let file = work.join(format!("{name}.json"));
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let text = super::docs::slim(&text).ok_or("this version of rustdoc's JSON is unknown")?;
+    let text = super::docs::slim(&text).ok_or_else(super::docs::unknown_format)?;
     // Another program may be doing the same: the last one wins.
     let done = std::fs::write(&file, &text).and_then(|_| std::fs::rename(&file, &kept));
     done.map_err(|e| format!("cannot write `{}`: {e}", kept.display()))?;

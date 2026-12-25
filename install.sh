@@ -3,9 +3,8 @@ set -eu
 
 REPO="nozomi-lang/nozomi"
 INSTALL_DIR="${NOZOMI_INSTALL_DIR:-${HOME}/.local/bin}"
-MIN_RUSTC_MINOR=99
-MAX_RUSTC_MINOR=102
-RECOMMENDED_RUSTC="1.100.1"
+MIN_RUSTC_MINOR=85
+MIN_RUSTC_MINOR_FOR_ALL=95
 
 err() {
   printf 'error: %s\n' "$1" >&2
@@ -65,20 +64,25 @@ lookup_checksum() {
   ' "$sums_file"
 }
 
+print_rustc_help() {
+  printf 'SIMD types and Rust crates need 1.%d or newer. To install the newest one:\n' "$MIN_RUSTC_MINOR_FOR_ALL"
+  printf '  rustup toolchain install stable --component rust-src && rustup default stable\n'
+}
+
 check_rustc() {
   if ! command -v rustc >/dev/null 2>&1; then
     printf '\nNote: `rustc` was not found on PATH.\n'
     printf '`nozomi build` (and `nozomi run` for async, `par for`, and Rust crates)\n'
-    printf 'needs rustc 1.%d-1.%d. Install it from https://rustup.rs, for example:\n' "$MIN_RUSTC_MINOR" "$MAX_RUSTC_MINOR"
-    printf '  rustup toolchain install %s --component rust-src && rustup default %s\n' "$RECOMMENDED_RUSTC" "$RECOMMENDED_RUSTC"
+    printf 'needs rustc 1.%d or newer, from https://rustup.rs.\n' "$MIN_RUSTC_MINOR"
+    print_rustc_help
     return
   fi
 
   version_line=$(rustc --version 2>/dev/null || true)
   if [ -z "$version_line" ]; then
     printf '\nNote: `rustc` is on PATH, but no working toolchain is configured.\n'
-    printf '`nozomi build` needs rustc 1.%d-1.%d, for example:\n' "$MIN_RUSTC_MINOR" "$MAX_RUSTC_MINOR"
-    printf '  rustup toolchain install %s --component rust-src && rustup default %s\n' "$RECOMMENDED_RUSTC" "$RECOMMENDED_RUSTC"
+    printf '`nozomi build` needs rustc 1.%d or newer.\n' "$MIN_RUSTC_MINOR"
+    print_rustc_help
     return
   fi
   version=$(printf '%s\n' "$version_line" | awk '{print $2}' | cut -d- -f1)
@@ -87,17 +91,18 @@ check_rustc() {
 
   case "$major:$minor" in
     1:[0-9]*)
-      if [ "$minor" -lt "$MIN_RUSTC_MINOR" ] || [ "$minor" -gt "$MAX_RUSTC_MINOR" ]; then
-        printf '\nNote: found `rustc` %s, but Nozomi expects 1.%d-1.%d for `nozomi build`.\n' \
-          "$version" "$MIN_RUSTC_MINOR" "$MAX_RUSTC_MINOR"
-        printf 'Install a supported toolchain with:\n'
-        printf '  rustup toolchain install %s --component rust-src && rustup default %s\n' "$RECOMMENDED_RUSTC" "$RECOMMENDED_RUSTC"
+      if [ "$minor" -lt "$MIN_RUSTC_MINOR" ]; then
+        printf '\nNote: found `rustc` %s, but `nozomi build` needs 1.%d or newer.\n' "$version" "$MIN_RUSTC_MINOR"
+        print_rustc_help
+      elif [ "$minor" -lt "$MIN_RUSTC_MINOR_FOR_ALL" ]; then
+        printf '\nNote: found `rustc` %s, which `nozomi build` works with.\n' "$version"
+        print_rustc_help
       fi
       ;;
     *)
       printf '\nNote: could not determine `rustc` version from `%s`.\n' "$version_line"
-      printf '`nozomi build` expects rustc 1.%d-1.%d (for example %s).\n' \
-        "$MIN_RUSTC_MINOR" "$MAX_RUSTC_MINOR" "$RECOMMENDED_RUSTC"
+      printf '`nozomi build` needs rustc 1.%d or newer.\n' "$MIN_RUSTC_MINOR"
+      print_rustc_help
       ;;
   esac
 }

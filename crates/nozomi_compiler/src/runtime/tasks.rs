@@ -478,7 +478,8 @@ select!(select_7: a x A, b y B, c z C, d w D, e v E, f u F, g t G);
 select!(select_8: a x A, b y B, c z C, d w D, e v E, f u F, g t G, h s H);
 
 /// Each one is a task, so that one which goes on doesn't touch the others.
-pub async fn join_all<T>(all: Vector<Fut<'_, T>>) -> Vector<T> {
+pub async fn join_all<'a, T>(all: impl Into<Vector<Fut<'a, T>>>) -> Vector<T> {
+    let all = all.into();
     let results: Rc<Vec<Cell<Option<T>>>> = Rc::new(all.iter().map(|_| Cell::new(None)).collect());
     let tasks = Tasks::<()>::new();
     for (i, work) in all.into_iter().enumerate() {

@@ -19,6 +19,7 @@ mod convert;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
+const TEXT_LANES: &str = include_str!("runtime/text_lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
 const NET: &str = include_str!("runtime/net.rs");
 const TOOLS: &str = include_str!("runtime/tools.rs");
@@ -35,6 +36,8 @@ pub struct Output {
     /// Ranges of `source` and the Nozomi code they came from, inner first.
     map: Vec<(Span, Span)>,
     uses_crates: bool,
+    /// Does it need Rust's SIMD types, which are unstable?
+    pub uses_simd: bool,
     /// Where it borrows text or a list from Rust, in `source` and in Nozomi.
     pub lent: Vec<(Span, Span)>,
 }
@@ -121,9 +124,9 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         w.names.insert(t.ty.clone(), name);
         w.types.insert(t.ty.clone(), t);
     }
-    w.out.push_str(
-        "// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n#![feature(dropck_eyepatch, portable_simd)]\n\n",
-    );
+    w.out.push_str("// Made by `nozomi build`. Changes here are lost.\n#![allow(warnings)]\n");
+    let feature_at = w.out.len();
+    w.out.push('\n');
     for t in &p.types {
         w.type_def(t);
         w.twin(t);
@@ -134,8 +137,11 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     for t in &p.rust_types {
         w.show_rust(t);
     }
+    let mut uses_simd = names_lanes(&w.out);
     for f in &p.fns {
+        let start = w.out.len();
         w.function(f);
+        uses_simd |= names_lanes(&w.out[start..]) && sources.locate(&f.span).0 != "std/core/string.nz";
     }
     if p.main.is_empty() {
         w.tests(p);
@@ -144,7 +150,13 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     w.out.push_str(MEMORY);
     w.out.push_str("mod nz {\n");
-    let lanes = lanes_used(&w.out);
+    let lanes = if uses_simd {
+        lanes_used(&w.out)
+    } else if names_lanes(&w.out) {
+        TEXT_LANES.to_string()
+    } else {
+        String::new()
+    };
     let has_threads = w.out.contains("nz::par_");
     let has_tasks = w.out.contains("nz::run(") || !w.async_calls.is_empty() || w.out.contains("nz::Fut<");
     w.out.push_str(RUNTIME);
@@ -169,15 +181,24 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");
-    Output { source: w.out, map: w.map, uses_crates: p.crates.is_used(), lent: w.lent }
+    if uses_simd {
+        const FEATURE: &str = "#![feature(portable_simd)]\n";
+        w.out.insert_str(feature_at, FEATURE);
+        for (span, _) in w.map.iter_mut().chain(&mut w.lent) {
+            *span = span.start + FEATURE.len()..span.end + FEATURE.len();
+        }
+    }
+    Output { source: w.out, map: w.map, uses_crates: p.crates.is_used(), uses_simd, lent: w.lent }
+}
+
+/// Does this Rust code have SIMD types in it?
+fn names_lanes(source: &str) -> bool {
+    ["nz::lanes_", "nz::Lanes", "nz::Flags"].iter().any(|n| source.contains(n))
 }
 
 /// The part of the runtime for SIMD types, with only the numbers that the
 /// program has lanes of: all of them take `rustc` 0.1 s.
 fn lanes_used(source: &str) -> String {
-    if !["nz::lanes_", "nz::Lanes", "nz::Flags"].iter().any(|n| source.contains(n)) {
-        return String::new();
-    }
     let used = |all: &[&'static str]| {
         let of = all.iter().filter(|of| source.contains(&format!("<{of}, ")));
         of.copied().collect::<Vec<_>>().join(" ")
@@ -216,7 +237,10 @@ impl<'a> Printer<'a> {
             Ty::Lanes(of, n) => format!("nz::Lanes<{of}, {n}>"),
             Ty::Str => "String".into(),
             Ty::Error => "nz::Error".into(),
-            Ty::Vector(t) => format!("Vector<{}>", self.ty(t)),
+            Ty::Vector(t) => match self.lasting_items(t) {
+                Some(items) => format!("nz::Borrows<{}, {items}>", self.ty(t)),
+                None => format!("Vector<{}>", self.ty(t)),
+            },
             Ty::Param(p) => p.clone(),
             Ty::Map(k, v) => self.ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
             Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
@@ -242,6 +266,18 @@ impl<'a> Printer<'a> {
             Ty::Ref(t) => format!("&{}", self.ty(t)),
             Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
             Ty::Ptr(t, mutable) => format!("*{} {}", if *mutable { "mut" } else { "const" }, self.ty(t)),
+        }
+    }
+    /// The type of a Vector's items as if their borrows lasted forever, which
+    /// `nz::Borrows` needs. None if there are no borrows in them.
+    fn lasting_items(&self, t: &Ty) -> Option<String> {
+        (self.program.holds(t) || self.borrows(t)).then(|| all_last(&self.ty(t), "'static"))
+    }
+    /// Rust code for a new Vector, as the type that `ty` gives it.
+    fn new_vector(&self, items: &Ty, code: String) -> String {
+        match self.lasting_items(items) {
+            Some(items) => format!("nz::borrows::<_, {items}>({code})"),
+            None => code,
         }
     }
     /// Rust has no way to say that a future lasts as long as the function that
@@ -345,13 +381,7 @@ impl<'a> Printer<'a> {
             put!(self, "impl{bounds} Clone for {name}{args} {{ fn clone(&self) -> Self {{ {body} }} }}\n");
         }
         if let Some(f) = &t.drop {
-            // As for Rust's own `Vec`, dropping a Vector of borrows doesn't use
-            // them, so what they borrow from may already be gone.
-            let (safety, args_here) = match params.as_slice() {
-                [] => ("", args.clone()),
-                ps => ("unsafe ", angled(&ps.iter().map(|p| format!("#[may_dangle] {p}")).collect::<Vec<_>>())),
-            };
-            put!(self, "{safety}impl{args_here} Drop for {name}{args} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
+            put!(self, "impl{args} Drop for {name}{args} {{ fn drop(&mut self) {{ {f}(self) }} }}\n");
         }
         if t.copy {
             derives.push("Copy");
@@ -1049,7 +1079,10 @@ impl{args} nz::Show for {name}{args} {{
                     }
                     if let Some(p) = rest {
                         let n = self.fresh("b");
-                        put!(self, "let {n} = {it}.collect::<Vector<_>>();\n");
+                        let list = format!("{it}.collect::<Vector<_>>()");
+                        let list =
+                            if let Pat::Bind(_, Ty::Vector(t), _) = &**p { self.new_vector(t, list) } else { list };
+                        put!(self, "let {n} = {list};\n");
                         self.binds(p, held, &n);
                     }
                     return;
@@ -1184,8 +1217,30 @@ impl{args} nz::Show for {name}{args} {{
 
     fn expr(&mut self, e: &Expr) {
         let start = self.out.len();
+        let items = if let Ty::Vector(t) = &e.ty { self.lasting_items(t).filter(|_| makes_vector(e)) } else { None };
+        if let Some(items) = &items {
+            put!(self, "nz::borrows::<_, {items}>(");
+        }
         self.kind(e);
+        if items.is_some() {
+            put!(self, ")");
+        }
         self.map.push((start..self.out.len(), e.span.clone()));
+    }
+
+    /// What a `&` is in front of. If a function takes a `&Vector`, Rust looks
+    /// for a Vector inside a block too, where `ty` may say `nz::Borrows`.
+    fn behind_borrow(&mut self, e: &Expr, print: fn(&mut Self, &Expr)) {
+        let is_block =
+            matches!(e.kind, Kind::If(..) | Kind::Match(..) | Kind::Block(..) | Kind::Inline(_) | Kind::FromRust(..));
+        let items = if let Ty::Vector(t) = &e.ty { self.lasting_items(t).filter(|_| is_block) } else { None };
+        if let Some(items) = &items {
+            put!(self, "nz::borrows::<_, {items}>(");
+        }
+        print(self, e);
+        if items.is_some() {
+            put!(self, ")");
+        }
     }
 
     /// A place that is about to be changed.
@@ -1359,12 +1414,12 @@ impl{args} nz::Show for {name}{args} {{
             Kind::Ref(p) if self.lend_from_rust(p) => {}
             Kind::Ref(p) => {
                 put!(self, "(&");
-                self.expr(p);
+                self.behind_borrow(p, Self::expr);
                 put!(self, ")");
             }
             Kind::RefMut(p) => {
                 put!(self, "(&mut ");
-                self.place_mut(p);
+                self.behind_borrow(p, Self::place_mut);
                 put!(self, ")");
             }
             Kind::Arith(op, a, b, fits) => {
@@ -1828,16 +1883,19 @@ impl{args} nz::Show for {name}{args} {{
                 );
                 let f = format!("nz::{}{turbofish}", n.replace('.', "_"));
                 // A part is a place, and its header is what is lent.
-                let around = match n {
-                    "vector.part" | "vector.part_from" => "(*",
-                    "vector.lent" | "vector.lent_from" => "nz::lend(&",
-                    _ => "",
+                let items = if let Ty::Vector(t) = e.ty.strip() { self.lasting_items(t) } else { None };
+                let (before, after) = match (n, items) {
+                    ("vector.part" | "vector.part_from", None) => ("(*".to_string(), ")"),
+                    ("vector.part" | "vector.part_from", Some(t)) => (format!("(*nz::borrows_part::<_, {t}>("), "))"),
+                    ("vector.lent" | "vector.lent_from", None) => ("nz::lend(&".to_string(), ")"),
+                    ("vector.lent" | "vector.lent_from", Some(t)) => {
+                        (format!("nz::lent_borrows::<_, {t}>(nz::lend(&"), "))")
+                    }
+                    _ => (String::new(), ""),
                 };
-                put!(self, "{around}");
+                put!(self, "{before}");
                 self.call(&f.replace("lent", "part"), xs, traps.then_some(&e.span));
-                if !around.is_empty() {
-                    put!(self, ")");
-                }
+                put!(self, "{after}");
             }
         }
     }
@@ -1862,6 +1920,17 @@ fn called(e: &mut Expr, all: &mut HashSet<String>) {
     e.parts(&mut |x| called(x, all));
 }
 
+/// Is it a call that can give a plain Vector, where `Printer::ty` may say
+/// `nz::Borrows`? Steps are only an iterator, and a part is a place.
+fn makes_vector(e: &Expr) -> bool {
+    match &e.kind {
+        Kind::Std(n, _) if n.starts_with("steps.") => false,
+        Kind::Std("items.owned" | "items.copied" | "items.borrowed" | "items.range", _) => false,
+        Kind::Std(..) => !is_part(e),
+        Kind::Vector(_) | Kind::Call(..) | Kind::Await(_) => true,
+        _ => false,
+    }
+}
 /// Where a Block starts, which is never null. Rust keeps the `None` of a
 /// `String?` there, so it needs no more memory than a String. A Map has other
 /// places for it, and its entries stay out: they made `insert` 10% slower.
@@ -1883,7 +1952,9 @@ fn as_long(ty: &str) -> String {
     all_last(ty, "'a")
 }
 fn all_last(ty: &str, lifetime: &str) -> String {
-    ty.replace('&', &format!("&{lifetime} ")).replace("'_", lifetime)
+    let named = ty.replace('&', &format!("&{lifetime} ")).replace("'_", lifetime);
+    // The ones in `nz::Borrows` have their lifetime already.
+    named.replace(&format!("&{lifetime} 'static "), "&'static ")
 }
 /// Does the type of a function say how long this borrow of a parameter lasts?
 fn is_named(lending: &Lending, i: usize, inside: bool) -> bool {

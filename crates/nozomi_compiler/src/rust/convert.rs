@@ -40,6 +40,31 @@ fn owned(t: &RustTy) -> Ty {
         RustTy::Core(t) | RustTy::Twin(t) => t.clone(),
     }
 }
+/// The Nozomi type of what `take` makes. Only values that aren't copied out of
+/// a borrow stay one.
+fn taken(t: &RustTy) -> Ty {
+    let one = |t: &RustTy| Box::new(taken(t));
+    match t {
+        RustTy::Ref(m, t) => match (RustTy::behind(*m, t), &**t) {
+            (RustTy::Ref(..), RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _)) => {
+                Ty::Vector(one(&RustTy::Ref(false, t.clone())))
+            }
+            (RustTy::Ref(m, _), RustTy::Box(t)) => taken(&RustTy::Ref(m, t.clone())),
+            (RustTy::Ref(false, _), RustTy::Named(..) | RustTy::Core(_)) => owned(t).by_ref(),
+            (RustTy::Ref(true, _), RustTy::Named(..) | RustTy::Core(_) | RustTy::Prim(_)) => {
+                Ty::RefMut(Box::new(owned(t)))
+            }
+            (RustTy::Ref(..), _) => owned(t),
+            (inside, _) => taken(&inside),
+        },
+        RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => Ty::Vector(one(t)),
+        RustTy::Option(t) => Ty::Option(one(t)),
+        RustTy::Result(a, b) => Ty::Result(one(a), one(b)),
+        RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(taken).collect()),
+        RustTy::Box(t) | RustTy::Impl(t) => taken(t),
+        t => owned(t),
+    }
+}
 /// An error's message. That of a thread that stopped has none.
 fn error_from(x: &str) -> String {
     format!(
@@ -495,7 +520,7 @@ impl Printer<'_> {
                 },
                 (RustTy::Ref(..), RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _)) => {
                     let t = RustTy::Ref(false, t.clone());
-                    format!("{x}.iter().map(|x| {}).{LIST}", each(&t))
+                    self.new_vector(&taken(&t), format!("{x}.iter().map(|x| {}).{LIST}", each(&t)))
                 }
                 (RustTy::Ref(..), RustTy::Map(k, v)) => {
                     let part = |x: &str, t: &RustTy| self.take(x, &RustTy::Ref(false, t.clone().boxed()));
@@ -529,9 +554,9 @@ impl Printer<'_> {
                 Text::Cow => format!("nz::text_from({x}.into_owned())"),
                 _ => format!("nz::text_from({x}.to_string_lossy().into_owned())"),
             },
-            RustTy::Vec(t) if self.stays(t) => format!("nz::vector_from({x})"),
+            RustTy::Vec(t) if self.stays(t) => self.new_vector(&taken(t), format!("nz::vector_from({x})")),
             RustTy::Vec(t) | RustTy::Array(t, _) | RustTy::Iter(t) | RustTy::Slice(t) => {
-                format!("{x}.into_iter().map(|x| {}).{LIST}", each(t))
+                self.new_vector(&taken(t), format!("{x}.into_iter().map(|x| {}).{LIST}", each(t)))
             }
             RustTy::Map(k, v) => {
                 let map = self.map_name(k, v);

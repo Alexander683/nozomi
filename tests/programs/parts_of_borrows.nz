@@ -1,0 +1,62 @@
+/// Parts of Vectors whose items have borrows in them: kept, lent, copied, in
+/// other values and in blocks.
+struct Held deriving Clone, Eq, Debug
+  word: &String
+
+struct View
+  part: &Vector<&String>
+
+let count (xs: &Vector<&String>) : usize =
+  return 0 if xs.is_empty
+  1 + count xs[1..]
+
+let last (xs: &Vector<(&String, usize)>) : &(&String, usize)? = xs[1..].last
+
+let rest (xs: &Vector<(&String, usize)>) : Vector<(&String, usize)> = xs[1..].clone
+
+let longer (xs: &Vector<Held>) : usize =
+  let part = &xs[1..]
+  let inner = &part[1..]
+  part.len + inner.len
+
+let main () =
+  let words = ["a", "bcd", "ef"]
+  let xs: Vector<&String> = [&words[0], &words[1], &words[2]]
+
+  // A `let` keeps the part for as long as its name is there.
+  let ys = &xs[1..]
+  print ys.len
+  print "#{ys:?} #{xs:?} #{ys[1]} #{ys.first:?}"
+  let zs = &ys[..1]
+  print "#{zs:?} #{count ys} #{count xs[..2]} #{xs[1..][1..]:?}"
+  for y in ys
+    print y
+  let either = if xs.len > 2 then &xs[1..] else &xs
+  print "#{either:?} #{(if xs.len > 2 then xs[1..].clone else [])[1..]:?}"
+  let view = View { part: &xs[1..] }
+  print "#{view.part:?} #{view.part[1..]:?}"
+  let size = fun () -> xs[1..].len
+  print "#{size ()}"
+
+  // Brackets in the type of an item.
+  let pairs: Vector<(&String, usize)> = [(&words[0], 1), (&words[1], 2), (&words[2], 3)]
+  let copy = pairs[1..].clone
+  let kept = &pairs[..2]
+  print "#{copy:?} #{kept:?} #{last pairs:?} #{rest pairs[1..]:?} #{pairs[2..] == copy[1..]}"
+  let maybe = [Some &words[0], None]
+  let lists = [xs[1..].clone, xs.clone]
+  print "#{maybe[1..]:?} #{lists[1..]:?} #{lists[1][2..]:?}"
+  let held = words.map (fun word -> Held { word })
+  let some = &held[1..]
+  print "#{some:?} #{longer held} #{held[1..].contains held[0]}"
+
+  // The end of one as a Vector of its own.
+  let mut all = xs
+  let end = all.split_off 1
+  print "#{all:?} #{end:?} #{end[1..]:?}"
+  let mut more = pairs
+  let mut last_two = more.split_off 1
+  last_two.push (&words[0], 4)
+  print "#{more:?} #{last_two:?}"
+  let [first, others @ ..] = move last_two else return ()
+  print "#{first:?} #{others[1..]:?}"

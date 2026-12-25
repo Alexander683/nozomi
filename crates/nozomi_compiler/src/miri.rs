@@ -61,7 +61,6 @@ impl Checked {
             .arg(&self.main)
             .arg("--")
             .args(args)
-            .env("RUSTC_BOOTSTRAP", CRATE)
             .stdout(out)
             .stderr(Stdio::piped())
             .spawn()

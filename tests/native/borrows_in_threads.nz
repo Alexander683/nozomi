@@ -1,0 +1,51 @@
+/// Vectors of borrows, and parts of them, in tasks and in threads.
+struct Loud
+  word: &String
+
+impl Drop for Loud
+  let drop &mut self = print "bye #{self.word}"
+
+let shout (all: &mut Vector<&mut String>) =
+  for mut text in all
+    text.push '!'
+
+let async count (words: &Vector<&String>) : usize =
+  let part = &words[1..]
+  _ = await Time.sleep (millis 1)
+  part.len
+
+let async give (words: Vector<&String>) : Vector<&String> =
+  _ = await Time.sleep (millis 1)
+  words
+
+let async main () =
+  let words = ["a", "bcd", "ef"]
+  let xs: Vector<&String> = [&words[0], &words[1], &words[2]]
+  print "#{await count xs} #{await count xs[1..]} #{await give xs[1..].clone:?}"
+
+  let total: Atomic<usize> = Atomic.new 0
+  par for x in xs[1..]
+    _ = total.fetch_add x.len .Relaxed
+  print "#{total.load .Relaxed}"
+  let mut rows = [xs.clone, xs[1..].clone]
+  par for mut row in rows
+    row.push words[0]
+    row[0] = &words[2]
+  print "#{rows:?}"
+
+  let (mut a, mut b, mut c) = ("a", "b", "c")
+  let mut texts = [&mut a, &mut b, &mut c]
+  shout (&mut texts)
+  let mut end = texts.split_off 1
+  par for mut text in end
+    text.push '?'
+  print "#{texts:?} #{end:?} #{end[1..]:?}"
+  print "#{a} #{b} #{c}"
+
+  let mut louds = words.map (fun word -> Loud { word })
+  let last = louds.split_off 2
+  print "#{louds[1..][0].word} #{last.len}"
+  for loud in move louds
+    print "got #{loud.word}"
+    break
+  print "end"

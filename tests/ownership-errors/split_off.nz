@@ -1,0 +1,12 @@
+/// The end of a Vector of borrows borrows what its items do.
+let gone () : Vector<&String> =
+  let words = ["a", "b"]
+  let mut xs = [&words[0], &words[1]]
+  xs.split_off 1
+
+let main () =
+  let mut words = ["a", "b"]
+  let mut xs = [&words[0], &words[1]]
+  let end = xs.split_off 1
+  words.clear
+  print "#{end:?} #{gone.len}"

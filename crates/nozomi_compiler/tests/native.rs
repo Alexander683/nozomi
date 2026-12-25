@@ -173,6 +173,43 @@ fn all_generated() -> Vec<(PathBuf, String)> {
     programs.map(to_rust).collect()
 }
 
+/// Any `rustc` can compile a program, unless it has SIMD types itself: Rust's
+/// own are unstable. The library uses them too, to search text.
+#[test]
+fn only_simd_types_need_unstable_rust() {
+    let is_simd = |word: &str| {
+        let (of, count) = word.split_once('x').unwrap_or_default();
+        matches!(of, "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64")
+            && count.parse::<u32>().is_ok()
+    };
+    for (path, rust) in all_generated() {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let has_simd = source.split(|c: char| !c.is_alphanumeric()).any(is_simd);
+        assert_eq!(rust.contains("#![feature("), has_simd, "{}", path.display());
+    }
+}
+
+/// `RUSTC_BOOTSTRAP=-1` makes a nightly `rustc` as strict as a stable one.
+#[test]
+fn stable_rust_is_enough() {
+    let work = std::env::temp_dir().join(format!("nozomi-stable-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    for name in ["programs/vectors_of_borrows", "programs/string_search", "native/async_tasks", "native/net"] {
+        let path = root().join("tests").join(name).with_extension("nz");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let rust = nozomi_compiler::build::to_rust(&path.to_string_lossy(), &source).map_err(show).unwrap().source;
+        std::fs::write(work.join("main.rs"), rust).unwrap();
+        let out = Command::new("rustc")
+            .args(["--edition=2024", "--emit=metadata", "main.rs"])
+            .env("RUSTC_BOOTSTRAP", "-1")
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// `Vector` is `std/core/vector.nz`, never Rust's `Vec`.
 #[test]
 fn programs_have_their_own_vector() {

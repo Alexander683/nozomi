@@ -690,11 +690,12 @@ fn compile(
     }
     found.extend(libraries.folders.iter().map(|f| format!("-Ldependency={}", f.display())));
     found.extend(libraries.native.iter().cloned());
-    let result = Command::new("rustc")
-        // The generated code uses two unstable features: `dropck_eyepatch`,
-        // for the reason `rust.rs` gives, and `portable_simd` for types such
-        // as `f32x8`. This allows them for this crate only.
-        .env("RUSTC_BOOTSTRAP", CRATE)
+    let mut rustc = Command::new("rustc");
+    if rust.uses_simd {
+        // Rust's own SIMD types are unstable. This allows them for this crate.
+        rustc.env("RUSTC_BOOTSTRAP", CRATE);
+    }
+    let result = rustc
         .args(["--edition=2024", "--error-format=json", "--crate-name", CRATE, "-Cpanic=abort", "-C", level])
         .args(found)
         .arg("-o")
@@ -736,7 +737,7 @@ fn compile(
     }
     if errors.is_empty() || errors.iter().any(|e| matches!(e.code, "backend" | "rust-crate")) {
         let version = Command::new("rustc").arg("--version").output().map(|o| o.stdout).unwrap_or_default();
-        if let Some(problem) = unfit(&String::from_utf8_lossy(&version)) {
+        if let Some(problem) = unfit(&String::from_utf8_lossy(&version), rust.uses_simd) {
             let refused: Vec<_> = errors.iter().map(|e| format!("\n  {}", e.message)).collect();
             return Err(BuildError::Tool(problem + &refused.concat()));
         }
@@ -747,20 +748,29 @@ fn compile(
     Ok((errors, borrowed))
 }
 
-/// The versions of `rustc` that the tests passed with, all of them 1.x.
-/// Unstable features may change in others.
-const TESTED: std::ops::RangeInclusive<u32> = 99..=102;
+/// The oldest `rustc` that compiles what Nozomi makes: 1.85.
+const OLDEST: u32 = 85;
+/// The oldest one for SIMD types and Rust crates. They need unstable parts of
+/// Rust, which are different in older versions.
+pub(crate) const OLDEST_WITH_UNSTABLE: u32 = 95;
+/// The newest one that the tests for SIMD types passed with.
+const NEWEST_WITH_SIMD: u32 = 102;
+
+/// The `1.95.0` that `rustc --version` says, and the 95 in it.
+pub(crate) fn rustc_number(version: &str) -> Option<(&str, u32)> {
+    let number = version.strip_prefix("rustc ")?.split([' ', '-']).next()?;
+    Some((number, number.split('.').nth(1)?.parse().ok()?))
+}
 
 /// Why a build may fail with this `rustc`, when the program is fine.
-fn unfit(version: &str) -> Option<String> {
-    let number = version.strip_prefix("rustc ")?.split([' ', '-']).next()?;
-    let minor: u32 = number.split('.').nth(1)?.parse().ok()?;
-    let (oldest, newest) = (TESTED.start(), TESTED.end());
-    if minor < *oldest {
-        Some(format!("`rustc` {number} is too old: Nozomi needs 1.{oldest} or newer (`rustup update`)"))
-    } else if minor > *newest {
+fn unfit(version: &str, uses_simd: bool) -> Option<String> {
+    let (number, minor) = rustc_number(version)?;
+    let (who, oldest) = if uses_simd { ("SIMD types need", OLDEST_WITH_UNSTABLE) } else { ("Nozomi needs", OLDEST) };
+    if minor < oldest {
+        Some(format!("`rustc` {number} is too old: {who} 1.{oldest} or newer (`rustup update`)"))
+    } else if uses_simd && minor > NEWEST_WITH_SIMD {
         Some(format!(
-            "this may be because `rustc` {number} is newer than Nozomi knows: try 1.{newest} (`rustup default 1.{newest}`)"
+            "SIMD types use an unstable part of Rust, which may be different in `rustc` {number}: try 1.{NEWEST_WITH_SIMD}"
         ))
     } else {
         None
@@ -769,8 +779,14 @@ fn unfit(version: &str) -> Option<String> {
 
 #[test]
 fn says_when_rustc_does_not_fit() {
-    assert!(unfit("rustc 1.94.0-nightly (8d670b93d 2025-12-31)").unwrap().contains("1.94.0 is too old"));
-    assert!(unfit("rustc 1.110.0 (aaaaaaaaa 2028-01-01)").unwrap().contains("1.110.0 is newer"));
-    assert_eq!(unfit("rustc 1.100.1 (20ddd0171 2026-11-25)"), None);
-    assert_eq!(unfit(""), None);
+    let old = "rustc 1.84.1 (e71f9a9a9 2025-01-27)";
+    assert!(unfit(old, false).unwrap().contains("1.84.1 is too old: Nozomi needs 1.85"));
+    let between = "rustc 1.94.0-nightly (8d670b93d 2025-12-31)";
+    assert_eq!(unfit(between, false), None);
+    assert!(unfit(between, true).unwrap().contains("1.94.0 is too old: SIMD types need 1.95"));
+    let new = "rustc 1.110.0 (aaaaaaaaa 2028-01-01)";
+    assert_eq!(unfit(new, false), None);
+    assert!(unfit(new, true).unwrap().contains("different in `rustc` 1.110.0"));
+    assert_eq!(unfit("rustc 1.100.1 (20ddd0171 2026-11-25)", true), None);
+    assert_eq!(unfit("", false), None);
 }

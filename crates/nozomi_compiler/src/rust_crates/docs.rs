@@ -6,8 +6,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub type Id = u64;
 
+/// The newest version of `rustdoc`'s JSON that the tests passed with.
+const NEWEST_FORMAT: f64 = 61.0;
+
 pub struct Docs {
     pub name: String,
+    /// The version of the JSON, if it is newer than any that Nozomi knows.
+    pub newer_format: Option<f64>,
     index: HashMap<Id, Json>,
     /// Where each item was declared, those of other crates included.
     declared: HashMap<Id, Declared>,
@@ -44,6 +49,12 @@ pub fn ids(list: Option<&Json>) -> Vec<Id> {
     list.map(|l| l.items().iter().filter_map(id).collect()).unwrap_or_default()
 }
 
+/// Why Nozomi can't read what `rustdoc` wrote.
+pub fn unknown_format() -> String {
+    let version = super::cargo::rustc_version();
+    format!("Nozomi doesn't know the JSON that `rustdoc` writes in `{}`: try an older Rust", version.trim())
+}
+
 /// `rustdoc`'s JSON without what the compiler never reads, such as the
 /// comments: a tenth of it or less.
 pub fn slim(text: &str) -> Option<String> {
@@ -58,7 +69,7 @@ pub fn slim(text: &str) -> Option<String> {
                 };
                 out.push((key, Json::Object(items.map(|(id, item)| (id, keep(item))).collect())));
             }
-            "root" | "paths" => out.push((key, value)),
+            "root" | "paths" | "format_version" => out.push((key, value)),
             _ => {}
         }
     }
@@ -81,12 +92,13 @@ fn is_useful(item: &Json) -> bool {
 impl Docs {
     /// `name` is what the program calls the crate.
     pub fn read(name: &str, text: &str) -> Option<Docs> {
-        let mut root = None;
+        let (mut root, mut newer_format) = (None, None);
         let (mut index, mut declared) = (HashMap::new(), HashMap::new());
         for (key, value) in parse(text)?.fields() {
             let numbered = |v: Json| v.fields().into_iter().filter_map(|(k, v)| Some((k.parse::<Id>().ok()?, v)));
             match key.as_str() {
                 "root" => root = id(&value),
+                "format_version" => newer_format = value.number().filter(|n| *n > NEWEST_FORMAT),
                 "index" => index = numbered(value).collect(),
                 "paths" => {
                     for (id, p) in numbered(value) {
@@ -99,7 +111,8 @@ impl Docs {
             }
         }
         let (public, at, operators) = (HashMap::new(), HashMap::new(), Vec::new());
-        let mut docs = Docs { name: name.into(), index, declared, public, operators, at, whole: Vec::new() };
+        let mut docs =
+            Docs { name: name.into(), newer_format, index, declared, public, operators, at, whole: Vec::new() };
         docs.find_paths(root?);
         docs.operators = docs.find_operators();
         Some(docs)

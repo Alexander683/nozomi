@@ -375,7 +375,7 @@ impl<'a> Lowerer<'a> {
                     }
                     "split_off" => {
                         let i = self.arg_as(&a(0), &usize_);
-                        std("vector.split_off", vec![v, i], ty)
+                        std("vector.split_off", vec![v, i], vector(t))
                     }
                     "pop" => self.core_vector("pop", vec![v], option(t), span),
                     "reverse" => self.core_vector("reverse", vec![v], Ty::Unit, span),

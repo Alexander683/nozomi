@@ -35,9 +35,10 @@ class Nozomi < Formula
   def caveats
     <<~EOS
       `nozomi build` (and `nozomi run` for async, `par for`, and Rust crates)
-      needs `rustc` 1.99-1.102 (https://rustup.rs), for example:
-        rustup toolchain install 1.100.1 --component rust-src
-        rustup default 1.100.1
+      needs `rustc` 1.85 or newer (https://rustup.rs), and 1.95 or newer for SIMD
+      types and Rust crates, for example:
+        rustup toolchain install stable --component rust-src
+        rustup default stable
     EOS
   end
 

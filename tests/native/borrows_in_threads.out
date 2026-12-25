@@ -1,0 +1,11 @@
+2 1 ["bcd", "ef"]
+5
+[["ef", "bcd", "ef", "a"], ["ef", "ef", "a"]]
+["a!"] ["b!?", "c!?"] ["c!?"]
+a! b!? c!?
+bcd 1
+got a
+bye a
+bye bcd
+end
+bye ef

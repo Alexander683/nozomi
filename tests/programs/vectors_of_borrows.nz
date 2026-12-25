@@ -1,0 +1,109 @@
+/// A Vector whose items have borrows in them. Its destructor doesn't use what
+/// they borrow, which may already be changed or gone.
+struct Held
+  word: &String
+  more: Vector<&String>
+
+struct Page
+  title: String
+  held: Vector<Held>
+
+enum Tree
+  | Leaf &String
+  | Node Vector<Tree>
+
+let longs (words: &Vector<String>) : Vector<&String> = words.filter (fun w -> w.len > 1)
+
+let count (words: &Vector<&String>) : usize = words.len
+
+let both (a: Vector<&String>) (b: Vector<&String>) : Vector<Vector<&String>> = [a, b]
+
+let first_long (words: Vector<&String>) : &String? =
+  for w in words
+    return Some w if w.len > 2
+  None
+
+let show (tree: &Tree) =
+  match tree with
+    | .Leaf s -> print "leaf #{s}"
+    | .Node trees ->
+      for t in trees
+        show t
+
+let main () =
+  let words = ["a", "bcd", "ef", "ghi"]
+  let yes = words.len == 4
+
+  // Every way to make one, and to change it.
+  let mut xs = longs words
+  xs.push words[0]
+  xs.insert 1 words[0]
+  print "#{xs:?} #{xs.remove 0} #{xs.pop:?} #{xs.len} #{xs.contains "ef"}"
+  xs.sort
+  xs.reverse
+  xs.swap 0 1
+  print "#{xs:?} #{xs[1..]:?} #{xs.clone:?} #{xs == xs.clone} #{xs < [&words[3]]}"
+  xs.sort_by fun x -> x.len
+  let end = longs words
+  print "#{xs:?} #{end:?} #{end.first:?} #{end.last:?} #{end.join "-"} #{end.max:?}"
+  for x in end
+    xs.push x
+  print "#{xs.map (fun x -> x.len):?} #{xs.filter (fun x -> x.len == 2):?} #{xs.take 2:?} #{xs.skip 1:?}"
+  for (i, x) in xs.enumerate
+    print "#{i} #{x}"
+  for mut x in xs
+    x = &words[0]
+  print "#{xs:?} #{first_long (longs words):?} #{both xs (longs words):?}"
+
+  // A block that gives one, where a borrow of it is needed.
+  print "#{(if yes then [&words[0]] else [&words[1], &words[2]]).len}"
+  print "#{count (if yes then [&words[0]] else [])} #{(if yes then longs words else [])[0]}"
+  let mut copy =
+    match words.len with
+      | 4 -> longs words
+      | _ -> []
+  copy.push "literal"
+  print "#{copy[1..3]:?} #{count copy[1..]}"
+
+  let one = if yes then [&words[0]] else [&words[1]]
+  let lists = [one, [&words[1]]]
+  print "#{lists[0].len} #{lists.last:?} #{(if yes then lists else [])[0]:?}"
+
+  // In other types.
+  let some = Some (longs words)
+  let pair = (longs words, true)
+  let mut held = [Held { word: &words[0], more: longs words }]
+  held.push (Held { word: &words[1], more: [] })
+  print "#{some:?} #{pair.0:?} #{held[0].more:?} #{held[1].word}"
+  let mut by_len: Map<usize, Vector<&String>> = Map.new
+  for w in words
+    by_len[w.len].push w
+  print "#{by_len:?}"
+  let nested = [longs words, [&words[0]]]
+  print "#{nested:?} #{nested[0][1]} #{nested.map (fun all -> all.len):?}"
+  show (Tree.Node [.Leaf &words[0], .Node [.Leaf &words[1]]])
+
+  // What they borrow changes while the Vector is still there.
+  let mut texts = ["x", "yy"]
+  let kept = [&texts[1], &texts[0]]
+  let twice = [[&texts[1]]]
+  let inside = Some [Held { word: &texts[0], more: [&texts[1]] }]
+  print "#{kept:?} #{twice:?} #{inside.is_some}"
+  texts.push "z"
+  texts[0].push '!'
+  for word in [&texts[2], &texts[1], &texts[0]]
+    if word.len > 1 then
+      print word
+      break
+  texts.clear
+  print "#{texts:?}"
+
+  // It is made before what it borrows, so it is dropped after it.
+  let mut early: Vector<&String> = []
+  let mut trees: Vector<Tree> = []
+  let late = "late #{words.len}"
+  early.push late
+  trees.push (.Leaf &late)
+  print "#{early:?} #{trees.len}"
+  early = [&late, &late]
+  print "#{early.len}"
