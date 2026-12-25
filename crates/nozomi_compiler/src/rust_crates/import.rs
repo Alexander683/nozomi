@@ -23,6 +23,8 @@ pub enum Found {
     Struct(String),
     /// An enum or a trait.
     Type(String),
+    /// Another name for a type: its parameters, and what it stands for.
+    Alias(String, Vec<String>, Type),
 }
 
 pub struct Importer {
@@ -79,6 +81,10 @@ struct Scope {
     types: HashMap<String, RustTy>,
     /// `Self::Item`
     associated: HashMap<String, RustTy>,
+    /// `impl Trait` is allowed here, and is one type that the caller can't name.
+    is_result: bool,
+    /// The `'t` of an `impl Words<'t>`: what a `Self` borrows from.
+    lifetimes: Vec<String>,
 }
 
 /// A trait bound: the trait's name, its number and what is in its brackets.
@@ -118,6 +124,8 @@ const OWN_TYPES: &[(&str, &str)] = &[
     ("OsString", "String"),
 ];
 const STD: &[&str] = &["core", "alloc", "std"];
+/// Traits that say something about a value, and give it no methods.
+const AUTO: &[&str] = &["Send", "Sync", "Unpin", "UnwindSafe", "RefUnwindSafe", "Sized"];
 
 impl Importer {
     pub fn new(program: &str) -> Importer {
@@ -249,13 +257,7 @@ impl Importer {
                                 Found::Type(name)
                             }
                         }
-                        t => {
-                            let own = crate::print::ty(&written_type(&t)).replace("Rust.", "");
-                            return Err((
-                                format!("`{full}` is another name for `{own}`"),
-                                Some(format!("write `{own}` instead")),
-                            ));
-                        }
+                        t => Found::Alias(full, self.alias_params(&docs, id), written_type(&t)),
                     }
                 }
                 other => return refused(&format!("a {other}")),
@@ -335,6 +337,8 @@ impl Importer {
         self.names.insert(declared.path.clone(), name.clone());
         let ty = RustType {
             path: format!("::{public}"),
+            object: None,
+            numbers: vec![],
             lifetimes: 0,
             is_struct: declared.kind == "struct",
             clone: false,
@@ -366,11 +370,15 @@ impl Importer {
             "tuple" => RustTy::Tuple(data.items().iter().map(|t| self.ty(t, scope)).collect::<Result<_, _>>()?),
             "slice" => RustTy::Slice(self.ty(data, scope)?.boxed()),
             "array" => {
-                let len = part("len")?.str().unwrap_or("");
-                if len.parse::<usize>().is_err() {
-                    return Err("it has an array whose length is a parameter".into());
-                }
-                RustTy::Array(self.ty(part("type")?, scope)?.boxed(), len.into())
+                let len = match part("len")?.str().unwrap_or("") {
+                    len if len.parse::<usize>().is_ok() => len,
+                    len => match scope.types.get(len) {
+                        Some(RustTy::Param(len) | RustTy::Number(len)) => len,
+                        None if is_name(len) => len,
+                        _ => return Err("it has an array whose length is worked out".into()),
+                    },
+                };
+                RustTy::Array(self.ty(part("type")?, scope)?.boxed(), len.to_string())
             }
             "borrowed_ref" => {
                 let mutable = part("is_mutable")?.is_true();
@@ -380,6 +388,10 @@ impl Importer {
                 let bounds: Vec<&Json> = data.items().iter().collect();
                 match self.from_bounds(&bounds, scope)? {
                     Some(t) => t,
+                    None if scope.is_result => {
+                        let lent = bounds.iter().any(|b| b.get("outlives").is_some_and(|l| l.str() != Some("'static")));
+                        RustTy::Impl(self.object(&bounds, lent, scope)?.boxed())
+                    }
                     None => return Err("it uses an `impl Trait` that Nozomi has no type for".into()),
                 }
             }
@@ -430,7 +442,16 @@ impl Importer {
         for a in args.map(|a| a.items()).unwrap_or_default() {
             match a.only() {
                 Some(("type", t)) => out.push(self.ty(t, scope)?),
-                Some(("const", _)) => return Err("it has a type with a number as a parameter".into()),
+                Some(("const", n)) => {
+                    let text = n.get("expr").and_then(Json::str).unwrap_or("");
+                    let is_known = text.parse::<u128>().is_ok();
+                    out.push(match scope.types.get(text) {
+                        _ if is_known => RustTy::Number(text.into()),
+                        Some(t) => t.clone(),
+                        None if is_name(text) => RustTy::Param(text.into()),
+                        None => return Err(format!("it has `{text}` as a type parameter")),
+                    });
+                }
                 _ => {}
             }
         }
@@ -441,6 +462,24 @@ impl Importer {
         let id = path.get("id").and_then(id).ok_or("a type is unknown")?;
         let declared = scope.docs.declared(id).ok_or("rustdoc doesn't describe one of its types")?;
         let short = declared.path.last().map(|s| s.as_str()).unwrap_or("");
+        if let Some(inside) = dyn_inside(path).filter(|_| short == "Box") {
+            let traits = inside.get("traits").map(|t| t.items()).unwrap_or_default();
+            let traits: Vec<&Json> = traits.iter().collect();
+            match self.from_bounds(&traits, scope)? {
+                // A box with an iterator is an iterator.
+                Some(t @ RustTy::Iter(_)) if scope.is_result => return Ok(t),
+                Some(t @ RustTy::Iter(_)) => return Ok(RustTy::Box(t.boxed())),
+                Some(_) => {}
+                None if traits
+                    .iter()
+                    .filter_map(|t| bound(t))
+                    .any(|t| ["Error", "Any"].contains(&t.trait_.as_str())) => {}
+                None => {
+                    let lent = inside.has("lifetime").is_some_and(|l| l.str() != Some("'static"));
+                    return self.object(&traits, lent, scope);
+                }
+            }
+        }
         if STD.contains(&declared.path[0].as_str()) {
             let mut args = self.args(path, scope)?.into_iter();
             let mut next = || args.next().ok_or("a type is unknown").map(RustTy::boxed);
@@ -477,9 +516,7 @@ impl Importer {
             let own_id = if declared.own { Some(id) } else { origin.find(&declared.path) };
             let item = own_id.and_then(|id| origin.item(id)).ok_or_else(|| format!("`{short}` is private"))?;
             let (_, alias) = inner(item);
-            let types = type_params(alias).into_iter().map(|p| p.0).zip(args).collect();
-            let scope = Scope { docs: origin.clone(), self_ty: None, types, associated: HashMap::new() };
-            return self.ty(alias.get("type").ok_or("a type is unknown")?, &scope);
+            return self.meaning(&origin, alias, args);
         }
         let name = self.type_name(&scope.docs, id)?;
         let mut args = self.args(path, scope)?;
@@ -492,6 +529,123 @@ impl Importer {
             }
         }
         Ok(RustTy::Named(name, args))
+    }
+
+    /// The type of a box with a value that has these traits. `lent`: it borrows
+    /// from something.
+    fn object(&mut self, bounds: &[&Json], lent: bool, scope: &Scope) -> Result<RustTy, Refused> {
+        let mut traits: Vec<Bounded> = bounds.iter().filter_map(|b| bound(b)).collect();
+        let is_auto = |b: &Bounded| AUTO.contains(&b.trait_.as_str());
+        traits.sort_by_key(|b| is_auto(b));
+        let Some(main) = traits.first().filter(|b| !is_auto(b)) else {
+            return Err("it returns a value that Rust says nothing about".into());
+        };
+        let short = &main.trait_;
+        let is_filled =
+            |a: &Json| ["args", "constraints"].iter().any(|k| a.get(k).is_some_and(|l| !l.items().is_empty()));
+        if main.args.is_some_and(|a| a.get("angle_bracketed").is_none_or(is_filled)) {
+            return Err(format!("it uses a `dyn {short}` with a type of its own"));
+        }
+        let id = main.id.ok_or("a trait is unknown")?;
+        let public = self.trait_path(&scope.docs, id).ok_or_else(|| format!("its trait `{short}` can't be named"))?;
+        let (origin, own_id) = self.origin(&scope.docs, id)?;
+        let about = origin.item(own_id).map(|i| inner(i).1).ok_or("rustdoc doesn't describe one of its traits")?;
+        if about.get("is_dyn_compatible").is_some_and(|b| !b.is_true()) {
+            return Err(format!("a value with the trait `{short}` can't be in a box"));
+        }
+        let mut autos: Vec<&str> = traits[1..].iter().filter(|b| is_auto(b)).map(|b| b.trait_.as_str()).collect();
+        autos.sort_unstable();
+        let more = autos.iter().map(|a| format!(" + {a}")).chain(lent.then(|| " + '_".to_string())).collect::<String>();
+        let (home, short) = public.rsplit_once("::").ok_or("a trait is unknown")?;
+        let name = format!("Rust.{}{OBJECT}{short}{more}", home.replace("::", "."));
+        if !self.crates.types.contains_key(&name) {
+            let autos = autos.iter().map(|a| format!(" + ::std::marker::{a}")).collect::<String>();
+            let object = format!("dyn ::{public}{autos}{}", if lent { " + '_" } else { "" });
+            let ty = RustType {
+                path: format!("Box<{object}>"),
+                object: Some(object),
+                numbers: vec![],
+                lifetimes: lent as usize,
+                is_struct: true,
+                clone: false,
+                display: false,
+                fields: HashMap::new(),
+                partial: HashSet::from([String::new()]),
+            };
+            self.crates.types.insert(name.clone(), ty);
+            self.queue.push(Pending { name: name.clone(), docs: origin, id: own_id, span: self.span.clone() });
+        }
+        Ok(RustTy::Named(name, vec![]))
+    }
+
+    /// What a box with a trait's value can do: the methods of the trait, and of
+    /// the ones it needs.
+    fn define_object(&mut self, p: &Pending, members: &HashSet<String>) {
+        let self_ty = RustTy::Named(p.name.clone(), vec![]);
+        let (mut left, mut seen) = (vec![(p.docs.clone(), p.id)], HashSet::new());
+        let (mut fns, mut display) = (Vec::new(), false);
+        while let Some((docs, id)) = left.pop() {
+            let Some(item) = docs.item(id).filter(|_| seen.insert((docs.name.clone(), id))) else { continue };
+            let is_std = STD.contains(&docs.name.as_str());
+            display |= is_std && name(item) == "Display";
+            let about = inner(item).1;
+            for b in about.get("bounds").map(|b| b.items()).unwrap_or_default().iter().filter_map(bound) {
+                left.extend(b.id.and_then(|id| self.origin(&docs, id).ok()));
+            }
+            let Some(path) = self.trait_path(&docs, id).filter(|_| !is_std || !OWN_WAY.contains(&name(item))) else {
+                continue;
+            };
+            let scope = Scope {
+                docs: docs.clone(),
+                self_ty: Some(self_ty.clone()),
+                types: HashMap::new(),
+                associated: HashMap::new(),
+                is_result: false,
+                lifetimes: vec![],
+            };
+            for item in ids(about.get("items")).into_iter().filter_map(|id| docs.item(id)) {
+                let n = name(item).to_string();
+                let full = format!("{}.{n}", p.name);
+                if inner(item).0 != "function" || !members.contains(&n) || self.crates.fns.contains_key(&full) {
+                    continue;
+                }
+                let path = Path::Method(self_ty.clone(), Some((format!("::{path}"), vec![])), n.clone());
+                match self.signature(item, &n, path, &scope) {
+                    Ok((def, f)) if def.generics.is_empty() && matches!(f.params.first(), Some(RustTy::Ref(..))) => {
+                        self.crates.fns.insert(full, vec![f]);
+                        fns.push(def);
+                    }
+                    Ok(_) => drop(self.refused.insert(full, "a value in a box doesn't have it".into())),
+                    Err(why) => drop(self.refused.insert(full, why)),
+                }
+            }
+        }
+        if let Some(t) = self.crates.types.get_mut(&p.name) {
+            t.display = display;
+        }
+        let span = self.span.clone();
+        self.items.push(Stmt::Struct(StructDef {
+            name: p.name.clone(),
+            generics: vec![],
+            fields: vec![],
+            deriving: if display { vec!["Display".into()] } else { vec![] },
+            attributes: vec![],
+            is_distinct: false,
+            span: span.clone(),
+        }));
+        let ty = written_type(&self_ty);
+        let items = vec![Stmt::Fns { rec: false, fns }];
+        self.items.push(Stmt::Impl(ImplDef { trait_name: None, ty, bounds: vec![], items, span }));
+    }
+
+    /// The path a program names a trait by, if it can.
+    fn trait_path(&mut self, docs: &Rc<Docs>, id: Id) -> Option<String> {
+        let declared = docs.declared(id)?;
+        if STD.contains(&declared.path[0].as_str()) {
+            // `core::str::traits::FromStr` is `std::str::FromStr`.
+            return Some(format!("std::{}::{}", declared.path[1], declared.path.last()?));
+        }
+        docs.public(id).map(String::from).or_else(|| self.public_elsewhere(&declared.path))
     }
 
     /// The type that a list of bounds comes down to: a function, a list, text
@@ -552,7 +706,14 @@ impl Importer {
     fn function(&mut self, docs: &Rc<Docs>, id: Id, full: &str, path: &str) -> Result<(), Refused> {
         let (origin, id) = self.origin(docs, id)?;
         let item = origin.item(id).ok_or("rustdoc doesn't describe it")?;
-        let scope = Scope { docs: origin.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let scope = Scope {
+            docs: origin.clone(),
+            self_ty: None,
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
         let (def, f) = self.signature(item, full, Path::Free(format!("::{path}")), &scope)?;
         self.crates.fns.insert(full.into(), vec![f]);
         self.items.push(Stmt::Fns { rec: false, fns: vec![def] });
@@ -576,7 +737,14 @@ impl Importer {
         if data.get("is_mutable").is_some_and(Json::is_true) {
             return Err("any thread may change it".into());
         }
-        let scope = Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let scope = Scope {
+            docs: docs.clone(),
+            self_ty: None,
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
         let mut t = self.ty(data.get("type").ok_or("a type is unknown")?, &scope)?;
         let mut path = format!("::{path}");
         if kind == "static" && !t.holds_borrow() {
@@ -593,7 +761,7 @@ impl Importer {
     /// A constant is a function without parameters to the checker.
     fn value(&self, name: &str, path: Path, ret: RustTy) -> (FnDef, RustFn) {
         let def = self.declaration(name, &[], &ret);
-        (def, RustFn { path, params: vec![], ret, generics: vec![], is_unsafe: false, is_value: true })
+        (def, RustFn { path, params: vec![], ret, generics: vec![], is_unsafe: false, is_value: true, lends: vec![] })
     }
 
     fn declaration(&self, name: &str, params: &[RustTy], ret: &RustTy) -> FnDef {
@@ -627,14 +795,22 @@ impl Importer {
             Some(k) if k.str() == Some("unit") => self.value(name, path, ret),
             Some(k) => {
                 let Some(parts) = k.get("tuple") else { return };
-                let scope = Scope { docs: docs.clone(), self_ty: None, types, associated: HashMap::new() };
+                let scope = Scope {
+                    docs: docs.clone(),
+                    self_ty: None,
+                    types,
+                    associated: HashMap::new(),
+                    is_result: false,
+                    lifetimes: vec![],
+                };
                 let part = |s: &mut Self, p: &Json| s.ty(inner(docs.item(super::docs::id(p)?)?).1, &scope).ok();
                 let params: Option<Vec<RustTy>> = parts.items().iter().map(|p| part(self, p)).collect();
                 let Some(params) = params else { return };
                 let mut def = self.declaration(name, &params, &ret);
                 def.generics = generics.clone();
                 let generics = generics.into_iter().map(owned_generic).collect();
-                (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false })
+                let lends = (0..params.len()).map(|i| (i, false)).collect();
+                (def, RustFn { path, params, ret, generics, is_unsafe: false, is_value: false, lends })
             }
             None => return,
         };
@@ -643,12 +819,46 @@ impl Importer {
     }
 
     /// The type that a `type` line gives another name.
+    /// The parameters that a use of this alias writes: `T` in
+    /// `type Result<T, E = Error> = …`.
+    fn alias_params(&mut self, docs: &Rc<Docs>, id: Id) -> Vec<String> {
+        let Ok((docs, id)) = self.origin(docs, id) else { return vec![] };
+        let Some(item) = docs.item(id) else { return vec![] };
+        type_params(inner(item).1).into_iter().filter(|p| !p.1).map(|p| p.0).collect()
+    }
+
     fn alias(&mut self, docs: &Rc<Docs>, id: Id) -> Result<RustTy, Refused> {
         let (docs, id) = self.origin(docs, id)?;
         let data = inner(docs.item(id).ok_or("rustdoc doesn't describe it")?).1;
-        let types = type_params(data).into_iter().map(|p| (p.0.clone(), RustTy::Param(p.0))).collect();
-        let scope = Scope { docs: docs.clone(), self_ty: None, types, associated: HashMap::new() };
-        self.ty(data.get("type").ok_or("a type is unknown")?, &scope)
+        let params = type_params(data).into_iter().filter(|p| !p.1).map(|p| RustTy::Param(p.0)).collect();
+        self.meaning(&docs, data, params)
+    }
+
+    /// What an alias stands for with these arguments.
+    fn meaning(&mut self, docs: &Rc<Docs>, alias: &Json, args: Vec<RustTy>) -> Result<RustTy, Refused> {
+        let mut scope = Scope {
+            docs: docs.clone(),
+            self_ty: None,
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
+        let mut args = args.into_iter();
+        for p in alias.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default() {
+            let kind = p.get("kind").ok_or("a type is unknown")?;
+            if kind.has("lifetime").is_some() {
+                continue;
+            }
+            let default = kind.get("type").and_then(|t| t.has("default"));
+            let arg = match (args.next(), default) {
+                (Some(t), _) => t,
+                (None, Some(default)) => self.ty(default, &scope)?,
+                (None, None) => return Err("a type is unknown".into()),
+            };
+            scope.types.insert(name(p).to_string(), arg);
+        }
+        self.ty(alias.get("type").ok_or("a type is unknown")?, &scope)
     }
 
     fn signature(&mut self, item: &Json, name: &str, path: Path, scope: &Scope) -> Result<(FnDef, RustFn), Refused> {
@@ -663,9 +873,9 @@ impl Importer {
         let mut generics = Vec::new();
         let all = data.get("generics");
         let listed = all.and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
-        if listed.iter().any(|p| p.get("kind").is_some_and(|k| k.get("const").is_some())) {
-            return Err("it takes a number as a type parameter".into());
-        }
+        let is_number = |n: &str| {
+            listed.iter().any(|p| super::docs::name(p) == n && p.get("kind").is_some_and(|k| k.get("const").is_some()))
+        };
         // Later parameters may name earlier ones, and the other way around:
         // the plain ones are known first.
         let mut open = bounds_of(data);
@@ -707,7 +917,7 @@ impl Importer {
                 }
                 // Any value will do for a `&dyn Trait` too.
                 None => match (self.ty(t, &scope), dyn_param(t)) {
-                    (Err(_), Some((around, text))) => {
+                    (t, Some((around, text))) if t.as_ref().map_or(true, RustTy::is_object) => {
                         let own = format!("Any{i}");
                         generics.push(own.clone());
                         texts.insert(own.clone(), text);
@@ -726,6 +936,7 @@ impl Importer {
             }
             params.push((pname.to_string(), t));
         }
+        scope.is_result = true;
         let ret = match sig.has("output") {
             Some(t) => self.ty(t, &scope)?,
             None => RustTy::Unit,
@@ -739,7 +950,7 @@ impl Importer {
             let bounds = open.iter().find(|o| o.0 == *n).map(|o| o.1.as_slice()).unwrap_or_default();
             let function = bounds.iter().find_map(|b| self.function_for(&scope.docs, bound(b)?.id?));
             let bounds: Vec<_> = bounds.iter().filter(|b| bound(b).is_none_or(|b| b.trait_ != "Sized")).collect();
-            let is_free = bounds.is_empty() && !texts.contains_key(n);
+            let is_free = bounds.is_empty() && !texts.contains_key(n) && !is_number(n);
             shaped.push(Generic { name: n.clone(), text: text(n), is_free, function });
         }
         let generics = shaped;
@@ -772,7 +983,8 @@ impl Importer {
         };
         let params = params.into_iter().map(|p| p.1).collect();
         let is_unsafe = def.is_unsafe;
-        Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false }))
+        let lends = sig.has("output").map(|to| lends(&inputs, to, &scope.lifetimes)).unwrap_or_default();
+        Ok((def, RustFn { path, params, ret, generics, is_unsafe, is_value: false, lends }))
     }
 
     /// The function that has this trait, if one does: regex's `Replacer` is
@@ -783,8 +995,14 @@ impl Importer {
             let Some(imp) = docs.item(id).map(|i| inner(i).1) else { continue };
             let Some(of) = imp.get("for").and_then(|f| f.get("generic")).and_then(Json::str) else { continue };
             let bounds = bounds_of(imp);
-            let mut scope =
-                Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+            let mut scope = Scope {
+                docs: docs.clone(),
+                self_ty: None,
+                types: HashMap::new(),
+                associated: HashMap::new(),
+                is_result: false,
+                lifetimes: vec![],
+            };
             for (p, bounds) in bounds.iter().filter(|b| b.0 != of) {
                 // It makes a value of its own, so text is a `String`.
                 let t = match self.from_bounds(bounds, &scope) {
@@ -826,8 +1044,14 @@ impl Importer {
         imp: &Json,
         members: &HashSet<String>,
     ) -> Result<(), Refused> {
-        let mut scope =
-            Scope { docs: p.docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let mut scope = Scope {
+            docs: p.docs.clone(),
+            self_ty: None,
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
         let mut bounds = bounds_of(imp);
         for (p, bounds) in &mut bounds {
             let iterates = bounds.iter().filter_map(|b| bound(b)).any(|b| b.trait_ == "Iterator");
@@ -918,8 +1142,14 @@ impl Importer {
                 continue;
             }
             let names = type_params(imp).into_iter().map(|p| (p.0.clone(), RustTy::Param(p.0)));
-            let mut scope =
-                Scope { docs: docs.clone(), self_ty: None, types: names.collect(), associated: HashMap::new() };
+            let mut scope = Scope {
+                docs: docs.clone(),
+                self_ty: None,
+                types: names.collect(),
+                associated: HashMap::new(),
+                is_result: false,
+                lifetimes: vec![],
+            };
             let RustTy::Named(_, params) = self.ty(imp.get("for")?, &scope).ok()? else { return None };
             for (p, t) in params.iter().zip(args) {
                 if let RustTy::Param(p) = p {
@@ -964,6 +1194,10 @@ impl Importer {
             });
             let item = item.with(&names.collect());
             let key = if is_owned { ITEM } else { LENT_ITEM };
+            // One type can be walked in several ways, as `Grid<2>` and `Grid<3>`.
+            if self.crates.fns.contains_key(&format!("{}.{key}", p.name)) {
+                continue;
+            }
             let of = scope.self_ty.clone().expect("checked just now");
             let (mut def, f) = self.value(key, Path::Method(of, None, key.into()), item);
             (def.receiver, def.unit_param) = (Some(Receiver::Value), false);
@@ -1006,7 +1240,14 @@ impl Importer {
     }
 
     fn operator(&mut self, docs: &Rc<Docs>, imp: &Json, key: &'static str) -> Result<(), Refused> {
-        let mut scope = Scope { docs: docs.clone(), self_ty: None, types: HashMap::new(), associated: HashMap::new() };
+        let mut scope = Scope {
+            docs: docs.clone(),
+            self_ty: None,
+            types: HashMap::new(),
+            associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
+        };
         let bounds = bounds_of(imp);
         for (p, _) in &bounds {
             scope.types.insert(p.clone(), RustTy::Param(p.clone()));
@@ -1060,6 +1301,9 @@ impl Importer {
     // ------------------------------------------------------------- structs and enums
 
     fn define(&mut self, p: &Pending, members: &HashSet<String>) {
+        if p.name.contains(OBJECT) {
+            return self.define_object(p, members);
+        }
         let Some(item) = p.docs.item(p.id) else { return };
         let (kind, data) = inner(item);
         let generics: Vec<String> = type_params(data).into_iter().filter(|g| !g.1).map(|g| g.0).collect();
@@ -1069,6 +1313,8 @@ impl Importer {
             self_ty: Some(self_ty.clone()),
             types: generics.iter().map(|g| (g.clone(), RustTy::Param(g.clone()))).collect(),
             associated: HashMap::new(),
+            is_result: false,
+            lifetimes: vec![],
         };
         let mut fields = HashMap::new();
         let mut field = |s: &mut Self, scope: &Scope, id: Id, key: String| -> Option<(String, Type)> {
@@ -1170,6 +1416,7 @@ impl Importer {
             t.lifetimes = lifetimes(data);
             t.fields = fields;
             t.partial = partial;
+            t.numbers = numbers_in(data);
         }
         self.methods(p, data, &scope, members);
         let loops = self.loops(p, data, &scope);
@@ -1294,7 +1541,9 @@ impl Importer {
             };
         } else {
             // `impl Table<u8>` is about one kind of table.
-            scope.self_ty = Some(self.ty(imp.get("for").ok_or("a type is unknown")?, &scope)?);
+            let of = imp.get("for").ok_or("a type is unknown")?;
+            scope.self_ty = Some(self.ty(of, &scope)?);
+            scope.lifetimes = borrows(of, &[]).into_iter().filter_map(|b| b.0).collect();
         }
         let of = scope.self_ty.clone().unwrap_or(RustTy::Unit);
         let mut from_trait = None;
@@ -1308,13 +1557,7 @@ impl Importer {
             if std && (blanket || is_operator || OWN_WAY.contains(&short)) {
                 return Ok(());
             }
-            let public = if std {
-                // `core::str::traits::FromStr` is `std::str::FromStr`.
-                Some(format!("std::{}::{short}", declared.path[1]))
-            } else {
-                p.docs.public(id).map(String::from).or_else(|| self.public_elsewhere(&declared.path))
-            };
-            let public = public.ok_or("its trait can't be named")?;
+            let public = self.trait_path(&p.docs, id).ok_or("its trait can't be named")?;
             let tr = imp.get("trait").ok_or("a trait is unknown")?;
             let args = self.args(tr, &scope)?;
             if !std {
@@ -1435,7 +1678,14 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
     let list = |key: &str| all.and_then(|g| g.get(key)).map(|p| p.items()).unwrap_or_default();
     let mut out = Vec::new();
     for p in list("params") {
-        let Some(("type", about)) = p.get("kind").and_then(Json::only) else { continue };
+        let about = match p.get("kind").and_then(Json::only) {
+            Some(("type", about)) => about,
+            Some(("const", _)) => {
+                out.push((name(p).to_string(), vec![]));
+                continue;
+            }
+            _ => continue,
+        };
         if about.get("is_synthetic").is_some_and(Json::is_true) {
             continue;
         }
@@ -1448,6 +1698,75 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
         }
         out.push((own.to_string(), bounds));
     }
+    out
+}
+
+/// Is it the name of a number, and not something to work out: `N + 1`?
+fn is_name(text: &str) -> bool {
+    text.starts_with(char::is_alphabetic)
+        && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && text != "true"
+        && text != "false"
+}
+
+/// The lifetimes and type parameters in a type, `None` for a lifetime that is
+/// left out. `true`: behind another borrow.
+fn borrows(t: &Json, of_self: &[String]) -> Vec<(Option<String>, bool)> {
+    fn walk(t: &Json, inside: bool, of_self: &[String], out: &mut Vec<(Option<String>, bool)>) {
+        let mut found = |name: &str| out.push((Some(name).filter(|n| *n != "'_").map(String::from), inside));
+        match t {
+            Json::Array(items) => items.iter().for_each(|t| walk(t, inside, of_self, out)),
+            Json::Object(fields) => {
+                for (key, value) in fields {
+                    match (key.as_str(), value) {
+                        ("generic", Json::Str(name)) if name == "Self" => of_self.iter().for_each(|n| found(n)),
+                        ("generic" | "lifetime" | "outlives", Json::Str(name)) => found(name),
+                        _ => {}
+                    }
+                }
+                for (key, value) in fields {
+                    if key == "borrowed_ref" {
+                        if matches!(value.get("lifetime"), None | Some(Json::Null)) {
+                            out.push((None, inside));
+                        } else if let Some(name) = value.get("lifetime").and_then(Json::str) {
+                            out.push((Some(name).filter(|n| *n != "'_").map(String::from), inside));
+                        }
+                        value.get("type").into_iter().for_each(|t| walk(t, true, of_self, out));
+                    } else {
+                        walk(value, inside, of_self, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(t, false, of_self, &mut out);
+    out
+}
+
+/// The arguments that a result borrows from, as the signature says it. A
+/// lifetime that is left out is the one of `self`, or the only one there is.
+fn lends(inputs: &[Json], to: &Json, of_self: &[String]) -> Vec<(usize, bool)> {
+    let args = inputs.iter().enumerate().filter_map(|(i, x)| Some((i, x.items().get(1)?)));
+    let given: Vec<(usize, Option<String>, bool)> =
+        args.flat_map(|(i, t)| borrows(t, of_self).into_iter().map(move |(n, inside)| (i, n, inside))).collect();
+    let has_self = inputs.first().is_some_and(|x| x.items().first().and_then(Json::str) == Some("self"));
+    let is_lifetime = |n: &Option<String>| n.as_ref().is_none_or(|n| n.starts_with('\''));
+    let mut out = Vec::new();
+    for (name, _) in borrows(to, of_self) {
+        let is_from = |g: &&(usize, Option<String>, bool)| match &name {
+            Some(n) => g.1.as_ref() == Some(n),
+            None if has_self => g.0 == 0 && !g.2,
+            None => is_lifetime(&g.1),
+        };
+        let from: Vec<_> = given.iter().filter(is_from).collect();
+        if name.is_some() || has_self || from.len() == 1 {
+            out.extend(from.iter().map(|g| (g.0, g.2)));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -1464,9 +1783,12 @@ fn dyn_param(t: &Json) -> Option<(fn(Box<RustTy>) -> RustTy, TextAs)> {
         return r.get("type").is_some_and(is_dyn).then_some((around, TextAs::Borrowed));
     }
     let path = t.get("resolved_path")?;
-    let args = path.get("args")?.get("angle_bracketed")?.get("args")?;
-    let boxed = path.get("path")?.str()?.ends_with("Box") && args.items().first()?.get("type").is_some_and(is_dyn);
+    let boxed = path.get("path")?.str()?.ends_with("Box") && dyn_inside(path).is_some();
     boxed.then_some((RustTy::Box, TextAs::Owned))
+}
+/// The `dyn Trait` that is the first type in the brackets of a path.
+fn dyn_inside(path: &Json) -> Option<&Json> {
+    path.has("args")?.get("angle_bracketed")?.get("args")?.items().first()?.get("type")?.get("dyn_trait")
 }
 
 /// How text is passed for a type parameter with these bounds.
@@ -1483,16 +1805,25 @@ fn text_as(bounds: &[&Json], in_result: bool) -> TextAs {
     }
 }
 
-/// The type parameters of an item, and whether each has a default.
+/// The type parameters of an item, numbers included, and whether each has a
+/// default.
 fn type_params(data: &Json) -> Vec<(String, bool)> {
     let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
     params
         .iter()
         .filter_map(|p| {
-            let kind = p.get("kind")?.get("type")?;
+            let kind = p.get("kind")?;
+            let kind = kind.get("type").or(kind.get("const"))?;
             Some((name(p).to_string(), kind.has("default").is_some()))
         })
         .collect()
+}
+/// Which of the type parameters that have no default are numbers.
+fn numbers_in(data: &Json) -> Vec<bool> {
+    let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
+    let kinds = params.iter().filter_map(|p| p.get("kind")?.only());
+    let kinds = kinds.filter(|(kind, about)| *kind != "lifetime" && about.has("default").is_none());
+    kinds.map(|(kind, _)| kind == "const").collect()
 }
 fn lifetimes(data: &Json) -> usize {
     let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
@@ -1538,7 +1869,7 @@ fn written_type(t: &RustTy) -> Type {
     let path = |name: &str, args: Vec<Type>| Type::Path { segments: vec![name.to_string()], args };
     match t {
         RustTy::Unit => Type::Tuple(vec![]),
-        RustTy::Prim(p) | RustTy::Param(p) => path(p, vec![]),
+        RustTy::Prim(p) | RustTy::Param(p) | RustTy::Number(p) => path(p, vec![]),
         RustTy::Text(_) => path("String", vec![]),
         RustTy::Vec(t) | RustTy::Slice(t) | RustTy::Array(t, _) | RustTy::Iter(t) => {
             path("Vector", vec![written_type(t)])
@@ -1546,7 +1877,7 @@ fn written_type(t: &RustTy) -> Type {
         RustTy::Option(t) => Type::Option(Box::new(written_type(t))),
         RustTy::Result(a, b) => path("Result", vec![written_type(a), written_type(b)]),
         RustTy::Tuple(ts) => Type::Tuple(ts.iter().map(written_type).collect()),
-        RustTy::Box(t) => written_type(t),
+        RustTy::Box(t) | RustTy::Impl(t) => written_type(t),
         RustTy::Ref(mutable, t) => Type::Ref { mutable: *mutable, inner: Box::new(written_type(t)) },
         RustTy::Map(k, v) => path("Map", vec![written_type(k), written_type(v)]),
         RustTy::Range(t) | RustTy::AnyRange(t) => path("Range", vec![written_type(t)]),

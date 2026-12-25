@@ -1,0 +1,7 @@
+use Rust.shapes.boxed_dog
+
+let main () =
+  let mut old = boxed_dog
+  _ = old.eat "ham"
+  let two = old.clone
+  let words = old.both "x"

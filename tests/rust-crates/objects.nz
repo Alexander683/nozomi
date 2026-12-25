@@ -1,0 +1,49 @@
+use Rust.shapes.boxed_dog
+use Rust.shapes.boxed_spider
+use Rust.shapes.dog
+use Rust.shapes.feed
+use Rust.shapes.legs_of
+use Rust.shapes.maybe_dog
+use Rust.shapes.pen
+use Rust.shapes.sell
+use Rust.shapes.spider
+use Rust.shapes.sum_all
+use Rust.shapes.up_to
+use Rust.shapes.zoo
+
+/// Values that Rust only gives a trait for: `Box<dyn Animal>` and
+/// `impl Animal`.
+let meals animal = animal.eat "bone" + animal.eat "ham"
+
+let main () =
+  let mut rex = dog
+  print "#{rex.name} #{rex.legs} #{rex.is_big} #{rex}"
+  print "#{rex.eat "bone"} #{rex.eat "ham"} #{feed &mut rex} #{legs_of rex} #{rex}"
+  print "#{sell rex}"
+
+  let mut old = boxed_dog
+  print "#{meals &mut old} #{old}"
+  if let Some found = maybe_dog true then
+    print "found #{found.name}"
+  print "#{(maybe_dog false).is_none}"
+
+  let name = "ann"
+  let ann = spider name
+  let bob = boxed_spider name
+  print "#{ann.name} #{ann.legs} #{bob.is_big} #{bob}"
+
+  let mut all = zoo
+  for mut animal in all
+    _ = animal.eat "leaf"
+  for animal in all
+    print "#{animal.name}: #{animal}"
+  let legs: u32 = all.iter |> .map .legs |> .sum
+  print "#{legs}"
+
+  let mut home = pen 3
+  _ = home.animal.eat "sock"
+  print "#{home.animal.name} #{home.animal} #{home.size}"
+
+  print "#{up_to 4:?} #{sum_all [1, 2, 3]}"
+  for n in up_to 2
+    print "#{n}"

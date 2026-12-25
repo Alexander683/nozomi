@@ -1,0 +1,2 @@
+6: error[missing-impl]: a `dyn Rust.shapes.Animal` can't be copied: Rust's `Clone` isn't there for it
+7: error[unsupported]: `dyn Rust.shapes.Animal.both` can't be used yet: a value in a box doesn't have it

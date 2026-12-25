@@ -471,7 +471,8 @@ write a type for each `_`.
 `Set`, `List`, `Json`, `Math`, `Random`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
 `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
-is there without that, as in `use Rust.std.time.Instant`.
+is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
+a number in it: `Matrix<f64, 2, 3>`.
 
 ## Library
 

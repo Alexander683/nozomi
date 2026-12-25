@@ -3,7 +3,7 @@
 use super::CheckError;
 use crate::ast::Span;
 use crate::core::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A variable, or a value that has no name.
 pub struct Local {
@@ -132,6 +132,7 @@ struct Loop {
 struct Builder<'a> {
     fns: HashMap<&'a str, &'a Function>,
     types: HashMap<&'a Ty, &'a TypeDef>,
+    lent_types: &'a HashSet<String>,
     locals: Vec<Local>,
     keeps_mut_borrow: bool,
     names: HashMap<String, usize>,
@@ -161,6 +162,7 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
     let mut b = Builder {
         fns: p.fns.iter().map(|f| (f.name.as_str(), f)).collect(),
         types: p.types.iter().map(|t| (&t.ty, t)).collect(),
+        lent_types: &p.lent_types,
         locals: Vec::new(),
         keeps_mut_borrow: false,
         names: HashMap::new(),
@@ -224,6 +226,9 @@ impl Builder<'_> {
             Ty::Vector(t) | Ty::Option(t) => self.holds_in(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
+            Ty::Named(n, args) if n.starts_with("Rust.") => {
+                self.lent_types.contains(n) || args.iter().any(|t| self.holds_in(t, seen))
+            }
             Ty::Named(..) if !seen.contains(ty) => {
                 seen.push(ty.clone());
                 let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
@@ -481,14 +486,19 @@ impl Builder<'_> {
                 self.stop();
                 None
             }
-            Kind::Rust(_, xs) => {
+            Kind::Rust(f, xs) => {
                 let values: Vec<_> = xs.iter().map(|x| self.value(x)).collect();
                 self.use_all(&values, span);
-                self.holds(&e.ty).then(|| self.held(vec![], span))
+                let from = f.lends.iter().filter_map(|(i, inside)| {
+                    let v = (*values.get(*i)?)?;
+                    Some(if *inside { From::Inside(v) } else { From::Same(v) })
+                });
+                let from = from.collect();
+                self.holds(&e.ty).then(|| self.held(from, span))
             }
             Kind::FromRust(_, x) => {
-                self.value(x);
-                self.holds(&e.ty).then(|| self.held(vec![], span))
+                let v = self.value(x);
+                self.holds(&e.ty).then(|| self.held(v.into_iter().map(From::Same).collect(), span))
             }
             Kind::InRust { name, place, body, .. } => self.scope(false, |b| {
                 let there = b.value(place);
@@ -498,8 +508,8 @@ impl Builder<'_> {
                 value
             }),
             Kind::Each(_, x) => {
-                self.value(x);
-                self.holds(&e.ty).then(|| self.held(vec![], span))
+                let v = self.value(x);
+                self.holds(&e.ty).then(|| self.held(v.into_iter().map(From::Same).collect(), span))
             }
         }
     }

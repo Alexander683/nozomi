@@ -1,0 +1,6 @@
+3 !!!
+["one-x", "two-x"]
+["two-x"] ["one-x"]
+Ok () ["one-x", "", "12"]
+Ok () Err "`x` is not a number" ["5."]
+["a2", "b2"]

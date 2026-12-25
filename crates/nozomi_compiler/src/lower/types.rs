@@ -106,7 +106,7 @@ impl<'a> Lowerer<'a> {
                     return Ty::Lanes(of, count);
                 }
                 let t = Ty::Named(n.to_string(), args);
-                if !self.types.contains(&t) {
+                if !crate::rust_crates::is_number(n) && !self.types.contains(&t) {
                     self.types.push(t.clone());
                     // Find the types its fields use.
                     self.variants(&t);

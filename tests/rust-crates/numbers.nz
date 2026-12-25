@@ -1,0 +1,19 @@
+use Rust.shapes.Matrix
+use Rust.shapes.first_of
+use Rust.shapes.one
+use Rust.shapes.trace
+
+/// Types with a number in them.
+let corner (m: &Matrix<f64, 2, 2>) = m.rows[0][1]
+
+let main () =
+  let a: Matrix<f64, 2, 3> = Matrix.filled 1.5
+  let b: Matrix<f64, 3, 2> = Matrix.from_rows [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+  let c = &a * &b
+  print "#{a.size:?} #{b.turned.size:?} #{c.size:?} #{c.rows:?}"
+  print "#{(b.row 1):?} #{trace c} #{corner c}"
+  let unit: Matrix<f64, 2, 2> = one
+  print "#{&c * &unit == c}"
+  let words: Matrix<u8, 1, 2> = Matrix.from_rows [[7, 8]]
+  print "#{words.turned.rows:?}"
+  print "#{first_of [5, 6, 7]}"

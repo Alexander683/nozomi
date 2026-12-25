@@ -4,6 +4,5 @@ use Rust.std.collections.HashMap
 use Rust.missing.Thing
 use Rust.std.fs
 use Rust.std.println
-use Rust.shapes.Rows
 
 let main () = print "never"

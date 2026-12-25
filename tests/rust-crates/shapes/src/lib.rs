@@ -722,3 +722,153 @@ impl<'a> Token<'a> {
         &self.tags
     }
 }
+
+/// Values that only a trait says something about.
+pub trait Named: fmt::Display {
+    fn name(&self) -> String;
+}
+pub trait Animal: Named {
+    fn legs(&self) -> u32;
+    fn eat(&mut self, food: &str) -> usize;
+    fn is_big(&self) -> bool {
+        self.legs() > 4
+    }
+    fn both<T: fmt::Debug>(&self, more: T) -> String
+    where
+        Self: Sized,
+    {
+        format!("{} {more:?}", self.name())
+    }
+}
+struct Dog {
+    eaten: Vec<String>,
+}
+impl fmt::Display for Dog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a dog that ate {}", self.eaten.len())
+    }
+}
+impl Named for Dog {
+    fn name(&self) -> String {
+        "dog".into()
+    }
+}
+impl Animal for Dog {
+    fn legs(&self) -> u32 {
+        4
+    }
+    fn eat(&mut self, food: &str) -> usize {
+        self.eaten.push(food.into());
+        self.eaten.len()
+    }
+}
+struct Spider<'a>(&'a str);
+impl fmt::Display for Spider<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the spider {}", self.0)
+    }
+}
+impl Named for Spider<'_> {
+    fn name(&self) -> String {
+        self.0.to_uppercase()
+    }
+}
+impl Animal for Spider<'_> {
+    fn legs(&self) -> u32 {
+        8
+    }
+    fn eat(&mut self, food: &str) -> usize {
+        food.len()
+    }
+}
+pub fn dog() -> impl Animal {
+    Dog { eaten: vec![] }
+}
+pub fn maybe_dog(is_there: bool) -> Option<impl Animal> {
+    is_there.then(dog)
+}
+pub fn spider(name: &str) -> impl Animal + '_ {
+    Spider(name)
+}
+pub fn boxed_dog() -> Box<dyn Animal> {
+    Box::new(Dog { eaten: vec!["shoe".into()] })
+}
+pub fn boxed_spider<'a>(name: &'a str) -> Box<dyn Animal + 'a> {
+    Box::new(Spider(name))
+}
+pub fn zoo() -> Vec<Box<dyn Animal + Send>> {
+    vec![Box::new(Dog { eaten: vec![] }), Box::new(Spider("tim"))]
+}
+pub fn legs_of(animal: &dyn Animal) -> u32 {
+    animal.legs()
+}
+pub fn feed(animal: &mut dyn Animal) -> usize {
+    animal.eat("hay")
+}
+pub fn sell(animal: Box<dyn Animal>) -> String {
+    format!("sold {animal}")
+}
+pub struct Pen {
+    pub animal: Box<dyn Animal>,
+    pub size: u32,
+}
+pub fn pen(size: u32) -> Pen {
+    Pen { animal: boxed_dog(), size }
+}
+pub fn up_to(end: u32) -> Box<dyn Iterator<Item = u32>> {
+    Box::new(0..end)
+}
+pub fn sum_all(items: Box<dyn Iterator<Item = u32>>) -> u32 {
+    items.sum()
+}
+
+/// Its size is a part of its type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matrix<T, const R: usize, const C: usize> {
+    pub rows: [[T; C]; R],
+}
+pub type Square<const N: usize> = Matrix<f64, N, N>;
+impl<T: Copy, const R: usize, const C: usize> Matrix<T, R, C> {
+    pub fn filled(with: T) -> Self {
+        Matrix { rows: [[with; C]; R] }
+    }
+    pub fn from_rows(rows: [[T; C]; R]) -> Self {
+        Matrix { rows }
+    }
+    pub fn turned(&self) -> Matrix<T, C, R> {
+        Matrix { rows: std::array::from_fn(|c| std::array::from_fn(|r| self.rows[r][c])) }
+    }
+    pub fn row(&self, at: usize) -> [T; C] {
+        self.rows[at]
+    }
+    pub fn size(&self) -> (usize, usize) {
+        (R, C)
+    }
+}
+impl<const R: usize, const C: usize, const D: usize> std::ops::Mul<&Matrix<f64, C, D>> for &Matrix<f64, R, C> {
+    type Output = Matrix<f64, R, D>;
+    fn mul(self, o: &Matrix<f64, C, D>) -> Matrix<f64, R, D> {
+        let cell = |r: usize, d: usize| (0..C).map(|c| self.rows[r][c] * o.rows[c][d]).sum();
+        Matrix { rows: std::array::from_fn(|r| std::array::from_fn(|d| cell(r, d))) }
+    }
+}
+pub fn one<const N: usize>() -> Square<N> {
+    Matrix { rows: std::array::from_fn(|r| std::array::from_fn(|c| (r == c) as u32 as f64)) }
+}
+pub fn trace<const N: usize>(of: &Matrix<f64, N, N>) -> f64 {
+    (0..N).map(|i| of.rows[i][i]).sum()
+}
+pub fn first_of<const N: usize>(items: [u32; N]) -> u32 {
+    items[0]
+}
+
+/// The error can be left out.
+pub type Outcome<T, E = ShapeError> = std::result::Result<T, E>;
+pub fn half(n: u32) -> Outcome<u32> {
+    if n % 2 == 0 { Ok(n / 2) } else { Err(ShapeError::Unknown(format!("half of {n}"))) }
+}
+impl Matrix<f64, 2, 2> {
+    pub fn determinant(&self) -> f64 {
+        self.rows[0][0] * self.rows[1][1] - self.rows[0][1] * self.rows[1][0]
+    }
+}

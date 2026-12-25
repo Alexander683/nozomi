@@ -31,7 +31,8 @@ fn owned(t: &RustTy) -> Ty {
         RustTy::Result(a, b) => Ty::Result(one(a), one(b)),
         RustTy::Map(a, b) => Ty::Map(one(a), one(b)),
         RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(owned).collect()),
-        RustTy::Box(t) | RustTy::Ref(_, t) => owned(t),
+        RustTy::Box(t) | RustTy::Impl(t) | RustTy::Ref(_, t) => owned(t),
+        RustTy::Number(n) => Ty::Named(n.clone(), vec![]),
         RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(one(t)),
         RustTy::Fn(ps, r) => Ty::Fn(ps.iter().map(owned).collect(), one(r)),
         RustTy::Error => Ty::Error,
@@ -69,6 +70,7 @@ impl Printer<'_> {
             RustTy::Vec(t) => format!("::std::vec::Vec<{}>", one(t)),
             RustTy::Slice(t) => format!("[{}]", one(t)),
             RustTy::Array(t, n) => format!("[{}; {n}]", one(t)),
+            RustTy::Number(n) => n.clone(),
             RustTy::Option(t) => format!("Option<{}>", one(t)),
             RustTy::Result(a, b) => format!("Result<{}, {}>", one(a), one(b)),
             RustTy::Map(k, v) => format!("::std::collections::HashMap<{}, {}>", one(k), one(v)),
@@ -79,13 +81,21 @@ impl Printer<'_> {
             RustTy::Range(t) | RustTy::AnyRange(t) => format!("::std::ops::Range<{}>", one(t)),
             RustTy::Named(n, args) => {
                 let Some(t) = self.crates.types.get(n) else { return "_".into() };
+                if t.object.is_some() {
+                    return t.path.clone();
+                }
                 let mut inside = vec!["'_".to_string(); t.lifetimes];
                 inside.extend(all(args));
                 format!("{}{}", t.path, angled(&inside))
             }
             RustTy::Core(t) => self.ty(t),
-            RustTy::Iter(_) | RustTy::Fn(..) | RustTy::Error | RustTy::Param(_) => "_".into(),
+            RustTy::Iter(_) | RustTy::Impl(_) | RustTy::Fn(..) | RustTy::Error | RustTy::Param(_) => "_".into(),
         }
+    }
+    /// `dyn ::shapes::Shape` for a box with one.
+    fn object(&self, t: &RustTy) -> Option<String> {
+        let RustTy::Named(n, _) = t else { return None };
+        self.crates.types.get(n)?.object.clone()
     }
     /// A type as it starts a path or a pattern: `::regex::Regex`.
     pub(super) fn type_path(&self, t: &Ty) -> String {
@@ -112,8 +122,15 @@ impl Printer<'_> {
     pub(super) fn show_rust(&mut self, t: &Ty) {
         let Ty::Named(n, _) = t else { return };
         let Some(info) = self.crates.types.get(n) else { return };
-        let name = self.ty(t);
-        let short = crate::link::short_name(n);
+        // What is in a box is shown, and then so is the box.
+        let name = match &info.object {
+            Some(object) => format!("{} + '_", object.trim_end_matches(" + '_")),
+            None => self.ty(t),
+        };
+        if !self.shown.insert(name.clone()) {
+            return;
+        }
+        let short = crate::link::short_name(n).split(" + ").next().unwrap_or_default();
         let body = |how: &str| {
             format!("use nz::{{RustDisplay, RustDebug, RustName}}; (&nz::Rusty(self)).{how}(\"{short}\", out)")
         };
@@ -153,7 +170,8 @@ impl Printer<'_> {
             Path::Method(of, None, name) => format!("<{}>::{name}", self.rust_ty(of)),
             Path::Method(of, Some((tr, args)), name) => {
                 let args: Vec<String> = args.iter().map(|t| self.rust_ty(t)).collect();
-                format!("<{} as {tr}{}>::{name}", self.rust_ty(of), angled(&args))
+                let of = self.object(of).unwrap_or_else(|| self.rust_ty(of));
+                format!("<{of} as {tr}{}>::{name}", angled(&args))
             }
             Path::Variant(of, name) => {
                 let path = match of {
@@ -230,7 +248,7 @@ impl Printer<'_> {
             put!(self, ") {{ ({},) => ", early.join(", "));
         }
         // The result may be all that says what a type parameter is.
-        let has_name = !f.ret.any(&|t| matches!(t, RustTy::Iter(_) | RustTy::Fn(..) | RustTy::Error));
+        let has_name = !f.ret.any(&|t| matches!(t, RustTy::Iter(_) | RustTy::Impl(_) | RustTy::Fn(..) | RustTy::Error));
         let typed = !f.generics.is_empty() && has_name;
         if typed {
             let ty = self.rust_ty(&f.ret);
@@ -353,6 +371,7 @@ impl Printer<'_> {
             RustTy::Option(t) => format!("{x}.map(|x| {})", each(t)),
             RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.give(x, t)),
+            RustTy::Box(t) if t.is_object() => x.to_string(),
             RustTy::Box(t) => format!("Box::new({})", self.give(x, t)),
             RustTy::Range(_) | RustTy::AnyRange(_) => format!("nz::rust_range({x})"),
             RustTy::Error => format!("nz::rust_error({x})"),
@@ -364,6 +383,7 @@ impl Printer<'_> {
     fn lend(&self, x: &str, t: &RustTy) -> String {
         let each = |t: &RustTy| self.lend("x", t);
         match t {
+            RustTy::Ref(m, t) if t.is_object() => format!("&{}**{x}", if *m { "mut " } else { "" }),
             RustTy::Ref(false, t) => match &**t {
                 RustTy::Text(Text::Str) => format!("&**{x}"),
                 RustTy::Text(Text::Path) => format!("::std::path::Path::new(&**{x})"),
@@ -492,6 +512,7 @@ impl Printer<'_> {
             RustTy::Tuple(ts) if ts.iter().all(|t| self.stays(t)) => x.to_string(),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.take(x, t)),
             RustTy::Box(t) => self.take(&format!("(*{x})"), t),
+            RustTy::Impl(t) => format!("(Box::new({x}) as {})", self.rust_ty(t)),
             RustTy::Range(_) => format!("nz::range_from({x})"),
             RustTy::Error => error_from(x),
             _ => x.to_string(),

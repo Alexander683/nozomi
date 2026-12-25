@@ -58,6 +58,9 @@ pub struct RustFn {
     pub is_unsafe: bool,
     /// A constant: its name is all there is to call.
     pub is_value: bool,
+    /// The arguments whose borrows the result holds. `true`: not the borrow
+    /// itself, but those inside what it points to.
+    pub lends: Vec<(usize, bool)>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +103,10 @@ pub enum TextAs {
 pub struct RustType {
     /// `::regex::Regex`
     pub path: String,
+    /// `dyn ::shapes::Shape`, if it is a box with that.
+    pub object: Option<String>,
+    /// Which of its type parameters are numbers.
+    pub numbers: Vec<bool>,
     /// How many lifetimes it takes: it borrows from something if it has any.
     pub lifetimes: usize,
     pub is_struct: bool,
@@ -139,6 +146,10 @@ pub enum RustTy {
     Error,
     /// A type of a crate, `Rust.regex.Match`, or one of the program.
     Named(String, Vec<RustTy>),
+    /// `impl Trait` in a result, as the type of a box with it.
+    Impl(Box<RustTy>),
+    /// The `3` of a `Matrix<f64, 3>`.
+    Number(String),
     Param(String),
     /// A type of the program that has no Rust spelling here.
     Core(Ty),
@@ -200,6 +211,26 @@ pub fn trait_method(name: &str) -> Option<&str> {
 pub const ITEM: &str = "(item)";
 pub const LENT_ITEM: &str = "(lent item)";
 
+/// `Rust.shapes.dyn Shape` is the type of a `Box<dyn Shape>`.
+const OBJECT: &str = ".dyn ";
+
+/// `Rust.shapes.dyn Shape` in a message is `dyn Rust.shapes.Shape`.
+pub fn with_dyn_first(text: &str) -> String {
+    let mut out = text.to_string();
+    while let Some(at) = out.find(OBJECT) {
+        let start = out[..at].rfind(|c: char| !c.is_alphanumeric() && c != '_' && c != '.').map_or(0, |i| i + 1);
+        out.replace_range(at..at + OBJECT.len(), ".");
+        out.insert_str(start, "dyn ");
+        out = out.replace(" + '_", "");
+    }
+    out
+}
+
+/// Is this name of a type a number, as the `3` in `Matrix<f64, 3>`?
+pub fn is_number(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_digit())
+}
+
 /// The body of every imported function starts here, past the end of any file.
 const FOREIGN: usize = usize::MAX;
 
@@ -220,13 +251,14 @@ impl RustTy {
         use RustTy::*;
         let mut one = |t: &RustTy| f(t).boxed();
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => self.clone(),
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Number(_) => self.clone(),
             Vec(t) => Vec(one(t)),
             Slice(t) => Slice(one(t)),
             Array(t, n) => Array(one(t), n.clone()),
             Iter(t) => Iter(one(t)),
             Option(t) => Option(one(t)),
             Box(t) => Box(one(t)),
+            Impl(t) => Impl(one(t)),
             Range(t) => Range(one(t)),
             AnyRange(t) => AnyRange(one(t)),
             Ref(m, t) => Ref(*m, one(t)),
@@ -244,8 +276,17 @@ impl RustTy {
     pub fn parts(&self) -> Vec<&RustTy> {
         use RustTy::*;
         match self {
-            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) => vec![],
-            Vec(t) | Slice(t) | Array(t, _) | Iter(t) | Option(t) | Box(t) | Range(t) | AnyRange(t) | Ref(_, t) => {
+            Unit | Prim(_) | Text(_) | Error | Param(_) | Core(_) | Number(_) => vec![],
+            Vec(t)
+            | Impl(t)
+            | Slice(t)
+            | Array(t, _)
+            | Iter(t)
+            | Option(t)
+            | Box(t)
+            | Range(t)
+            | AnyRange(t)
+            | Ref(_, t) => {
                 vec![t]
             }
             Result(a, b) | Map(a, b) => vec![a, b],
@@ -257,7 +298,11 @@ impl RustTy {
         test(self) || self.parts().into_iter().any(|t| t.any(test))
     }
     pub fn mentions(&self, param: &str) -> bool {
-        self.any(&|t| matches!(t, RustTy::Param(p) if p == param))
+        self.any(&|t| matches!(t, RustTy::Param(p) | RustTy::Array(_, p) if p == param))
+    }
+    /// Is it a box with a trait's value in it: `Box<dyn Shape>`?
+    pub fn is_object(&self) -> bool {
+        matches!(self, RustTy::Named(n, _) if n.contains(OBJECT))
     }
     /// Is a value of this type the same in Rust and in Nozomi?
     pub fn is_same(&self) -> bool {
@@ -303,6 +348,7 @@ impl RustTy {
             Ty::Tuple(ts) => RustTy::Tuple(ts.iter().map(RustTy::inside).collect()),
             Ty::Ref(t) => RustTy::Ref(false, one(t)),
             Ty::RefMut(t) => RustTy::Ref(true, one(t)),
+            Ty::Named(n, _) if is_number(n) => RustTy::Number(n.clone()),
             Ty::Named(n, args) if n.starts_with("Rust.") => {
                 RustTy::Named(n.clone(), args.iter().map(RustTy::inside).collect())
             }
@@ -312,6 +358,11 @@ impl RustTy {
     pub fn with(&self, types: &HashMap<String, RustTy>) -> RustTy {
         match self {
             RustTy::Param(p) => types.get(p).cloned().unwrap_or_else(|| self.clone()),
+            // `[T; N]`
+            RustTy::Array(t, len) => {
+                let len = if let Some(RustTy::Number(n) | RustTy::Param(n)) = types.get(len) { n } else { len };
+                RustTy::Array(t.with(types).boxed(), len.clone())
+            }
             t => t.map(&mut |t| t.with(types)),
         }
     }

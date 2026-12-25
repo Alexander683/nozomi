@@ -61,6 +61,10 @@ struct Printer<'a> {
     lent: Vec<(Span, Span)>,
     /// The labels of the loops around this code.
     loops: Vec<String>,
+    /// The names that are a `&mut` here, and a variable in the program.
+    behind: HashSet<String>,
+    /// The Rust types that have an `impl` to show them.
+    shown: HashSet<String>,
 }
 
 /// The type of a struct's field.
@@ -86,6 +90,8 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         borrowed: HashSet::new(),
         lent: Vec::new(),
         loops: Vec::new(),
+        behind: HashSet::new(),
+        shown: HashSet::new(),
     };
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
@@ -1124,6 +1130,7 @@ impl{args} nz::Show for {name}{args} {{
             }
             Kind::Char(c) => put!(self, "{c:?}"),
             Kind::Str(s) => put!(self, "nz::text({s:?})"),
+            Kind::Local(n) if self.behind.contains(n) => put!(self, "(*{n})"),
             Kind::Local(n) => put!(self, "{n}"),
             Kind::Field(b, n, boxed) => {
                 let f = field_name(&b.ty, n);
@@ -1412,10 +1419,13 @@ impl{args} nz::Show for {name}{args} {{
                 put!(self, "match ");
                 self.expr(place);
                 let copy = self.take(&format!("::std::mem::take({name}_at)"), ty);
-                put!(self, " {{ {name}_at => {{ let mut {name} = {copy}; let r = ");
+                let back = self.give("x", ty);
+                put!(self, " {{ {name}_at => {{ let {name}_in = {copy}; ");
+                put!(self, "let mut {name}_in = nz::PutBack::new({name}_in, {name}_at, |x| {back}); ");
+                put!(self, "let {name} = {name}_in.value(); let r = ");
+                self.behind.insert(name.clone());
                 self.expr(body);
-                let back = self.give(name, ty);
-                put!(self, "; *{name}_at = {back}; r }} }}");
+                put!(self, "; r }} }}");
             }
             Kind::Each(item, x) => {
                 self.expr(x);

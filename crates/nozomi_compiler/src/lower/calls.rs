@@ -101,6 +101,34 @@ impl<'a> Lowerer<'a> {
     /// checker recorded for the result; `hint` overrides it.
     pub(super) fn apply(&mut self, f: E<'a>, args: Args<'a>, hint: Option<Ty>, site: E<'a>, want: Option<&Ty>) -> Expr {
         let span = &site.span;
+        if let Some((i, place)) = self.lent_from_rust(&args) {
+            // `add &mut card.lines card.lines.len`: the number is read first.
+            let (mut args, mut first) = (args, Vec::new());
+            for (_, a) in &mut args {
+                let Arg::Ast(e) = a else { continue };
+                let ty = self.type_of(e);
+                if !matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char) {
+                    continue;
+                }
+                let (x, name) = (self.tail(e, &ty), self.fresh("first"));
+                self.cx.vars.insert(name.clone(), Var { ty: ty.clone(), mutable: false, param: None });
+                *a = Arg::Core(self.local(&name, &e.span));
+                first.push(Stmt::Let { pat: Pat::Bind(name, ty, false), value: x, else_: None });
+            }
+            let done = self.in_rust(place, |l, there| {
+                args[i].1 = Arg::Core(l.borrow_mut(there));
+                l.apply(f, args, hint, site, want)
+            });
+            let (Ok(x) | Err(x)) = done;
+            if self.holds(&x.ty) {
+                self.unsupported(span, "a call that returns a borrow of text or a list inside a Rust value");
+            }
+            if first.is_empty() {
+                return x;
+            }
+            let ty = x.ty.clone();
+            return ex(Kind::Block(first, Some(bx(x))), ty, span);
+        }
         let hint = hint.or_else(|| self.wanted(site, want));
         let result = |l: &mut Self| hint.clone().unwrap_or_else(|| l.type_of(site));
         // A variant by itself: `Some &a` holds a borrow.

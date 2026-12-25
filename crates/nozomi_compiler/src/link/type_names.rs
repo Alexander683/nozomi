@@ -23,7 +23,8 @@ pub(super) struct Alias {
     generics: Vec<String>,
     ty: Type,
     span: Span,
-    module: usize,
+    /// The file it is in. One of a Rust crate has none.
+    module: Option<usize>,
 }
 
 /// Each `distinct` type as a struct.
@@ -234,15 +235,21 @@ impl Linker {
     pub(super) fn add_aliases(&mut self, module: usize) {
         for item in &self.modules[module].items {
             if let Stmt::Type(TypeItem { name, generics, ty: Some(ty), span, .. }) = item {
-                let alias = Alias { generics: generics.clone(), ty: ty.clone(), span: span.clone(), module };
+                let alias =
+                    Alias { generics: generics.clone(), ty: ty.clone(), span: span.clone(), module: Some(module) };
                 self.aliases.insert(self.modules[module].full(name), alias);
             }
         }
     }
 
+    pub(super) fn add_rust_alias(&mut self, full: String, generics: Vec<String>, ty: Type, span: &Span) {
+        self.aliases.entry(full).or_insert(Alias { generics, ty, span: span.clone(), module: None });
+    }
+
     /// The type that `full` stands for, if it is another name for one.
     pub(super) fn meaning(&mut self, full: &str) -> Option<(Vec<String>, Type)> {
         let Alias { generics, mut ty, span, module } = self.aliases.get(full)?.clone();
+        let Some(module) = module else { return Some((generics, ty)) };
         if self.inside_aliases.iter().any(|a| a == full) {
             let message = format!("`{}` stands for itself", short_name(full));
             self.error("unknown-type", &span, message, Some("write the type it should be".into()));

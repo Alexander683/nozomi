@@ -22,7 +22,7 @@ use crate::ast::*;
 use crate::check::CheckError;
 use crate::dyn_traits;
 use crate::fix::{Applies, Fix};
-use crate::rust_crates::{Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
+use crate::rust_crates::{is_number, Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
 use nozomi_syntax::lexer::{lex, Keyword, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -907,6 +907,10 @@ impl Linker {
             Ok((Found::Function(full), used)) => Some((Target::Item(full, Item::Value), used)),
             Ok((Found::Struct(full), used)) => Some((Target::Item(full, Item::Struct), used)),
             Ok((Found::Type(full), used)) => Some((Target::Item(full, Item::Type), used)),
+            Ok((Found::Alias(full, generics, ty), used)) => {
+                self.add_rust_alias(full.clone(), generics, ty, span);
+                Some((Target::Item(full, Item::Type), used))
+            }
             Err((message, help)) => {
                 self.error("rust-crate", span, message, help);
                 None
@@ -1267,7 +1271,7 @@ impl Linker {
             Type::Path { segments, args } => {
                 args.iter_mut().for_each(|a| self.ty(a, generics, span));
                 // `T`, or `T.Item` of its trait.
-                if generics.contains(&segments[0]) || segments[0] == "Self" {
+                if generics.contains(&segments[0]) || segments[0] == "Self" || is_number(&segments[0]) {
                     return;
                 }
                 let names: Vec<String> = segments.clone();

@@ -1,0 +1,2 @@
+6: error[annotation-needed]: the number `N` in a type of this Rust call isn't known
+7: error[annotation-needed]: the number `R` in a type of this Rust call isn't known

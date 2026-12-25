@@ -1,0 +1,47 @@
+use Rust.shapes.Card
+use Rust.std.cell.RefCell
+
+/// Text and lists inside a Rust value, changed by functions and loops of the
+/// program.
+let add (xs: &mut Vector<String>) text = xs.push text
+let shout (text: &mut String) ~(count: usize) =
+  for _ in 0..count
+    text.push_str "!"
+  text.len
+let swap_first (a: &mut Vector<String>) (b: &mut Vector<String>) =
+  let first = a.remove 0
+  b.push first
+
+let number (text: &String) : Result<i32, String> = text.parse
+
+/// It stops in the middle, and the lines stay in the card.
+let read (card: &mut Card) (text: &String) : Result<(), String> =
+  card.lines.push "#{try number text}"
+  for mut line in card.lines
+    if line.len > 3 then
+      return Ok ()
+    line.push_str "."
+
+let main () =
+  let mut card = Card.default
+  add &mut card.lines "one"
+  add &mut card.lines "two"
+  let len = shout &mut card.title ~count:3
+  print "#{len} #{card.title}"
+  for mut line in card.lines
+    line.push_str "-x"
+  print "#{card.lines:?}"
+
+  let mut other = Card.default
+  swap_first &mut card.lines &mut other.lines
+  print "#{card.lines:?} #{other.lines:?}"
+  add &mut other.lines other.title.clone
+
+  print "#{read &mut other "12":?} #{other.lines:?}"
+  let mut third = Card.default
+  print "#{read &mut third "5":?} #{read &mut third "x":?} #{third.lines:?}"
+
+  let shared = RefCell.new ["a", "b"]
+  for mut s in shared.borrow_mut
+    s.push_str "2"
+  print "#{shared.borrow:?}"
