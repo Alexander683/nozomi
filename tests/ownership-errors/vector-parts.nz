@@ -1,0 +1,22 @@
+struct Walk
+  words: &Vector<String>
+
+let walk (words: &Vector<String>) : Walk = Walk { words }
+
+let first_of (words: &Vector<String>) : &String = &words[0]
+
+let rest (words: &Vector<String>) : &Vector<String> = &words[1..]
+
+let main () =
+  let mut words = ["a", "bcd", "ef"]
+  let first = first_of words[1..]
+  words.push "x"
+  print first
+  let part = &words[1..]
+  words.clear
+  print part.len
+  let kept = walk words[1..]
+  print kept.words.len
+  for word in words[1..]
+    words.push word.clone
+  print "#{(rest words).len}"

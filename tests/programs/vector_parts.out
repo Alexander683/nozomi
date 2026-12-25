@@ -1,0 +1,15 @@
+12 18 3 5 0
+20 3 Some 6 3 [2, 3] true
+5
+6
+[2, 3, 9] 6
+["bcd", "ef", "ghi"] 3 Some "bcd" true a-bcd
+Some "ghi" a bcd
+["bcd", "ef"] ["BCD", "EF"]
+Some "ghi" Some "ef"
+0 ef
+1 ghi
+["ef", "ghi", "z"]
+w ["zz"]
+[5, 6] [4, 5] [5, 11]
+["bcdbcd", "efef"] ["x", "y"] [12]
