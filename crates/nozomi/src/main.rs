@@ -280,6 +280,10 @@ fn compiler_command(args: &[String]) -> ExitCode {
         println!("{}", nozomi_compiler::print::file(&file));
         return if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
+    // Reading what a crate has takes a while, so not twice.
+    if source.lines().any(|line| line.starts_with("use Rust.")) {
+        return run_built(path, &source, &args[2..]);
+    }
     let nozomi_compiler::link::Linked { file, sources, errors, crates, .. } =
         nozomi_compiler::link::link(path, &source);
     if !errors.is_empty() {
@@ -334,9 +338,8 @@ fn compiler_command(args: &[String]) -> ExitCode {
 /// `par for` asks for.
 fn run_built(path: &str, source: &str, args: &[String]) -> ExitCode {
     let work = std::env::temp_dir().join(format!("nozomi-run-{}", std::process::id()));
-    let program = work.join("program");
-    let code = match nozomi_compiler::build::build(path, source, &work, &program, false) {
-        Ok(_) => match std::process::Command::new(&program).args(args).status() {
+    let code = match nozomi_compiler::build::build_to_run(path, source, &work) {
+        Ok(program) => match std::process::Command::new(&program).args(args).status() {
             Ok(status) => ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8),
             Err(e) => {
                 eprintln!("cannot run the program: {e}");

@@ -3,12 +3,13 @@
 use crate::ast::{File, Span};
 use crate::check::{check_file_typed, CheckError, Typed};
 use crate::core::{MethodFields, Program};
+use crate::kept;
 use crate::link::{link_for_build, Names, Sources};
 use crate::program::same_file;
 use crate::rust::{print, translate_error};
 use crate::rust_crates::{Crates, Libraries};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The name of the generated crate.
@@ -217,7 +218,24 @@ pub struct Built {
 /// Compile a program to `out`. The generated Rust stays in `work` as
 /// `main.rs`.
 pub fn build(path: &str, source: &str, work: &Path, out: &Path, optimize: bool) -> Result<Built, BuildError> {
-    let Translated { program, sources, crates, file, warnings, .. } = translate(path, source)?;
+    build_translated(translate(path, source)?, work, out, optimize)
+}
+
+/// Build a program for `nozomi run`, unless an earlier run did. Gives the path
+/// of the program, which is in `work` when it can't be kept.
+pub fn build_to_run(path: &str, source: &str, work: &Path) -> Result<PathBuf, BuildError> {
+    let t = translate(path, source)?;
+    let place = kept::place(&print(&t.program, &t.sources, &HashSet::new()).source, &t.crates);
+    if kept::is_there(&place) {
+        return Ok(place);
+    }
+    let program = work.join("program");
+    build_translated(t, work, &program, false)?;
+    Ok(kept::keep(program, place))
+}
+
+fn build_translated(t: Translated, work: &Path, out: &Path, optimize: bool) -> Result<Built, BuildError> {
+    let Translated { program, sources, crates, file, warnings, .. } = t;
     let mut copied = HashSet::new();
     loop {
         let rust = print(&program, &sources, &copied);

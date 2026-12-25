@@ -275,7 +275,7 @@ fn output(out: std::io::Result<Output>) -> Result<String, String> {
     Err(text[start..].trim().to_string())
 }
 
-fn rustc_version() -> String {
+pub fn rustc_version() -> String {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| output(Command::new("rustc").arg("-V").output()).unwrap_or_default()).clone()
 }
