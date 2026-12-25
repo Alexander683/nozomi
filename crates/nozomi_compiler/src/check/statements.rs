@@ -74,8 +74,8 @@ impl<'a> Checker<'a> {
             | Stmt::Use { .. }
             | Stmt::Val(_) => {}
             Stmt::Assign { target, op, value, span } => {
-                self.check_race(target, &target.span);
                 let tt = self.place(target);
+                self.check_race(target, &target.span);
                 let vt = self.infer(value);
                 let tt = self.assigned(tt, *op, &vt, span);
                 if let Some(op) = op.filter(|_| self.is_rust(&tt)) {
@@ -107,6 +107,8 @@ impl<'a> Checker<'a> {
                 if *par {
                     self.is_parallel = true;
                     (self.par_depth, self.jumps) = (self.scopes.len(), Jumps::InPar);
+                    // Each thread runs the tasks of its items.
+                    self.ret.push(RetCtx { ret: Ty::Error, awaits: Awaits::Yes });
                 } else {
                     self.jumps = self.jumps.in_loop();
                 }
@@ -120,6 +122,9 @@ impl<'a> Checker<'a> {
                 let t = self.infer(body);
                 self.ignore(body, t);
                 self.scopes.pop();
+                if *par {
+                    self.ret.pop();
+                }
                 (self.par_depth, self.jumps, self.breaks) = outside;
             }
             Stmt::While { cond, body, .. } => {

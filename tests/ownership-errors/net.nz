@@ -1,8 +1,10 @@
-/// A socket stays on the thread that made it.
-let main () =
+/// A connection stays on the thread that made it. A listener doesn't (D127).
+let async main () =
   let listener = Net.listen "127.0.0.1:0" |> .unwrap
+  let stream = (await Net.connect listener.address).unwrap
   let count: u32 = 10
   par for i in 0..count
     print "#{i} #{listener.address}"
-  par for one in [listener]
+    print stream.address
+  par for one in [stream]
     print one.address

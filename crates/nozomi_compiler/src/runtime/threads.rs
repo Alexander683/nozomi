@@ -68,18 +68,28 @@ thread_local! {
 /// Run `f` on every item, on as many threads as the computer has cores.
 /// Each thread takes a piece, large at first and small towards the end, so
 /// that all of them finish together.
-pub fn par_for<W: Work>(mut work: W, f: impl Fn(W::Item) + Sync) {
-    let threads = cores().min(work.len());
-    if threads < 2 || WORKING.get() {
+pub fn par_for<W: Work>(work: W, f: impl Fn(W::Item) + Sync) {
+    if cores().min(work.len()) < 2 || WORKING.get() {
         return work.run(f);
     }
+    share_out(work, f, true)
+}
+/// The same for a body that runs tasks. This thread may have tasks of its own,
+/// so it only waits.
+pub fn par_for_with_tasks<W: Work>(work: W, f: impl Fn(W::Item) + Sync) {
+    if work.len() > 0 { share_out(work, f, false) }
+}
+fn share_out<W: Work>(work: W, f: impl Fn(W::Item) + Sync, helps: bool) {
+    let threads = cores().min(work.len());
     let work = Mutex::new(work);
     let next = || {
         let mut work: MutexGuard<W> = work.lock().unwrap();
         let n = work.len();
-        (n > 0).then(|| work.cut((n / (threads * 4)).max(1)))
+        // One that waits doesn't hold up the ones after it.
+        let most = if helps { n / (threads * 4) } else { 1 };
+        (n > 0).then(|| work.cut(most.max(1)))
     };
-    on_threads(threads, &|| {
+    on_threads(threads, helps, &|| {
         while let Some(piece) = next() {
             piece.run(&f);
         }
@@ -92,6 +102,12 @@ pub fn par_each<I: Send, T>(mut items: I, next: impl Fn(&mut I) -> Option<T> + S
         while let Some(item) = next(&mut items) { f(item) }
         return;
     }
+    share_out_each(items, next, f, true)
+}
+pub fn par_each_with_tasks<I: Send, T>(items: I, next: impl Fn(&mut I) -> Option<T> + Sync, f: impl Fn(T) + Sync) {
+    share_out_each(items, next, f, false)
+}
+fn share_out_each<I: Send, T>(items: I, next: impl Fn(&mut I) -> Option<T> + Sync, f: impl Fn(T) + Sync, helps: bool) {
     // `None` after the end: the iterator may not like to be asked again.
     let items = Mutex::new(Some(items));
     let take = |n: usize| {
@@ -106,18 +122,18 @@ pub fn par_each<I: Send, T>(mut items: I, next: impl Fn(&mut I) -> Option<T> + S
         }
         taken
     };
-    on_threads(cores(), &|| {
+    on_threads(cores(), helps, &|| {
         let mut n = 1;
         loop {
             let taken = take(n);
             if taken.is_empty() { break }
             taken.into_iter().for_each(&f);
-            n = (n * 2).min(64);
+            n = if helps { (n * 2).min(64) } else { 1 };
         }
     });
 }
 
-fn cores() -> usize {
+pub fn cores() -> usize {
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
@@ -140,17 +156,27 @@ static POOL: Mutex<Pool> = Mutex::new(Pool { job: None, wanted: 0, working: 0, t
 static NEW_JOB: Condvar = Condvar::new();
 static ALL_DONE: Condvar = Condvar::new();
 
-/// Run `job` on this thread and on `threads - 1` others. It returns when all of
-/// them have.
-fn on_threads(threads: usize, job: &(dyn Fn() + Sync)) {
+/// Run `job` on this many threads. This one is one of them if it `helps`. It
+/// returns when all of them have.
+fn on_threads(threads: usize, helps: bool, job: &(dyn Fn() + Sync)) {
     let mut pool = POOL.lock().unwrap();
     // Another thread's `par for` has the pool.
     let is_free = pool.job.is_none();
+    if !is_free && !helps {
+        drop(pool);
+        let job = || {
+            WORKING.set(true);
+            job()
+        };
+        let thread = || std::thread::Builder::new().stack_size(1 << 28);
+        return std::thread::scope(|all| (0..threads).for_each(|_| { let _ = thread().spawn_scoped(all, job); }));
+    }
+    let others = threads - helps as usize;
     if is_free {
         // SAFETY: this function returns only when no thread has the job.
         pool.job = Some(Job(unsafe { std::mem::transmute::<&(dyn Fn() + Sync), *const (dyn Fn() + Sync)>(job) }));
-        pool.wanted = threads - 1;
-        while pool.threads < threads - 1 {
+        pool.wanted = others;
+        while pool.threads < others {
             // If the system has no more threads, the others do the work.
             let started = std::thread::Builder::new().stack_size(1 << 28).spawn(work_for_ever);
             if started.is_err() { break }
@@ -158,14 +184,19 @@ fn on_threads(threads: usize, job: &(dyn Fn() + Sync)) {
         }
         NEW_JOB.notify_one();
     }
+    if !helps && pool.threads == 0 { trap("the system has no more threads", "a `par for`") }
     drop(pool);
-    WORKING.set(true);
-    job();
-    WORKING.set(false);
+    if helps {
+        WORKING.set(true);
+        job();
+        WORKING.set(false);
+    }
     if is_free {
         let mut pool = POOL.lock().unwrap();
+        if helps { pool.wanted = 0 }
+        // Without this thread, one of the others has to start.
+        while pool.working > 0 || !helps && pool.wanted == others { pool = ALL_DONE.wait(pool).unwrap() }
         pool.wanted = 0;
-        while pool.working > 0 { pool = ALL_DONE.wait(pool).unwrap() }
         pool.job = None;
     }
 }

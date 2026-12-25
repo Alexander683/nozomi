@@ -1,0 +1,4 @@
+4: error[lock-while-waiting]: a lock can't be held during an `await`
+32: error[move-out-of-borrow]: a `Mutex` can't hold borrowed values
+41: error[lock-while-waiting]: a lock can't be held during an `await`
+45: error[borrow-outlives-value]: this value doesn't live long enough for this borrow

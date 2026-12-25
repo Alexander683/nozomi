@@ -20,6 +20,7 @@ val connect : &String -> async Result<TcpStream, Error>
 /// Port 0 means any free port. `0.0.0.0` lets other computers connect too.
 val listen : &String -> Result<TcpListener, Error>
 
+/// A `par for` can use one on every core.
 struct TcpListener
 
 impl TcpListener

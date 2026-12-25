@@ -22,6 +22,7 @@ const LANES: &str = include_str!("runtime/lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
 const NET: &str = include_str!("runtime/net.rs");
 const TASKS: &str = include_str!("runtime/tasks.rs");
+const LOCKS: &str = include_str!("runtime/locks.rs");
 const SMALL_BLOCKS: &str = include_str!("runtime/small_blocks.rs");
 /// Not for debug builds, whose tools must see every block.
 const MEMORY: &str =
@@ -138,7 +139,7 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     let has_tasks = w.out.contains("nz::run(") || !w.async_calls.is_empty() || w.out.contains("nz::Fut<");
     w.out.push_str(RUNTIME);
     w.out.push_str(SMALL_BLOCKS);
-    if has_threads {
+    if has_threads || w.out.contains("nz::cores(") {
         w.out.push_str(THREADS);
     }
     let has_net = w.out.contains("nz::net_");
@@ -148,6 +149,9 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     }
     if has_net {
         w.out.push_str(NET);
+    }
+    if w.out.contains("nz::lock_") {
+        w.out.push_str(LOCKS);
     }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");
@@ -693,10 +697,11 @@ impl{args} nz::Show for {name}{args} {{
                 self.expr(value);
                 put!(self, ";\n");
                 let p = self.fresh("place_");
-                put!(self, "let {p} = &mut ");
+                // As in a hole of a text, the place may be behind a lock.
+                put!(self, "match &mut ");
                 self.place_mut(place);
                 let (before, between, after) = self.arith(*op, &place.ty, span, *fits);
-                put!(self, ";\n*{p} = {before}*{p}{between}{v}{after};\n");
+                put!(self, " {{ {p} => *{p} = {before}*{p}{between}{v}{after} }};\n");
             }
             Stmt::For { par: true, pat, iter, body } => self.par_for(pat, iter, body),
             Stmt::For { pat, iter, body, .. } => {
@@ -789,7 +794,9 @@ impl{args} nz::Show for {name}{args} {{
     /// The body becomes a closure that several threads call.
     fn par_for(&mut self, pat: &Pat, iter: &Iter, body: &Expr) {
         let v = self.fresh("item_");
-        put!(self, "nz::par_for(");
+        let waits = awaits(&mut body.clone());
+        let how = if waits { "_with_tasks" } else { "" };
+        put!(self, "nz::par_for{how}(");
         let start = self.out.len();
         let ty = match iter {
             Iter::Range(a, b, inclusive) => {
@@ -822,19 +829,20 @@ impl{args} nz::Show for {name}{args} {{
                 ty
             }
             Iter::User(x, next) => {
-                self.out.truncate(start - "for(".len());
-                put!(self, "each(");
+                self.out.truncate(start - format!("for{how}(").len());
+                put!(self, "each{how}(");
                 self.expr(x);
                 put!(self, ", {next}");
                 Ty::Unit
             }
             Iter::Rust(..) | Iter::Parts(..) => unreachable!("reported while lowering"),
         };
-        put!(self, ", |{v}| {{\n");
+        let (start, end) = if waits { ("nz::run(async ", ")") } else { ("", "") };
+        put!(self, ", |{v}| {start}{{\n");
         let (held, _) = held(&ty, &v);
         self.binds(pat, held, &v);
         self.expr(body);
-        put!(self, ";\n}});\n");
+        put!(self, ";\n}}{end});\n");
     }
 
     // ------------------------------------------------------------- patterns
@@ -1594,13 +1602,15 @@ impl{args} nz::Show for {name}{args} {{
             match p {
                 Part::Text(s) => put!(self, "text.push_str({s:?}); "),
                 Part::Hole(x, spec) => {
-                    put!(self, "{{ let v = ");
+                    // A `match` keeps what `v` is a part of until its end, such
+                    // as the guard of a lock.
+                    put!(self, "match ");
                     self.expr(x);
                     let show = |out: &str, debug: bool| {
                         format!("nz::Show::{}(v, {out})", if debug { "debug" } else { "display" })
                     };
                     let Some(spec) = spec else {
-                        put!(self, "; {}; }} ", show("text", false));
+                        put!(self, " {{ v => {} }} ", show("text", false));
                         continue;
                     };
                     let s = parse_spec(spec).expect("checked while lowering");
@@ -1612,7 +1622,7 @@ impl{args} nz::Show for {name}{args} {{
                         (None, Some(p)) => format!("out.push_str(&format!(\"{{:.{p}}}\", *v))"),
                         _ => show("out", false),
                     };
-                    put!(self, "; nz::pad(text, {align:?}, {}, |out| {body}); }} ", s.width);
+                    put!(self, " {{ v => nz::pad(text, {align:?}, {}, |out| {body}) }} ", s.width);
                 }
             }
         }
@@ -1745,6 +1755,12 @@ impl{args} nz::Show for {name}{args} {{
 }
 
 /// The functions that are called in `e`.
+/// Does it wait for something?
+fn awaits(e: &mut Expr) -> bool {
+    let mut found = matches!(e.kind, Kind::Await(_));
+    e.parts(&mut |x| found = found || awaits(x));
+    found
+}
 fn called(e: &mut Expr, all: &mut HashSet<String>) {
     if let Kind::Call(name, _) = &e.kind {
         all.insert(name.clone());

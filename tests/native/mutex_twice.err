@@ -1,0 +1,1 @@
+this thread has the lock already, so it would wait forever

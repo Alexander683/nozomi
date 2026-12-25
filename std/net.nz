@@ -1,11 +1,12 @@
+/// Not a pointer to a socket, because every core can use it.
 struct TcpListener
-  socket: *mut u8
+  number: usize
 
 struct TcpStream
   socket: *mut u8
 
 impl Drop for TcpListener
-  let drop &mut self = Intrinsics.net_close self.socket
+  let drop &mut self = Intrinsics.net_stop_listening self.number
 
 impl Drop for TcpStream
   let drop &mut self = Intrinsics.net_close self.socket
@@ -38,15 +39,15 @@ let async connect address =
   if socket.is_null then Err problem else Ok TcpStream { socket }
 
 let listen address =
-  let socket = Intrinsics.net_listen address
-  if socket.is_null then Err problem else Ok TcpListener { socket }
+  let number = Intrinsics.net_listen address
+  if number == 0 then Err problem else Ok TcpListener { number }
 
 impl TcpListener
   let async accept &self =
-    let socket = await Intrinsics.net_accept self.socket
+    let socket = await Intrinsics.net_accept self.number
     if socket.is_null then Err problem else Ok TcpStream { socket }
 
-  let address &self = Intrinsics.net_address self.socket
+  let address &self = Intrinsics.net_listener_address self.number
 
 impl TcpStream
   let async read &self (buffer: &mut Vector<u8>) =

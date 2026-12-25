@@ -12,7 +12,9 @@ const READ: usize = 0;
 const WRITE: usize = 1;
 
 pub struct Socket {
-    file: OwnedFd,
+    file: ManuallyDrop<OwnedFd>,
+    /// The file of a listener belongs to its `Listener`.
+    closes: bool,
     /// The one at the other end.
     peer: Option<SocketAddr>,
     ends: [End; 2],
@@ -26,12 +28,25 @@ struct End {
     waiting: RefCell<Vec<Rc<Task>>>,
 }
 
+impl Drop for Socket {
+    fn drop(&mut self) {
+        if self.closes {
+            // SAFETY: nothing uses it after this.
+            unsafe { ManuallyDrop::drop(&mut self.file) }
+        }
+    }
+}
+
 impl Socket {
     /// The system tells about it until its file is closed. It stays at one
     /// place until then.
     fn new(file: OwnedFd, peer: Option<SocketAddr>, is_ready: bool) -> io::Result<Rc<Socket>> {
+        Socket::watched(file, true, peer, is_ready)
+    }
+    fn watched(file: OwnedFd, closes: bool, peer: Option<SocketAddr>, is_ready: bool) -> io::Result<Rc<Socket>> {
+        let file = ManuallyDrop::new(file);
         let end = || End { is_ready: Cell::new(is_ready), is_over: Cell::new(false), waiting: RefCell::default() };
-        let socket = Rc::new(Socket { file, peer, ends: [end(), end()] });
+        let socket = Rc::new(Socket { file, closes, peer, ends: [end(), end()] });
         EVENTS.with(|events| events.watch(&socket))?;
         HERE.with(|h| h.look.set(Some(|time| EVENTS.with(|events| events.look(time)))));
         Ok(socket)
@@ -44,7 +59,6 @@ impl Socket {
         Socket::new(stream.into(), peer, is_ready)
     }
     fn stream(&self) -> ManuallyDrop<TcpStream> { ManuallyDrop::new(unsafe { FromRawFd::from_raw_fd(self.file.as_raw_fd()) }) }
-    fn listener(&self) -> ManuallyDrop<TcpListener> { ManuallyDrop::new(unsafe { FromRawFd::from_raw_fd(self.file.as_raw_fd()) }) }
 
     fn event(&self, side: usize, is_over: bool) {
         let end = &self.ends[side];
@@ -132,18 +146,46 @@ pub fn net_message() -> String { PROBLEM.with(|p| p.borrow().1.clone().into()) }
 
 // ---- what `std/net.nz` calls
 
-pub fn net_listen(address: &String) -> *mut u8 {
+/// All cores can share a listener (D127). Each of them has a `Socket` for it,
+/// from the first time it accepts.
+struct Listener { socket: TcpListener, number: usize }
+thread_local! { static LISTENERS: RefCell<Vec<(usize, Rc<Socket>)>> = const { RefCell::new(Vec::new()) }; }
+
+/// `std/net.nz` has it as a number, which is where it is in memory.
+fn listener(at: usize) -> &'static Listener { unsafe { &*(at as *const Listener) } }
+pub fn net_listen(address: &String) -> usize {
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let make = || {
-        let listener = TcpListener::bind(&**address)?;
-        listener.set_nonblocking(true)?;
-        Socket::new(listener.into(), None, true)
+        let socket = TcpListener::bind(&**address)?;
+        socket.set_nonblocking(true)?;
+        let number = MADE.fetch_add(1, Order::Relaxed);
+        Ok(Box::into_raw(Box::new(Listener { socket, number })) as usize)
     };
-    given(make().map_err(|e| of_address(address, e)))
+    or_problem(make().map_err(|e| of_address(address, e)), 0)
 }
-pub async fn net_accept(listener: *mut u8) -> *mut u8 {
-    let from = socket(listener);
+pub fn net_listener_address(at: usize) -> String { shown(listener(at).socket.local_addr().ok()) }
+pub fn net_stop_listening(at: usize) {
+    let listener = unsafe { Box::from_raw(at as *mut Listener) };
+    LISTENERS.with(|all| all.borrow_mut().retain(|l| l.0 != listener.number));
+}
+fn here(listener: &Listener) -> io::Result<Rc<Socket>> {
+    LISTENERS.with(|all| {
+        if let Some((_, socket)) = all.borrow().iter().find(|l| l.0 == listener.number) {
+            return Ok(socket.clone());
+        }
+        let file = unsafe { OwnedFd::from_raw_fd(listener.socket.as_raw_fd()) };
+        let socket = Socket::watched(file, false, None, true)?;
+        all.borrow_mut().push((listener.number, socket.clone()));
+        Ok(socket)
+    })
+}
+pub async fn net_accept(at: usize) -> *mut u8 {
+    let from = match here(listener(at)) {
+        Ok(from) => from,
+        Err(e) => return given(Err(e.into())),
+    };
     let accepted = from.attempt(READ, || {
-        let (stream, peer) = from.listener().accept()?;
+        let (stream, peer) = listener(at).socket.accept()?;
         Socket::of_stream(stream, Some(peer), true)
     });
     given(accepted.await)

@@ -5,7 +5,6 @@ error[annotation-needed]: the type of this number isn't known
 error[type-mismatch]: there is nothing to await: this is a `usize`
 error[await-outside-async]: a `fun` can't `await`
 error[annotation-needed]: the type of this number isn't known
-error[await-outside-async]: a `par for` can't `await`
 error[type-mismatch]: a task in this scope can fail with a `Stopped`, and the scope doesn't say so
 error[type-mismatch]: `try` needs a Result or an Option, found `async Result<(), Stopped>`
 error[type-mismatch]: expected `Result<(), Stopped>`, found `async ()`

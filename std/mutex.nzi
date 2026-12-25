@@ -1,0 +1,14 @@
+/// A value that several threads may change, one at a time. It can't hold borrows.
+
+struct Mutex<T>
+
+impl Mutex<T>
+  val new : T -> Mutex<T>
+  /// Waits until no other thread has the lock.
+  val lock : &self -> Guard<T>
+
+/// Has the lock until it goes out of scope.
+struct Guard<T>
+
+impl Guard<T>
+  val value : &mut self -> &mut T
