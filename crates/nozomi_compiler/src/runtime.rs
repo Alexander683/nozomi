@@ -750,9 +750,17 @@ pub fn drop<T>(_: T) {}
 
 pub fn string_lower(s: &String) -> String { s.to_lowercase().into() }
 pub fn string_upper(s: &String) -> String { s.to_uppercase().into() }
+#[inline]
 pub fn string_parse<T: std::str::FromStr>(s: &String) -> Result<T, String> {
-    s.trim().parse().map_err(|_| format!("`{}` is not a number", &**s).into())
+    // Looking for spaces takes longer than reading the number, so only when an
+    // end isn't a visible ASCII character.
+    let may_be_space = |end: Option<&u8>| end.is_some_and(|b| !b.is_ascii_graphic());
+    let bytes = s.as_bytes();
+    let number = if may_be_space(bytes.first()) || may_be_space(bytes.last()) { s.trim() } else { s };
+    number.parse().map_err(|_| not_a_number(s))
 }
+#[cold]
+fn not_a_number(s: &str) -> String { format!("`{s}` is not a number").into() }
 
 pub fn char_is_digit(c: char) -> bool { c.is_ascii_digit() }
 pub fn char_is_alphabetic(c: char) -> bool { c.is_alphabetic() }
