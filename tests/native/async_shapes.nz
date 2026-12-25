@@ -1,0 +1,86 @@
+trait Source
+  val fetch : &self -> u32 -> async String
+
+struct Site
+  name: String
+  hits: u32
+
+impl Source for Site
+  let async fetch &self page =
+    _ = await Time.sleep (millis 2)
+    "#{self.name}/#{page}"
+
+impl Site
+  let async visit &mut self =
+    _ = await Time.sleep (millis 1)
+    self.hits += 1
+    self.hits
+
+let async first_two<S: Source> (s: &S) =
+  let (a, b) = await join (s.fetch 1) (s.fetch 2)
+  "#{a} #{b}"
+
+let async twice (work: async u32) =
+  let n = await work
+  n * 2
+
+let async retry (make: u32 -> async Result<u32, String>) : Result<u32, String> =
+  for i in 0..3
+    match await make i with
+      | Ok n -> return Ok n
+      | Err e -> print "again: #{e}"
+  Err "gave up"
+
+let async flaky (n: u32) : Result<u32, String> =
+  if n < 2 then Err "try #{n}" else Ok (n * 100)
+
+let async length (text: &String) =
+  _ = await Time.sleep (millis 1)
+  text.len
+
+let mut site = Site { name: "home", hits: 0 }
+print (await first_two site)
+print (await site.visit)
+print (await twice site.visit)
+match await retry flaky with
+  | Ok n -> print n
+  | Err e -> print e
+match await retry (fun n -> flaky (n + 1)) with
+  | Ok n -> print n
+  | Err e -> print e
+let pages = ["one", "three", "fifteen"]
+print "#{await join_all (pages.map length):?}"
+
+// A `fun` that makes futures: they keep what it made.
+let async shout text =
+  _ = await Time.sleep (millis 1)
+  "#{text}!"
+
+let async pair a b =
+  _ = await Time.sleep (millis 1)
+  "#{a}+#{b}"
+
+let end = "end".clone
+let futures = pages.map fun page ->
+  let loud = page.upper
+  pair loud end
+print "#{await join_all futures:?}"
+print "#{await join_all (pages.map shout):?}"
+let make = fun () -> shout "made".clone
+print (await make ())
+print "#{await join_all (["x", "y"].map shout):?}"
+
+let double (n: u32) : async u32 = twice (site_hits n)
+let async site_hits n = n
+print (await double 21)
+
+await Task.scope fun tasks ->
+  for page in &pages
+    tasks.spawn (Task.scope fun inner ->
+      for i in 0..2
+        inner.spawn (say page i))
+print "end"
+
+let async say (page: &String) (i: u64) =
+  _ = await Time.sleep (millis (100 * i))
+  print "#{page} #{i}"

@@ -142,6 +142,9 @@ struct Builder<'a> {
     at: usize,
     scopes: Vec<Scope>,
     loops: Vec<Loop>,
+    /// The parameters whose tasks go on when the function returns. The body of
+    /// a `Task.scope` has its own as a parameter, and waits for them.
+    tasks: Vec<usize>,
     /// Does a value without a name, made here, live as long as the variable
     /// it is for? As in `let r = &make x`.
     lasts: bool,
@@ -171,6 +174,7 @@ fn build_as<'a>(p: &'a Program, f: &'a Function, is_open: bool) -> Graph {
         at: 0,
         scopes: Vec::new(),
         loops: Vec::new(),
+        tasks: Vec::new(),
         lasts: false,
         is_open,
         origins: Vec::new(),
@@ -222,7 +226,7 @@ impl Builder<'_> {
     }
     fn holds_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
         match ty {
-            Ty::Ref(_) | Ty::RefMut(_) | Ty::Fn(..) => true,
+            Ty::Ref(_) | Ty::RefMut(_) | Ty::Fn(..) | Ty::Future(_) | Ty::Tasks(_) => true,
             Ty::Vector(t) | Ty::Option(t) => self.holds_in(t, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
@@ -242,10 +246,34 @@ impl Builder<'_> {
         }
     }
 
+    /// Can something of this type spawn tasks?
+    fn spawns(&self, ty: &Ty) -> bool {
+        self.spawns_in(ty, &mut Vec::new())
+    }
+    fn spawns_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match ty.strip() {
+            Ty::Tasks(_) => true,
+            Ty::Vector(t) | Ty::Option(t) => self.spawns_in(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.spawns_in(a, seen) || self.spawns_in(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.spawns_in(t, seen)),
+            ty @ Ty::Named(..) if !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let fields: Vec<&Field> = match self.types.get(ty).map(|t| &t.kind) {
+                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
+                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
+                    None => return false,
+                };
+                fields.iter().any(|f| self.spawns_in(&f.ty, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// Does using a value of this type as a whole move it?
     fn is_moved(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Str | Ty::Vector(_) | Ty::Map(..) | Ty::RefMut(_) | Ty::Error | Ty::Atomic(_) => true,
+            Ty::Future(_) | Ty::Tasks(_) => true,
             Ty::Option(t) => self.is_moved(t),
             Ty::Result(a, b) => self.is_moved(a) || self.is_moved(b),
             Ty::Tuple(ts) => ts.iter().any(|t| self.is_moved(t)),
@@ -331,11 +359,15 @@ impl Builder<'_> {
         let is_open = std::mem::take(&mut self.is_open);
         for (i, (name, ty)) in params.iter().enumerate() {
             let local = self.declare(name, ty, &body.span);
+            if self.spawns(ty) {
+                self.tasks.push(local);
+            }
             if is_open && self.holds(ty) {
                 self.origin(i, local, ty, &body.span);
             }
         }
         let result = self.tail(body);
+        self.wait_for_tasks();
         self.give_back(result, &last(body).span);
         self.then(Act::Nothing, &body.span);
         self.scopes.pop();
@@ -358,6 +390,11 @@ impl Builder<'_> {
                 borrow(param, value, matches!(ty, Ty::RefMut(_)));
             }
             _ => borrow(param, inside, false),
+        }
+    }
+    fn wait_for_tasks(&mut self) {
+        for tasks in self.tasks.clone() {
+            self.then(Act::Use(tasks), &(0..0));
         }
     }
     fn give_back(&mut self, result: Option<usize>, span: &Span) {
@@ -423,11 +460,30 @@ impl Builder<'_> {
                 let values: Vec<_> = xs.iter().map(|x| self.value(x)).collect();
                 self.use_all(&values, span);
                 self.use_all(&[f], span);
-                let same = self.not_functions(xs, &values).into_iter().map(|v| From::Same(v.1)).collect();
+                let mut same: Vec<_> = self.not_functions(xs, &values).into_iter().map(|v| From::Same(v.1)).collect();
+                if matches!(e.ty, Ty::Future(_)) {
+                    // It runs later, with what the function has captured.
+                    same.extend(values.iter().chain([&f]).flatten().map(|v| From::Same(*v)));
+                }
                 self.holds(&e.ty).then(|| self.held(same, span))
             }
             Kind::Std(name, xs) => self.std(name, xs, e),
             Kind::Closure { params, body, moves } => Some(self.closure(params, body, *moves, span)),
+            Kind::Await(x) => match &x.kind {
+                Kind::Call(name, xs) => self.call(name, xs, e),
+                _ => {
+                    let value = self.value(x);
+                    self.use_all(&[value], span);
+                    let from = value.map(From::Same).into_iter().collect();
+                    self.holds(&e.ty).then(|| self.held(from, span))
+                }
+            },
+            Kind::Scope(name, body) => {
+                let Ty::Future(result) = &e.ty else { unreachable!() };
+                let error = if let Ty::Result(_, e) = &**result { e.clone() } else { Box::new(Ty::Unit) };
+                Some(self.closure(&[(name.clone(), Ty::Tasks(error))], body, false, span))
+            }
+            Kind::Keeping(values, _) => self.parts(values.iter().map(|v| &v.1), e, false),
             Kind::Tuple(xs) | Kind::Variant(_, xs) => self.parts(xs.iter(), e, lasts),
             Kind::Vector(xs) => self.parts(xs.iter(), e, false),
             Kind::Struct(fields) => self.parts(fields.iter().map(|f| &f.1), e, lasts),
@@ -468,6 +524,11 @@ impl Builder<'_> {
             }),
             Kind::Return(x) => {
                 let value = self.tail(x);
+                if !self.tasks.is_empty() {
+                    // What the tasks borrow has to be there until they end.
+                    self.leave(1);
+                    self.wait_for_tasks();
+                }
                 self.give_back(value, &last(x).span);
                 self.stop();
                 None
@@ -639,6 +700,9 @@ impl Builder<'_> {
                 return None;
             }
             let from = match f.map(|f| &f.lending.returned) {
+                _ if matches!(e.ty, Ty::Future(_)) && f.is_some_and(|f| f.is_async) => {
+                    values.iter().flatten().map(|v| From::Same(*v)).collect()
+                }
                 Some(returned) if !returned.is_empty() => returned.iter().filter_map(lent).collect(),
                 _ if is_generic => given.iter().map(|(x, v)| inside(x, *v)).collect(),
                 _ => given.iter().map(|(_, v)| From::Same(*v)).collect(),
@@ -667,6 +731,9 @@ impl Builder<'_> {
             let given = b.not_functions(xs, &values);
             if matches!(name, "vector.insert" | "vector.append" | "replace") {
                 b.store(xs, &values, |_| name == "vector.append", &e.span);
+            }
+            if name.starts_with("tasks.") {
+                b.store(xs, &values, |_| false, &e.span);
             }
             if let ("steps.next", [walk, Expr { kind: Kind::Closure { body, .. }, .. }]) = (name, xs) {
                 b.check_items(&walk.ty, body, &e.span);
@@ -721,14 +788,24 @@ impl Builder<'_> {
         let nodes = std::mem::take(&mut self.nodes);
         let scopes = std::mem::take(&mut self.scopes);
         let loops = std::mem::take(&mut self.loops);
+        let tasks = std::mem::take(&mut self.tasks);
         self.body(params, body);
         let inner = std::mem::replace(&mut self.nodes, nodes);
         self.scopes = scopes;
         self.loops = loops;
+        self.tasks = tasks;
         self.at = at;
 
         let to = self.held(vec![], span);
         for (how, place, span) in captures(&inner, first, moves) {
+            if self.spawns(&self.locals[place.local].ty) {
+                // What it spawns could borrow from the function itself.
+                let message = "a `fun` or an inner scope can't use the tasks of the scope around it";
+                self.errors.push(CheckError {
+                    help: Some("spawn them in a loop, or in the scope itself".into()),
+                    ..CheckError::new("unsupported", &span, message)
+                });
+            }
             let holds = self.locals[place.local].holds;
             let is_taken = how == How::Take || moves && self.type_of(&place).is_some_and(|t| self.is_moved(&t));
             if holds && (is_taken || moves) {
@@ -928,7 +1005,13 @@ impl Builder<'_> {
             self.go_to(exit);
         }
         self.loops.push(Loop { head, exit, scopes: self.scopes.len() });
-        self.scope(false, body);
+        self.scope(false, |b| {
+            // Tasks go on while the loop runs, even if it never ends.
+            let all = b.scopes.iter().flat_map(|s| &s.locals).copied();
+            let tasks: Vec<usize> = all.filter(|l| b.spawns(&b.locals[*l].ty)).collect();
+            tasks.into_iter().for_each(|l| b.then(Act::Use(l), &(0..0)));
+            body(b)
+        });
         self.go_to(head);
         self.loops.pop();
         self.at = exit;

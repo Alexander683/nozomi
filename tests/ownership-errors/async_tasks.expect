@@ -1,0 +1,12 @@
+7: error[borrow-outlives-value]: `text` doesn't live long enough for this borrow
+12: error[borrow-outlives-value]: `own` doesn't live long enough for this borrow
+28: error[use-after-move]: `name` was moved, so it can't be used here
+35: error[borrow-outlives-value]: `name` doesn't live long enough for this borrow
+44: error[borrow-conflict]: `all` is still borrowed, so it can't be changed or moved here
+50: error[borrow-outlives-value]: `text` doesn't live long enough for this borrow
+55: error[borrow-outlives-value]: `text` doesn't live long enough for this borrow
+65: error[borrow-outlives-value]: `own` doesn't live long enough for this borrow
+74: error[borrow-conflict]: `n` is still borrowed, so it can't be changed or moved here
+79: error[borrow-outlives-value]: `name` doesn't live long enough for this borrow
+84: error[unsupported]: a `fun` or an inner scope can't use the tasks of the scope around it
+86: error[unsupported]: a `fun` or an inner scope can't use the tasks of the scope around it

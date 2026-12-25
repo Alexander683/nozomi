@@ -35,9 +35,9 @@ impl<'a> Lowerer<'a> {
                 self.unsupported(span, "a tagged string");
                 unit(span)
             }
-            ExprKind::Await(_) => {
-                self.unsupported(span, "`await`");
-                unit(span)
+            ExprKind::Await(x) => {
+                let x = self.expr(x, None);
+                self.awaited(x, span)
             }
             ExprKind::Name(_) | ExprKind::Variant(_) | ExprKind::Field(..) => self.apply(e, vec![], None, e, want),
             ExprKind::Call(f, args) => {
@@ -410,9 +410,13 @@ impl<'a> Lowerer<'a> {
     pub(super) fn binary(&mut self, op: BinOp, a: E<'a>, b: E<'a>, e: E<'a>, want: Option<&Ty>) -> Expr {
         let span = &e.span;
         if op == BinOp::Pipe {
-            let (step, label) = match &b.kind {
+            let (awaiting, label) = match &b.kind {
                 ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
                 _ => (b, None),
+            };
+            let (step, awaits) = match &awaiting.kind {
+                ExprKind::Await(step) => (&**step, true),
+                _ => (awaiting, false),
             };
             // `x |> f a` is `f x a` (D149).
             let (f, mut args): (E<'a>, Args<'a>) = match &step.kind {
@@ -420,12 +424,17 @@ impl<'a> Lowerer<'a> {
                 _ => (step, vec![]),
             };
             args.insert(0, (None, Arg::Ast(a)));
+            let mut r = match (awaits, label) {
+                (true, _) => self.apply(f, args, None, step, None),
+                (false, Some(_)) => self.apply(f, args, None, b, None),
+                (false, None) => self.apply(f, args, None, e, want),
+            };
+            if awaits {
+                r = self.awaited(r, span);
+            }
             return match label {
-                Some(l) => {
-                    let r = self.apply(f, args, None, b, None);
-                    self.try_(r, l, span)
-                }
-                None => self.apply(f, args, None, e, want),
+                Some(l) => self.try_(r, l, span),
+                None => r,
             };
         }
         if matches!(op, BinOp::Shr | BinOp::Compose) && matches!(self.type_of(e), Ty::Fn(..)) {
@@ -575,6 +584,7 @@ impl<'a> Lowerer<'a> {
             self.unsupported(&e.span, "a function value that takes a function");
             return unit(&e.span);
         }
+        let before = number(&self.fresh("fun"));
         let names: Vec<(String, Ty)> = ps.into_iter().map(|t| (self.fresh("arg"), t)).collect();
         self.cx.ret.push((*ret).clone());
         let b = self.scoped(|l| {
@@ -583,7 +593,12 @@ impl<'a> Lowerer<'a> {
             }
             let args = names.iter().map(|(n, _)| l.local(n, &e.span)).collect();
             let b = body(l, args, &ret);
-            l.own_as(b, &ret)
+            let b = l.own_as(b, &ret);
+            if matches!(*ret, Ty::Future(_)) {
+                l.kept(b, Some(before))
+            } else {
+                b
+            }
         });
         self.cx.ret.pop();
         ex(Kind::Closure { params: names, body: bx(b), moves: false }, want, &e.span)

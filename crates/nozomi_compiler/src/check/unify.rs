@@ -163,6 +163,7 @@ impl<'a> Checker<'a> {
             let (es, fs) = (self.show(&e), self.show(&f));
             let (inside_e, inside_f) = (self.wraps(&e), self.wraps(&f));
             let has_items = self.has_items(&f);
+            let is_awaited_late = matches!(&f, Ty::Con(n, args) if n == ASYNC && self.could_be(&args[0], &e));
             let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
             err.label = Some(format!("this is a `{fs}`"));
             if is_dyn(&es) && !is_dyn(&fs) {
@@ -173,6 +174,8 @@ impl<'a> Checker<'a> {
                 err.help = Some(format!("the `{es}` in it is `.value`"));
             } else if es.starts_with("Vector<") && has_items {
                 err.help = Some("`.collect` makes a Vector of its items".into());
+            } else if is_awaited_late {
+                err.help = Some("`await` it first".into());
             }
             if let Some(o) = origin {
                 if o != *span {
@@ -234,6 +237,7 @@ impl<'a> Checker<'a> {
                 Kind::Any => "_".into(),
             },
             Ty::Con(n, args) if n == "Option" && args.len() == 1 => format!("{}?", self.show(&args[0])),
+            Ty::Con(n, args) if n == ASYNC => format!("async {}", self.show(&args[0])),
             Ty::Con(n, args) if n == "MutPtr" => format!("*mut {}", self.show(&args[0])),
             Ty::Con(n, args) if n == "ConstPtr" => format!("*const {}", self.show(&args[0])),
             Ty::Con(n, args) if args.is_empty() => written_name(&n).to_string(),
@@ -485,6 +489,10 @@ impl<'a> Checker<'a> {
                 Deferred::Convert { from, to, .. } => {
                     self.free_vars(from, &mut locked);
                     self.free_vars(to, &mut locked);
+                }
+                Deferred::Spawn { child: a, error: b, .. } | Deferred::Scope { result: a, error: b, .. } => {
+                    self.free_vars(a, &mut locked);
+                    self.free_vars(b, &mut locked);
                 }
                 Deferred::Impl { ty, .. } => self.free_vars(ty, &mut locked),
                 Deferred::Variant { ty, payload, .. } => {

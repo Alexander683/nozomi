@@ -80,6 +80,7 @@ fn methods(name: &str, traits: &HashMap<&str, &TraitDef>) -> Result<Vec<ValDef>,
                     None => "has no `self`",
                     Some(Receiver::Value) => "takes its `self` by value",
                     _ if !v.bounds.is_empty() => "has type parameters",
+                    _ if v.ret.is_async() => "is `async`",
                     _ if types.into_iter().any(has_self) => "has another `Self` in its type",
                     _ => {
                         vals.push(v.clone());
@@ -119,6 +120,7 @@ fn stub(v: &ValDef) -> FnDef {
     });
     FnDef {
         is_unsafe: v.is_unsafe,
+        is_async: false,
         name: v.name.clone(),
         generics: vec![],
         receiver: v.receiver,

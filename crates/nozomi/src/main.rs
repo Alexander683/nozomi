@@ -300,7 +300,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
         report::count(type_errors.len());
         return ExitCode::FAILURE;
     }
-    if crates.is_used() || facts.is_parallel || nozomi_compiler::must_build::must_build(&file) {
+    if crates.is_used() || facts.is_parallel || facts.is_async || nozomi_compiler::must_build::must_build(&file) {
         return run_built(path, &source, &args[2..]);
     }
     match nozomi_compiler::build::check_to_run(path, &source) {

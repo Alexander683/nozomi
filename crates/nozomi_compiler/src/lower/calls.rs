@@ -67,7 +67,10 @@ impl<'a> Lowerer<'a> {
             args.push((None, Arg::Core(self.local(n, &span))));
         }
         let b = self.call_value(f, args, &span);
-        let b = self.own_as(b, ret);
+        let mut b = self.own_as(b, ret);
+        if let (Ty::Future(_), Some((first, _))) = (ret, names.first()) {
+            b = self.kept(b, number(first).checked_sub(1));
+        }
         ex(Kind::Closure { params: names, body: bx(b), moves: false }, want.clone(), &span)
     }
     pub(super) fn arg_as(&mut self, a: &Arg<'a>, want: &Ty) -> Expr {
@@ -184,6 +187,10 @@ impl<'a> Lowerer<'a> {
                         let x = self.arg(&args[0].1, None);
                         let x = self.take(x);
                         ex(Kind::Std("drop", vec![x]), Ty::Unit, span)
+                    }
+                    "within" | "join" | "join_all" | "try_join" | "race" if !args.is_empty() => {
+                        let t = result(self);
+                        self.together(n, args, t, span)
                     }
                     _ => self.function_value(f, want),
                 }
@@ -462,6 +469,7 @@ impl<'a> Lowerer<'a> {
             ("String", "new") => return std(Kind::Str(String::new())),
             ("Ptr", "null_mut") => return std(Kind::Std("ptr.null_mut", vec![])),
             ("Ptr", "null") => return std(Kind::Std("ptr.null", vec![])),
+            ("Intrinsics", "now") => return std(Kind::Std("time.now", vec![])),
             ("Intrinsics", "entropy") => return std(Kind::Std("entropy", vec![])),
             ("Io", "read_line") => return std(Kind::Std("io.read_line", vec![])),
             ("Io", "read_all") => return std(Kind::Std("io.read_all", vec![])),
@@ -484,6 +492,11 @@ impl<'a> Lowerer<'a> {
                     let x = self.borrow(x);
                     std(Kind::Std("ptr.from_ref", vec![x]))
                 }
+            }
+            ("Task", "scope") => self.task_scope(&args[0].1, ty, span),
+            ("Intrinsics", "sleep") => {
+                let nanos = self.arg_as(&args[0].1, &Ty::Int("u64"));
+                std(Kind::Std("time.sleep", vec![nanos]))
             }
             ("Intrinsics", "alloc") => {
                 let n = self.arg_as(&args[0].1, &usize_);

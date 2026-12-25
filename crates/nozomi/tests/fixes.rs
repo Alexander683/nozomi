@@ -92,6 +92,27 @@ fn fix_translates_habits_from_other_languages() {
     assert_eq!(out, "1\n2\n3\n2 0.0\n31.0\n1.0 1\n", "{err}");
 }
 
+/// `load("a").await`
+#[test]
+fn fix_puts_await_first() {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/");
+    let path = file("await", &std::fs::read_to_string(format!("{tests}async_habits.nz")).unwrap());
+    let (is_good, _, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+    let expected = "\
+let async load name =
+  _ = await Time.sleep (millis 1)
+  \"#{name}!\"
+
+let text = await load \"x\"
+print (await load \"y\")
+print (await load \"z\").upper
+let later = load text
+print (await later)
+";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+}
+
 #[test]
 fn an_unknown_method_gives_a_hint() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/unknown_methods.nz");

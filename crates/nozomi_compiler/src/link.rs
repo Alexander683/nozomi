@@ -23,7 +23,7 @@ use crate::check::CheckError;
 use crate::dyn_traits;
 use crate::fix::{Applies, Edit, Fix};
 use crate::rust_crates::{is_number, Crates, Found, Importer, INDEX, INDEX_MUT, NEG, NOT};
-use nozomi_syntax::lexer::{lex, Keyword, TokenKind};
+use nozomi_syntax::lexer::{lex, TokenKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -33,12 +33,15 @@ const STD: &[(&str, bool, &str, &str)] = &[
     ("Json", true, include_str!("../../../std/json.nz"), include_str!("../../../std/json.nzi")),
     ("Math", true, include_str!("../../../std/math.nz"), include_str!("../../../std/math.nzi")),
     ("Random", true, include_str!("../../../std/random.nz"), include_str!("../../../std/random.nzi")),
+    ("Time", true, include_str!("../../../std/time.nz"), include_str!("../../../std/time.nzi")),
     ("List", true, include_str!("../../../std/list.nz"), include_str!("../../../std/list.nzi")),
     ("Block", false, include_str!("../../../std/block.nz"), include_str!("../../../std/block.nzi")),
     ("Deque", false, include_str!("../../../std/deque.nz"), include_str!("../../../std/deque.nzi")),
     ("Heap", false, include_str!("../../../std/heap.nz"), include_str!("../../../std/heap.nzi")),
     ("SortedMap", false, include_str!("../../../std/sorted_map.nz"), include_str!("../../../std/sorted_map.nzi")),
 ];
+/// The names of library modules that need no module before them (D289).
+const STD_NAMES: &[(&str, &str)] = &[("secs", "Time"), ("millis", "Time"), ("Duration", "Time"), ("Stopped", "Time")];
 /// Methods the standard library adds to the built-in types. A file is read
 /// when the program uses the name of one of its methods.
 const STD_METHODS: &[(&str, &str)] = &[
@@ -365,10 +368,10 @@ impl Linker {
     }
 
     /// What the parser reads and leaves out: `'a`, which nothing in a program
-    /// needs, and `async`.
+    /// needs.
     fn left_out(&mut self, part: Span) {
         let text = &self.sources.text[part.clone()];
-        if !text.contains('\'') && !text.contains("async") {
+        if !text.contains('\'') {
             return;
         }
         for t in lex(text).tokens {
@@ -377,8 +380,6 @@ impl Linker {
                 let message = format!("leave out `{}`: Nozomi has no lifetimes", self.sources.text(&span));
                 let help = "the compiler finds out what a borrow points into".to_string();
                 self.error("syntax", &span, message, Some(help));
-            } else if t.kind == TokenKind::Keyword(Keyword::Async) {
-                self.error("unsupported", &span, "`async` isn't supported yet".into(), None);
             }
         }
     }
@@ -552,11 +553,8 @@ impl Linker {
 
     /// A `val` line that the parser skipped.
     fn unread_val(&mut self, span: &Span) {
-        // `left_out` has an error for `async`.
-        if !self.sources.text(span).contains("async ") {
-            let help = "it looks like `val name : &self -> u32 -> ~label:bool -> String`".to_string();
-            self.error("syntax", span, "this `val` line can't be read".into(), Some(help));
-        }
+        let help = "it looks like `val name : &self -> u32 -> ~label:bool -> String`".to_string();
+        self.error("syntax", span, "this `val` line can't be read".into(), Some(help));
     }
 
     fn not_in_interface(&mut self, item: &Stmt, source: &str) {
@@ -627,14 +625,20 @@ impl Linker {
         }
         let unit = matches!(&v.params[..], [ValParam { label: None, ty: Type::Tuple(t), .. }] if t.is_empty());
         let params = if unit { Vec::new() } else { v.params };
+        // An ordinary function can also give a future.
+        let (ret, is_async) = match v.ret {
+            Type::Path { segments, mut args } if def.is_async && segments == [ASYNC] => (args.remove(0), true),
+            ret => (ret, false),
+        };
         let same = v.receiver == def.receiver
             && v.is_unsafe == def.is_unsafe
+            && is_async == def.is_async
             && unit == (def.unit_param && def.params.is_empty())
             && params.iter().map(|p| &p.label).eq(def.params.iter().map(|p| &p.label));
         // Types have no spans of their own, so equal ones print the same.
         let text = |t: &Type| format!("{t:?}").replace("\"Self\"", &format!("{of:?}"));
         let differs = |a: &Type, b: &Option<Type>| b.as_ref().is_some_and(|b| text(a) != text(b));
-        if !same || differs(&v.ret, &def.ret) || params.iter().zip(&def.params).any(|(p, d)| differs(&p.ty, &d.ty)) {
+        if !same || differs(&ret, &def.ret) || params.iter().zip(&def.params).any(|(p, d)| differs(&p.ty, &d.ty)) {
             let line = self.sources.text[v.span.clone()].trim().to_string();
             let name = def.span.clone();
             self.error(
@@ -651,7 +655,7 @@ impl Linker {
                 d.default = p.default;
             }
         }
-        def.ret = Some(v.ret);
+        def.ret = Some(ret);
         def.listed_self = v.listed_self;
         for b in v.bounds {
             if !def.generics.contains(&b.param) {
@@ -818,6 +822,7 @@ impl Linker {
         let span = first.start..last.end;
         let main = FnDef {
             is_unsafe: false,
+            is_async: false,
             name: "main".into(),
             generics: vec![],
             receiver: None,
@@ -855,6 +860,10 @@ impl Linker {
         if STD.iter().any(|s| s.0 == name && s.1) {
             let m = self.std(name)?;
             return Some(self.std_target(m, name));
+        }
+        if let Some((_, module)) = STD_NAMES.iter().find(|n| n.0 == name) {
+            let m = self.std(module)?;
+            return self.inside(m, name);
         }
         None
     }
@@ -1698,7 +1707,13 @@ fn is_taken(name: &str) -> bool {
 }
 /// A type's name, as the program writes it.
 pub fn written_name(full: &str) -> &str {
-    full.strip_prefix(OWN).unwrap_or(full)
+    let without_module = |name: &str| STD_NAMES.iter().any(|(n, module)| name == format!("{module}.{n}"));
+    let name = full.strip_prefix(OWN).unwrap_or(full);
+    if without_module(name) {
+        short_name(name)
+    } else {
+        name
+    }
 }
 
 /// `Order.Status` is shown as `Status` when a value is printed.

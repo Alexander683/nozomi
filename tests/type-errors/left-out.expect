@@ -4,6 +4,3 @@ error[syntax]: leave out `'a`: Nozomi has no lifetimes
 error[syntax]: leave out `'a`: Nozomi has no lifetimes
 error[syntax]: leave out `'a`: Nozomi has no lifetimes
 error[syntax]: leave out `'a`: Nozomi has no lifetimes
-error[syntax]: `async` isn't supported yet
-error[unsupported]: `async` isn't supported yet
-error[unsupported]: `async` isn't supported yet

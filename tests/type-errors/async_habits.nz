@@ -1,0 +1,9 @@
+let async load name =
+  _ = Time.sleep(millis 1).await
+  "#{name}!"
+
+let text = load("x").await
+print (load("y").await)
+print load("z").await.upper
+let later = load text
+print later.await

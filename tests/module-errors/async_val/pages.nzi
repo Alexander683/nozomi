@@ -1,0 +1,2 @@
+val load : String -> String
+val later : u32 -> async u32

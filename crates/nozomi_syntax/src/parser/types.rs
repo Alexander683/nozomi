@@ -26,6 +26,10 @@ impl Parser<'_> {
     /// A `?` is for the whole type before it, so `&T?` can be left out and
     /// `&(T?)` can't (D140).
     pub(super) fn ty_atom(&mut self) -> PResult<Type> {
+        // `async T` is what a call of an `async` function gives.
+        if self.eat_kw(Keyword::Async) {
+            return Ok(Type::Path { segments: vec![ASYNC.into()], args: vec![self.ty_atom()?] });
+        }
         let mut t = self.ty_whole()?;
         while self.at_p(Punct::Question) && self.peek().touches {
             self.node(NodeKind::TypeOptional, |p| p.bump());

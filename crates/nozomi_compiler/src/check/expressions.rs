@@ -95,6 +95,7 @@ impl<'a> Checker<'a> {
             ExprKind::Call(f, args) => {
                 self.variant_args = if matches!(f.kind, ExprKind::Variant(_)) { args.len() } else { 0 };
                 let ft = self.infer(f);
+                self.is_scope = is_scope(&ft) && matches!(args[0].value.kind, ExprKind::Closure { .. });
                 let argv = self.arguments(&ft, None, args);
                 self.atomic_call(f, args, span);
                 let t = self.call(&ft, argv, span);
@@ -159,7 +160,11 @@ impl<'a> Checker<'a> {
                 self.deferred.push(Deferred::Dyn { value, result: result.clone(), span: span.clone() });
                 result
             }
-            ExprKind::Move(expr) | ExprKind::Await(expr) => self.infer(expr),
+            ExprKind::Move(expr) => self.infer(expr),
+            ExprKind::Await(expr) => {
+                let t = self.infer(expr);
+                self.awaited(&t, span)
+            }
             ExprKind::Unsafe(expr) => {
                 let outer = std::mem::replace(&mut self.trusted, true);
                 let t = self.infer(expr);
@@ -214,6 +219,7 @@ impl<'a> Checker<'a> {
                 bt
             }
             ExprKind::Closure { params, types, unit: u, body } => {
+                let is_scope = std::mem::take(&mut self.is_scope);
                 self.scopes.push(HashMap::new());
                 let mut ps = Vec::new();
                 if *u {
@@ -238,7 +244,7 @@ impl<'a> Checker<'a> {
                 }
                 self.bind_all(binds, span);
                 let r = self.fresh(Kind::Any, &body.span);
-                self.ret.push(RetCtx { ret: r.clone() });
+                self.ret.push(RetCtx { ret: r.clone(), awaits: if is_scope { Awaits::Yes } else { Awaits::Closure } });
                 let jumps = std::mem::replace(&mut self.jumps, Jumps::OutsideLoops);
                 let bt = self.infer(body);
                 self.no_last_return(body);
@@ -432,6 +438,55 @@ impl<'a> Checker<'a> {
         self.matches.push(MatchRecord { span: span.clone(), ty: st.clone(), arms: rec, what: what.to_string() });
     }
 
+    /// What awaiting a `t` gives.
+    pub(super) fn awaited(&mut self, t: &Ty, span: &Span) -> Ty {
+        self.is_async = true;
+        if self.is_open(t) {
+            self.solve(false);
+        }
+        let result = match self.resolve(t) {
+            Ty::Error => return Ty::Error,
+            Ty::Con(n, args) if n == ASYNC => args[0].clone(),
+            Ty::Var(v) if self.vars[v as usize].kind == Kind::Any => {
+                let result = self.fresh(Kind::Any, span);
+                self.expect(&future(result.clone()), t, span);
+                result
+            }
+            found => {
+                let found = self.show(&found);
+                let e = self.error("type-mismatch", span, format!("there is nothing to await: this is a `{found}`"));
+                e.help = Some("leave out the `await`: only what an `async` function gives needs one".into());
+                e.fix = Fix::replace(Applies::Machine, span.start..span.start + "await ".len(), "");
+                return Ty::Error;
+            }
+        };
+        let is_in_par = self.par_depth > 0;
+        let awaits = self.ret.last().map_or(Awaits::No, |r| r.awaits);
+        self.awaits_at_top |= awaits == Awaits::AtTop;
+        if is_in_par || matches!(awaits, Awaits::No | Awaits::Closure) {
+            let (around, help) = match awaits {
+                _ if is_in_par => {
+                    ("a `par for`", "its items run on several threads: use `Task.scope` for work that waits")
+                }
+                Awaits::Closure => ("a `fun`", "use a loop, or a function made with `let async`"),
+                _ => ("this function", "make it one that can: `let async name … =`"),
+            };
+            let e = self.error("await-outside-async", span, format!("{around} can't `await`"));
+            e.help = Some(help.into());
+        }
+        result
+    }
+
+    pub(super) fn is_future(&self, t: &Ty) -> bool {
+        matches!(self.resolve(t), Ty::Con(n, _) if n == ASYNC)
+    }
+
+    pub(super) fn unused_future(&mut self, span: &Span, help: &str) {
+        let e = self.error("unused-future", span, "nothing awaits this, so it never runs");
+        e.help = Some(help.into());
+        e.fix = Fix::insert(Applies::Maybe, span.start, "await ");
+    }
+
     pub(super) fn try_type(&mut self, t: &Ty, label: Option<&'a TryLabel>, span: &Span) -> Ty {
         let ret = self.ret.last().map(|r| r.ret.clone()).unwrap_or(Ty::Error);
         let mut rt = self.resolve(t);
@@ -452,7 +507,8 @@ impl<'a> Checker<'a> {
             "Result" => (args[0].clone(), Some(args[1].clone())),
             _ => {
                 let s = self.show(&rt);
-                self.error("type-mismatch", span, format!("`try` needs a Result or an Option, found `{s}`"));
+                let e = self.error("type-mismatch", span, format!("`try` needs a Result or an Option, found `{s}`"));
+                e.help = (n == ASYNC).then(|| "`await` it first: `try await …`".into());
                 return Ty::Error;
             }
         };
@@ -524,14 +580,19 @@ impl<'a> Checker<'a> {
     pub(super) fn binary(&mut self, op: BinOp, a: &'a Expr, b: &'a Expr, span: &Span) -> Ty {
         use BinOp::*;
         if op == Pipe {
-            // `x |> f a` means `f x a` (D149); `x |> try f` applies, then `try`.
+            // `x |> f a` means `f x a` (D149); `x |> try await f` applies, then
+            // awaits, then `try`.
             let lt = self.infer(a);
-            let (step, label) = match &b.kind {
+            let (awaiting, label) = match &b.kind {
                 ExprKind::Try { expr, label } => {
                     self.check_jump("try", &b.span);
                     (&**expr, Some(label.as_ref()))
                 }
                 _ => (b, None),
+            };
+            let (step, awaits) = match &awaiting.kind {
+                ExprKind::Await(step) => (&**step, true),
+                _ => (awaiting, false),
             };
             let (ft, mut argv) = match &step.kind {
                 ExprKind::Call(f, args) => {
@@ -546,9 +607,13 @@ impl<'a> Checker<'a> {
                 _ => (self.infer(step), Vec::new()),
             };
             argv.insert(0, (None, lt, a.span.clone()));
-            let r = self.call(&ft, argv, span);
+            let mut r = self.call(&ft, argv, span);
+            if awaits {
+                // `x |> await f`: the type before the `await`.
+                self.expr_types.push((step, r.clone()));
+                r = self.awaited(&r, &awaiting.span);
+            }
             if label.is_some() {
-                // `x |> try f`: the type before the `try`.
                 self.expr_types.push((b, r.clone()));
             }
             return match label {
@@ -806,6 +871,11 @@ impl<'a> Checker<'a> {
                 return fn_ty(vec![shown], unit());
             }
             "drop" => return self.sig("T -> ()", span),
+            "within" => return self.sig("Time.Duration -> async T -> async T", span),
+            "join" => return self.sig("async A -> async B -> async (A, B)", span),
+            "join_all" => return self.sig("Vector<async T> -> async Vector<T>", span),
+            "race" => return self.sig("async T -> async T -> async T", span),
+            "try_join" => return self.sig("async Result<A, E> -> async Result<B, E> -> async Result<(A, B), E>", span),
             _ => {}
         }
         if self.is_type_name(n) {
@@ -843,6 +913,13 @@ impl<'a> Checker<'a> {
     pub(super) fn lookup_is_global(&self, n: &str) -> bool {
         !self.scopes[1..].iter().any(|s| s.contains_key(n))
     }
+}
+
+/// `(Tasks<E> -> T) -> async T`
+fn is_scope(f: &Ty) -> bool {
+    let Ty::Fn(params, _) = f else { return false };
+    let [FnParam { ty: Ty::Fn(given, _), .. }] = params.as_slice() else { return false };
+    matches!(given.as_slice(), [FnParam { ty: Ty::Con(n, _), .. }] if n == "Tasks")
 }
 
 /// Code after such a statement never runs, so its block fits any type.

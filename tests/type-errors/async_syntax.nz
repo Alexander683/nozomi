@@ -1,0 +1,15 @@
+/// Where `async` can't be written.
+trait Loaded
+  val load : &self -> async String
+
+struct Page
+  text: String
+
+impl Loaded for Page
+  let async load &self = self.text.clone
+
+let main () =
+  let page: &dyn Loaded = &Page { text: "a" }
+  let g = async fun () -> 1
+
+let async number = 5

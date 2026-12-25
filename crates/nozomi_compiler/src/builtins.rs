@@ -36,8 +36,14 @@ pub const STAND_INS: &[&str] = &[
     "f32x8.all f32x8.load f32x8.from; f32x8: store equal less greater min max abs sqrt sum largest smallest; boolx8: any all count places choose",
 ];
 
+/// What `Time.now` counts, from the first time it is asked.
+fn nanos_since_start() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as i64
+}
+
 pub fn is_prelude_fn(n: &str) -> bool {
-    matches!(n, "print" | "eprint" | "log" | "drop")
+    matches!(n, "print" | "eprint" | "log" | "drop" | "within" | "join" | "join_all" | "try_join" | "race")
 }
 
 pub fn is_builtin_type(n: &str) -> bool {
@@ -50,6 +56,7 @@ pub fn is_builtin_type(n: &str) -> bool {
                 | "Atomic"
                 | "Ptr"
                 | "Intrinsics"
+                | "Task"
                 | "Fs"
                 | "Io"
                 | "Option"
@@ -724,6 +731,7 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check" | "eight_bytes" | "trailing_zeros") => {
             format!("Intrinsics.{name}")
         }
+        ("Intrinsics", "now") => return Ok(Value::Int(nanos_since_start())),
         ("Intrinsics", "entropy") => return Ok(Value::Int(entropy() as i64)),
         ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span),
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),

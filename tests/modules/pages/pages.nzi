@@ -1,0 +1,4 @@
+struct Page
+val load : String -> async Page
+val title : &Page -> String
+val later : u32 -> async u32

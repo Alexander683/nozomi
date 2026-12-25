@@ -141,7 +141,7 @@ impl Names {
             }
             _ => {}
         }
-        let in_closure = in_closure || matches!(e.kind, Kind::Closure { .. });
+        let in_closure = in_closure || matches!(e.kind, Kind::Closure { .. } | Kind::Scope(..));
         e.parts(&mut |x| self.read(x, in_closure));
     }
 }
@@ -247,7 +247,7 @@ impl Prover<'_> {
                 stmts.iter_mut().for_each(|s| self.stmt(s, st));
                 last.as_mut().and_then(|x| self.value(x, st))
             }
-            Kind::Closure { body, .. } => {
+            Kind::Closure { body, .. } | Kind::Scope(_, body) => {
                 // It runs later, when a name that changes may have changed.
                 let mut inside = State::default();
                 let is_fixed = |name: &String| !self.names.assigned.contains(name);

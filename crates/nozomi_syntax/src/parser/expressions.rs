@@ -285,7 +285,12 @@ impl Parser<'_> {
         self.node(NodeKind::Member, |p| {
             p.bump(); // .
             let name = p.member_name()?;
-            let kind = if name == "await" { ExprKind::Await(Box::new(e)) } else { ExprKind::Field(Box::new(e), name) };
+            let kind = if name == "await" {
+                p.late_await(&e, start);
+                ExprKind::Await(Box::new(e))
+            } else {
+                ExprKind::Field(Box::new(e), name)
+            };
             let mut e = Expr { kind, span: p.span_from(start) };
             if p.at_p(Punct::Lt) && p.peek().touches && p.type_args_ahead() {
                 p.type_args()?;
@@ -295,6 +300,21 @@ impl Parser<'_> {
             }
             Ok(e)
         })
+    }
+
+    /// `load("a").await` is `await load "a"` (D209).
+    fn late_await(&mut self, e: &Expr, start: usize) {
+        let word = e.span.end..self.span_from(start).end;
+        let before = self.toks[..self.pos].iter().rev().find(|t| t.span.end <= start);
+        let is_first = before
+            .is_none_or(|t| matches!(t.kind, K::Newline | K::Indent | K::Dedent | K::P(Punct::Assign | Punct::LParen)));
+        let (open, close) = if is_first && !self.at_p(Punct::Dot) { ("await ", "") } else { ("(await ", ")") };
+        let edits = match e.kind {
+            // `load "a".await` awaits the text.
+            ExprKind::Str(_) | ExprKind::Int(_) => vec![],
+            _ => vec![(start..start, open.into()), (word.clone(), close.into())],
+        };
+        self.mistake(word, "`await` comes first", "write `await load \"a\"`", edits);
     }
 
     /// `log("hi")`: not canonical, and groups as if spaced (D333).
@@ -583,8 +603,9 @@ impl Parser<'_> {
             }
             K::P(Punct::LBrace) => self.flat_node(NodeKind::RecordUpdate, |p| p.record_update())?,
             K::Kw(Keyword::Fun) => self.node(NodeKind::Closure, |p| p.closure())?,
-            // `async fun` (D221) runs as a plain one for now.
             K::Kw(Keyword::Async) if self.peek_at(1).kind == K::Kw(Keyword::Fun) => {
+                let help = "write a function with `let async`, and use its name";
+                self.mistake(self.peek().span.clone(), "`async fun` isn't supported yet", help, vec![]);
                 self.node(NodeKind::Closure, |p| {
                     p.bump();
                     p.node(NodeKind::Closure, |p| p.closure())

@@ -145,6 +145,12 @@ impl<'a> Checker<'a> {
             if let ("sort_by", Some(FnParam { ty: Ty::Fn(_, by), .. })) = (name, params.get(1)) {
                 self.need(by, "Ord", span);
             }
+            if let ("Tasks", Ty::Con(_, error), Ty::Con(_, child)) = (key, &p0, &params.last().unwrap().ty) {
+                // The error of a task that is on its own is only logged.
+                let own = self.fresh(Kind::Any, span);
+                let error = if name == "spawn" { error[0].clone() } else { own };
+                self.deferred.push(Deferred::Spawn { child: child[0].clone(), error, span: span.clone() });
+            }
             if key == "Atomic" && name.starts_with("fetch_") {
                 self.require_kind(&ret, Kind::Int, span, &format!("`{name}`"));
             }
@@ -189,7 +195,10 @@ impl<'a> Checker<'a> {
         match why {
             Some(why) => drop(self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}"))),
             None => {
-                let help = self.member_hint(&rt, name);
+                let help = match self.is_future(&rt) {
+                    true => Some(format!("`await` it first, as in `(await …).{name}`")),
+                    false => self.member_hint(&rt, name),
+                };
                 self.error("type-mismatch", span, format!("a `{s}` has no field or method `{name}`")).help = help;
             }
         }
@@ -317,6 +326,12 @@ impl<'a> Checker<'a> {
             let t = self.sig(&s, span);
             match (&t, tn.as_str(), name) {
                 (Ty::Fn(ps, _), "Atomic", _) => self.need(&ps[0].ty, ATOMIC, span),
+                (Ty::Fn(ps, result), "Task", _) => {
+                    let Ty::Fn(given, body) = &ps[0].ty else { unreachable!() };
+                    let (Ty::Con(_, error), Ty::Con(..)) = (&given[0].ty, &**result) else { unreachable!() };
+                    let (result, error) = ((**body).clone(), error[0].clone());
+                    self.deferred.push(Deferred::Scope { result, error, span: span.clone() });
+                }
                 (Ty::Fn(ps, _), "String", "from") => self.need(&ps[0].ty, "Display", span),
                 (Ty::Fn(ps, _), "Fs", "write") => self.need(&ps[1].ty, "Display", span),
                 (Ty::Fn(ps, _), _, "from" | "try_from" | "truncate_from") => {
@@ -558,6 +573,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("ConstPtr", "read") => "ConstPtr<T> -> T",
         ("ConstPtr", "add") => "ConstPtr<T> -> usize -> ConstPtr<T>",
         ("ConstPtr", "is_null") => "ConstPtr<T> -> bool",
+        ("Tasks", "spawn" | "spawn_isolated") => "Tasks<E> -> async T -> ()",
         ("Atomic", "load") => "Atomic<T> -> Ordering -> T",
         ("Atomic", "store") => "Atomic<T> -> T -> Ordering -> ()",
         ("Atomic", "swap") => "Atomic<T> -> T -> Ordering -> T",
@@ -611,6 +627,7 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Atomic", "new") => "T -> Atomic<T>",
         ("String", "new") => "String",
         ("String", "from") => "T -> String",
+        ("Task", "scope") => "(Tasks<E> -> T) -> async T",
         ("Fs", "read") => "String -> Result<String, Io.Error>",
         ("Fs", "write") => "String -> T -> Result<(), Io.Error>",
         ("Io", "read_line") => "String?",
@@ -623,6 +640,8 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         ("Intrinsics", "debug_check") => "bool -> ()",
         ("Intrinsics", "free") => "MutPtr<T> -> usize -> ()",
         ("Intrinsics", "entropy") => "u32",
+        ("Intrinsics", "now") => "u64",
+        ("Intrinsics", "sleep") => "u64 -> async u8",
         ("Intrinsics", "hash") => "T -> u64 -> u64",
         ("Intrinsics", "replace") => "T -> T -> T",
         ("Intrinsics", "eight_bytes") => "Vector<u8> -> usize -> u64",

@@ -401,16 +401,23 @@ impl Parser<'_> {
     pub(super) fn let_inner(&mut self, is_fn: bool) -> PResult<Stmt> {
         let start = self.peek().span.start;
         self.bump(); // let
-        self.eat_kw(Keyword::Async);
+        let word = self.peek().span.clone();
+        let is_async = self.eat_kw(Keyword::Async);
         let rec = self.eat_kw(Keyword::Rec);
+        if is_async && !is_fn {
+            let end = self.peek().span.start;
+            let help = "a value is made at once: `let page = await fetch url`";
+            self.mistake(word.clone(), "only a function can be `async`", help, vec![(word.start..end, String::new())]);
+        }
         let stmt = if is_fn {
-            let mut fns = vec![self.fn_def(start)?];
+            let mut fns = vec![self.fn_def(start, is_async)?];
             while self.newline_then(|k, _| k == K::Kw(Keyword::And)) {
                 self.skip_newlines();
                 let s = self.peek().span.start;
                 fns.push(self.node(NodeKind::Binding, |p| {
                     p.bump(); // and
-                    p.fn_def(s)
+                    let is_async = p.eat_kw(Keyword::Async);
+                    p.fn_def(s, is_async)
                 })?);
             }
             Stmt::Fns { rec, fns }
@@ -476,7 +483,7 @@ impl Parser<'_> {
             && !(next.kind == K::P(Punct::Lt) && !next.touches)
     }
 
-    pub(super) fn fn_def(&mut self, start: usize) -> PResult<FnDef> {
+    pub(super) fn fn_def(&mut self, start: usize, is_async: bool) -> PResult<FnDef> {
         let (name, bounds) = self.node(NodeKind::DefName, |p| {
             let name = p.ident()?;
             let bounds = if p.at_p(Punct::Lt) && p.peek().touches { p.generic_params()? } else { Vec::new() };
@@ -485,6 +492,7 @@ impl Parser<'_> {
         let generics: Vec<String> = bounds.iter().map(|b| b.param.clone()).collect();
         let mut def = FnDef {
             is_unsafe: false,
+            is_async,
             name,
             generics,
             receiver: None,

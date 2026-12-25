@@ -89,8 +89,9 @@ impl<'a> Checker<'a> {
                 }
                 // Still unknown: this reports it.
                 Deferred::Variant { name, ty, span, .. } => drop(self.variant_payload(&name, &ty, &span)),
+                Deferred::Spawn { child, span, .. } => self.expect(&unit(), &child, &span),
                 // Still unknown: another error already covers the type.
-                Deferred::Impl { .. } | Deferred::Item { .. } | Deferred::Items { .. } => {}
+                Deferred::Impl { .. } | Deferred::Item { .. } | Deferred::Items { .. } | Deferred::Scope { .. } => {}
             }
         }
     }
@@ -171,6 +172,30 @@ impl<'a> Checker<'a> {
                     None => return Some(Deferred::Dyn { value, result, span }),
                     Some(false) if !is_same => self.impl_error(&value, &tr, &span, None),
                     _ => {}
+                }
+                None
+            }
+            Deferred::Spawn { child, error, span } => {
+                match self.resolve(&child) {
+                    Ty::Var(_) => return Some(Deferred::Spawn { child, error, span }),
+                    Ty::Con(n, of) if n == "Result" => {
+                        self.expect(&unit(), &of[0], &span);
+                        self.expect(&error, &of[1], &span);
+                    }
+                    t if t == unit() || t == Ty::Error => {}
+                    t => {
+                        let message = format!("this task gives a `{}` that nothing uses", self.show(&t));
+                        self.error("unused-result", &span, message).help =
+                            Some("a task gives `()` or a `Result<(), …>`; `join` has the results of several".into());
+                    }
+                }
+                None
+            }
+            Deferred::Scope { result, error, span } => {
+                match self.resolve(&result) {
+                    Ty::Var(_) => return Some(Deferred::Scope { result, error, span }),
+                    Ty::Con(n, of) if n == "Result" => self.expect(&of[1], &error, &span),
+                    _ => self.calm_scopes.push((error, span)),
                 }
                 None
             }

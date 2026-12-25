@@ -20,6 +20,7 @@ mod convert;
 const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
+const TASKS: &str = include_str!("runtime/tasks.rs");
 const SMALL_BLOCKS: &str = include_str!("runtime/small_blocks.rs");
 /// Not for debug builds, whose tools must see every block.
 const MEMORY: &str =
@@ -65,6 +66,10 @@ struct Printer<'a> {
     behind: HashSet<String>,
     /// The Rust types that have an `impl` to show them.
     shown: HashSet<String>,
+    /// The `async` functions that each one of them calls.
+    async_calls: HashMap<&'a str, HashSet<String>>,
+    /// The function that is being printed.
+    current: &'a str,
 }
 
 /// The type of a struct's field.
@@ -92,7 +97,15 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
         loops: Vec::new(),
         behind: HashSet::new(),
         shown: HashSet::new(),
+        async_calls: p.fns.iter().filter(|f| f.is_async).map(|f| (f.name.as_str(), HashSet::new())).collect(),
+        current: "",
     };
+    for f in p.fns.iter().filter(|f| f.is_async) {
+        let mut calls = HashSet::new();
+        called(&mut f.body.clone(), &mut calls);
+        calls.retain(|name| w.async_calls.contains_key(name.as_str()));
+        w.async_calls.insert(&f.name, calls);
+    }
     for (i, t) in p.types.iter().enumerate() {
         let Ty::Named(n, _) = &t.ty else { continue };
         // The runtime knows these by name.
@@ -121,10 +134,14 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     w.out.push_str("mod nz {\n");
     let lanes = lanes_used(&w.out);
     let has_threads = w.out.contains("nz::par_");
+    let has_tasks = w.out.contains("nz::run(") || !w.async_calls.is_empty() || w.out.contains("nz::Fut<");
     w.out.push_str(RUNTIME);
     w.out.push_str(SMALL_BLOCKS);
     if has_threads {
         w.out.push_str(THREADS);
+    }
+    if has_tasks {
+        w.out.push_str(TASKS);
     }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");
@@ -180,6 +197,8 @@ impl<'a> Printer<'a> {
             Ty::Map(k, v) => self.ty(&Ty::Named(crate::link::CORE_MAP.into(), vec![(**k).clone(), (**v).clone()])),
             Ty::Range(t) => format!("nz::Range<{}>", self.ty(t)),
             Ty::Atomic(t) => format!("nz::Atomic<{}>", self.ty(t)),
+            Ty::Future(t) => format!("nz::Fut<'_, {}>", self.ty(t)),
+            Ty::Tasks(t) => format!("nz::Tasks<{}>", self.ty(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty(a), self.ty(b)),
             Ty::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", ")),
@@ -193,12 +212,20 @@ impl<'a> Printer<'a> {
             Ty::Fn(ps, r) => format!(
                 "dyn Sync + Fn({}) -> {}",
                 ps.iter().map(|t| self.ty(t)).collect::<Vec<_>>().join(", "),
-                self.ty(r)
+                self.function_result(r)
             ),
             Ty::Ref(t) if matches!(**t, Ty::Fn(..)) => format!("&({})", self.ty(t)),
             Ty::Ref(t) => format!("&{}", self.ty(t)),
             Ty::RefMut(t) => format!("&mut {}", self.ty(t)),
             Ty::Ptr(t, mutable) => format!("*{} {}", if *mutable { "mut" } else { "const" }, self.ty(t)),
+        }
+    }
+    /// Rust has no way to say that a future lasts as long as the function that
+    /// gives it. The ownership check knows.
+    fn function_result(&self, t: &Ty) -> String {
+        match t {
+            Ty::Future(t) => format!("nz::Fut<'static, {}>", self.ty(t)),
+            t => self.ty(t),
         }
     }
     fn field_ty(&self, f: &Field) -> String {
@@ -227,7 +254,7 @@ impl<'a> Printer<'a> {
                 TypeKind::Struct(fields) => fields.iter().all(|f| self.is_shareable(&f.ty, seen)),
                 TypeKind::Enum(vs) => vs.iter().flat_map(|v| &v.fields).all(|f| self.is_shareable(&f.ty, seen)),
             }),
-            Ty::Ptr(..) | Ty::Param(_) | Ty::Fn(..) => false,
+            Ty::Ptr(..) | Ty::Param(_) | Ty::Fn(..) | Ty::Future(_) | Ty::Tasks(_) => false,
             _ => true,
         }
     }
@@ -496,8 +523,9 @@ impl{args} nz::Show for {name}{args} {{
 
     // ------------------------------------------------------------- functions
 
-    fn function(&mut self, f: &Function) {
+    fn function(&mut self, f: &'a Function) {
         let start = self.out.len();
+        self.current = &f.name;
         // A Rust value that borrows may borrow from any parameter.
         let of_rust = self.borrows(&f.ret);
         let mut generics = if of_rust { vec!["'a".into()] } else { self.lifetimes(f) };
@@ -510,7 +538,7 @@ impl{args} nz::Show for {name}{args} {{
         if f.name == "string_push" {
             self.out.push_str("#[inline(always)]\n");
         }
-        put!(self, "fn {}{}(", f.name, angled(&generics));
+        put!(self, "{}fn {}{}(", if f.is_async { "async " } else { "" }, f.name, angled(&generics));
         for (i, (n, t)) in f.params.iter().enumerate() {
             let ty = match t {
                 _ if matches!(t.strip(), Ty::Fn(..)) => self.ty(t),
@@ -600,7 +628,10 @@ impl{args} nz::Show for {name}{args} {{
         }
         let args: Vec<String> = (0..p.args.len()).map(|i| format!("a{i}")).collect();
         let fallible = p.fns.iter().any(|f| f.name == p.main && matches!(f.ret, Ty::Result(..)));
-        let call = format!("{}({})", p.main, args.join(", "));
+        let mut call = format!("{}({})", p.main, args.join(", "));
+        if p.fns.iter().any(|f| f.name == p.main && f.is_async) {
+            call = format!("nz::run({call})");
+        }
         if fallible {
             put!(self, "        if let Err(e) = {call} {{ nz::fail(&e) }}\n");
         } else {
@@ -1112,8 +1143,94 @@ impl{args} nz::Show for {name}{args} {{
         self.map.push((start..self.out.len(), e.span.clone()));
     }
 
-    fn kind(&mut self, e: &Expr) {
+    /// A future as itself, without a box around it, if it is made here.
+    fn future(&mut self, e: &Expr) {
         match &e.kind {
+            Kind::Call(f, xs) if self.async_calls.contains_key(f.as_str()) => {
+                // It holds itself, so it needs a box after all.
+                let is_inside_itself = self.leads_to(f, self.current);
+                put!(self, "{}", if is_inside_itself { "nz::fut(" } else { "" });
+                self.call(f, xs, None);
+                put!(self, "{}", if is_inside_itself { ")" } else { "" });
+            }
+            Kind::Std(name, xs) => {
+                put!(self, "nz::{}(", name.replace('.', "_"));
+                self.futures(xs);
+                put!(self, ")");
+            }
+            Kind::Keeping(values, x) => {
+                put!(self, "{{ ");
+                for (name, value) in values {
+                    put!(self, "let {name} = ");
+                    self.expr(value);
+                    put!(self, "; ");
+                }
+                put!(self, "async move {{ (");
+                self.future(x);
+                put!(self, ").await }} }}");
+            }
+            Kind::Scope(name, body) => {
+                let Ty::Future(result) = &e.ty else { unreachable!() };
+                let error = if let Ty::Result(_, e) = &**result { self.ty(e) } else { "()".into() };
+                let (result, end) = (self.ty(result), if error == "()" { "end" } else { "end_fallible" });
+                put!(
+                    self,
+                    "async {{ let mut {name}: nz::Tasks<{error}> = nz::Tasks::new(); let limits = {name}.limits(); "
+                );
+                put!(self, "let result: {result} = nz::under(limits, async {{ ");
+                let loops = std::mem::take(&mut self.loops);
+                self.expr(body);
+                self.loops = loops;
+                put!(self, " }}).await; {name}.{end}(result).await }}");
+            }
+            _ => self.expr(e),
+        }
+    }
+    fn futures(&mut self, xs: &[Expr]) {
+        for x in xs {
+            if matches!(x.ty, Ty::Future(_)) {
+                self.future(x);
+            } else {
+                self.expr(x);
+            }
+            put!(self, ", ");
+        }
+    }
+    /// Can a call of the `async` function `from` await one of `to`?
+    fn leads_to(&self, from: &str, to: &str) -> bool {
+        let (mut left, mut seen) = (vec![from], HashSet::new());
+        while let Some(name) = left.pop() {
+            if name == to {
+                return true;
+            }
+            if seen.insert(name) {
+                left.extend(self.async_calls.get(name).into_iter().flatten().map(|n| n.as_str()));
+            }
+        }
+        false
+    }
+    fn makes_future(&self, e: &Expr) -> bool {
+        matches!(e.ty, Ty::Future(_))
+            && match &e.kind {
+                Kind::Call(f, _) => self.async_calls.contains_key(f.as_str()),
+                Kind::Std(..) | Kind::Keeping(..) | Kind::Scope(..) => true,
+                _ => false,
+            }
+    }
+
+    fn kind(&mut self, e: &Expr) {
+        if self.makes_future(e) {
+            put!(self, "nz::fut(");
+            self.future(e);
+            return put!(self, ")");
+        }
+        match &e.kind {
+            Kind::Await(x) => {
+                put!(self, "(");
+                self.future(x);
+                put!(self, ").await");
+            }
+            Kind::Scope(..) | Kind::Keeping(..) => unreachable!("a future"),
             Kind::Unit => put!(self, "()"),
             Kind::Bool(b) => put!(self, "{b}"),
             Kind::Int(n) => {
@@ -1248,10 +1365,10 @@ impl{args} nz::Show for {name}{args} {{
                     put!(self, "mut {n}: {ty}, ");
                 }
                 let Ty::Fn(_, ret) = &e.ty else { unreachable!() };
-                let ret = self.ty(ret);
-                put!(self, "| -> {ret} {{ ");
+                let (ret, is_future) = (self.function_result(ret), matches!(**ret, Ty::Future(_)));
+                put!(self, "| -> {ret} {{ {}", if is_future { "nz::unbound(" } else { "" });
                 self.expr(body);
-                put!(self, " }})");
+                put!(self, " {}}})", if is_future { ")" } else { "" });
             }
             Kind::Tuple(xs) => {
                 put!(self, "(");
@@ -1497,6 +1614,11 @@ impl{args} nz::Show for {name}{args} {{
 
     fn std(&mut self, n: &str, xs: &[Expr], e: &Expr) {
         match n {
+            _ if n.starts_with("tasks.") => {
+                put!(self, "nz::{}(", n.replace('.', "_"));
+                self.futures(xs);
+                put!(self, ")");
+            }
             "print" | "eprint" | "log" => {
                 put!(self, "{{ let mut whole = nz::line(); let text = &mut whole; ");
                 match &xs[0].kind {
@@ -1614,6 +1736,14 @@ impl{args} nz::Show for {name}{args} {{
         self.expr(x);
         put!(self, "){m}");
     }
+}
+
+/// The functions that are called in `e`.
+fn called(e: &mut Expr, all: &mut HashSet<String>) {
+    if let Kind::Call(name, _) = &e.kind {
+        all.insert(name.clone());
+    }
+    e.parts(&mut |x| called(x, all));
 }
 
 /// Where a Block starts, which is never null. Rust keeps the `None` of a

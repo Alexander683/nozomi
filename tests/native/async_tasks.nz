@@ -1,0 +1,54 @@
+struct Loud
+  name: String
+
+impl Drop for Loud
+  let drop &mut self = print "drop #{self.name}"
+
+let async load name =
+  _ = await Time.sleep (millis 2)
+  "#{name}!"
+
+let async check (text: String) : Result<String, Stopped> =
+  _ = await Time.sleep (millis 1)
+  Ok text
+
+let async piped () : Result<String, Stopped> =
+  let text = "a" |> try await check |> .upper
+  Ok (text |> await load)
+
+let async hold (loud: Loud) (time: u64) : Result<(), Stopped> =
+  let slept = await Time.sleep (millis time)
+  print "#{loud.name} #{slept.is_ok}"
+  slept
+
+let async show (text: &String) (time: u64) =
+  _ = await Time.sleep (millis time)
+  print text
+
+let start_one (tasks: &mut Tasks<()>) (text: &String) = tasks.spawn (show text 1)
+
+print "#{await piped:?}"
+
+// A task keeps what it needs, and the scope waits for it.
+let outside = "outside".clone
+await Task.scope fun tasks ->
+  for i in 0..3
+    let inside = "inside #{i}"
+    tasks.spawn (show inside (150 - 50 * i))
+  start_one &mut tasks outside
+  print "all started"
+
+// The one that fails ends the others.
+let ended: Result<(), Stopped> = await Task.scope fun tasks ->
+  tasks.spawn (hold (Loud { name: "long" }) 60000)
+  tasks.spawn (hold (Loud { name: "short" }) 1)
+  _ = await Time.sleep (millis 5)
+  Err Stopped.Cancelled
+print "#{ended:?}"
+
+// A future that is never awaited still gives back what it holds.
+let _unused = hold (Loud { name: "unused" }) 1
+
+print (millis 1250)
+print (secs 90)
+print (Time.now.elapsed.as_secs < 5.0)
