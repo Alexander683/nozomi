@@ -117,6 +117,11 @@ impl<'a> Lowerer<'a> {
                         let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
                         self.core_map("get", vec![r, key], option(t), span)
                     }
+                    "entry_from" => {
+                        let found = Ty::Tuple(vec![Ty::Int("usize"), seen(self, &k), seen(self, &v)]);
+                        let (r, start) = (self.borrow(recv), self.arg_as(&a(0), &Ty::Int("usize")));
+                        self.core_map("entry_from", vec![r, start], option(found), span)
+                    }
                     "contains_key" => {
                         let (r, key) = (self.borrow(recv), self.arg_as(&a(0), &k.by_ref()));
                         self.core_map("contains_key", vec![r, key], ty, span)

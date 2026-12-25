@@ -1,6 +1,9 @@
 /// A set of values. It keeps the order they were added in.
 struct Set<T>
 
+/// The values of a set, one after another.
+struct SetItems<T>
+
 impl Set<T>
   val new : () -> Self
   val from : &Vector<T> -> Self
@@ -11,6 +14,8 @@ impl Set<T>
   val insert : &mut self -> T -> bool
   /// Takes a value out. The answer is `false` if it wasn't there.
   val remove : &mut self -> &T -> bool
+  /// What a loop over the set uses: `for value in set`.
+  val iter : &self -> SetItems<T>
   val to_vector : &self -> Vector<T>
 
   /// What is in either set.

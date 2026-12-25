@@ -62,6 +62,17 @@ impl<K: Eq + Hash, V> Map<K, V>
       | Some slot -> Some &(self.entry_of slot).value
       | None -> None
 
+  /// The first entry at `start` or after it, and its place: a loop goes on
+  /// from the next one.
+  let entry_from &self (start: usize) : (usize, &K, &V)? =
+    let mut place = start
+    while place < self.entries.end && self.entries.is_gap place
+      place += 1
+    return None if place >= self.entries.end
+    // SAFETY: the place is filled, and it isn't a gap.
+    let entry = unsafe self.entries.at place
+    Some (place, &entry.key, &entry.value)
+
   let insert &mut self (key: K) (value: V) : V? =
     let hash = self.hash key
     if let Some slot = self.find key hash then

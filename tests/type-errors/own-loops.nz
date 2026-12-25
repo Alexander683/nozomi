@@ -1,0 +1,20 @@
+struct Up
+  n: u32
+
+struct Down
+  n: u32
+
+struct Alone
+  n: u32
+
+impl Up
+  let iter &self = Down { n: self.n }
+
+impl Down
+  let iter &self = Up { n: self.n }
+
+let main () =
+  for _ in Up { n: 1 }
+    print "up"
+  for _ in Alone { n: 1 }
+    print "alone"

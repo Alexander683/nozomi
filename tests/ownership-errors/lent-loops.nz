@@ -1,0 +1,6 @@
+let main () =
+  let mut set = Set.from ["a", "b"]
+  for mut name in set
+    name.push 'a'
+  for name in move set
+    print name

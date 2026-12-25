@@ -248,6 +248,43 @@ Field { side: 3.0, name: "north" } 15.0
 - `if let Some x = place then …` and `let Some x = place else return` take one
   case.
 
+`for` loops over a type of your own that is an `Iterator`, or that has an
+`iter &self` which gives something to loop over:
+
+```nozomi
+struct Path
+  steps: Vector<i32>
+
+/// Each place on a path, from the start.
+struct Places
+  path: &Path
+  at: usize
+  place: i32
+
+impl Path
+  let iter &self = Places { path: &self, at: 0, place: 0 }
+
+impl Iterator for Places
+  type Item = i32
+
+  let next &mut self =
+    let step = try self.path.steps.get self.at
+    self.at += 1
+    self.place += step
+    Some self.place
+
+let main () =
+  let path = Path { steps: [5, -2, 4] }
+  for place in path
+    print place
+```
+
+```text
+5
+3
+7
+```
+
 ## Ownership
 
 As in Rust, a value moves when it is passed on, and `&` or `&mut` borrows it. The

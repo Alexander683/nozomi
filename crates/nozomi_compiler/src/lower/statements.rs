@@ -262,6 +262,19 @@ impl<'a> Lowerer<'a> {
             _ if in_place && is_place(&x) => self.borrow_mut(x),
             _ => self.borrow_place(x),
         };
+        while let Some(items) = self.items_of(&x, out) {
+            if in_place || matches!(iter.kind, ExprKind::Move(_)) {
+                let word = if in_place { "mut" } else { "move" };
+                let e = self.error(
+                    "move-out-of-borrow",
+                    &iter.span,
+                    "the `iter` of this type only lends its items to a loop",
+                );
+                e.help = Some(format!("leave out the `{word}`"));
+                return;
+            }
+            x = items;
+        }
         while is_rust(x.ty.strip()) {
             let t = x.ty.strip().clone();
             if in_place || par {
@@ -310,6 +323,27 @@ impl<'a> Lowerer<'a> {
         let stmt = self.for_body(par, pat, &elem, iter, body);
         out.push(stmt);
     }
+    /// What the `iter` of a type gives: a loop over a value goes over that.
+    fn items_of(&mut self, x: &Expr, out: &mut Vec<Stmt>) -> Option<Expr> {
+        let t @ Ty::Named(of, _) = x.ty.strip() else { return None };
+        let methods = self.t.methods.get(of)?;
+        if methods.iter().any(|(f, _)| f.name == "next") {
+            return None;
+        }
+        let def = methods.iter().find(|(f, _)| f.name == "iter")?.0;
+        let mut x = x.clone();
+        if !matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) {
+            // It has to last as long as the loop.
+            let name = self.fresh("items");
+            let kept = ex(Kind::Local(name.clone()), x.ty.clone(), &x.span);
+            out.push(Stmt::Let { pat: Pat::Bind(name, x.ty.clone(), false), value: x, else_: None });
+            x = self.borrow(kept);
+        }
+        let (name, _, items) = self.instance(def, Some(of.clone()), None, vec![t.clone()], None);
+        let span = x.span.clone();
+        Some(ex(Kind::Call(name, vec![x]), items, &span))
+    }
+
     pub(super) fn for_body(&mut self, par: bool, pat: &'a APat, elem: &Ty, iter: Iter, body: E<'a>) -> Stmt {
         let outside = if par {
             Some(std::mem::replace(&mut self.cx.shared, self.cx.vars.keys().cloned().collect()))

@@ -1,6 +1,10 @@
 struct Set<T>
   items: Map<T, ()>
 
+struct SetItems<T>
+  items: &Map<T, ()>
+  at: usize
+
 impl<T: Eq + Hash> Set<T>
   let new () = Self { items: Map.new }
 
@@ -16,28 +20,38 @@ impl<T: Eq + Hash> Set<T>
   let insert &mut self value = (self.items.insert value ()).is_none
   let remove &mut self value = (self.items.remove value).is_some
 
+  let iter &self = SetItems { items: &self.items, at: 0 }
+
   let to_vector &self =
     let mut values = []
-    for (value, _) in self.items
+    for value in self
       values.push value.clone
     values
 
   let union &self other =
     let mut items = self.items.clone
-    for (value, _) in other.items
+    for value in other
       items[value.clone] = ()
     Self { items }
 
   let intersection &self other =
     let mut items = Map.new
-    for (value, _) in self.items
+    for value in self
       if other.contains value then
         items[value.clone] = ()
     Self { items }
 
   let difference &self other =
     let mut items = Map.new
-    for (value, _) in self.items
+    for value in self
       if !(other.contains value) then
         items[value.clone] = ()
     Self { items }
+
+impl Iterator for SetItems<T>
+  type Item = &T
+
+  let next &mut self =
+    let (place, value, _) = try self.items.entry_from self.at
+    self.at = place + 1
+    Some value

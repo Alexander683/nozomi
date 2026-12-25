@@ -490,7 +490,13 @@ impl<'a> Interp<'a> {
     }
 
     fn exec_for(&mut self, pat: &'a Pat, iter: &'a Expr, body: &'a Expr, env: &Env<'a>, span: &Span) -> R<'a, ()> {
-        let it = self.eval(iter, env)?;
+        let mut it = self.eval(iter, env)?;
+        while self.has_method(&it, "iter") && !self.has_method(&it, "next") {
+            it = self.member(&it, "iter", span)?;
+            if let Value::Func(_) = it {
+                it = self.apply(&it, vec![], span)?;
+            }
+        }
         let by_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
         let run = |this: &mut Self, value: Value<'a>, place: Option<(Container<'a>, usize)>| -> R<'a, bool> {
             let scope = Scope::new(Some(env.clone()));
@@ -1385,8 +1391,6 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// `v.name`: a field, a method (called now when it takes no arguments,
-    /// D310), or an item of a type.
     /// A type with its own `Display` as that text, and any other value as it is.
     pub fn displayed(&mut self, v: Value<'a>, span: &Span) -> R<'a, Value<'a>> {
         if self.has_method(&v, "fmt") {
@@ -1405,6 +1409,8 @@ impl<'a> Interp<'a> {
         ty.is_some_and(|t| t.methods.borrow().contains_key(name))
     }
 
+    /// `v.name`: a field, a method (called now when it takes no arguments,
+    /// D310), or an item of a type.
     pub fn member(&mut self, v: &Value<'a>, name: &str, span: &Span) -> R<'a, Value<'a>> {
         match v {
             Value::Type(t) => return self.associated(t.clone(), name, span),

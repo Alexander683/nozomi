@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
             return t;
         }
         let key = builtin_key(tn);
-        if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name)) {
+        if let Some(sig) = builtin_method(key, name).or_else(|| self.core_method(key, name, span)) {
             if key.ends_with("Ptr") && !matches!(name, "is_null" | "as_const") {
                 self.need_unsafe(span, &format!("`{name}` on a raw pointer"));
             }
@@ -290,8 +290,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// What only `std/core/string.nz` may ask of the built-in Vector.
-    fn core_method(&self, key: &str, name: &str) -> Option<&'static str> {
+    /// What only the library may ask of a built-in type: `std/core/string.nz`
+    /// of a Vector, and an iterator over a Set of a Map.
+    fn core_method(&self, key: &str, name: &str, span: &Span) -> Option<&'static str> {
+        if key == "Map" && name == "entry_from" && self.library.iter().any(|l| l.contains(&span.start)) {
+            return Some("Map<K, V> -> usize -> (usize, K, V)?");
+        }
         let in_string = matches!(self.self_ty.last(), Some(Ty::Con(of, _)) if of == crate::link::CORE_STRING);
         if !in_string || key != "Vector" {
             return None;
@@ -308,6 +312,33 @@ impl<'a> Checker<'a> {
 
     fn has_method(&self, tn: &str, name: &str) -> bool {
         self.methods.get(tn).is_some_and(|ms| ms.iter().any(|(m, _)| m == name))
+    }
+
+    /// `for x in team` goes over what `team.iter` gives, which can have an
+    /// `iter` too.
+    fn elem_of_iter(&mut self, c: &Ty, span: &Span) -> Ty {
+        let mut seen = vec![c.clone()];
+        loop {
+            let items = self.member(seen.last().unwrap(), "iter", span);
+            let items = self.resolve(&items);
+            match &items {
+                Ty::Var(_) => {
+                    let elem = self.fresh(Kind::Any, span);
+                    self.deferred.push(Deferred::Iter { coll: items, elem: elem.clone(), span: span.clone() });
+                    return elem;
+                }
+                Ty::Con(n, _) if !self.has_method(n, "next") && self.has_method(n, "iter") => {
+                    if seen.contains(&items) {
+                        let (of, items) = (self.show(c), self.show(&items));
+                        let e = self.error("type-mismatch", span, format!("a `{of}` can't be looped over"));
+                        e.help = Some(format!("its `iter` gives a `{items}` again, and never an `Iterator`"));
+                        return Ty::Error;
+                    }
+                    seen.push(items);
+                }
+                _ => return self.elem_type(&items, span),
+            }
+        }
     }
 
     pub(super) fn elem_type(&mut self, c: &Ty, span: &Span) -> Ty {
@@ -331,6 +362,7 @@ impl<'a> Checker<'a> {
                 self.expect(&Ty::Con("Option".into(), vec![item.clone()]), &nt, span);
                 item
             }
+            Ty::Con(n, _) if self.has_method(n, "iter") => self.elem_of_iter(c, span),
             Ty::Param(p) if self.with_supers(&self.params[*p as usize].bounds).iter().any(|b| b == "Iterator") => {
                 self.item_of(c, "Item", span)
             }
@@ -341,7 +373,10 @@ impl<'a> Checker<'a> {
                     return self.elem_type(&target, span);
                 }
                 let s = self.show(other);
-                self.error("type-mismatch", span, format!("a `{s}` can't be looped over"));
+                let is_own =
+                    matches!(other, Ty::Con(n, _) if self.structs.contains_key(n) || self.enums.contains_key(n));
+                let e = self.error("type-mismatch", span, format!("a `{s}` can't be looped over"));
+                e.help = is_own.then(|| format!("give `{s}` a method `iter &self` that returns an `Iterator`"));
                 Ty::Error
             }
         }

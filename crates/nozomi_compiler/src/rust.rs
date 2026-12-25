@@ -1576,7 +1576,6 @@ fn field_name(of: &Ty, name: &str) -> String {
         _ => format!("f_{name}"),
     }
 }
-/// The type parameters of a generic type.
 /// A type whose borrows all last as long as `'a`.
 fn as_long(ty: &str) -> String {
     all_last(ty, "'a")
@@ -1600,6 +1599,7 @@ fn has_mut_borrow(t: &Ty) -> bool {
         _ => false,
     }
 }
+/// The type parameters of a generic type.
 fn generics(t: &Ty) -> Vec<String> {
     let mut out = Vec::new();
     t.params(&mut out);

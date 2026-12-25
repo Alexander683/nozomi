@@ -4,6 +4,10 @@ struct Deque<T>
   front: Vector<T>
   back: Vector<T>
 
+struct DequeItems<T>
+  items: &Deque<T>
+  at: usize
+
 impl Deque<T>
   let new () = Self { front: [], back: [] }
 
@@ -22,6 +26,20 @@ impl Deque<T>
     if self.back.is_empty then
       move_half (&mut self.front) (&mut self.back)
     self.back.pop
+
+  let iter &self = DequeItems { items: &self, at: 0 }
+
+impl Iterator for DequeItems<T>
+  type Item = &T
+
+  let next &mut self =
+    let { front, back } = self.items
+    let place = self.at
+    self.at += 1
+    if place < front.len then
+      Some &front[front.len - 1 - place]
+    else
+      back.get (place - front.len)
 
 /// Moves the bottom half of the full side to the empty side, so taking from
 /// either end stays cheap.
