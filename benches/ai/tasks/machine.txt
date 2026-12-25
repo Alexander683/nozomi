@@ -1,0 +1,70 @@
+Run a program for a small machine. It has the registers a, b, c and d, which start
+at 0 and hold whole numbers of 64 bits with a sign. Each line of the input is an
+instruction. A VALUE is a register or a number:
+
+- `set REG VALUE`, `add REG VALUE`, `mul REG VALUE`: change the register;
+- `print VALUE`;
+- `jump N`: go on N lines further down, or further up if N is negative;
+- `jumpif VALUE N`: the same, but only if the value isn't 0.
+
+The program ends when it leaves the lines, on either side. If a result doesn't fit
+in 64 bits, print `overflow at line L` (the first line is 1) and stop. If more than
+1000000 instructions were done and the program would go on, print `too long` and
+stop.
+--- in
+set a 3
+print a
+add a -1
+jumpif a -2
+--- out
+3
+2
+1
+--- in
+set a 9223372036854775807
+print a
+add a 1
+print a
+--- out
+9223372036854775807
+overflow at line 3
+--- in
+jump 0
+--- out
+too long
+--- in
+set a 1
+set b 20
+mul a b
+add b -1
+jumpif b -2
+print a
+jump -100
+print 5
+--- out
+2432902008176640000
+--- in
+set d 21
+set a 1
+mul a d
+add d -1
+jumpif d -2
+--- out
+overflow at line 3
+--- in
+set a -9223372036854775808
+mul a -1
+--- out
+overflow at line 2
+--- in
+set c 200000
+add b 2
+add c -1
+jumpif c -2
+print b
+jump 2
+print 0
+print -7
+--- out
+400000
+-7

@@ -1,0 +1,8 @@
+let step (n: &mut u32) = n += 1
+
+let main () =
+  let from: u32 = 3
+  let wide = from as u64
+  match Some 1 with
+    | Some next -> print next
+    | None -> ()

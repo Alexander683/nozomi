@@ -36,3 +36,7 @@ impl SortedMap<K, V>
   val starting : &self -> &K -> SortedItems<K, V>
   /// The entries from the first key on, up to but not with the second.
   val between : &self -> &K -> &K -> SortedPart<K, V>
+
+  val keys : &self -> Vector<K>
+  val values : &self -> Vector<V>
+  val to_vector : &self -> Vector<(K, V)>

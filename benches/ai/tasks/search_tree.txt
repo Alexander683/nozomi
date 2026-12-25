@@ -1,0 +1,64 @@
+Keep whole numbers in a binary search tree that is not balanced. The lines of the
+input are:
+
+- `add N`: add a number as a new leaf. Smaller numbers go left, larger ones go
+  right, and a number that is there already changes nothing.
+- `remove N`: remove a number, or do nothing if it isn't there. A node with one
+  child is replaced by that child. A node with two children gets the smallest
+  number of its right side, which is removed there.
+- `show`: print the tree as `(LEFT N RIGHT)`, with `-` for a side with nothing:
+  `((- 1 -) 2 -)`. An empty tree is `-`.
+- `height`: print how many numbers the longest way down from the top has. It is 0
+  for an empty tree.
+--- in
+add 2
+add 1
+show
+height
+remove 2
+show
+--- out
+((- 1 -) 2 -)
+2
+(- 1 -)
+--- in
+show
+height
+remove 4
+add 5
+add 5
+show
+--- out
+-
+0
+(- 5 -)
+--- in
+add 50
+add 30
+add 70
+add 60
+add 80
+add 65
+remove 50
+show
+remove 70
+show
+height
+--- out
+((- 30 -) 60 ((- 65 -) 70 (- 80 -)))
+((- 30 -) 60 ((- 65 -) 80 -))
+3
+--- in
+add 3
+add -1
+add 10
+add 7
+remove 3
+remove 7
+show
+remove 10
+remove -1
+show
+--- out
+((- -1 -) 10 -)
+-

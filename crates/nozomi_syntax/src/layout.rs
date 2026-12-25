@@ -90,11 +90,22 @@ struct Layout<'a> {
     depth: u32,
     /// The first token of the logical line.
     head: u32,
+    /// The `if` or `match` of the logical line that has no `then` or `with`
+    /// yet.
+    open_word: Option<Keyword>,
 }
 
 impl<'a> Layout<'a> {
     fn new(lexed: &'a Lexed) -> Layout<'a> {
-        Layout { lexed, events: Vec::new(), errors: Vec::new(), blocks: vec![(0, 0)], depth: 0, head: 0 }
+        Layout {
+            lexed,
+            events: Vec::new(),
+            errors: Vec::new(),
+            blocks: vec![(0, 0)],
+            depth: 0,
+            head: 0,
+            open_word: None,
+        }
     }
 
     fn run(mut self) -> Layouted {
@@ -151,13 +162,13 @@ impl<'a> Layout<'a> {
         let head = &self.lexed.tokens[self.head as usize];
         let (top, _) = *self.blocks.last().unwrap();
         let deeper = line.indent > top;
-        let opens = deeper && self.opens_block(head, prev_tokens);
+        let opens = deeper && (self.opens_block(head, prev_tokens) || self.lacks_word(prev_tokens, line));
 
         if opens {
             self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
             self.blocks.push((line.indent, self.depth));
             self.push_event(EventKind::Indent, NO_TOKEN, line.indent);
-            self.head = line.first;
+            self.start_line(line);
             return;
         }
         if deeper {
@@ -195,7 +206,65 @@ impl<'a> Layout<'a> {
             return; // the `in` of a `let` whose value was a block
         }
         self.push_event(EventKind::Newline, NO_TOKEN, prev.indent);
+        self.start_line(line);
+    }
+
+    fn start_line(&mut self, line: &Line) {
         self.head = line.first;
+        self.open_word = None;
+    }
+
+    /// Is this deeper line the block of an `if` without `then`, or of a
+    /// `match` without `with`? The parser reports it, and goes on as if the
+    /// word were there.
+    fn lacks_word(&self, prev: &[Token], line: &Line) -> bool {
+        let (top, top_depth) = *self.blocks.last().unwrap();
+        let tokens = &self.lexed.tokens;
+        if self.depth != top_depth || ends_with_binop(prev) {
+            return false;
+        }
+        let first = &tokens[line.first as usize];
+        if self.open_word == Some(Keyword::Match) {
+            return first.kind == TokenKind::Punct(Punct::Pipe) && first.text(&self.lexed.source) == "|";
+        }
+        if self.open_word != Some(Keyword::If)
+            || first.kind == TokenKind::Punct(Punct::Dot)
+            || ends_with_binop(std::slice::from_ref(first))
+        {
+            return false;
+        }
+        // The condition may go on here: then a `then` follows.
+        let (mut depth, mut open, mut last_line) = (0, 1, first.line);
+        for index in line.first as usize..tokens.len() {
+            let token = &tokens[index];
+            if token.line != last_line && self.lexed.line_indent(token) <= top {
+                break;
+            }
+            last_line = token.line;
+            match token.kind {
+                TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => depth -= 1,
+                TokenKind::Keyword(Keyword::If) if depth == 0 && self.takes_then(index) => open += 1,
+                TokenKind::Keyword(Keyword::Then) if depth == 0 => open -= 1,
+                _ => {}
+            }
+            if open == 0 || depth < 0 {
+                return open != 0;
+            }
+        }
+        true
+    }
+
+    /// Not the `if` of `break if late`.
+    fn takes_then(&self, index: usize) -> bool {
+        let token = &self.lexed.tokens[index];
+        let Some(before) = index.checked_sub(1).map(|i| &self.lexed.tokens[i]) else { return true };
+        self.lexed.last_line(before) != token.line
+            || matches!(
+                before.kind,
+                TokenKind::Keyword(Keyword::Else | Keyword::Then)
+                    | TokenKind::Punct(Punct::Assign | Punct::Arrow | Punct::LParen)
+            )
     }
 
     /// Close blocks from the innermost out while `close(column, depth,
@@ -225,6 +294,12 @@ impl<'a> Layout<'a> {
                     self.close_blocks(line, |_, depth, open| depth >= open && open > 0);
                     self.depth = self.depth.saturating_sub(1);
                 }
+                TokenKind::Keyword(word) if self.depth == self.blocks.last().unwrap().1 => match word {
+                    Keyword::If if self.takes_then(index as usize) => self.open_word = Some(word),
+                    Keyword::Match => self.open_word = Some(word),
+                    Keyword::Then | Keyword::With => self.open_word = None,
+                    _ => {}
+                },
                 _ => {}
             }
             self.push_event(EventKind::Token, index, line.indent);

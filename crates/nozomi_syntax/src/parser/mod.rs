@@ -195,12 +195,21 @@ impl<'s> Parser<'s> {
         }
     }
     fn error(&mut self, span: Span, msg: impl Into<String>) {
-        self.errors.push(ParseError { range: span, message: msg.into() });
+        self.errors.push(ParseError::new(span, msg));
+    }
+    /// A mistake that the parser understands, so it can go on after it.
+    fn mistake(&mut self, range: Span, message: &str, help: &str, edits: Vec<(Span, String)>) {
+        self.errors.push(ParseError { help: Some(help.into()), edits, ..ParseError::new(range, message) });
     }
     fn error_here(&mut self, msg: impl Into<String>) -> PResult<()> {
         let span = self.peek().span.clone();
         let msg = msg.into();
-        if let (K::Kw(_), "expected a name" | "expected a pattern") = (self.kind(), msg.as_str()) {
+        let is_name = match msg.as_str() {
+            "expected a name" | "expected a pattern" => true,
+            "expected `->`" => self.at_kw(Keyword::Next),
+            _ => false,
+        };
+        if let (K::Kw(_), true) = (self.kind(), is_name) {
             self.error(span, format!("`{}` is a word of the language, so it can't be a name", self.text()));
             return Err(());
         }
@@ -233,6 +242,18 @@ impl<'s> Parser<'s> {
             self.error_here(format!("expected `{}`", k.text()))?;
             unreachable!()
         }
+    }
+    /// The `then` or `with` between what started at `start` and its block.
+    fn expect_word_before_block(&mut self, start: usize, word: Keyword) -> PResult<()> {
+        if self.kind() != K::Indent {
+            return self.expect_kw(word).map(drop);
+        }
+        let (range, word) = (self.span_from(start), word.text());
+        let starter = if word == "then" { "if" } else { "match" };
+        let message = format!("`{starter}` needs `{word}` at the end of its line");
+        let help = format!("write `{starter} … {word}`, and the block on the lines below it");
+        self.mistake(range.clone(), &message, &help, vec![(range.end..range.end, format!(" {word}"))]);
+        Ok(())
     }
     fn ident(&mut self) -> PResult<String> {
         if self.kind() == K::Ident || self.kind() == K::Kw(Keyword::Next) {

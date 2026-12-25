@@ -1,0 +1,45 @@
+Each line of the input names a target and the targets it needs, as in
+`app: lib util`. A target that needs nothing is `util:`. A target that is only
+named as something others need also counts, and needs nothing. Print an order, one
+target per line, in which every target comes after all that it needs. Whenever
+several could come next, take the first in alphabetical order. If there is no such
+order, print only `cycle`.
+--- in
+app: lib util
+lib: util
+util:
+--- out
+util
+lib
+app
+--- in
+a: b
+b: a
+--- out
+cycle
+--- in
+z:
+y:
+x: z
+--- out
+y
+z
+x
+--- in
+d: b c
+b: a
+c: a
+e: e2
+q:
+--- out
+a
+b
+c
+d
+e2
+e
+q
+--- in
+a: a
+--- out
+cycle

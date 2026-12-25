@@ -158,8 +158,10 @@ Dear Ada,
 
 ## Conditions and Loops
 
-`if … then … else` gives a value. `next` goes on with the next round and `break`
-stops, and both can take an `if` behind them, like `return` and `fail`.
+`if … then … else` gives a value. A line with `if` always has `then`, and one with
+`match` always has `with`, also when a block follows. Loops have no such word.
+`next` goes on with the next round and `break` stops, and both can take an `if`
+behind them, like `return` and `fail`. Nothing else can.
 
 ```nozomi
 let first_even (numbers: &Vector<u32>) =
@@ -181,11 +183,25 @@ let main () =
   for mut score in scores
     score *= 10
   print "#{total} #{scores:?} #{first_even scores:?}"
+  if total > 10 then
+    print "a lot"
+    total = 0
+  else if total > 2 then
+    print "some"
+  else
+    print "few"
+  while true
+    let Some score = scores.pop else break
+    print score
 ```
 
 ```text
 12 is big
 3 [10, 30, 80] Some 10
+some
+80
+30
+10
 ```
 
 The bits are `&&`, `||`, `^`, `!`, `<<` and `>>` on numbers, the same operators
@@ -197,6 +213,7 @@ as for `bool`.
 enum Shape
   | Circle f64
   | Box { width: f64, height: f64 }
+  | Line f64 f64
   | Point
 
 trait HasArea
@@ -209,7 +226,7 @@ impl HasArea for Shape
     match self with
       | .Circle radius -> f64.PI * radius * radius
       | .Box { width, height } -> width * height
-      | .Point -> 0.0
+      | .Line _ _ | .Point -> 0.0
 
 struct Field deriving Clone
   side: f64
@@ -227,7 +244,7 @@ let total (shapes: &[&dyn HasArea]) =
   sum
 
 let main () =
-  let shapes: Vector<Shape> = [.Circle 1.0, .Box { width: 2.0, height: 3.0 }, .Point]
+  let shapes: Vector<Shape> = [.Circle 1.0, .Box { width: 2.0, height: 3.0 }, .Line 1.0 2.5, .Point]
   print "#{largest shapes} #{shapes[0].describe}"
   let field = Field { side: 2.0, name: "north" }
   let bigger = { field with side: 3.0 }
@@ -244,6 +261,8 @@ Field { side: 3.0, name: "north" } 15.0
   and `{ Settings.default with port: 80 }` changes some.
 - A trait can have a function without `self`, `val zero : () -> Self`. In
   `<T: Default>` it is called on the type: `T.default`.
+- A variant is written with its dot, `.Point`, or with its type, `Shape.Point`. Its
+  values follow it as in a call, without commas.
 - Patterns: `| 0 -> …`, `| n when n > 9 -> …`, `| "a" | "b" -> …`, `| (x, _) -> …`,
   `| Some (.Circle r) -> …`, `| _ -> …`. Every case must be covered, and an arm
   that can't match is an error.
@@ -372,8 +391,12 @@ let main () =
 ["be2", "not1", "or1", "to2"]
 ```
 
-`map[key] += 1` starts at 0, and `map[key]` stops the program when nothing is
-there.
+`map[key] += 1` starts at 0, `map[key].push x` at an empty Vector, and
+`map[key] = x` puts something in. Reading is `map.get key`, which gives an Option.
+
+What a borrow holds can't be given away: `pairs.map fun p -> p.1.clone`, and
+`self.names.first.unwrap.clone`. A value that you go on using after passing it to
+something that takes it needs a `.clone` too.
 
 A borrow can be stored in a struct, an enum, a tuple, a Vector or a Map, and
 returned in one. The compiler works out what it borrows from, and refuses the
@@ -412,7 +435,8 @@ does a `(x: T)` that gets `&a`. A function that returns a borrow says so with
 - `try x else error` returns `error` instead.
 - `fail error` returns `Err error`.
 - `.unwrap` and `.expect "why"` stop the program.
-- Ignoring a `Result`, or any other value, is an error. `_ = x` ignores it.
+- Ignoring a `Result`, or any other value, is an error. `_ = x` ignores it, as in
+  `_ = seen.insert word` and `_ = ages.remove name`.
 
 ## Threads
 
@@ -439,6 +463,31 @@ A file is either a script, with statements at the top level, or it has a `main`.
 The arguments of `main` come from the command line: `let main path ~(top = 3)`
 runs as `nozomi run words.nz notes.txt --top 5`. For a list, write
 `let main (args: Vector<String>) = …`.
+
+What is typed or piped in comes from `Io`: `Io.read_all` gives all of it as text, and
+`Io.read_line` the next line.
+
+```nozomi
+use Nozomi.SortedMap
+
+let main () =
+  let mut totals: SortedMap<String, i64> = SortedMap.new
+  for line in Io.read_all.lines
+    let parts = line.words
+    next if parts.len != 2
+    let Ok amount: Result<i64, _> = parts[1].parse else next
+    let before = totals.get parts[0] |> .unwrap_or 0
+    _ = totals.insert parts[0].clone (before + amount)
+  for (name, total) in totals
+    print "#{name} #{total}"
+```
+
+With the lines `tea 3`, `lamp 5` and `tea 4` it prints:
+
+```text
+lamp 5
+tea 7
+```
 
 A module is a file in the same folder. This one is `shapes.nz`:
 
@@ -487,7 +536,7 @@ value is marked with `!`, which isn't part of its name.
 | `String` | `len` (bytes), `is_empty`, `trim`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s` (a place), `get (0..place)`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
 | `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `xs[2..]`, `xs[..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `swap i j`!, `extend ys`!, `clear`!, `truncate n`!, `split_off n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `sort_with order`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `min_with order`, `max_with order`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
 | `Map<K, V>` | `len`, `is_empty`, `get k`, `contains_key k`, `insert k v`!, `remove k`!, `keys`, `values`, `to_vector`, `top n`, `retain f`!, `clear`!. It keeps the order in which things were added |
-| `SortedMap<K, V>` | What a Map has up to `remove`, and `first`, `last`, `pop_first`!, `pop_last`!, `before k`, `after k`, `starting k`, `between k l`. It keeps its keys in order |
+| `SortedMap<K, V>` | What a Map has up to `to_vector`, but no `m[k]`, and `first`, `last`, `pop_first`!, `pop_last`!, `before k`, `after k`, `starting k`, `between k l`. It keeps its keys in order |
 | `Set<T>` | `from xs`, `len`, `contains x`, `insert x`!, `remove x`!, `union s`, `intersection s`, `difference s`, `to_vector` |
 | `Range<T>` | `start`, `end` (the one after the last), and what a Vector has that doesn't change it. As an argument it needs parentheses: `text.get (2..5)` |
 | `List<T>` | A linked list: `from xs`, `len`, `is_empty`, `first`, `last`, `push_front x`!, `push_back x`!, `pop_front`!, `pop_back`!, `append list`!, and `cursor`! to change it in the middle (`nozomi guide List`). Prefer a Vector |
@@ -496,7 +545,7 @@ value is marked with `!`, which isn't part of its name.
 | Whole numbers | `abs`, `pow n`, `min n`, `max n`, `u32.from x` (always fits), `u8.try_from x` (a Result), `u8.truncate_from x`, `u32.MAX`, `+%` wraps around |
 | Floats | `sqrt`, `abs`, `floor`, `ceil`, `round`, `min x`, `max x`, `total_cmp x`, `f64.from n`, `f64.PI`. They have no `Ord`: `xs.sort_with f64.total_cmp` |
 | `char` | `is_digit`, `is_alphabetic`, `is_whitespace`, `is_uppercase`, `is_lowercase`, `to_digit`, `lower`, `upper` |
-| `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_line` (an Option) |
+| `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
 `Deque`, `Heap`, `Json`, `List`, `Math`, `Random`, `Set` or `SortedMap`.
@@ -515,6 +564,11 @@ value is marked with `!`, which isn't part of its name.
 | `Shape::Circle(r) => …` | `\| .Circle r -> …` |
 | `\|x\| x + 1` | `fun x -> x + 1` or `_ + 1` |
 | `continue` | `next` |
+| a variable called `next`, `then`, `with`, `type` or `distinct` | another name: these are words of the language |
+| `if x > 3 { … }`, `match x { … }` | `if x > 3 then`, `match x with`, and a block |
+| `while let Some x = f` | `while true`, and `let Some x = f else break` in it |
+| `total = 0 if late` | `if late then total = 0` |
+| `\| Some n if n > 9 -> …` | `\| Some n when n > 9 -> …` |
 | `5u32`, `x as u64` | `let n: u32 = 5`, `u64.from x` |
 | `&'a str`, `*x += 1` | `&String`, `x += 1` |
 | `let _ = f x` | `_ = f x` |

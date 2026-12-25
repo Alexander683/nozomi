@@ -13,7 +13,8 @@ gh issue view 4
 become issues too, not lines in this file. `Closes #4` in a pull request closes
 the issue.
 
-Nothing is marked `next`: the owner picks what comes after Rust crates.
+The owner's order: `async` (#15), `nozomi test` (#160), more Rust crates (#148,
+#57), editor support (#161).
 
 ## State
 
@@ -32,5 +33,7 @@ what the name and the code don't.
   `crates/nozomi_syntax/src/parser/`. A rule wraps what it reads in
   `node(kind, …)`, and that builds the formatter's tree.
 - `scripts/test.sh` writes `target/last-test-run.txt`, so don't run two at once.
+- `benches/ai/run.py haiku nozomi` shows which mistakes a model makes in Nozomi.
+  A mistake that many programs have gets a hint in the error, or a machine fix.
 - `nozomi bench --against <revision>` shows whether a change made programs
   slower. Run it for every change to `std/core/` or to the generated Rust.

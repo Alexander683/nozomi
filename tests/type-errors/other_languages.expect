@@ -1,0 +1,19 @@
+error[syntax]: the types of a variant have no commas between them
+error[syntax]: the types of a variant have no commas between them
+error[syntax]: `match` needs `with` at the end of its line
+error[syntax]: the values of a variant have no commas between them
+error[syntax]: the values of a variant have no commas between them
+error[syntax]: `if` needs `then` at the end of its line
+error[syntax]: `if` needs `then` at the end of its line
+error[syntax]: `if` needs `then` at the end of its line
+error[syntax]: `if` needs `then` at the end of its line
+error[syntax]: only `return`, `fail`, `break` and `next` can have an `if` behind them
+error[syntax]: there is no `while let`
+error[syntax]: `if` needs `then` at the end of its line
+error[syntax]: a tuple needs parentheses
+error[syntax]: `match` needs `with` at the end of its line
+error[syntax]: a condition on an arm starts with `when`
+error[syntax]: only `return`, `fail`, `break` and `next` can have an `if` behind them
+error[unknown-name]: `Heap` is not defined
+error[unknown-name]: `Heap` is not defined
+error[syntax]: only `return`, `fail`, `break` and `next` can have an `if` behind them

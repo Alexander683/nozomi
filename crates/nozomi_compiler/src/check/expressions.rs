@@ -639,7 +639,12 @@ impl<'a> Checker<'a> {
 
     pub(super) fn call(&mut self, ft: &Ty, args: Vec<(Option<String>, Ty, Span)>, span: &Span) -> Ty {
         match self.resolve(ft) {
-            Ty::Error => Ty::Error,
+            Ty::Error => {
+                for (_, t, at) in &args {
+                    let _ = self.unify(t, &Ty::Error, at);
+                }
+                Ty::Error
+            }
             Ty::Fn(params, ret) => {
                 let mut args = args;
                 // `f ()` on a function that takes `()`.
@@ -808,8 +813,21 @@ impl<'a> Checker<'a> {
             e.help = Some(format!("call one of its functions, as in `{n}.new`"));
             return Ty::Error;
         }
+        if let Some(own) = own_word(n) {
+            let e = self.error("unknown-name", span, format!("`{n}` is not defined"));
+            e.help = Some(format!("it is called `{own}`"));
+            e.fix = Fix::replace(Applies::Machine, span.clone(), own);
+            return Ty::Error;
+        }
         let near = self.nearest_name(n);
+        let has_variant = |e: &&EnumInfo| e.variants.iter().any(|v| v.name == n);
+        let is_variant = self.enums.values().filter(has_variant).count() == 1;
         let e = self.error("unknown-name", span, format!("`{n}` is not defined"));
+        if is_variant {
+            e.help = Some(format!("a variant has a dot before it: `.{n}`"));
+            e.fix = Fix::replace(Applies::Machine, span.clone(), format!(".{n}"));
+            return Ty::Error;
+        }
         if let Some(m) = near {
             e.help = Some(format!("did you mean `{m}`?"));
             e.fix = Fix::replace(Applies::Maybe, span.clone(), m);
@@ -819,16 +837,7 @@ impl<'a> Checker<'a> {
 
     /// The name in scope closest to `n`, if one is a typo away.
     pub(super) fn nearest_name(&self, n: &str) -> Option<String> {
-        let mut best: Option<(usize, String)> = None;
-        for s in &self.scopes {
-            for k in s.keys() {
-                let d = edit_distance(n, k);
-                if d <= 2 && d < n.len() && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
-                    best = Some((d, k.clone()));
-                }
-            }
-        }
-        best.map(|b| b.1)
+        nearest(n, self.scopes.iter().flat_map(|s| s.keys().map(String::as_str))).map(String::from)
     }
 
     pub(super) fn lookup_is_global(&self, n: &str) -> bool {

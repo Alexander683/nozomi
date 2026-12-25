@@ -1,0 +1,36 @@
+Each line of the input is `pack TEXT` or `unpack TEXT`. `pack` replaces each run
+of the same character by its length and the character: `aaab` becomes `3a1b`.
+`unpack` does the opposite. The text to pack has no digits, but it can have
+spaces and characters outside ASCII, such as `é`. Print each result, or `error`
+if a text to unpack doesn't have a length before every character, or ends with
+a length.
+--- in
+pack aaab
+unpack 3a1b
+unpack ab
+--- out
+3a1b
+aaab
+error
+--- in
+pack  a  b
+unpack 12x2 1y
+--- out
+1 1a2 1b
+xxxxxxxxxxxx  y
+--- in
+pack ééé→→a
+unpack 3é2→
+--- out
+3é2→1a
+ééé→→
+--- in
+unpack 3
+unpack 2a3
+pack zzzzzzzzzzzz
+unpack 1a1
+--- out
+error
+error
+12z
+error

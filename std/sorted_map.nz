@@ -119,6 +119,10 @@ impl<K: Ord, V> SortedMap<K, V>
 
   let between &self (start: &K) (end: &K) : SortedPart<K, V> = SortedPart { items: self.starting start, end }
 
+  let keys &self : Vector<K> = self.map fun (key, _) -> key.clone
+  let values &self : Vector<V> = self.map fun (_, value) -> value.clone
+  let to_vector &self : Vector<(K, V)> = self.map fun (key, value) -> (key.clone, value.clone)
+
 impl<K, V> Iterator for SortedItems<K, V>
   type Item = (&K, &V)
 

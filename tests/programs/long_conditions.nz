@@ -1,0 +1,33 @@
+let is_near (a: u32) (b: u32) = a.max b - a.min b < 3
+
+let kind a b =
+  if is_near a
+      b then
+        return "near"
+  if a > 10 &&
+      b > 10
+      || a == b then
+        "big"
+  else if is_near
+      (if a > 3 then 3 else a)
+      b then
+        "small"
+  else
+    "far"
+
+let main () =
+  for (a, b) in [(1, 2), (20, 30), (9, 4), (1, 30)]
+    let text = match kind a
+        b with
+          | "near" | "small" -> "close"
+          | other -> other
+    print text
+  let numbers: Vector<u32> = [1, 2, 3]
+  let doubled = numbers.map fun n ->
+    if n > 1 then
+      n * 2
+    else
+      n
+  return if numbers.any
+    (_ > 5)
+  print "#{doubled:?}"

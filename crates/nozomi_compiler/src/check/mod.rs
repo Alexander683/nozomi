@@ -13,6 +13,7 @@ mod declarations;
 mod deferred;
 mod exhaustive;
 mod expressions;
+mod hints;
 mod lanes;
 mod members;
 mod module;
@@ -34,6 +35,7 @@ use crate::rust_crates::{operator_key, trait_method, INDEX, ITEM, LENT_ITEM, NEG
 use crate::Whole;
 use exhaustive::*;
 use expressions::*;
+use hints::{nearest, own_word};
 use module::*;
 use names::*;
 pub use names::{names_in, names_in_fn};

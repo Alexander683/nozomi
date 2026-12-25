@@ -218,7 +218,7 @@ More programs are in [`examples/`](examples).
 | `crates/nozomi_compiler` | The type checker, interpreter and Rust backend |
 | `crates/nozomi` | The `nozomi` command |
 | `std` | The standard library: `.nz` is the code, `.nzi` its public types and docs |
-| `benches` | Programs that measure speed. `benches/rivals` has them with the best Rust and C++ libraries |
+| `benches` | Programs that measure speed. `benches/rivals` has them with the best Rust and C++ libraries, and `benches/ai/run.py` measures how well an AI writes Nozomi |
 | `tests` | Nozomi programs with the output or errors they must give |
 
 `cargo test` runs every test.

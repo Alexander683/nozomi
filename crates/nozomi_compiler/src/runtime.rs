@@ -1080,6 +1080,10 @@ pub fn replace<T>(place: &mut T, new: T) -> T { std::mem::replace(place, new) }
 
 pub fn fs_read(path: &String) -> Result<String, Error> { std::fs::read_to_string(&**path).map(String::from).map_err(|e| Error(e.to_string().into())) }
 pub fn fs_write(path: &String, text: String) -> Result<(), Error> { std::fs::write(&**path, &*text).map_err(|e| Error(e.to_string().into())) }
+pub fn io_read_all() -> String {
+    flush();
+    std::io::read_to_string(std::io::stdin()).unwrap_or_else(|e| trap(&e.to_string(), "standard input")).into()
+}
 pub fn io_read_line() -> Option<String> {
     flush();
     let mut line = std::string::String::new();

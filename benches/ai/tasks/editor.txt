@@ -1,0 +1,74 @@
+A text starts empty. The lines of the input change it:
+
+- `type TEXT`: add TEXT, which is the rest of the line after one space, at the end;
+- `delete N`: remove the last N characters, or all if there are fewer;
+- `replace A B`: replace every A in the text by B, from left to right. A and B are
+  words without spaces;
+- `undo` and `redo`: undo the last change that wasn't undone, or do the last undone
+  one again. They print `nothing to undo` or `nothing to redo` if they can't. A new
+  change means that there is nothing left to redo. A `type`, `delete` or `replace`
+  always counts as a change, also when the text stays the same;
+- `show`: print the text between `[` and `]`.
+
+The text can have characters outside ASCII.
+--- in
+type hello
+type  world
+show
+undo
+show
+redo
+show
+--- out
+[hello world]
+[hello]
+[hello world]
+--- in
+undo
+redo
+type abc
+delete 10
+show
+undo
+type d
+redo
+show
+--- out
+nothing to undo
+nothing to redo
+[]
+nothing to redo
+[abcd]
+--- in
+type naïve café
+delete 2
+show
+replace a oo
+show
+undo
+undo
+show
+undo
+undo
+--- out
+[naïve ca]
+[nooïve coo]
+[naïve café]
+nothing to undo
+--- in
+type aaaa
+replace aa b
+replace x y
+show
+undo
+undo
+show
+redo
+show
+delete 0
+redo
+--- out
+[bb]
+[aaaa]
+[bb]
+nothing to redo

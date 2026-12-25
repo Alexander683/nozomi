@@ -1,0 +1,52 @@
+use Nozomi.Deque
+
+enum Shape
+  | Rect f64, f64
+  | Triangle f64, f64, f64
+  | Dot
+
+let area shape =
+  match shape
+    | .Rect w, h -> w * h
+    | .Triangle a, b, c ->
+      if a > b
+        let x = a * c
+        x + 1.0
+      else if a > c
+        b
+      else
+        c
+    | .Dot -> 0.0
+
+let main () =
+  let shapes = [Shape.Rect 1.0 2.0, .Triangle 1.0 2.0 3.0, .Dot]
+  let mut total = 0.0
+  for shape in &shapes
+    if area shape > 1.0
+      total += area shape
+      next if total > 5.0
+    let y = if total > 1.0
+      let z = total * 2.0
+      z + 1.0
+    else
+      2.0
+    total += y
+    total = 5.0 if total > 100.0
+  let mut queue: Deque<u32> = Deque.new
+  queue.push_back 1
+  while let Some x = queue.pop_front
+    print x
+    if x < 3
+      queue.push_back (x + 1)
+  for i, shape in shapes.enumerate
+    match (i, area shape)
+      | (n, a) if n > 1 -> print "#{n} #{a}"
+      | _ -> ()
+  print total if total > 1.0
+  let mut heap: Heap<u32> = Heap.new
+  heap.push 3
+  let mut shape = Shape.Rect 1.0 1.0
+  for line in Io.lines
+    continue if line.is_empty
+    shape = Triangle 1.0 1.0 1.0
+  println "#{area shape} #{heap.len}"

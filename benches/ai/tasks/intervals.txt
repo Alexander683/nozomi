@@ -1,0 +1,44 @@
+Each line of the input has the start and the end of a time span, two whole numbers
+that can be negative, as in `3 8`. Print the spans after joining all that overlap
+or touch (`1 3` and `3 5` become `1 5`), sorted by their start, and then
+`total N`, the time they cover together. If the start of a span is after its end,
+ignore that line, but print `skipped N` as the very last line, with how many there
+were. Leave that line out if there were none.
+--- in
+5 8
+1 3
+2 4
+--- out
+1 4
+5 8
+total 6
+--- in
+1 3
+3 5
+9 7
+--- out
+1 5
+total 4
+skipped 1
+--- in
+-5 -1
+-10 -6
+-3 2
+4 4
+--- out
+-10 -6
+-5 2
+4 4
+total 11
+--- in
+10 20
+12 15
+0 100
+101 102
+5 1
+6 1
+--- out
+0 100
+101 102
+total 101
+skipped 2

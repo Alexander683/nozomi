@@ -1,0 +1,46 @@
+One worker does jobs. Each line of the input is a job: `NAME START MINUTES
+PRIORITY`, with the minute from which it can be done, how long it takes (above 0)
+and how important it is, all whole numbers. Whenever the worker is free, they take
+the most important job that can be done by then: the one with the highest priority,
+then the earliest start, then the one that comes first in the input. If there is
+none yet, they wait. A job is never interrupted. Print `FROM-TO NAME` for each job
+in the order in which they are done, and then `waited N`, the minutes without a job
+from minute 0 to the end of the last job.
+--- in
+wash 0 10 1
+cook 5 20 3
+read 5 5 2
+--- out
+0-10 wash
+10-30 cook
+30-35 read
+waited 0
+--- in
+a 10 5 1
+b 30 1 1
+--- out
+10-15 a
+30-31 b
+waited 25
+--- in
+x 0 5 1
+y 0 5 1
+z 0 5 9
+w 3 1 5
+--- out
+0-5 z
+5-6 w
+6-11 x
+11-16 y
+waited 0
+--- in
+p 4 2 1
+q 3 2 1
+r 100 1 0
+s 4 50 2
+--- out
+3-5 q
+5-55 s
+55-57 p
+100-101 r
+waited 46

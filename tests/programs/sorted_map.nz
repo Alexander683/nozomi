@@ -93,3 +93,7 @@ let main () =
       if both.plain.remove key != Some value then print "last #{key}"
   both.check
   print "#{both.plain.len} #{copy.len > 5000} #{both.sorted.first.is_none} #{both.sorted.last.is_none}"
+  let mut names: SortedMap<String, u32> = SortedMap.new
+  for (at, name) in ["cat", "ant", "bee"].enumerate
+    _ = names.insert name (u32.truncate_from at)
+  print "#{names.keys:?} #{names.values:?} #{names.to_vector:?}"

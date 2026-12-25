@@ -79,6 +79,38 @@ fn fix_makes_the_edits_that_need_no_decision() {
     assert!(!is_good && err.contains("error[use-after-move]") && err.contains("1 error"), "{err}");
 }
 
+/// `if` without `then`, commas between the values of a variant, `while let`.
+#[test]
+fn fix_translates_habits_from_other_languages() {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/");
+    let source = std::fs::read_to_string(format!("{tests}other_languages.nz")).unwrap();
+    let path = file("habits", &source);
+    let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+    assert_eq!(out.lines().count(), 22, "{out}");
+    let (_, out, err) = nozomi(&["run", path.to_str().unwrap()]);
+    assert_eq!(out, "1\n2\n3\n2 0.0\n31.0\n1.0 1\n", "{err}");
+}
+
+#[test]
+fn an_unknown_method_gives_a_hint() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/unknown_methods.nz");
+    let (_, _, err) = nozomi(&["check", path]);
+    let hints: Vec<&str> = err.lines().filter_map(|l| l.trim().strip_prefix("= help: ")).collect();
+    let expected = [
+        "it is called `len`",
+        "it is called `upper`",
+        "write `\"#{x}\"`, which makes text of any value",
+        "did you mean `greeting`?",
+        "did you mean `name`?",
+        "write `.get key`, which returns an Option",
+        "it is called `contains_key`",
+        "`nozomi guide SortedMap` shows what it has",
+        "`Io.read_all.lines` has every line, and `Io.read_line` reads the next one",
+    ];
+    assert_eq!(hints, expected, "{err}");
+}
+
 #[test]
 fn fix_keeps_both_parentheses() {
     let source = "let main () =\n  let c: u32 = [1, 2].fold 0 (move (+))\n  print c\n";

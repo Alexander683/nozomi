@@ -1,0 +1,47 @@
+Each line of the input has a whole number from 1 to 3999, or a Roman numeral in
+capital letters. Print the other form of each, one per line. Every numeral in
+the input is written correctly.
+--- in
+14
+MCMXC
+2026
+--- out
+XIV
+1990
+MMXXVI
+--- in
+1
+4
+9
+40
+90
+400
+900
+3999
+--- out
+I
+IV
+IX
+XL
+XC
+CD
+CM
+MMMCMXCIX
+--- in
+I
+IV
+XLII
+CDXLIV
+MMMCMXCIX
+--- out
+1
+4
+42
+444
+3999
+--- in
+58
+LVIII
+--- out
+LVIII
+58
