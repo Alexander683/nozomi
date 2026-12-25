@@ -1,6 +1,6 @@
 //! How errors are shown: with the lines they are about, or as JSON.
 
-use crate::line_and_column;
+use crate::{explain, line_and_column};
 use nozomi_compiler::build::BuildError;
 use nozomi_compiler::check::CheckError;
 use nozomi_compiler::fix::{Applies, Fix};
@@ -53,6 +53,17 @@ pub fn print_error(sources: &Sources, e: &CheckError) {
 }
 
 fn print_problem(sources: &Sources, e: &CheckError, level: &str) {
+    let (text, gutter) = drawn(sources, e, level);
+    let machine = e.fix.as_ref().is_some_and(|f| f.applies == Applies::Machine);
+    let apply = if machine { "`nozomi fix` to apply this, or " } else { "" };
+    eprintln!("{text}{:gutter$} = run {apply}`nozomi explain {}` to learn more", "", e.code);
+    explain::remember(e.code, &text);
+}
+
+/// The problem in the user's own code, and how wide the line numbers are.
+fn drawn(sources: &Sources, e: &CheckError, level: &str) -> (String, usize) {
+    let mut out = String::new();
+    macro_rules! line { ($($part:tt)*) => { out.push_str(&(format!($($part)*) + "\n")) } }
     let (path, source, span) = sources.locate(&e.span);
     let mut e = CheckError { span, ..e.clone() };
     // A note about another file can't be drawn under this one's lines.
@@ -72,9 +83,9 @@ fn print_problem(sources: &Sources, e: &CheckError, level: &str) {
         lines.push(line_and_column(source, s.start).0);
     }
     let gutter = lines.iter().max().unwrap().to_string().len();
-    eprintln!("{level}[{}]: {}", e.code, e.message);
-    eprintln!("{:gutter$}--> {path}:{line}:{column}", "");
-    eprintln!("{:gutter$} |", "");
+    line!("{level}[{}]: {}", e.code, e.message);
+    line!("{:gutter$}--> {path}:{line}:{column}", "");
+    line!("{:gutter$} |", "");
     let mut marks: Vec<(Range<usize>, char, String)> =
         e.notes.iter().map(|(s, m)| (s.clone(), '-', m.clone())).collect();
     marks.push((e.span.clone(), '^', e.label.clone().unwrap_or_default()));
@@ -83,10 +94,10 @@ fn print_problem(sources: &Sources, e: &CheckError, level: &str) {
     for (span, ch, label) in &marks {
         let (l, c) = line_and_column(source, span.start);
         if last_line != 0 && l > last_line + 1 {
-            eprintln!("...");
+            line!("...");
         }
         if l != last_line {
-            eprintln!("{l:>gutter$} | {}", source.lines().nth(l - 1).unwrap_or(""));
+            line!("{l:>gutter$} | {}", source.lines().nth(l - 1).unwrap_or(""));
         }
         last_line = l;
         let width = source[span.start.min(source.len())..span.end.min(source.len())]
@@ -96,24 +107,22 @@ fn print_problem(sources: &Sources, e: &CheckError, level: &str) {
             .unwrap_or(1)
             .max(1);
         let label = if label.is_empty() { String::new() } else { format!(" {label}") };
-        eprintln!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
+        line!("{:gutter$} | {}{}{label}", "", " ".repeat(c - 1), ch.to_string().repeat(width));
     }
-    eprintln!("{:gutter$} |", "");
+    line!("{:gutter$} |", "");
     for n in &elsewhere {
-        eprintln!("{:gutter$} = note: {n}", "");
+        line!("{:gutter$} = note: {n}", "");
     }
     if let Some(h) = &e.help {
-        eprintln!("{:gutter$} = help: {h}", "");
+        line!("{:gutter$} = help: {h}", "");
     }
-    let fix = e.fix.as_ref();
-    if let Some((line, old, new)) = fix.and_then(|f| changed_line(sources, f)) {
-        eprintln!("{:gutter$} |", "");
-        eprintln!("{line:>gutter$} - {old}");
-        eprintln!("{line:>gutter$} + {new}");
-        eprintln!("{:gutter$} |", "");
+    if let Some((line, old, new)) = e.fix.as_ref().and_then(|f| changed_line(sources, f)) {
+        line!("{:gutter$} |", "");
+        line!("{line:>gutter$} - {old}");
+        line!("{line:>gutter$} + {new}");
+        line!("{:gutter$} |", "");
     }
-    let apply = if fix.is_some_and(|f| f.applies == Applies::Machine) { "`nozomi fix` to apply this, or " } else { "" };
-    eprintln!("{:gutter$} = run {apply}`nozomi explain {}` to learn more", "", e.code);
+    (out, gutter)
 }
 
 /// The line that a fix changes, before and after. Only a fix of one line has

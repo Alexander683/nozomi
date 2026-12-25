@@ -1,5 +1,6 @@
 //! `nozomi explain <code>`: what an error or a warning means, and how to solve it.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The pages, by code.
@@ -58,12 +59,38 @@ const PAGES: &[(&str, &str)] = &[
     ("wildcard-match", include_str!("../explain/wildcard-match.md")),
 ];
 
+fn last_error() -> PathBuf {
+    nozomi_compiler::rust_crates::cache().join("last-error.txt")
+}
+
+/// Keep an error or warning for `nozomi explain --last`.
+pub fn remember(code: &str, text: &str) {
+    let file = last_error();
+    // Without it, only `--last` is missing.
+    let _ = std::fs::create_dir_all(file.parent().unwrap());
+    let _ = std::fs::write(file, format!("{code}\n{text}"));
+}
+
+/// The last error, in the user's own code, before what it means in general.
+fn last() -> ExitCode {
+    let kept = std::fs::read_to_string(last_error()).unwrap_or_default();
+    let Some((code, text)) = kept.split_once('\n') else {
+        eprintln!("there was no error yet");
+        return ExitCode::FAILURE;
+    };
+    println!("{text}");
+    command(&[code.to_string()])
+}
+
 pub fn command(args: &[String]) -> ExitCode {
     let [code] = args else {
-        println!("usage: nozomi explain <code>, with one of:");
+        println!("usage: nozomi explain --last, or nozomi explain <code> with one of:");
         PAGES.iter().for_each(|(code, _)| println!("  {code}"));
         return if args.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     };
+    if code == "--last" {
+        return last();
+    }
     // `nozomi explain "error[use-after-move]"` is easy to copy.
     let code = code.trim_start_matches("error[").trim_start_matches("warning[").trim_end_matches(']');
     match PAGES.iter().find(|p| p.0 == code) {

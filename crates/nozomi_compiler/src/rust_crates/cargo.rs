@@ -252,7 +252,7 @@ pub fn std_docs(name: &str) -> Result<String, String> {
 }
 
 /// Where this computer keeps what programs can make again.
-fn cache() -> PathBuf {
+pub fn cache() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let found = if cfg!(target_os = "macos") {
         var("HOME").map(|h| h.join("Library/Caches"))
