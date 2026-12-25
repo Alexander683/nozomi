@@ -178,6 +178,13 @@ impl<'a> Checker<'a> {
                 let outer = std::mem::replace(&mut self.trusted, trusted);
                 let t = self.member(&recv, &name, &span);
                 self.trusted = outer;
+                // A call of it was checked without knowing what it takes.
+                if let Ty::Fn(params, _) = self.resolve(&t) {
+                    let calls = std::mem::take(&mut self.late_calls);
+                    let (its, others): (Vec<_>, Vec<_>) = calls.into_iter().partition(|c| c.0 == result);
+                    self.late_calls = others;
+                    its.iter().for_each(|(_, args)| self.label_order(&params, args));
+                }
                 self.expect(&result, &t, &span);
                 None
             }

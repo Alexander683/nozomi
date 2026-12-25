@@ -1,0 +1,124 @@
+/// A change through `&mut` goes to the place that was there, and each index is
+/// evaluated once.
+struct W deriving Copy
+  n: u32
+
+impl W
+  let bump &mut self =
+    self.n += 1
+
+  let take &mut self (by: u32): u32 =
+    self.n += by
+    self.n
+
+struct G
+  w: W
+  ws: Vector<W>
+
+struct Down deriving Copy
+  left: u32
+
+impl Iterator for Down
+  type Item = u32
+  let next &mut self =
+    if self.left == 0 then return None
+    self.left -= 1
+    Some self.left
+
+let bump (n: &mut u32) =
+  n += 1
+
+let at (ids: &mut Vector<usize>): usize = ids.pop.unwrap
+
+let ids () =
+  let mut ids: Vector<usize> = [1, 0, 1, 0]
+  let mut xs: Vector<u32> = [10, 20]
+  bump &mut xs[ids.pop.unwrap]
+  print "#{xs:?} #{ids:?}"
+  &mut xs[at &mut ids] |> bump
+  xs[at &mut ids] += 5
+  print "#{xs:?} #{ids:?}"
+
+let receivers () =
+  let mut gs: Vector<G> = [G { w: W { n: 0 }, ws: [W { n: 0 }] }, G { w: W { n: 0 }, ws: [W { n: 0 }] }]
+  let mut ids: Vector<usize> = [1, 0, 1, 0]
+  bump &mut gs[at &mut ids].w.n
+  gs[at &mut ids].w.bump
+  _ = gs[at &mut ids].ws[0].take 100
+  gs[at &mut ids].ws[0].n += 1000
+  print "#{gs:?} #{ids:?}"
+  let mut walks: Vector<Down> = [Down { left: 3 }, Down { left: 3 }]
+  ids = [1, 0]
+  for mut v in walks[at &mut ids]
+    print v
+    break
+  print "#{walks:?} #{ids:?}"
+
+let entries () =
+  let mut keys: Vector<String> = ["b", "a"]
+  let mut m: Map<String, Vector<u32>> = Map.new
+  m[keys.pop.unwrap].push 1
+  print "#{m:?} #{keys:?}"
+
+let names () =
+  let mut x: u32 = 1
+  let r = &mut x
+  r += 1
+  print x
+  match &mut x with
+    | n -> n += 1
+  print x
+  if let n = &mut x then n += 1
+  print x
+  let mut w = W { n: 1 }
+  &mut w |> .bump
+  print w.n
+
+/// Each leaves the loop in another way.
+let first (m: &mut Map<u8, u8>) =
+  for mut (_, n) in m
+    n += 1
+    return
+
+let stop (m: &mut Map<u8, u8>) =
+  for mut (_, n) in m
+    n += 2
+    break
+
+let skip (m: &mut Map<u8, u8>) =
+  for mut (_, n) in m
+    n += 4
+    continue
+
+let failing (m: &mut Map<u8, u8>): Result<u8, String> =
+  for mut (_, n) in m
+    n += 8
+    fail "x"
+  Ok 1
+
+let tries (m: &mut Map<u8, u8>) (o: u8?): u8? =
+  for mut (_, n) in m
+    n += 16
+    _ = try o
+  Some 1
+
+let loops () =
+  let mut m: Map<u8, u8> = Map.new
+  m[1] = 0
+  first &mut m
+  print (m.get 1).unwrap
+  stop &mut m
+  print (m.get 1).unwrap
+  skip &mut m
+  print (m.get 1).unwrap
+  _ = failing &mut m
+  print (m.get 1).unwrap
+  _ = tries &mut m None
+  print (m.get 1).unwrap
+
+let main () =
+  ids
+  receivers
+  entries
+  names
+  loops

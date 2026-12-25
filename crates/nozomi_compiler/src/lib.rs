@@ -16,6 +16,7 @@ pub mod json;
 mod kept;
 pub mod lanes;
 pub mod link;
+mod names;
 pub mod lint;
 pub mod lower;
 pub mod miri;

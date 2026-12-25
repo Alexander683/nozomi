@@ -9,7 +9,7 @@
 use crate::ast::*;
 use crate::builtins;
 use crate::builtins::steps::{takes_steps, Steps};
-use crate::check::INTS;
+use crate::check::{by_int_type, Ty, INTS};
 use crate::value::*;
 use crate::Whole;
 use std::cell::RefCell;
@@ -28,6 +28,8 @@ pub enum Ctrl<'a> {
     Break,
     Continue,
 }
+
+const TOO_LARGE: &str = "`nozomi run` can't make a range of numbers this large: build the program";
 
 pub type R<'a, T> = Result<T, Ctrl<'a>>;
 
@@ -56,14 +58,18 @@ pub struct Interp<'a> {
     /// a `u8` traps at 256.
     pub int_ops: HashMap<Span, IntType>,
     pub singles: HashSet<Span>,
+    pub doubles: HashSet<Span>,
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
+    main_types: Vec<Ty>,
     /// What the function that just returned left in its receiver and its
     /// parameters, if it borrows any of them with `&mut`.
     lent: Lent<'a>,
     /// The value of the next expression goes to something that takes its items
     /// one by one, so the steps of a chain may stay steps.
     wants_steps: bool,
+    /// The names that each `move fun` mentions.
+    named: HashMap<*const Expr, Rc<[&'a str]>>,
 }
 
 #[derive(Default)]
@@ -106,6 +112,8 @@ fn run_from(
     let mut it = Interp::new(out);
     it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
     it.singles = facts.singles;
+    it.doubles = facts.doubles;
+    it.main_types = facts.main;
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
     let result = it.run_file(file, start, args);
@@ -128,10 +136,13 @@ impl<'a> Interp<'a> {
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
             singles: HashSet::new(),
+            doubles: HashSet::new(),
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
+            main_types: Vec::new(),
             lent: Lent::default(),
             wants_steps: false,
+            named: HashMap::new(),
         }
     }
 
@@ -232,6 +243,9 @@ impl<'a> Interp<'a> {
         if args.iter().any(|a| a == "--help") {
             return Err(usage());
         }
+        // A type that nothing fixes is text, as in a built program.
+        let unknown = Ty::Tuple(Vec::new());
+        let types: Vec<&Ty> = (0..def.params.len()).map(|i| self.main_types.get(i).unwrap_or(&unknown)).collect();
         let mut positional: Vec<&String> = Vec::new();
         let mut flags: HashMap<String, Option<String>> = HashMap::new();
         let mut i = 0;
@@ -239,16 +253,16 @@ impl<'a> Interp<'a> {
             let a = &args[i];
             if let Some(name) = a.strip_prefix("--") {
                 let name = name.replace('-', "_");
-                let param = def.params.iter().find(|p| p.label.as_deref() == Some(name.as_str()));
-                let is_switch = param.is_some_and(|p| {
-                    matches!(&p.ty, Some(Type::Path { segments, .. }) if segments == &["bool"])
-                        || matches!(p.default.as_ref().map(|d| &d.kind), Some(ExprKind::Bool(_)))
-                });
+                let is_switch = def
+                    .params
+                    .iter()
+                    .zip(&types)
+                    .any(|(p, ty)| p.label.as_deref() == Some(name.as_str()) && is_named(ty, "bool"));
                 if is_switch {
                     flags.insert(name, None);
                 } else {
                     i += 1;
-                    flags.insert(name, args.get(i).cloned());
+                    flags.insert(name, Some(args.get(i).cloned().unwrap_or_default()));
                 }
             } else {
                 positional.push(a);
@@ -256,27 +270,25 @@ impl<'a> Interp<'a> {
             i += 1;
         }
         let mut pos = positional.into_iter();
-        for p in &def.params {
-            let hint = arg_hint(p);
+        let wrong = |m: String| format!("{m}\n{}", usage());
+        for (p, ty) in def.params.iter().zip(types) {
+            let name = || p.label.clone().unwrap_or_else(|| crate::print::pat(&p.pat));
+            let read = |text: &str, ty: &Ty| parse_arg(text, ty, &name).map_err(wrong);
             match &p.label {
-                // A Vector takes the arguments that are left.
-                None if matches!(&p.ty, Some(Type::Path { segments, .. }) if segments == &["Vector"]) => {
-                    let Some(Type::Path { args, .. }) = &p.ty else { unreachable!() };
-                    let mut items = Vec::new();
-                    for text in pos.by_ref() {
-                        items.push(parse_arg(text, type_hint(args.first())).map_err(|m| format!("{m}\n{}", usage()))?);
+                None => match ty {
+                    // A Vector takes the arguments that are left.
+                    Ty::Con(n, of) if n == "Vector" => {
+                        let items = pos.by_ref().map(|text| read(text, &of[0])).collect::<Result<_, _>>()?;
+                        out.push((None, Value::list(items)));
                     }
-                    out.push((None, Value::list(items)));
-                }
-                None => {
-                    let Some(text) = pos.next() else { return Err(usage()) };
-                    out.push((None, parse_arg(text, hint).map_err(|m| format!("{m}\n{}", usage()))?));
-                }
+                    _ => {
+                        let Some(text) = pos.next() else { return Err(usage()) };
+                        out.push((None, read(text, ty)?));
+                    }
+                },
                 Some(label) => match flags.get(label) {
                     Some(None) => out.push((Some(label.clone()), Value::Bool(true))),
-                    Some(Some(text)) => {
-                        out.push((Some(label.clone()), parse_arg(text, hint).map_err(|m| format!("{m}\n{}", usage()))?))
-                    }
+                    Some(Some(text)) => out.push((Some(label.clone()), read(text, ty)?)),
                     None if p.default.is_some() => {}
                     None => return Err(usage()),
                 },
@@ -372,16 +384,14 @@ impl<'a> Interp<'a> {
         for item in items {
             if let Stmt::Fns { fns, .. } = item {
                 for f in fns {
-                    self.define_fn(f, env);
+                    env.define(&f.name, Slot::own(Self::function(f, env)));
                 }
             }
         }
     }
 
-    fn define_fn(&self, f: &'a FnDef, env: &Env<'a>) {
-        let value =
-            Value::Func(Rc::new(Func::User { def: f, env: env.clone(), fallible: fn_is_fallible(f), self_ty: None }));
-        env.define(&f.name, Slot::own(value));
+    fn function(f: &'a FnDef, env: &Env<'a>) -> Value<'a> {
+        Value::Func(Rc::new(Func::User { def: f, env: env.clone(), fallible: fn_is_fallible(f), self_ty: None }))
     }
 
     pub fn builtin_type(&self, name: &str) -> Rc<TypeInfo<'a>> {
@@ -405,7 +415,11 @@ impl<'a> Interp<'a> {
     pub fn exec(&mut self, stmt: &'a Stmt, env: &Env<'a>) -> R<'a, ()> {
         match stmt {
             Stmt::Let { pat, value, else_, span, .. } => {
-                let v = self.eval(value, env)?;
+                let (v, at) = self.locate_borrow(value, env)?;
+                if let Some((name, slot)) = alias(pat, at) {
+                    env.define(name, slot);
+                    return Ok(());
+                }
                 // `let (name, n) = &mut pair`: both are places in it.
                 let in_place = !matches!(pat.kind, PatKind::Bind { .. }) && is_mut_ref(value);
                 let v = if in_place { v } else { v.copied() };
@@ -426,8 +440,10 @@ impl<'a> Interp<'a> {
                 }
             }
             Stmt::Fns { fns, .. } => {
+                // A local function sees what is there now, and its own group.
+                let seen = Scope::seeing(env.clone(), env.vars.borrow().len() + fns.len());
                 for f in fns {
-                    self.define_fn(f, env);
+                    env.define(&f.name, Slot::own(Self::function(f, &seen)));
                 }
                 Ok(())
             }
@@ -528,10 +544,6 @@ impl<'a> Interp<'a> {
         env: &Env<'a>,
         span: &Span,
     ) -> R<'a, ()> {
-        let it = self.eval(iter, env)?;
-        let it = self.items_of(it, span)?;
-        // `for mut item in walk` goes on where the last loop stopped.
-        let it = if by_place { it } else { it.copied() };
         let run = |this: &mut Self, value: Value<'a>, place: Option<(Container<'a>, usize)>| -> R<'a, bool> {
             let scope = Scope::new(Some(env.clone()));
             let mut binds = Vec::new();
@@ -547,6 +559,25 @@ impl<'a> Interp<'a> {
                 Err(e) => Err(e),
             }
         };
+        // Counted here, so that a loop to the largest number of a type works.
+        if let ExprKind::Range { start, end, inclusive } = &iter.kind {
+            std::mem::take(&mut self.wants_steps);
+            let (first, end) = self.bounds(start, end, env, &iter.span)?;
+            let Ok(first) = i128::try_from(first) else { return err(&iter.span, TOO_LARGE) };
+            // A loop that would count past an `i128` stops long before.
+            let end = i128::try_from(end).unwrap_or(if end.is_negative() { i128::MIN } else { i128::MAX });
+            let last = if *inclusive { Some(end) } else { end.checked_sub(1) };
+            return self.count(first, last, |this, n| run(this, n, None));
+        }
+        let (it, at) = match by_place && is_place(iter) {
+            true => self.locate(iter, env)?,
+            false => (self.eval(iter, env)?, None),
+        };
+        // A walk that is changed goes back to where it came from.
+        let at = at.filter(|_| self.has_method(&it, "next"));
+        let it = self.items_of(it, span)?;
+        // `for mut item in walk` goes on where the last loop stopped.
+        let it = if by_place { it } else { it.copied() };
         match it {
             Value::List(list) => {
                 let mut i = 0;
@@ -570,25 +601,18 @@ impl<'a> Interp<'a> {
                     }
                 }
             }
-            Value::Range(a, b) => {
-                let mut n = a;
-                while n < b {
-                    if !run(self, Value::Int(n), None)? {
-                        break;
-                    }
-                    n += 1;
-                }
-            }
+            Value::Range(r) => return self.count(r.0, r.1.checked_sub(1), |this, n| run(this, n, None)),
             Value::Map(m) => {
                 let entries: Vec<_> =
                     m.borrow().entries.iter().map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()])).collect();
                 for (i, e) in entries.into_iter().enumerate() {
                     let held = Container::List(Rc::new(RefCell::new(vec![e.clone()])));
-                    let goes_on = run(self, e, by_place.then(|| (held.clone(), 0)))?;
+                    let goes_on = run(self, e, by_place.then(|| (held.clone(), 0)));
+                    // Written back also when the body leaves the loop.
                     if let (true, Value::Tuple(e)) = (by_place, held.get(0)) {
                         m.borrow_mut().entries[i].1 = e.borrow()[1].clone();
                     }
-                    if !goes_on {
+                    if !goes_on? {
                         break;
                     }
                 }
@@ -602,14 +626,38 @@ impl<'a> Interp<'a> {
                         Err(e) => break Err(e),
                     }
                 };
-                if by_place && is_place(iter) && !walk.is_shared() {
-                    self.assign(iter, None, walk, env, span)?;
+                if let Some(at) = at.filter(|_| !walk.is_shared()) {
+                    at.set(walk);
                 }
                 return result;
             }
             other => return err(&iter.span, format!("can't loop over a {}", other.type_name())),
         }
         Ok(())
+    }
+
+    /// Run `body` on the numbers from `first` through `last`, until it says to stop.
+    fn count(
+        &mut self,
+        first: i128,
+        last: Option<i128>,
+        mut body: impl FnMut(&mut Self, Value<'a>) -> R<'a, bool>,
+    ) -> R<'a, ()> {
+        let Some(last) = last.filter(|last| first <= *last) else { return Ok(()) };
+        let mut n = first;
+        while body(self, Value::number(n))? && n < last {
+            n += 1;
+        }
+        Ok(())
+    }
+
+    fn bounds(&mut self, start: &'a Expr, end: &'a Expr, env: &Env<'a>, span: &Span) -> R<'a, (Whole, Whole)> {
+        let a = self.eval(start, env)?;
+        let b = self.eval(end, env)?;
+        match (a.as_whole(), b.as_whole()) {
+            (Some(a), Some(b)) => Ok((a, b)),
+            _ => err(span, format!("a range needs integers, found {} and {}", a.type_name(), b.type_name())),
+        }
     }
 
     fn assign(&mut self, target: &'a Expr, op: Option<BinOp>, rhs: Value<'a>, env: &Env<'a>, span: &Span) -> R<'a, ()> {
@@ -680,7 +728,9 @@ impl<'a> Interp<'a> {
                             (None, Some(_)) => builtins::zero_like(&rhs),
                         };
                         let new = combine(self, old)?;
-                        m.borrow_mut().insert(key, i, new);
+                        // The key is borrowed: the map builds its own (D267).
+                        let own = if m.borrow().get(&key).is_some() { i } else { i.deep_clone() };
+                        m.borrow_mut().insert(key, own, new);
                         Ok(())
                     }
                     // The only struct with `m[k]` is a SortedMap.
@@ -832,7 +882,7 @@ impl<'a> Interp<'a> {
                     }
                 }
                 if let Some(Some(name)) = rest {
-                    let middle = items[before.len()..n - after.len()].to_vec();
+                    let middle = items[before.len()..n - after.len()].iter().map(Value::copied).collect();
                     binds.push((name.clone(), Slot::own(Value::list(middle))));
                 }
                 Ok(true)
@@ -849,7 +899,7 @@ impl<'a> Interp<'a> {
             }
             PatKind::As(inner, name) => {
                 if self.match_pat(inner, v, place, mutable, binds)? {
-                    binds.push((name.clone(), Slot::own(v.clone())));
+                    binds.push((name.clone(), Slot::own(v.copied())));
                     Ok(true)
                 } else {
                     Ok(false)
@@ -896,29 +946,26 @@ impl<'a> Interp<'a> {
             ExprKind::Bytes(b) => Ok(Value::list(b.iter().map(|&x| Value::Int(x as i64)).collect())),
             ExprKind::Name(n) => self.lookup_name(n, &e.span, env),
             ExprKind::Variant(name) => self.variant_value(name, &e.span),
-            ExprKind::Field(base, name) => {
-                let b = if crate::check::changes_in_place(name) {
-                    self.entry(base, env)?
-                } else {
-                    self.wants_steps = takes_steps(name);
-                    self.eval(base, env)?
-                };
-                self.lent = Lent::default();
-                let r = self.member(&b, name, &e.span)?;
-                let r = if wants_steps { r } else { self.collected(r)? };
-                self.give_back(Some(base), &[], env)?;
-                Ok(r)
-            }
+            ExprKind::Field(base, name) => Ok(self.field(e, base, name, env, wants_steps)?.0),
             ExprKind::Call(f, args) => {
                 if let (true, [place, value]) = (is_replace(f), args.as_slice()) {
                     if let ExprKind::Ref { mutable: true, expr: place } = &place.value.kind {
-                        let old = self.eval(place, env)?;
+                        let (old, at) = self.locate(place, env)?;
                         let new = self.eval(&value.value, env)?.copied();
-                        self.assign(place, None, new, env, &e.span)?;
+                        match at {
+                            Some(at) => at.set(new),
+                            None => self.assign(place, None, new, env, &e.span)?,
+                        }
                         return Ok(old);
                     }
                 }
-                let callee = self.eval(f, env)?;
+                let (callee, receiver) = match &f.kind {
+                    ExprKind::Field(base, name) => {
+                        let (callee, _, receiver) = self.field(f, base, name, env, false)?;
+                        (callee, receiver)
+                    }
+                    _ => (self.eval(f, env)?, None),
+                };
                 if let (true, [what]) = (is_builtin(&callee, "assert"), args.as_slice()) {
                     self.assert(&what.value, env)?;
                     return Ok(Value::Unit);
@@ -926,9 +973,16 @@ impl<'a> Interp<'a> {
                 let takes_items = matches!(&callee, Value::Func(f)
                     if matches!(&**f, Func::Builtin { name, .. } if matches!(name.as_str(), "list.zip" | "list.extend")));
                 let mut argv = Vec::with_capacity(args.len());
-                for a in args {
+                // Where the `&mut` arguments live.
+                let mut places = Vec::new();
+                for (i, a) in args.iter().enumerate() {
                     self.wants_steps = takes_items;
-                    let mut v = self.eval(&a.value, env)?.copied();
+                    let (v, at) = match &a.value.kind {
+                        ExprKind::Ref { mutable: true, expr } => self.locate(expr, env)?,
+                        _ => (self.eval(&a.value, env)?, None),
+                    };
+                    places.extend(at.map(|at| (i, at)));
+                    let mut v = v.copied();
                     if takes_items && (self.has_method(&v, "next") || self.has_method(&v, "iter")) {
                         v = Value::Steps(Steps::of(&self.items_of(v, &a.value.span)?, &a.value.span)?);
                     }
@@ -938,8 +992,7 @@ impl<'a> Interp<'a> {
                 let at = if self.int_ops.contains_key(&f.span) { &f.span } else { &e.span };
                 let r = self.apply_step(&callee, argv, at)?;
                 let r = if wants_steps { r } else { self.collected(r)? };
-                let receiver = if let ExprKind::Field(base, _) = &f.kind { Some(&**base) } else { None };
-                self.give_back(receiver, args, env)?;
+                self.give_back(receiver, args.iter().map(|a| a.label.as_deref()), places);
                 Ok(r)
             }
             ExprKind::Binary(BinOp::Pipe, a, b) => {
@@ -947,9 +1000,9 @@ impl<'a> Interp<'a> {
                     return self.eval_binary(BinOp::Pipe, a, b, env, &e.span);
                 };
                 self.wants_steps = takes_steps(name);
-                let v = self.eval(a, env)?;
+                let (v, at) = self.locate_borrow(a, env)?;
                 let scope = Scope::new(Some(env.clone()));
-                scope.define(it, Slot::own(v.copied()));
+                scope.define(it, at.unwrap_or_else(|| Slot::own(v.copied())));
                 self.wants_steps = wants_steps;
                 self.eval(body, &scope)
             }
@@ -961,6 +1014,11 @@ impl<'a> Interp<'a> {
                 }
                 self.eval_prefix(*op, &v, &e.span)
             }
+            ExprKind::Closure { .. } | ExprKind::Function(_) => Ok(self.closure(e, Scope::new(Some(env.clone())))),
+            ExprKind::Move(inner) if matches!(inner.kind, ExprKind::Closure { .. } | ExprKind::Function(_)) => {
+                let own = self.own_copies(inner, env);
+                Ok(self.closure(inner, own))
+            }
             ExprKind::Ref { expr, .. }
             | ExprKind::Dyn(expr)
             | ExprKind::Move(expr)
@@ -970,37 +1028,13 @@ impl<'a> Interp<'a> {
                 let b = self.eval(base, env)?;
                 let i = match (&b, &idx.kind) {
                     (Value::List(list), ExprKind::Range { start, end, .. }) if matches!(end.kind, ExprKind::End) => {
-                        let length = list.borrow().len() as i64;
-                        let Value::Int(start) = self.eval(start, env)? else { unreachable!("an index is a number") };
-                        Value::Range(start, length)
+                        let length = list.borrow().len() as i128;
+                        let start = self.eval(start, env)?.as_whole().and_then(|n| i128::try_from(n).ok());
+                        Value::range(start.expect("an index is a number"), length)
                     }
                     _ => self.eval(idx, env)?,
                 };
-                match (&b, &i) {
-                    (Value::List(list), Value::Range(lo, hi)) => {
-                        let list = list.borrow();
-                        let (lo, hi) = (*lo as usize, *hi as usize);
-                        if lo > hi || hi > list.len() {
-                            return err(
-                                &e.span,
-                                format!("the range {lo}..{hi} is out of bounds for length {}", list.len()),
-                            );
-                        }
-                        Ok(Value::list(list[lo..hi].to_vec()))
-                    }
-                    (Value::Lanes(l), _) => Ok(l.items[builtins::index_of(&i, l.items.len(), &idx.span)?].clone()),
-                    (Value::List(list), _) => {
-                        let n = builtins::index_of(&i, list.borrow().len(), &idx.span)?;
-                        Ok(list.borrow()[n].clone())
-                    }
-                    (Value::Map(_), _) => {
-                        err(&e.span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option (D267)")
-                    }
-                    (Value::Str(_), _) => {
-                        err(&e.span, "strings aren't indexed: use `.get`, `.chars` or `.bytes` (D91)")
-                    }
-                    (other, _) => err(&e.span, format!("can't index into a {}", other.type_name())),
-                }
+                self.index(&b, &i, &e.span, &idx.span)
             }
             ExprKind::Tuple(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -1032,10 +1066,6 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Struct(Rc::new(Obj { ty: o.ty.clone(), fields: RefCell::new(vals) })))
             }
-            ExprKind::Closure { params, unit, body, .. } => {
-                Ok(Value::Func(Rc::new(Func::Closure { params, unit: *unit, body, env: env.clone() })))
-            }
-            ExprKind::Function(arms) => Ok(Value::Func(Rc::new(Func::Function { arms, env: env.clone() }))),
             ExprKind::OpRef(op) => Ok(Value::Func(Rc::new(Func::Op(*op)))),
             ExprKind::If { cond, then, else_ } => {
                 let c = self.eval(cond, env)?;
@@ -1048,9 +1078,13 @@ impl<'a> Interp<'a> {
                 }
             }
             ExprKind::IfLet { pat, value, then, else_ } => {
-                let v = self.eval(value, env)?;
+                let (v, at) = self.locate_borrow(value, env)?;
                 let mut binds = Vec::new();
-                if self.match_pat(pat, &v, None, is_mut_ref(value), &mut binds)? {
+                if let Some((name, slot)) = alias(pat, at) {
+                    let scope = Scope::new(Some(env.clone()));
+                    scope.define(name, slot);
+                    self.eval(then, &scope)
+                } else if self.match_pat(pat, &v, None, is_mut_ref(value), &mut binds)? {
                     let scope = Scope::new(Some(env.clone()));
                     for (n, s) in binds {
                         scope.define(&n, s);
@@ -1063,8 +1097,8 @@ impl<'a> Interp<'a> {
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
-                let v = self.eval(scrutinee, env)?;
-                self.eval_arms(arms, &v, is_mut_ref(scrutinee), env, &e.span)
+                let (v, at) = self.locate_borrow(scrutinee, env)?;
+                self.eval_arms(arms, &v, at, is_mut_ref(scrutinee), env, &e.span)
             }
             ExprKind::Block(stmts) => {
                 let scope = Scope::new(Some(env.clone()));
@@ -1075,18 +1109,21 @@ impl<'a> Interp<'a> {
                 self.try_value(v, label.as_ref(), env, &e.span)
             }
             ExprKind::Range { start, end, inclusive } => {
-                let a = self.eval(start, env)?;
-                let b = self.eval(end, env)?;
-                match (a, b) {
-                    (Value::Int(a), Value::Int(b)) => Ok(Value::Range(a, b.saturating_add(*inclusive as i64))),
-                    // Nobody counts to 2^63: a loop to `u64.MAX` stops earlier.
-                    (Value::Int(a), Value::Large(b)) if !b.is_negative() => Ok(Value::Range(a, i64::MAX)),
-                    (Value::Int(_) | Value::Large(_), Value::Int(_) | Value::Large(_)) => {
-                        err(&e.span, "`nozomi run` can't make a range of numbers this large: build the program")
-                    }
-                    (a, b) => {
-                        err(&e.span, format!("a range needs integers, found {} and {}", a.type_name(), b.type_name()))
-                    }
+                let (a, mut b) = self.bounds(start, end, env, &e.span)?;
+                let largest = self.int_ops.get(&e.span).map(|t| crate::check::int_range(t.name).1);
+                // As in a built program, a range holds the first number past its end.
+                if *inclusive && Some(b) == largest {
+                    return err(&e.span, "this range ends past the largest value of its type");
+                }
+                if *inclusive {
+                    let Some(next) = i128::try_from(b).ok().and_then(|b| b.checked_add(1)) else {
+                        return err(&e.span, TOO_LARGE);
+                    };
+                    b = next.into();
+                }
+                match (i128::try_from(a), i128::try_from(b)) {
+                    (Ok(a), Ok(b)) => Ok(Value::range(a, b)),
+                    _ => err(&e.span, TOO_LARGE),
                 }
             }
             ExprKind::End => err(&e.span, "only a Vector has an end"),
@@ -1112,13 +1149,16 @@ impl<'a> Interp<'a> {
         &mut self,
         arms: &'a [Arm],
         v: &Value<'a>,
+        at: Option<Slot<'a>>,
         mutable: bool,
         env: &Env<'a>,
         span: &Span,
     ) -> R<'a, Value<'a>> {
         for arm in arms {
             let mut binds = Vec::new();
-            if !self.match_pat(&arm.pat, v, None, mutable, &mut binds)? {
+            if let Some((name, slot)) = alias(&arm.pat, at.clone()) {
+                binds.push((name.to_string(), slot));
+            } else if !self.match_pat(&arm.pat, v, None, mutable, &mut binds)? {
                 continue;
             }
             let scope = Scope::new(Some(env.clone()));
@@ -1202,7 +1242,7 @@ impl<'a> Interp<'a> {
                 let r = if op == UnOp::Neg { builtins::int_neg(n, ty) } else { builtins::int_not(n, ty) };
                 match r {
                     Some(n) => Ok(Value::whole(n)),
-                    None => err(span, "integer overflow in `-`"),
+                    None => err(span, builtins::negation_overflow(ty)),
                 }
             }
             (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
@@ -1221,7 +1261,11 @@ impl<'a> Interp<'a> {
             BinOp::Pipe => {
                 // `x |> f a` means `f x a`: the value becomes the first
                 // argument (D149). `x |> try f` applies, then `try` (D342).
-                let lhs = self.eval(a, env)?;
+                let (lhs, at) = match &a.kind {
+                    ExprKind::Ref { mutable: true, expr } => self.locate(expr, env)?,
+                    _ => (self.eval(a, env)?, None),
+                };
+                let mut places: Vec<_> = at.map(|at| (0, at)).into_iter().collect();
                 let (step, label) = match &b.kind {
                     ExprKind::Try { expr, label } => (&**expr, Some(label.as_ref())),
                     _ => (b, None),
@@ -1230,15 +1274,26 @@ impl<'a> Interp<'a> {
                     ExprKind::Call(f, args) => {
                         let callee = self.eval(f, env)?;
                         let mut argv = Vec::with_capacity(args.len() + 1);
-                        for a in args {
-                            argv.push((a.label.clone(), self.eval(&a.value, env)?.copied()));
+                        for (i, a) in args.iter().enumerate() {
+                            let (v, at) = match &a.value.kind {
+                                ExprKind::Ref { mutable: true, expr } => self.locate(expr, env)?,
+                                _ => (self.eval(&a.value, env)?, None),
+                            };
+                            places.extend(at.map(|at| (i + 1, at)));
+                            argv.push((a.label.clone(), v.copied()));
                         }
                         (callee, argv)
                     }
                     _ => (self.eval(step, env)?, Vec::new()),
                 };
-                argv.insert(0, (None, lhs));
+                argv.insert(0, (None, lhs.copied()));
                 let r = self.apply(&callee, argv, span)?;
+                let args = match &step.kind {
+                    ExprKind::Call(_, args) => args.as_slice(),
+                    _ => &[],
+                };
+                let labels = std::iter::once(None).chain(args.iter().map(|a| a.label.as_deref()));
+                self.give_back(None, labels, places);
                 match label {
                     Some(label) => self.try_value(r, label, env, span),
                     None => Ok(r),
@@ -1340,6 +1395,28 @@ impl<'a> Interp<'a> {
         Ok(Value::Struct(Rc::new(Obj { ty: ty.clone(), fields: RefCell::new(out) })))
     }
 
+    /// The value of a `fun` or a `function` that sees `env`.
+    fn closure(&self, e: &'a Expr, env: Env<'a>) -> Value<'a> {
+        Value::Func(Rc::new(match &e.kind {
+            ExprKind::Closure { params, unit, body, .. } => Func::Closure { params, unit: *unit, body, env },
+            ExprKind::Function(arms) => Func::Function { arms, env },
+            _ => unreachable!("not a closure"),
+        }))
+    }
+
+    /// The scope of a `move fun`: copies of what it names. A borrow that it
+    /// takes along stays a borrow.
+    fn own_copies(&mut self, e: &'a Expr, env: &Env<'a>) -> Env<'a> {
+        let names = self.named.entry(e as *const Expr).or_insert_with(|| crate::names::named(e).into()).clone();
+        let own = Scope::new(Some(env.clone()));
+        for name in names.iter() {
+            if let Some(Slot::Own(value)) = env.lookup(name) {
+                own.define(name, Slot::own(value.borrow().copied()));
+            }
+        }
+        own
+    }
+
     fn interpolate(&mut self, parts: &'a [StrPart], env: &Env<'a>) -> R<'a, String> {
         let mut s = String::new();
         for p in parts {
@@ -1350,7 +1427,8 @@ impl<'a> Interp<'a> {
                     if !spec.as_deref().is_some_and(|s| s.ends_with('?')) {
                         v = self.displayed(v, &expr.span)?;
                     }
-                    s.push_str(&builtins::format_spec(&v, spec.as_deref(), &expr.span)?);
+                    let ty = self.int_ops.get(&expr.span).map(|t| t.name);
+                    s.push_str(&builtins::format_spec(&v, spec.as_deref(), ty, &expr.span)?);
                 }
             }
         }
@@ -1404,34 +1482,158 @@ impl<'a> Interp<'a> {
     }
 
     /// Numbers, variants and other values that aren't shared were copied into
-    /// the function: put what it made of them where they came from.
-    fn give_back(&mut self, receiver: Option<&'a Expr>, args: &'a [Arg], env: &Env<'a>) -> R<'a, ()> {
+    /// the function: put what it made of them where they came from. `places`
+    /// has the place of each `&mut` argument, by its number.
+    fn give_back<'l>(
+        &mut self,
+        receiver: Option<Slot<'a>>,
+        labels: impl Iterator<Item = Option<&'l str>>,
+        places: Vec<(usize, Slot<'a>)>,
+    ) {
         let lent = std::mem::take(&mut self.lent);
-        if let (Some(place), Some(v)) = (receiver.filter(|e| is_place(e)), lent.receiver) {
+        if let (Some(at), Some(v)) = (receiver, lent.receiver) {
             if !v.is_shared() {
-                self.assign(place, None, v, env, &place.span)?;
+                at.set(v);
             }
         }
+        if places.is_empty() {
+            return;
+        }
         let mut positional = lent.params.iter().filter(|p| p.0.is_none());
-        for a in args {
-            let left = match &a.label {
-                Some(l) => lent.params.iter().find(|p| p.0 == Some(l.as_str())),
+        let mut places = places.into_iter().peekable();
+        for (i, label) in labels.enumerate() {
+            let left = match label {
+                Some(l) => lent.params.iter().find(|p| p.0 == Some(l)),
                 None => positional.next(),
             };
-            if let (ExprKind::Ref { mutable: true, expr }, Some((_, v))) = (&a.value.kind, left) {
+            let Some((_, at)) = places.next_if(|p| p.0 == i) else { continue };
+            if let Some((_, v)) = left {
                 if !v.is_shared() {
-                    self.assign(expr, None, v.clone(), env, &expr.span)?;
+                    at.set(v.clone());
                 }
             }
         }
-        Ok(())
+    }
+
+    /// The value of `e` and, when it is a place, where that is: so a change
+    /// can be written back without evaluating `e` a second time.
+    fn locate(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
+        let wants_steps = std::mem::take(&mut self.wants_steps);
+        match &e.kind {
+            ExprKind::Name(n) => {
+                if let Some(at) = env.lookup(n) {
+                    // A function that is called by naming it isn't a place.
+                    let v = at.get();
+                    if !matches!(v, Value::Func(_)) {
+                        return Ok((v, Some(at)));
+                    }
+                }
+                Ok((self.eval(e, env)?, None))
+            }
+            ExprKind::Field(base, name) => {
+                let (v, at, _) = self.field(e, base, name, env, wants_steps)?;
+                Ok((v, at))
+            }
+            ExprKind::Index(base, idx) if !matches!(idx.kind, ExprKind::Range { .. }) => {
+                let (b, _) = self.locate(base, env)?;
+                let i = self.eval(idx, env)?;
+                match &b {
+                    Value::List(list) => {
+                        let n = builtins::index_of(&i, list.borrow().len(), &idx.span)?;
+                        let v = list.borrow()[n].clone();
+                        Ok((v, Some(Slot::Place(Container::List(list.clone()), n))))
+                    }
+                    _ => Ok((self.index(&b, &i, &e.span, &idx.span)?, None)),
+                }
+            }
+            ExprKind::Ref { expr, .. } | ExprKind::Unsafe(expr) => self.locate(expr, env),
+            ExprKind::Unary(UnOp::Deref, inner) => {
+                let (v, at) = self.locate(inner, env)?;
+                match &v {
+                    Value::Ptr(Some(slots), i) => {
+                        let at = Slot::Place(Container::Ptr(slots.clone()), *i);
+                        Ok((builtins::read_slot(&v, &e.span)?, Some(at)))
+                    }
+                    Value::Ptr(None, _) => Ok((builtins::read_slot(&v, &e.span)?, None)),
+                    _ => Ok((v, at)),
+                }
+            }
+            _ => {
+                self.wants_steps = wants_steps;
+                Ok((self.eval(e, env)?, None))
+            }
+        }
+    }
+
+    /// `locate` for `&mut x`, and `eval` for anything else.
+    fn locate_borrow(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
+        match &e.kind {
+            ExprKind::Ref { mutable: true, expr } => self.locate(expr, env),
+            _ => Ok((self.eval(e, env)?, None)),
+        }
+    }
+
+    /// `base.name`: what it gives, where that is when it is a field, and where
+    /// `base` is, for a method that is still to be called.
+    #[allow(clippy::type_complexity)]
+    fn field(
+        &mut self,
+        e: &'a Expr,
+        base: &'a Expr,
+        name: &str,
+        env: &Env<'a>,
+        wants_steps: bool,
+    ) -> R<'a, (Value<'a>, Option<Slot<'a>>, Option<Slot<'a>>)> {
+        let (b, at) = if crate::check::changes_in_place(name) {
+            self.entry(base, env)?
+        } else {
+            self.wants_steps = takes_steps(name);
+            self.locate(base, env)?
+        };
+        if let Some(field) = field_of(&b, name) {
+            return Ok((field.get(), Some(field), None));
+        }
+        self.lent = Lent::default();
+        let r = self.member(&b, name, &e.span)?;
+        let r = if wants_steps { r } else { self.collected(r)? };
+        if let (Some(at), Some(v)) = (&at, std::mem::take(&mut self.lent).receiver) {
+            if !v.is_shared() {
+                at.set(v);
+            }
+        }
+        Ok((r, None, at))
+    }
+
+    /// `b[i]`, to read it.
+    fn index(&mut self, b: &Value<'a>, i: &Value<'a>, span: &Span, at: &Span) -> R<'a, Value<'a>> {
+        match (b, i) {
+            (Value::List(list), Value::Range(r)) => {
+                let list = list.borrow();
+                let (lo, hi) = **r;
+                let place = |n| usize::try_from(n).ok().filter(|n| *n <= list.len());
+                let (Some(lo), Some(hi)) = (place(lo).filter(|_| lo <= hi), place(hi)) else {
+                    return err(span, format!("the range {lo}..{hi} is out of bounds for length {}", list.len()));
+                };
+                Ok(Value::list(list[lo..hi].iter().map(Value::copied).collect()))
+            }
+            (Value::Lanes(l), _) => Ok(l.items[builtins::index_of(i, l.items.len(), at)?].clone()),
+            (Value::List(list), _) => {
+                let n = builtins::index_of(i, list.borrow().len(), at)?;
+                Ok(list.borrow()[n].clone())
+            }
+            (Value::Map(_), _) => {
+                err(span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option (D267)")
+            }
+            (Value::Str(_), _) => err(span, "strings aren't indexed: use `.get`, `.chars` or `.bytes` (D91)"),
+            (other, _) => err(span, format!("can't index into a {}", other.type_name())),
+        }
     }
 
     /// The receiver of a method that changes it: `m[k].push x` adds an empty
     /// Vector when `k` is new (D267).
-    fn entry(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, Value<'a>> {
+    fn entry(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
         let (ExprKind::Index(base, idx), Some(ty)) = (&e.kind, self.map_entries.get(&e.span).cloned()) else {
-            return self.eval(e, env);
+            return self.locate(e, env);
         };
         let b = self.eval(base, env)?;
         let i = self.eval(idx, env)?;
@@ -1442,19 +1644,19 @@ impl<'a> Interp<'a> {
         };
         if matches!(b, Value::Struct(_)) {
             if let Some(v) = self.sorted_get(&b, &i, &e.span)? {
-                return Ok(v);
+                return Ok((v, None));
             }
             let new = new();
             self.sorted_insert(&b, i, new.clone(), &e.span)?;
-            return Ok(new);
+            return Ok((new, None));
         }
         let (Value::Map(m), Some(key)) = (&b, i.key()) else { return err(&idx.span, "this value can't be a map key") };
         if let Some(v) = m.borrow().get(&key) {
-            return Ok(v.clone());
+            return Ok((v.clone(), None));
         }
         let new = new();
-        m.borrow_mut().insert(key, i, new.clone());
-        Ok(new)
+        m.borrow_mut().insert(key, i.deep_clone(), new.clone());
+        Ok((new, None))
     }
 
     /// `m.get k` of a SortedMap. It is shared, so nothing has to be given back.
@@ -1469,7 +1671,7 @@ impl<'a> Interp<'a> {
     /// `m.insert k v` of a SortedMap: `m[k] = v`.
     fn sorted_insert(&mut self, m: &Value<'a>, key: Value<'a>, value: Value<'a>, span: &Span) -> R<'a, ()> {
         let insert = self.member(m, "insert", span)?;
-        self.apply(&insert, vec![(None, key.copied()), (None, value)], span).map(drop)
+        self.apply(&insert, vec![(None, key.deep_clone()), (None, value)], span).map(drop)
     }
 
     /// The enum the checker chose for this variant, and its place there.
@@ -1630,7 +1832,7 @@ impl<'a> Interp<'a> {
         // An iterator has the methods of a Vector of its items (D264).
         // So has a Range, if it doesn't have it itself.
         let is_own = !matches!(name, "clone" | "share" | "cmp" | "iter" | "next");
-        let is_range = matches!(v, Value::Range(..)) && !builtins::is_range_method(name);
+        let is_range = matches!(v, Value::Range(_)) && !builtins::is_range_method(name);
         if is_own && (is_range || self.has_method(v, "next") || self.has_method(v, "iter")) {
             let items = self.items_of(v.clone(), span)?;
             let mut items = Value::Steps(Steps::of(&items, span)?);
@@ -1783,7 +1985,7 @@ impl<'a> Interp<'a> {
                     return err(span, format!("a `function` takes one argument, but {} were given", args.len()));
                 }
                 let v = args.into_iter().next().unwrap().1;
-                match self.eval_arms(arms, &v, false, env, span) {
+                match self.eval_arms(arms, &v, None, false, env, span) {
                     Err(Ctrl::Return(v)) => Ok(v),
                     other => other,
                 }
@@ -1833,8 +2035,11 @@ impl<'a> Interp<'a> {
     ) -> R<'a, Value<'a>> {
         let scope = Scope::new(Some(env.clone()));
         if let Some(r) = recv {
-            let slot = Slot::own(r);
-            scope.define("self", if def.receiver == Some(Receiver::RefMut) { slot.lent() } else { slot });
+            let slot = match def.receiver {
+                Some(Receiver::RefMut) => Slot::own(r).lent(),
+                _ => Slot::own(r.copied()),
+            };
+            scope.define("self", slot);
         } else if def.receiver.is_some() {
             return err(span, format!("`{}` is a method: call it on a value", def.name));
         }
@@ -1980,6 +2185,35 @@ fn lendable(v: &Value) -> bool {
     }
 }
 
+/// Where the field `name` of `v` is, if it has one.
+fn field_of<'a>(v: &Value<'a>, name: &str) -> Option<Slot<'a>> {
+    let (of, i) = match v {
+        Value::Struct(o) => {
+            let TypeKind::Struct { fields } = &o.ty.kind else { return None };
+            (Container::Struct(o.clone()), fields.iter().position(|f| f == name)?)
+        }
+        Value::Variant(var) => {
+            let i = var.field_names.as_ref()?.iter().position(|f| f == name)?;
+            (Container::Variant(var.clone()), i)
+        }
+        Value::Tuple(t) => {
+            let i = name.parse().ok().filter(|i| *i < t.borrow().len())?;
+            (Container::Tuple(t.clone()), i)
+        }
+        _ => return None,
+    };
+    Some(Slot::Place(of, i))
+}
+
+/// `let n = &mut x`, and the same in `if let` and `match`: the name stands for
+/// the place itself.
+fn alias<'a, 'p>(pat: &'p Pat, at: Option<Slot<'a>>) -> Option<(&'p str, Slot<'a>)> {
+    match &pat.kind {
+        PatKind::Bind { name, mutable: false } => Some((name, at?)),
+        _ => None,
+    }
+}
+
 fn is_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Name(_) => true,
@@ -1988,48 +2222,29 @@ fn is_place(e: &Expr) -> bool {
     }
 }
 
-enum ArgHint {
-    Int,
-    Float,
-    Single,
-    Bool,
-    Str,
+fn is_named(ty: &Ty, name: &str) -> bool {
+    matches!(ty, Ty::Con(n, _) if n == name)
 }
 
-fn arg_hint(p: &Param) -> ArgHint {
-    if let Some(t @ Type::Path { .. }) = &p.ty {
-        return type_hint(Some(t));
-    }
-    match p.default.as_ref().map(|d| &d.kind) {
-        Some(ExprKind::Int(_)) => ArgHint::Int,
-        Some(ExprKind::Float(_)) => ArgHint::Float,
-        Some(ExprKind::Bool(_)) => ArgHint::Bool,
-        _ => ArgHint::Str,
-    }
-}
-
-fn type_hint(t: Option<&Type>) -> ArgHint {
-    match t.and_then(type_last_name).unwrap_or_default().as_str() {
-        t if INTS.contains(&t) => ArgHint::Int,
-        "f64" => ArgHint::Float,
-        "f32" => ArgHint::Single,
-        "bool" => ArgHint::Bool,
-        _ => ArgHint::Str,
-    }
-}
-
-fn parse_arg<'a>(text: &str, hint: ArgHint) -> Result<Value<'a>, String> {
-    match hint {
-        ArgHint::Int => {
-            let n = text.parse::<i128>().map(Whole::from).or_else(|_| text.parse::<u128>().map(Whole::from));
-            n.map(Value::whole).map_err(|_| format!("`{text}` is not a whole number"))
+/// One argument of the command line as a value of `main`'s parameter.
+fn parse_arg<'a>(text: &str, ty: &Ty, name: &dyn Fn() -> String) -> Result<Value<'a>, String> {
+    let not = |what: &str| format!("`{text}` is not {what}");
+    match ty {
+        Ty::Con(n, _) if INTS.contains(&n.as_str()) => {
+            let whole = by_int_type!(n.as_str(), T => text.parse::<T>().ok().map(Whole::from));
+            whole.map(Value::whole).ok_or_else(|| not("a whole number"))
         }
-        ArgHint::Float => text.parse().map(Value::Float).map_err(|_| format!("`{text}` is not a number")),
-        ArgHint::Single => text.parse().map(Value::Single).map_err(|_| format!("`{text}` is not a number")),
-        ArgHint::Bool => {
-            text.parse::<bool>().map(Value::Bool).map_err(|_| format!("`{text}` is not `true` or `false`"))
-        }
-        ArgHint::Str => Ok(Value::str(text)),
+        Ty::Con(n, _) => match n.as_str() {
+            "String" | "str" => Ok(Value::str(text)),
+            "f64" => text.parse().map(Value::Float).map_err(|_| not("a number")),
+            "f32" => text.parse().map(Value::Single).map_err(|_| not("a number")),
+            "bool" => text.parse().map(Value::Bool).map_err(|_| not("`true` or `false`")),
+            "char" => text.parse().map(Value::Char).map_err(|_| not("a character")),
+            _ => Err(format!("the command line can't give `main` its `{}`", name())),
+        },
+        Ty::Tuple(parts) if parts.is_empty() => Ok(Value::str(text)),
+        Ty::Var(_) | Ty::Error => Ok(Value::str(text)),
+        _ => Err(format!("the command line can't give `main` its `{}`", name())),
     }
 }
 

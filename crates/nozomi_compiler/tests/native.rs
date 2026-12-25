@@ -7,6 +7,9 @@
 //! These need `rustc`. Builds aren't optimized here, to keep them fast.
 
 use nozomi_compiler::build::{build, check, BuildError};
+use nozomi_compiler::check::check_file_facts;
+use nozomi_compiler::eval::{run_checked, Output};
+use nozomi_compiler::link::{link, Linked};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -104,6 +107,43 @@ fn prints_what_it_should(path: &Path, work: &Path) -> Result<(), String> {
 #[test]
 fn native_programs_print_what_the_interpreter_does() {
     each_program("tests/programs", prints_what_it_should);
+}
+
+/// A program's arguments are read alike, also when they are wrong.
+#[test]
+fn arguments_are_read_as_the_interpreter_reads_them() {
+    let programs: [(&str, &[&[&str]]); 3] = [
+        (
+            "let main ~(n: u8 = 2) ~(on: bool = false) = print \"#{n} #{on}\"",
+            &[&[], &["--n", "7", "--on"], &["--n", "256"], &["--n"], &["--help"]],
+        ),
+        ("let main n (c: char) = print \"#{n + u8.MAX} #{c}\"", &[&["0", "a"], &["300", "a"], &["0", "ab"], &["0"]]),
+        (
+            "let main (s: &str) (xs: Vector<i8>) = print \"#{s} #{xs:?}\"",
+            &[&["a", "1", "-128"], &["a", "128"], &["a"]],
+        ),
+    ];
+    let work = std::env::temp_dir().join(format!("nozomi-test-{}-arguments", std::process::id()));
+    for (source, calls) in programs {
+        let program = work.join("program");
+        build("main.nz", source, &work, &program, false).map_err(show).unwrap();
+        let Linked { file, .. } = link("main.nz", source);
+        let (errors, facts) = check_file_facts(&file);
+        assert!(errors.is_empty(), "{source}: {errors:?}");
+        for args in calls {
+            let args_owned = args.iter().map(|a| a.to_string()).collect();
+            let (code, said) = run_checked(&file, args_owned, Output::Capture(String::new()), facts.clone());
+            let Output::Capture(said) = said else { unreachable!() };
+            let built = Command::new(&program).args(*args).output().unwrap();
+            let printed = [built.stdout, built.stderr].concat();
+            assert_eq!(
+                (code.unwrap(), said),
+                (built.status.code().unwrap(), String::from_utf8_lossy(&printed).into_owned()),
+                "{source} {args:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 /// The README's programs.

@@ -1,0 +1,70 @@
+/// A copy has contents of its own.
+struct P deriving Copy
+  x: u8
+
+struct Holder
+  t: (u8, u8)
+
+impl Holder
+  let get &self = self.t
+
+enum E deriving Copy
+  | A u8
+  | B
+
+let options () =
+  let x: u32? = Some 1
+  let mut y = x
+  if let Some n = &mut y then n += 1
+  print "#{x.unwrap} #{y.unwrap}"
+  let e = E.A 1
+  let mut arr = [e]
+  if let .A n = &mut arr[0] then n += 1
+  print "#{e:?} #{arr:?}"
+  let mut vs = Vector.filled 2 x
+  if let Some n = &mut vs[0] then n += 5
+  print "#{vs:?} #{x:?}"
+
+let chains () =
+  let mut xs: Vector<(u8, u8)> = [(1, 2)]
+  let ys = xs.take 1
+  let zs = xs.filter (fun _ -> true)
+  let ms = xs.map (fun p -> p)
+  xs[0].0 = 5
+  print "#{ys[0].0} #{zs[0].0} #{ms[0].0}"
+  let mut ps: Map<u8, P> = Map.new
+  let mut p = P { x: 1 }
+  _ = ps.insert 1 p
+  let vals = ps.values |> .map (fun v -> *v) |> .collect
+  p.x = 4
+  print "#{ps:?} #{vals:?}"
+  let some = Some p
+  p.x = 100
+  print "#{some:?}"
+
+let keys () =
+  let mut k = "a"
+  let mut m: Map<String, u8> = Map.new
+  m[k] += 1
+  k.push '!'
+  print "#{m:?}"
+  k = "b"
+  m[k.clone] = 2
+  k.push '!'
+  print "#{m:?}"
+  let mut l: Map<String, Vector<u8>> = Map.new
+  l[k].push 1
+  k.push '?'
+  print "#{l:?}"
+
+let results () =
+  let mut h = Holder { t: (1, 2) }
+  let got = h.get
+  h.t.0 = 9
+  print "#{got:?}"
+
+let main () =
+  options
+  chains
+  keys
+  results

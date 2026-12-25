@@ -1,6 +1,7 @@
 //! Expressions.
 
 use super::*;
+use crate::fix::Edit;
 
 impl<'a> Checker<'a> {
     pub(super) fn infer(&mut self, e: &'a Expr) -> Ty {
@@ -34,6 +35,10 @@ impl<'a> Checker<'a> {
                         }
                         if !spec.as_deref().is_some_and(|s| s.ends_with('?')) {
                             self.need(&t, "Display", &expr.span);
+                        }
+                        // A negative number's hex digits depend on its type.
+                        if spec.as_deref().is_some_and(|s| s.ends_with('x')) {
+                            self.int_ops.push((expr.span.clone(), t));
                         }
                     }
                 }
@@ -369,6 +374,8 @@ impl<'a> Checker<'a> {
                 let b = self.infer(end);
                 self.expect(&a, &b, &end.span);
                 self.require_kind(&a, Kind::Int, span, "a range");
+                // Where the range ends depends on its type.
+                self.int_ops.push((span.clone(), a.clone()));
                 Ty::Con("Range".into(), vec![a])
             }
             ExprKind::End => con("usize"),
@@ -416,7 +423,60 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        for a in args {
+            if self.is_plain(&a.value) {
+                self.plain_args.insert(a.value.span.clone());
+            }
+        }
         args.iter().zip(types).map(|(a, t)| (a.label.clone(), t.unwrap_or(Ty::Error), a.value.span.clone())).collect()
+    }
+
+    /// A name or a literal: it does the same wherever it stands in its call.
+    fn is_plain(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(n) => self.lookup(n).is_some_and(|b| !b.auto_call),
+            ExprKind::Unit | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_) => true,
+            ExprKind::Str(parts) => parts.iter().all(|p| matches!(p, StrPart::Text(_))),
+            ExprKind::Unary(UnOp::Neg, of) => matches!(of.kind, ExprKind::Int(_) | ExprKind::Float(_)),
+            _ => false,
+        }
+    }
+
+    /// Labels are written in the order of the parameters, so that each call
+    /// has one spelling and evaluates its arguments in one order.
+    pub(super) fn label_order(&mut self, params: &[FnParam], args: &[(Option<String>, Ty, Span)]) {
+        let mut positional = params.iter().enumerate().filter(|(_, p)| p.label.is_none()).map(|p| p.0);
+        let places: Option<Vec<usize>> = args
+            .iter()
+            .map(|a| match &a.0 {
+                None => positional.next(),
+                Some(_) => params.iter().position(|p| p.label == a.0),
+            })
+            .collect();
+        // What has no place is reported already.
+        let Some(places) = places else { return };
+        let mut order: Vec<usize> = (0..args.len()).collect();
+        order.sort_by_key(|&i| places[i]);
+        if let Some(twice) = order.windows(2).find(|w| places[w[0]] == places[w[1]]) {
+            let (label, _, at) = &args[twice[1]];
+            let label = label.as_deref().unwrap_or_default();
+            self.error("type-mismatch", at, format!("`~{label}` is given twice"));
+            return;
+        }
+        let moved: Vec<usize> = (0..args.len()).filter(|&i| order[i] != i).collect();
+        let (Some(&first), Some(&last)) = (moved.first(), moved.last()) else { return };
+        let labels: Vec<String> = order.iter().filter_map(|&i| args[i].0.as_ref().map(|l| format!("`~{l}`"))).collect();
+        let is_plain = args[first..=last].iter().all(|a| self.plain_args.contains(&a.2));
+        let edits = moved
+            .iter()
+            .map(|&i| Edit { span: args[i].2.clone(), new: String::new(), from: Some(args[order[i]].2.clone()) })
+            .collect();
+        let message = "arguments are written in the order of the parameters";
+        let e = self.error("type-mismatch", &args[first].2, message);
+        let is_among = moved.iter().any(|&i| args[i].0.is_none());
+        let first_of_all = if is_among { "the ones without a label first, then " } else { "" };
+        e.help = Some(format!("write {first_of_all}{}", labels.join(", ")));
+        e.fix = Some(Fix { applies: if is_plain { Applies::Machine } else { Applies::Maybe }, edits });
     }
 
     pub(super) fn no_last_return(&mut self, body: &'a Expr) {
@@ -706,6 +766,7 @@ impl<'a> Checker<'a> {
                 }
                 self.expect(&lt, &rt, &b.span);
                 let fits = self.require_kind(&lt, Kind::Int, span, "`>>`");
+                self.int_ops.push((span.clone(), lt.clone()));
                 if fits {
                     lt
                 } else {
@@ -822,6 +883,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                 }
+                self.label_order(&params, &args);
                 *ret
             }
             // What a number literal is can't be called either.
@@ -830,6 +892,9 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
             Ty::Var(_) => {
+                if args.iter().any(|a| a.0.is_some()) {
+                    self.late_calls.push((ft.clone(), args.clone()));
+                }
                 let ret = self.fresh(Kind::Any, span);
                 let f = Ty::Fn(
                     args.iter().map(|(l, t, _)| FnParam { label: l.clone(), ty: t.clone(), optional: false }).collect(),

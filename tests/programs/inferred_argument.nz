@@ -1,0 +1,2 @@
+/// An argument has the type that the program gives it.
+let main n = print (n + u8.MAX)

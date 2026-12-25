@@ -1,0 +1,29 @@
+// Labels are written in the order of the parameters, in each kind of call.
+let f ~x ~y = print "#{x} #{y}"
+let g a ~b ~(c = "c") = print "#{a} #{b} #{c}"
+
+struct Box
+  w: u32
+
+impl Box
+  let grow &self ~by ~times = (self.w + by) * times
+
+// What `c` is shows only where this is called.
+let later c = c.grow ~times:2 ~by:3
+
+let main () =
+  let mut v = ["a", "b"]
+  f ~y:v.pop.unwrap ~x:v.pop.unwrap
+  g ~c:"3" ~b:"2" "1"
+  "1" |> g ~c:"3" ~b:"2"
+  let boxes = Vector.from [Box { w: 1 }]
+  for b in boxes
+    print (b.grow ~times:2 ~by:3)
+  print "#{later boxes[0]}"
+  let run = fun c -> c.grow ~times:2 ~by:3
+  print (run boxes[0])
+  g "1" ~b:"2" ~b:"2"
+  // In order, with or without what has a default.
+  g "1" ~b:"2"
+  g "1" ~b:"2" ~c:"3"
+  "1" |> g ~b:"2"

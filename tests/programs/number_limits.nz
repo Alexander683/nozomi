@@ -1,0 +1,59 @@
+/// Numbers at the limits of their types.
+let parsing () =
+  let a: Result<f64, String> = "1".parse
+  let b: Result<f64, String> = " 2 ".parse
+  print (a.unwrap / b.unwrap)
+  let c: Result<f64, String> = "4".parse
+  print c.unwrap.sqrt
+  let d: Result<f32, String> = "1".parse
+  print (d.unwrap / 2.0)
+
+let ends () =
+  for n in i64.MAX..=i64.MAX
+    print n
+  for n in (u64.MAX - 1)..=u64.MAX
+    print n
+  for n in i8.MAX..=i8.MAX
+    print n
+  print (0..u64.MAX).end
+  print (i64.MIN..i64.MAX).len
+  print (i64.MAX..i64.MIN).len
+  let five: u8 = 5
+  let back = five..0
+  print "#{back.len} #{back.is_empty} #{back.last:?} #{back:?}"
+  let top: u64 = u64.MAX
+  let r = (top - 2)..top
+  print "#{r.start} #{r.last:?} #{r.len} #{r.contains (top - 1)} #{r.contains top} #{r:?}"
+  for n in r
+    print n
+  print (r |> .map (fun n -> u64.MAX - n) |> .sum)
+  let s = 1..=five
+  print "#{s.end} #{s.len} #{s:?}"
+
+let hex () =
+  let a: i8 = -1
+  let b: i16 = -2
+  let c: i32 = -255
+  let d: i64 = -1
+  let e: i128 = -1
+  let f: isize = -16
+  let g = i8.MIN
+  print "#{a:x} #{b:x} #{c:x} #{d:x} #{e:x} #{f:x} #{g:x} [#{a:5x}] [#{a:05x}] [#{a:<5x}]"
+  print "#{g + 1:x} #{u64.MAX:x}"
+
+let shifts () =
+  let a: i8 = -2
+  let b: i8 = 1
+  let n: u8 = 1
+  let one: i8 = 1
+  print "#{a >> b} #{n >> 7} #{one >> 7}"
+  let m: i8 = i8.MIN + 1
+  let minus: i8 = -1
+  let seven: i8 = 7
+  print "#{seven % minus} #{m % minus}"
+
+let main () =
+  parsing
+  ends
+  hex
+  shifts

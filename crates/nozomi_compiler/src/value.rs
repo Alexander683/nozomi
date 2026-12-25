@@ -17,11 +17,21 @@ pub type Env<'a> = Rc<Scope<'a>>;
 pub struct Scope<'a> {
     pub vars: RefCell<Vec<(String, Slot<'a>)>>,
     pub parent: Option<Env<'a>>,
+    /// How many of the parent's variables this scope sees: those that were
+    /// there when it was made. So a later `let` doesn't reach a closure.
+    seen: usize,
 }
 
 impl<'a> Scope<'a> {
     pub fn new(parent: Option<Env<'a>>) -> Env<'a> {
-        Rc::new(Scope { vars: RefCell::new(Vec::new()), parent })
+        let seen = parent.as_ref().map_or(0, |p| p.vars.borrow().len());
+        Rc::new(Scope { vars: RefCell::new(Vec::new()), parent, seen })
+    }
+
+    /// An empty scope that sees the first `seen` variables of `parent`, also
+    /// those that are still to come.
+    pub fn seeing(parent: Env<'a>, seen: usize) -> Env<'a> {
+        Rc::new(Scope { vars: RefCell::new(Vec::new()), parent: Some(parent), seen })
     }
 
     pub fn define(&self, name: &str, slot: Slot<'a>) {
@@ -29,11 +39,16 @@ impl<'a> Scope<'a> {
     }
 
     pub fn lookup(&self, name: &str) -> Option<Slot<'a>> {
+        self.find(name, usize::MAX)
+    }
+
+    fn find(&self, name: &str, seen: usize) -> Option<Slot<'a>> {
+        let vars = self.vars.borrow();
         // Latest first: a `let` shadows an earlier one (D319).
-        if let Some((_, slot)) = self.vars.borrow().iter().rev().find(|(n, _)| n == name) {
+        if let Some((_, slot)) = vars[..seen.min(vars.len())].iter().rev().find(|(n, _)| n == name) {
             return Some(slot.clone());
         }
-        self.parent.as_ref().and_then(|p| p.lookup(name))
+        self.parent.as_ref().and_then(|p| p.find(name, self.seen))
     }
 }
 
@@ -54,6 +69,8 @@ pub enum Container<'a> {
     Struct(Rc<Obj<'a>>),
     Variant(Rc<VariantVal<'a>>),
     Tuple(Rc<RefCell<Vec<Value<'a>>>>),
+    /// What a raw pointer points at.
+    Ptr(Slots<'a>),
 }
 
 impl<'a> Value<'a> {
@@ -121,6 +138,7 @@ impl<'a> Container<'a> {
             Container::List(l) | Container::Tuple(l) => l.borrow()[i].clone(),
             Container::Struct(o) => o.fields.borrow()[i].clone(),
             Container::Variant(v) => v.fields.borrow()[i].clone(),
+            Container::Ptr(s) => s.borrow()[i].clone().expect("it was read"),
         }
     }
     pub fn set(&self, i: usize, value: Value<'a>) {
@@ -128,6 +146,7 @@ impl<'a> Container<'a> {
             Container::List(l) | Container::Tuple(l) => l.borrow_mut()[i] = value,
             Container::Struct(o) => o.fields.borrow_mut()[i] = value,
             Container::Variant(v) => v.fields.borrow_mut()[i] = value,
+            Container::Ptr(s) => s.borrow_mut()[i] = Some(value),
         }
     }
 }
@@ -231,7 +250,8 @@ pub enum Value<'a> {
     /// `Vector`, arrays and slices.
     List(Rc<RefCell<Vec<Value<'a>>>>),
     Map(Rc<RefCell<MapData<'a>>>),
-    Range(i64, i64),
+    /// `start..end`, with the end left out.
+    Range(Rc<(i128, i128)>),
     /// A Vector whose items are still to be made. Only the next step of a chain
     /// gets to see it.
     Steps(Rc<crate::builtins::steps::Steps<'a>>),
@@ -319,6 +339,13 @@ impl<'a> Value<'a> {
         let n = n.into();
         i64::try_from(n).map_or_else(|_| Value::Large(Rc::new(n)), Value::Int)
     }
+    /// `whole`, for a loop's counter.
+    pub fn number(n: i128) -> Self {
+        i64::try_from(n).map_or_else(|_| Value::whole(n), Value::Int)
+    }
+    pub fn range(start: i128, end: i128) -> Self {
+        Value::Range(Rc::new((start, end)))
+    }
     pub fn as_whole(&self) -> Option<Whole> {
         match self {
             Value::Int(n) => Some((*n).into()),
@@ -356,7 +383,8 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// The value as stored at a new binding: `Copy` structs are copied.
+    /// The value as stored at a new binding: what is `Copy` is copied. What
+    /// isn't `Copy` is moved, so nobody can see that it is shared.
     pub fn copied(&self) -> Value<'a> {
         match self {
             Value::Struct(o) if o.ty.copy => Value::Struct(Rc::new(Obj {
@@ -364,6 +392,15 @@ impl<'a> Value<'a> {
                 fields: RefCell::new(o.fields.borrow().iter().map(|f| f.copied()).collect()),
             })),
             Value::Tuple(t) => Value::tuple(t.borrow().iter().map(|x| x.copied()).collect()),
+            // An Option and a Result are `Copy` when their values are.
+            Value::Variant(v) if v.ty.as_ref().is_none_or(|t| t.copy) && !v.fields.borrow().is_empty() => {
+                Value::Variant(Rc::new(VariantVal {
+                    ty: v.ty.clone(),
+                    name: v.name.clone(),
+                    fields: RefCell::new(v.fields.borrow().iter().map(|f| f.copied()).collect()),
+                    field_names: v.field_names.clone(),
+                }))
+            }
             other => other.clone(),
         }
     }
@@ -422,7 +459,7 @@ impl<'a> Value<'a> {
             Value::Tuple(_) => "tuple".into(),
             Value::List(_) => "Vector".into(),
             Value::Map(_) => "Map".into(),
-            Value::Range(..) => "Range".into(),
+            Value::Range(_) => "Range".into(),
             Value::Steps(_) => "Vector".into(),
             Value::Atomic(_) => "Atomic".into(),
             Value::Ptr(..) => "raw pointer".into(),

@@ -15,6 +15,26 @@ pub enum Applies {
 pub struct Edit {
     pub span: Span,
     pub new: String,
+    /// The new text is what stands here, for whoever has the text: both this
+    /// and `span` are the value of an argument, without its label.
+    pub from: Option<Span>,
+}
+
+/// Give the edits that move an argument their text.
+pub fn move_arguments(errors: &mut [crate::check::CheckError], sources: &crate::link::Sources) {
+    let text = sources.whole();
+    // With `~label:` before the value, if it has one.
+    let argument = |value: &Span| {
+        let before = text[..value.start].trim_end();
+        let is_labelled = before.ends_with(['~', ':']);
+        is_labelled.then(|| before.rfind('~')).flatten().unwrap_or(value.start)..value.end
+    };
+    for edit in errors.iter_mut().filter_map(|e| e.fix.as_mut()).flat_map(|f| &mut f.edits) {
+        if let Some(from) = edit.from.take() {
+            edit.new = text[argument(&from)].to_string();
+            edit.span = argument(&edit.span);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -25,7 +45,7 @@ pub struct Fix {
 
 impl Fix {
     pub fn replace(applies: Applies, span: Span, new: impl Into<String>) -> Option<Fix> {
-        Some(Fix { applies, edits: vec![Edit { span, new: new.into() }] })
+        Some(Fix { applies, edits: vec![Edit { span, new: new.into(), from: None }] })
     }
     /// `(move f)` without its `move` keeps both parentheses.
     pub fn keep_parens(mut self, text: impl Fn(&Span) -> String) -> Fix {

@@ -1,0 +1,3 @@
+mod Shapes
+
+let main () = print (Shapes.area ~height:2 ~width:3)

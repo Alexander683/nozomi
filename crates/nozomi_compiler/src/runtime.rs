@@ -169,7 +169,8 @@ macro_rules! from_arg { ($what:literal: $($t:ty)*) => { $(impl FromArg for $t {
     const WHAT: &'static str = $what;
     fn from_arg(s: &str) -> Option<Self> { s.parse().ok() }
 })* } }
-from_arg!("a whole number": i8 i16 i32 i64 u8 u16 u32 u64 usize isize);
+from_arg!("a whole number": i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 usize isize);
+from_arg!("a character": char);
 from_arg!("a number": f32 f64);
 from_arg!("`true` or `false`": bool);
 impl FromArg for String {

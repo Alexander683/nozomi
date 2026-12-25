@@ -41,7 +41,7 @@ pub struct Steps<'a>(RefCell<Step<'a>>);
 type Before<'a> = Rc<Steps<'a>>;
 enum Step<'a> {
     Items(std::vec::IntoIter<Value<'a>>),
-    Range(i64, i64),
+    Range(i128, i128),
     /// A value with a `next`.
     Next(Value<'a>, Span),
     Map(Before<'a>, Value<'a>, Span),
@@ -57,7 +57,7 @@ impl<'a> Steps<'a> {
         let first = match v {
             Value::Steps(steps) => return Ok(steps.clone()),
             Value::List(l) => Step::Items(l.borrow().clone().into_iter()),
-            Value::Range(a, b) => Step::Range(*a, *b),
+            Value::Range(r) => Step::Range(r.0, r.1),
             Value::Struct(_) | Value::Variant(_) => Step::Next(v.copied(), span.clone()),
             other => return err(span, format!("expected a Vector, found {}", other.type_name())),
         };
@@ -78,12 +78,18 @@ impl<'a> Steps<'a> {
         Ok(Value::Steps(Rc::new(Steps(RefCell::new(step)))))
     }
 
+    /// The next item. It is a value of its own, not one that is shared with
+    /// where it comes from.
     pub fn next(&self, it: &mut Interp<'a>) -> R<'a, Option<Value<'a>>> {
+        Ok(self.step(it)?.map(|x| x.copied()))
+    }
+
+    fn step(&self, it: &mut Interp<'a>) -> R<'a, Option<Value<'a>>> {
         Ok(match &mut *self.0.borrow_mut() {
             Step::Items(items) => items.next(),
             Step::Range(start, end) => (start < end).then(|| {
                 *start += 1;
-                Value::Int(*start - 1)
+                Value::number(*start - 1)
             }),
             Step::Next(walk, span) => it.next_item(walk, span)?,
             Step::Map(before, f, span) => match before.next(it)? {

@@ -517,7 +517,7 @@ impl Linker {
 
     fn syntax_errors(&mut self, errors: Vec<nozomi_syntax::tree::ParseError>) {
         self.errors.extend(errors.into_iter().map(|e| {
-            let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new }).collect();
+            let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new, from: None }).collect();
             let fix = (!edits.is_empty()).then_some(Fix { applies: Applies::Machine, edits });
             CheckError { help: e.help, fix, ..CheckError::new("syntax", &e.range, e.message) }
         }));

@@ -65,6 +65,27 @@ fn a_copy_in_a_short_field_names_the_field() {
     }
 }
 
+/// What is named or written out can change places. What runs can't, since
+/// then it would run in another order.
+#[test]
+fn fix_puts_labels_in_order_if_that_changes_nothing() {
+    let text = "\
+let f a ~x ~y = print \"#{a} #{x} #{y}\"
+
+let main () =
+  let x = \"x\"
+  let mut v = [\"a\", \"b\"]
+  f ~y:\"why\" ~x \"a\"
+  f \"a\" ~y:v.pop.unwrap ~x:v.pop.unwrap
+";
+    let path = file("labels", text);
+    let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let expected = text.replace("f ~y:\"why\" ~x \"a\"", "f \"a\" ~x ~y:\"why\"");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    assert!(!is_good && err.contains("+   f \"a\" ~x:v.pop.unwrap ~y:v.pop.unwrap"), "{err}");
+}
+
 #[test]
 fn fix_makes_the_edits_that_need_no_decision() {
     let path = file("fix", BROKEN);

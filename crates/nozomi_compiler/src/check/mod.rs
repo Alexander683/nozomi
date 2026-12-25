@@ -355,9 +355,13 @@ pub struct Facts {
     pub int_ops: HashMap<Span, &'static str>,
     /// Where a number or an operation is an `f32`.
     pub singles: HashSet<Span>,
+    /// And where it is an `f64`.
+    pub doubles: HashSet<Span>,
     /// The enum of each `.Variant`, by its span: two enums can have
     /// variants of the same name.
     pub variants: HashMap<Span, String>,
+    /// The types of `main`'s parameters: what the command line is read as.
+    pub main: Vec<Ty>,
     /// The type each `m[k].push x` starts an entry with.
     pub map_entries: HashMap<Span, String>,
     /// The program has a `par for`, which the interpreter runs on one core.
@@ -503,6 +507,10 @@ pub struct Checker<'a> {
     generics: Vec<HashMap<String, Ty>>,
     /// `m[k].push x`: the type an entry starts as (D267).
     map_entries: Vec<(Span, Ty)>,
+    /// Calls with labels of what isn't known yet: the callee, the arguments.
+    late_calls: Vec<(Ty, Vec<(Option<String>, Ty, Span)>)>,
+    /// The arguments that are a name or a literal.
+    plain_args: HashSet<Span>,
     is_parallel: bool,
     is_async: bool,
     awaits_at_top: bool,
@@ -550,8 +558,17 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
                 facts.int_ops.insert(span, *name);
             } else if n == "f32" {
                 facts.singles.insert(span);
+            } else if n == "f64" {
+                facts.doubles.insert(span);
             }
         }
+    }
+    let main = file.items.iter().rev().find_map(|item| match item {
+        Stmt::Fns { fns, .. } => fns.iter().find(|f| f.name == "main"),
+        _ => None,
+    });
+    if let Some(Ty::Fn(params, _)) = main.and_then(|main| typed.fns.get(&(main as *const _))) {
+        facts.main = params.iter().map(|p| p.ty.clone()).collect();
     }
     facts.is_parallel = c.is_parallel;
     facts.is_async = c.is_async;
@@ -640,6 +657,8 @@ impl<'a> Checker<'a> {
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
+            late_calls: Vec::new(),
+            plain_args: HashSet::new(),
             is_parallel: false,
             is_async: false,
             is_scope: false,

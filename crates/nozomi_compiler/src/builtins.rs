@@ -106,6 +106,9 @@ fn int_op(op: BinOp, a: Whole, b: Whole, ty: &str) -> Option<Whole> {
         .map(Whole::from)
     })
 }
+pub fn negation_overflow(ty: &str) -> String {
+    format!("integer overflow in `-` on `{ty}` (it traps, always; `-%` wraps)")
+}
 /// `-a` on a number of this type.
 pub fn int_neg(a: Whole, ty: &str) -> Option<Whole> {
     let (lo, hi) = int_range(ty);
@@ -166,7 +169,7 @@ pub fn debug(v: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Value::Range(a, b) => format!("{a}..{b}"),
+        Value::Range(r) => format!("{}..{}", r.0, r.1),
         Value::Steps(_) => "a chain".into(),
         Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
         Value::Ptr(..) => "*mut".into(),
@@ -206,18 +209,14 @@ pub fn debug(v: &Value) -> String {
 }
 
 /// `#{value:spec}` (D315)
-pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, String> {
+pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, ty: Option<&str>, span: &Span) -> R<'a, String> {
     let Some(text) = spec else { return Ok(display(v)) };
     let Some(spec) = crate::lower::parse_spec(text) else {
         return err(span, format!("`{text}` is not a format spec"));
     };
     let body = match (spec.kind, v, spec.precision) {
         (Some('?'), ..) => debug(v),
-        (Some(_), Value::Int(n), _) => format!("{n:x}"),
-        (Some(_), Value::Large(n), _) => match u128::try_from(**n) {
-            Ok(n) => format!("{n:x}"),
-            Err(()) => format!("{:x}", i128::try_from(**n).expect("a negative number is signed")),
-        },
+        (Some(_), Value::Int(_) | Value::Large(_), _) => hex(v.as_whole().expect("a whole number"), ty, span)?,
         (Some(_), ..) => return err(span, format!("`x` needs an integer, found {}", v.type_name())),
         (None, Value::Float(f), Some(p)) => format!("{f:.p$}"),
         (None, Value::Single(f), Some(p)) => format!("{f:.p$}"),
@@ -235,6 +234,15 @@ pub fn format_spec<'a>(v: &Value<'a>, spec: Option<&str>, span: &Span) -> R<'a, 
         '>' => format!("{}{body}", " ".repeat(gap)),
         _ => format!("{}{body}{}", " ".repeat(gap / 2), " ".repeat(gap - gap / 2)),
     })
+}
+
+/// The digits of a number as the computer stores it in its type.
+fn hex<'a>(n: Whole, ty: Option<&str>, span: &Span) -> R<'a, String> {
+    match ty {
+        _ if !n.is_negative() => Ok(format!("{:x}", n.bits())),
+        Some(ty) => Ok(by_int_type!(ty, T => format!("{:x}", n.bits() as T))),
+        None => err(span, "`nozomi run` doesn't know the type of this number: build the program"),
+    }
 }
 
 // ------------------------------------------------------------- operators
@@ -318,7 +326,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
             }
             true
         }
-        (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
+        (Value::Range(a), Value::Range(b)) => a == b,
         (x, y) if x.type_name() != y.type_name() => {
             return err(
                 span,
@@ -425,7 +433,8 @@ pub fn binop<'a>(it: &mut Interp<'a>, op: BinOp, a: Value<'a>, b: Value<'a>, spa
                     Sub => x.checked_sub(*y),
                     Mul => x.checked_mul(*y),
                     Div => x.checked_div(*y),
-                    Rem => x.checked_rem(*y),
+                    // `MIN % -1` overflows in the number's own type.
+                    Rem if *y != -1 => x.checked_rem(*y),
                     _ => None,
                 };
                 let (lo, hi) = of.map_or((i64::MIN, i64::MAX), |t| t.small);
@@ -564,7 +573,7 @@ fn kind_prefix(v: &Value) -> &'static str {
         Value::Int(_) | Value::Large(_) => "int",
         Value::Float(_) | Value::Single(_) => "float",
         Value::Char(_) => "char",
-        Value::Range(..) => "range",
+        Value::Range(_) => "range",
         Value::Atomic(_) => "atomic",
         Value::Ptr(..) => "ptr",
         Value::Variant(var) if matches!(var.name.as_str(), "Some" | "None") && var.ty.is_none() => "opt",
@@ -811,8 +820,8 @@ fn as_whole<'a>(v: &Value<'a>, span: &Span) -> R<'a, Whole> {
 
 fn items_of<'a>(v: &Value<'a>, span: &Span) -> R<'a, Vec<Value<'a>>> {
     match v {
-        Value::List(l) => Ok(l.borrow().clone()),
-        Value::Range(a, b) => Ok((*a..*b).map(Value::Int).collect()),
+        Value::List(l) => Ok(l.borrow().iter().map(Value::copied).collect()),
+        Value::Range(r) => Ok((r.0..r.1).map(Value::number).collect()),
         Value::Str(s) => Ok(s.borrow().chars().map(Value::Char).collect()),
         other => err(span, format!("expected a Vector, found {}", other.type_name())),
     }
@@ -896,8 +905,12 @@ pub fn call<'a>(
             let s = as_str(&r, span)?;
             let t = s.trim();
             let of = it.int_ops.get(span).map(|t| t.name);
-            if it.singles.contains(span) {
-                let n = t.parse().map(Value::Single);
+            let is_single = it.singles.contains(span);
+            if is_single || it.doubles.contains(span) {
+                let n = match is_single {
+                    true => t.parse().map(Value::Single),
+                    false => t.parse().map(Value::Float),
+                };
                 return Ok(n.map_or_else(|_| Value::err(Value::str(format!("`{s}` is not a number"))), Value::ok));
             }
             let whole = by_int_type!(of.unwrap_or("i64"), T => t.parse::<T>().ok().map(Whole::from));
@@ -941,10 +954,12 @@ pub fn call<'a>(
             Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64))))
         }
         "str.get" => {
-            let (s, Value::Range(start, end)) = (as_str(&r, span)?, a(0)?) else {
+            let (s, Value::Range(range)) = (as_str(&r, span)?, a(0)?) else {
                 return err(span, "`get` on a String takes a range");
             };
-            Ok(Value::option(s.get(start as usize..end as usize).map(Value::str)))
+            let (start, end) = (usize::try_from(range.0), usize::try_from(range.1));
+            let part = start.ok().zip(end.ok()).and_then(|(start, end)| s.get(start..end));
+            Ok(Value::option(part.map(Value::str)))
         }
         "String.from" => {
             let v = it.displayed(a(0)?, span)?;
@@ -1022,7 +1037,8 @@ pub fn call<'a>(
         "ptr.copy_from" => {
             let ((to, at), (from, start)) = (pointer(&r, span)?, pointer(&a(0)?, span)?);
             let count = as_int(&a(1)?, span)? as usize;
-            let moved: Vec<_> = from.borrow().iter().skip(start).take(count).cloned().collect();
+            let moved: Vec<_> =
+                from.borrow().iter().skip(start).take(count).map(|v| v.as_ref().map(Value::copied)).collect();
             if moved.len() < count || at + count > to.borrow().len() {
                 return err(span, "this copies memory outside what was allocated");
             }
@@ -1032,8 +1048,8 @@ pub fn call<'a>(
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.collect" | "list.iter" => Ok(r),
         "range.start" | "range.end" => {
-            let Value::Range(start, end) = r else { return err(span, "expected a range") };
-            Ok(Value::Int(if name == "range.start" { start } else { end }))
+            let Value::Range(range) = r else { return err(span, "expected a range") };
+            Ok(Value::number(if name == "range.start" { range.0 } else { range.1 }))
         }
         "range.collect" | "range.iter" => Ok(Value::Steps(Steps::of(&r, span)?)),
         "list.len" => match &r {
@@ -1041,19 +1057,25 @@ pub fn call<'a>(
             _ => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
         },
         "range.is_empty" | "range.last" | "range.contains" => {
-            let Value::Range(start, end) = r else { return err(span, "expected a range") };
+            let Value::Range(range) = r else { return err(span, "expected a range") };
+            let (start, end) = *range;
             Ok(match name {
                 "range.is_empty" => Value::Bool(start >= end),
-                "range.last" => Value::option((start < end).then(|| Value::Int(end - 1))),
-                _ => Value::Bool(matches!(a(0)?, Value::Int(x) if (start..end).contains(&x))),
+                "range.last" => Value::option((start < end).then(|| Value::number(end - 1))),
+                _ => {
+                    let x = a(0)?.as_whole();
+                    Value::Bool(x.is_some_and(|x| x >= start.into() && x < end.into()))
+                }
             })
         }
         "range.len" | "range.count" => {
-            let Value::Range(start, end) = r else { return err(span, "expected a range") };
-            if end == i64::MAX {
-                return err(span, "`nozomi run` can't count numbers this large: build the program");
+            let Value::Range(range) = r else { return err(span, "expected a range") };
+            let (start, end) = *range;
+            let count = if start < end { end.checked_sub(start) } else { Some(0) };
+            match count.and_then(|n| u64::try_from(n).ok()) {
+                Some(n) => Ok(Value::whole(n)),
+                None => err(span, "this range has too many numbers to count"),
             }
-            Ok(Value::Int(end.saturating_sub(start).max(0)))
         }
         "list.count" => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
         "list.is_empty" => Ok(Value::Bool(items_of(&r, span)?.is_empty())),
@@ -1261,8 +1283,8 @@ pub fn call<'a>(
             match name {
                 "map.len" => Ok(Value::Int(m.borrow().entries.len() as i64)),
                 "map.is_empty" => Ok(Value::Bool(m.borrow().entries.is_empty())),
-                "map.keys" => Ok(Value::list(m.borrow().entries.iter().map(|e| e.0.clone()).collect())),
-                "map.values" => Ok(Value::list(m.borrow().entries.iter().map(|e| e.1.clone()).collect())),
+                "map.keys" => Ok(Value::list(m.borrow().entries.iter().map(|e| e.0.copied()).collect())),
+                "map.values" => Ok(Value::list(m.borrow().entries.iter().map(|e| e.1.copied()).collect())),
                 "map.get" => {
                     let k = key(&a(0)?)?;
                     Ok(Value::option(m.borrow().get(&k).cloned()))
@@ -1304,7 +1326,11 @@ pub fn call<'a>(
                 let times = u32::try_from(as_int(&a(0)?, span)?).ok();
                 by_int_type!(ty, T => T::try_from(n).ok().zip(times).and_then(|(n, e)| n.checked_pow(e)).map(Whole::from))
             };
-            of.map(Value::whole).ok_or(()).or_else(|_| err(span, format!("integer overflow in `{}`", &name[4..])))
+            let what = || match name {
+                "int.abs" => negation_overflow(ty),
+                _ => "integer overflow in `pow`".into(),
+            };
+            of.map(Value::whole).ok_or(()).or_else(|_| err(span, what()))
         }
         "int.min" => Ok(Value::whole(as_whole(&r, span)?.min(as_whole(&a(0)?, span)?))),
         "int.max" => Ok(Value::whole(as_whole(&r, span)?.max(as_whole(&a(0)?, span)?))),
