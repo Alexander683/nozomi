@@ -399,7 +399,7 @@ impl Builder<'_> {
             Kind::Ref(p) if matches!(p.kind, Kind::Str(_)) => Some(self.held(vec![], span)),
             Kind::Ref(p) => Some(self.borrow(p, false, lasts, span)),
             Kind::RefMut(p) => Some(self.borrow(p, true, lasts, span)),
-            Kind::Arith(_, a, b) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
+            Kind::Arith(_, a, b, _) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
                 let values = [self.value(a), self.value(b)];
                 self.use_all(&values, span);
                 None
@@ -887,7 +887,7 @@ impl Builder<'_> {
                     }
                 });
             }
-            Stmt::Update(place, _, value, _) => {
+            Stmt::Update(place, _, value, ..) => {
                 self.scope(true, |b| b.value(value));
                 self.scope(true, |b| {
                     let into = b.place(place);

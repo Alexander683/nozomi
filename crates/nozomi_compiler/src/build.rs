@@ -135,6 +135,7 @@ fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translate
         }
         return Err(BuildError::Program(errors, sources));
     }
+    crate::ranges::prove(&mut program);
     found.warnings.extend(warnings);
     found.warnings.append(&mut program.warnings);
     found.warnings.extend(crate::ownership::warnings(&program, &file.library));

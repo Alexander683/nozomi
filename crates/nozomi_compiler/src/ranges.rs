@@ -1,0 +1,636 @@
+//! Finds the arithmetic that can't overflow, which needs no check (D237).
+//!
+//! It goes through each function once, in the order the program runs, and
+//! keeps the least and the greatest value that each whole number can have:
+//!
+//! ```text
+//! for n in 2..size            // 2 to 4999999, if `size` is 5000000
+//!   let mut multiple = n * n  // fits
+//!   while multiple < size     // below 5000000 in the loop
+//!     multiple += n           // fits
+//! ```
+//!
+//! A loop is read twice: first as if the names it changes could be anything,
+//! and then with what that leaves for the start of each round.
+
+use crate::ast::BinOp;
+use crate::check::INTS;
+use crate::core::*;
+use std::collections::{HashMap, HashSet};
+
+/// The least and the greatest value.
+type Range = (i128, i128);
+
+/// No Vector or text is longer: its bytes have to fit in the memory.
+const LONGEST: i128 = i64::MAX as i128;
+/// Loops deeper than this are read once.
+const DEEP: usize = 3;
+
+pub fn prove(program: &mut Program) {
+    let empty: HashSet<Ty> = program.types.iter().filter(|t| is_empty(t)).map(|t| t.ty.clone()).collect();
+    for f in &mut program.fns {
+        let mut names = Names::default();
+        names.read(&mut f.body, false);
+        let mut p = Prover { names, empty: &empty, loops: Vec::new(), added: HashMap::new() };
+        p.value(&mut f.body, &mut State::default());
+    }
+}
+
+/// Maybe a type whose values take no memory.
+fn is_empty(t: &TypeDef) -> bool {
+    match &t.kind {
+        TypeKind::Struct(fields) => fields.iter().all(|f| !matches!(f.ty, Ty::Int(_) | Ty::Float(_) | Ty::Str)),
+        TypeKind::Enum(variants) => variants.len() < 2,
+    }
+}
+
+fn range_of(ty: &Ty) -> Option<Range> {
+    let Ty::Int(name) = ty.strip() else { return None };
+    debug_assert!(INTS.contains(name));
+    let bits: u32 = match name.trim_start_matches(['i', 'u']) {
+        "size" => 64,
+        "128" => return None,
+        n => n.parse().ok()?,
+    };
+    let half = 1i128 << (bits - 1);
+    Some(if name.starts_with('i') { (-half, half - 1) } else { (0, half * 2 - 1) })
+}
+
+fn within(inner: Range, outer: Range) -> bool {
+    outer.0 <= inner.0 && inner.1 <= outer.1
+}
+
+/// Every whole number that `a op b` can be, if it could be any size.
+fn arith(op: BinOp, a: Range, b: Range) -> Option<Range> {
+    use BinOp::*;
+    let of_ends = |f: fn(i128, i128) -> Option<i128>| {
+        let all = [f(a.0, b.0)?, f(a.0, b.1)?, f(a.1, b.0)?, f(a.1, b.1)?];
+        Some((*all.iter().min()?, *all.iter().max()?))
+    };
+    match op {
+        Add | WrapAdd => of_ends(i128::checked_add),
+        Sub | WrapSub => of_ends(i128::checked_sub),
+        Mul | WrapMul => of_ends(i128::checked_mul),
+        Div if b.0 > 0 => of_ends(i128::checked_div),
+        // It has the sign of `a`, and is closer to 0 than both.
+        Rem if b.0 > 0 => Some((a.0.max(1 - b.1).min(0), a.1.min(b.1 - 1).max(0))),
+        Shr if a.0 >= 0 && b.0 >= 0 && b.1 < 64 => Some((a.0 >> b.1, a.1 >> b.0)),
+        And if a.0 >= 0 && b.0 >= 0 => Some((0, a.1.min(b.1))),
+        _ => None,
+    }
+}
+
+/// What is known at one place of a function.
+#[derive(Clone, Default)]
+struct State {
+    /// A name that isn't here can be anything that fits its type.
+    ranges: HashMap<String, Range>,
+    /// The program never gets here.
+    is_over: bool,
+}
+
+impl State {
+    /// What is known when the program comes from either.
+    fn join(&mut self, other: State) {
+        if self.is_over {
+            *self = other;
+        } else if !other.is_over {
+            self.ranges.retain(|name, r| {
+                let Some(o) = other.ranges.get(name) else { return false };
+                *r = (r.0.min(o.0), r.1.max(o.1));
+                true
+            });
+        }
+    }
+    fn set(&mut self, name: &str, r: Option<Range>) {
+        match r {
+            Some(r) => drop(self.ranges.insert(name.to_string(), r)),
+            None => drop(self.ranges.remove(name)),
+        }
+    }
+    fn over(&mut self) -> Option<Range> {
+        self.is_over = true;
+        None
+    }
+}
+
+/// The names of a function that change.
+#[derive(Default)]
+struct Names {
+    assigned: HashSet<String>,
+    /// Changed through a `&mut` or inside a closure, so at any time.
+    shared: HashSet<String>,
+}
+
+impl Names {
+    fn read(&mut self, e: &mut Expr, in_closure: bool) {
+        let mut change = |place: &Expr, is_shared: bool| {
+            if let Kind::Local(name) = &place.kind {
+                let names = if is_shared { &mut self.shared } else { &mut self.assigned };
+                names.insert(name.clone());
+            }
+        };
+        match &e.kind {
+            Kind::RefMut(place) => change(place, true),
+            Kind::Block(stmts, _) => {
+                for s in stmts {
+                    if let Stmt::Assign(place, _) | Stmt::Update(place, ..) = s {
+                        change(place, in_closure);
+                    }
+                }
+            }
+            _ => {}
+        }
+        let in_closure = in_closure || matches!(e.kind, Kind::Closure { .. });
+        parts(e, &mut |x| self.read(x, in_closure));
+    }
+}
+
+struct Loop {
+    /// What is known at each `break` and `next`.
+    exits: Vec<State>,
+    nexts: Vec<State>,
+}
+
+struct Prover<'p> {
+    names: Names,
+    empty: &'p HashSet<Ty>,
+    loops: Vec<Loop>,
+    /// The most that one round of the loop adds to a name and takes from it.
+    /// `None` when it changes in another way.
+    added: HashMap<String, Option<Range>>,
+}
+
+impl Prover<'_> {
+    /// Go through `e`, and find what it can be when it is a whole number.
+    fn value(&mut self, e: &mut Expr, st: &mut State) -> Option<Range> {
+        let any = range_of(&e.ty);
+        let found = match &mut e.kind {
+            Kind::Int(n) => n.to_string().parse().ok().map(|n| (n, n)),
+            Kind::Local(name) => st.ranges.get(name).copied(),
+            Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::Deref(x) => self.value(x, st),
+            Kind::Arith(op, a, b, fits) => {
+                let (a, b) = (self.value(a, st), self.value(b, st));
+                let found = a.zip(b).and_then(|(a, b)| arith(*op, a, b));
+                self.settle(*op, found, any, fits)
+            }
+            Kind::Std(name @ ("int.from" | "int.truncate_from"), xs) => {
+                let x = self.value(&mut xs[0], st);
+                x.filter(|x| *name == "int.from" || any.is_some_and(|any| within(*x, any)))
+            }
+            Kind::Std(name @ ("int.min" | "int.max"), xs) => {
+                let (a, b) = (self.value(&mut xs[0], st), self.value(&mut xs[1], st));
+                let is_min = *name == "int.min";
+                a.zip(b).map(|(a, b)| if is_min { (a.0.min(b.0), a.1.min(b.1)) } else { (a.0.max(b.0), a.1.max(b.1)) })
+            }
+            Kind::Call(name, xs) => {
+                for x in xs.iter_mut() {
+                    self.value(x, st);
+                }
+                let has_length = match name.as_str() {
+                    "string_len" | "map_len" => true,
+                    "vector_len" => self.takes_memory(xs[0].ty.strip()),
+                    _ => false,
+                };
+                has_length.then_some((0, LONGEST))
+            }
+            Kind::And(a, b) => {
+                self.value(a, st);
+                let mut short = st.clone();
+                self.learn(a, false, &mut short);
+                self.learn(a, true, st);
+                self.value(b, st);
+                st.join(short);
+                None
+            }
+            Kind::Or(a, b) => {
+                self.value(a, st);
+                let mut short = st.clone();
+                self.learn(a, true, &mut short);
+                self.learn(a, false, st);
+                self.value(b, st);
+                st.join(short);
+                None
+            }
+            Kind::If(test, then, other) => {
+                self.value(test, st);
+                let mut otherwise = st.clone();
+                self.learn(test, true, st);
+                let a = self.value(then, st);
+                self.learn(test, false, &mut otherwise);
+                let b = other.as_mut().and_then(|x| self.value(x, &mut otherwise));
+                let found = match (st.is_over, otherwise.is_over) {
+                    (true, _) => b,
+                    (_, true) => a,
+                    _ => a.zip(b).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1))),
+                };
+                st.join(otherwise);
+                found
+            }
+            Kind::Match(subject, arms) => {
+                self.value(subject, st);
+                let mut after = State { is_over: true, ..State::default() };
+                for arm in arms {
+                    if let Some((pat, guard)) = &mut arm.guard {
+                        bind(pat, st);
+                        self.value(guard, st);
+                    }
+                    let mut inside = st.clone();
+                    bind(&arm.pat, &mut inside);
+                    self.value(&mut arm.body, &mut inside);
+                    after.join(inside);
+                }
+                *st = after;
+                None
+            }
+            Kind::Block(stmts, last) => {
+                stmts.iter_mut().for_each(|s| self.stmt(s, st));
+                last.as_mut().and_then(|x| self.value(x, st))
+            }
+            Kind::Closure { body, .. } => {
+                // It runs later, when a name that changes may have changed.
+                let mut inside = State::default();
+                let is_fixed = |name: &String| !self.names.assigned.contains(name);
+                inside.ranges = st.ranges.iter().filter(|r| is_fixed(r.0)).map(|(n, r)| (n.clone(), *r)).collect();
+                let (loops, added) = (std::mem::take(&mut self.loops), std::mem::take(&mut self.added));
+                self.value(body, &mut inside);
+                (self.loops, self.added) = (loops, added);
+                None
+            }
+            Kind::Return(x) => {
+                self.value(x, st);
+                st.over()
+            }
+            Kind::Break => {
+                self.loops.last_mut().expect("a loop").exits.push(st.clone());
+                st.over()
+            }
+            Kind::Next => {
+                self.loops.last_mut().expect("a loop").nexts.push(st.clone());
+                st.over()
+            }
+            _ => {
+                parts(e, &mut |x| {
+                    self.value(x, st);
+                });
+                None
+            }
+        };
+        // What doesn't fit has stopped the program.
+        let any = any?;
+        Some(found.map_or(any, |r| (r.0.clamp(any.0, any.1), r.1.clamp(any.0, any.1))))
+    }
+
+    /// `fits` becomes true if `op` needs no check. What it gives then.
+    fn settle(&self, op: BinOp, found: Option<Range>, any: Option<Range>, fits: &mut bool) -> Option<Range> {
+        let is_whole = found.zip(any).is_some_and(|(found, any)| within(found, any));
+        let is_checked = matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul);
+        *fits = is_whole && is_checked;
+        found.filter(|_| is_whole || is_checked)
+    }
+
+    fn takes_memory(&self, of: &Ty) -> bool {
+        let Ty::Vector(item) = of else { return false };
+        match &**item {
+            Ty::Named(..) => !self.empty.contains(item),
+            Ty::Unit | Ty::Tuple(_) | Ty::Param(_) | Ty::Fn(..) => false,
+            _ => true,
+        }
+    }
+
+    fn stmt(&mut self, s: &mut Stmt, st: &mut State) {
+        match s {
+            Stmt::Let { pat, value, else_ } => {
+                let found = self.value(value, st);
+                if let Some(e) = else_ {
+                    self.value(e, &mut st.clone());
+                }
+                bind(pat, st);
+                if let Pat::Bind(name, Ty::Int(_), _) = pat {
+                    self.set(name, found, st);
+                }
+            }
+            Stmt::Assign(place, value) => {
+                let found = self.value(value, st);
+                self.value(place, st);
+                if let (Kind::Local(name), Ty::Int(_)) = (&place.kind, &place.ty) {
+                    self.set(name, found, st);
+                    self.added.insert(name.clone(), None);
+                }
+            }
+            Stmt::Update(place, op, value, _, fits) => {
+                let by = self.value(value, st);
+                let before = self.value(place, st);
+                let found = before.zip(by).and_then(|(a, b)| arith(*op, a, b));
+                let found = self.settle(*op, found, range_of(&place.ty), fits);
+                if let (Kind::Local(name), Ty::Int(_)) = (&place.kind, &place.ty) {
+                    self.set(name, found, st);
+                    let by = match op {
+                        BinOp::Add => by,
+                        BinOp::Sub => by.map(|by| (-by.1, -by.0)),
+                        _ => None,
+                    };
+                    self.add(name, by);
+                }
+            }
+            Stmt::For { pat, iter, body, .. } => self.for_loop(pat, iter, body, st),
+            Stmt::While(test, body) => {
+                let mut changed = Names::default();
+                changed.read(test, false);
+                changed.read(body, false);
+                self.repeat(st, changed.assigned, None, &mut |p, st| {
+                    p.value(test, st);
+                    let mut done = st.clone();
+                    p.learn(test, false, &mut done);
+                    p.learn(test, true, st);
+                    p.value(body, st);
+                    done
+                });
+            }
+            Stmt::Expr(e) => {
+                self.value(e, st);
+            }
+        }
+    }
+
+    fn set(&self, name: &str, r: Option<Range>, st: &mut State) {
+        st.set(name, r.filter(|_| !self.names.shared.contains(name)));
+    }
+
+    /// A round of the loop adds `by` to `name`, maybe.
+    fn add(&mut self, name: &str, by: Option<Range>) {
+        let all = self.added.entry(name.to_string()).or_insert(Some((0, 0)));
+        *all = all.zip(by).and_then(|(all, by)| arith(BinOp::Add, all, (by.0.min(0), by.1.max(0))));
+    }
+
+    fn for_loop(&mut self, pat: &mut Pat, iter: &mut Iter, body: &mut Expr, st: &mut State) {
+        let (item, times) = match iter {
+            Iter::Range(a, b, inclusive) => {
+                let (a, b) = (self.value(a, st), self.value(b, st));
+                let end = b.map(|b| if *inclusive { b.1 } else { b.1 - 1 });
+                let item = a.zip(end).map(|(a, end)| (a.0, end)).filter(|r| r.0 <= r.1);
+                (item, item.map(|r| r.1 - r.0 + 1))
+            }
+            Iter::Items(x) => {
+                self.value(x, st);
+                // The steps of a chain aren't in the memory.
+                let is_stored = !matches!(x.kind, Kind::Std(..) | Kind::Each(..));
+                (None, (is_stored && self.takes_memory(x.ty.strip())).then_some(LONGEST))
+            }
+            Iter::User(x, _) | Iter::Rust(x, _) | Iter::Parts(x) => {
+                self.value(x, st);
+                (None, None)
+            }
+        };
+        let mut changed = Names::default();
+        changed.read(body, false);
+        self.repeat(st, changed.assigned, times, &mut |p, st| {
+            let done = st.clone();
+            bind(pat, st);
+            if let Pat::Bind(name, Ty::Int(_), _) = pat {
+                p.set(name, item, st);
+            }
+            p.value(body, st);
+            done
+        });
+    }
+
+    /// A loop that changes `changed`, and goes round at most `times`. `round`
+    /// goes through it, and gives what is known when it is done.
+    fn repeat(
+        &mut self,
+        st: &mut State,
+        changed: HashSet<String>,
+        times: Option<i128>,
+        round: &mut dyn FnMut(&mut Self, &mut State) -> State,
+    ) {
+        let around = std::mem::take(&mut self.added);
+        let mut start = st.clone();
+        start.ranges.retain(|name, _| !changed.contains(name));
+        let (end, mut after) = self.round(&start, round);
+        // Each round starts with what stood before the loop, or with what the
+        // round before it left.
+        let mut known = st.clone();
+        known.join(end);
+        let total = |by: Option<Range>| by.zip(times).and_then(|(by, times)| arith(BinOp::Mul, by, (times, times)));
+        for name in &changed {
+            let by = self.added.get(name).copied().flatten();
+            if let (Some(first), Some(by)) = (st.ranges.get(name), total(by)) {
+                let Some(all) = arith(BinOp::Add, *first, by) else { continue };
+                let now = known.ranges.get(name).unwrap_or(&all);
+                known.ranges.insert(name.clone(), (now.0.max(all.0), now.1.min(all.1)));
+            }
+        }
+        if self.loops.len() < DEEP && known.ranges.len() > start.ranges.len() {
+            self.added.clear();
+            after = self.round(&known, round).1;
+        }
+        *st = after;
+        let added = std::mem::replace(&mut self.added, around);
+        for (name, by) in added {
+            let by = if by == Some((0, 0)) { by } else { total(by) };
+            self.add(&name, by);
+        }
+    }
+
+    /// One round from `start`: what is known at its end, and after the loop.
+    fn round(&mut self, start: &State, round: &mut dyn FnMut(&mut Self, &mut State) -> State) -> (State, State) {
+        self.loops.push(Loop { exits: Vec::new(), nexts: Vec::new() });
+        let mut end = start.clone();
+        let mut after = round(self, &mut end);
+        let Loop { exits, nexts } = self.loops.pop().expect("pushed above");
+        nexts.into_iter().for_each(|s| end.join(s));
+        exits.into_iter().for_each(|s| after.join(s));
+        (end, after)
+    }
+
+    /// `test` is true here, or false.
+    fn learn(&self, test: &mut Expr, is_true: bool, st: &mut State) {
+        let mut changed = Names::default();
+        changed.read(test, false);
+        if changed.assigned.is_empty() {
+            self.learn_from(test, is_true, st);
+        }
+    }
+
+    fn learn_from(&self, test: &Expr, is_true: bool, st: &mut State) {
+        use BinOp::*;
+        match &test.kind {
+            Kind::Bool(b) => st.is_over |= *b != is_true,
+            Kind::Not(x) => self.learn_from(x, !is_true, st),
+            Kind::And(a, b) if is_true => {
+                self.learn_from(a, true, st);
+                self.learn_from(b, true, st);
+            }
+            Kind::Or(a, b) if !is_true => {
+                self.learn_from(a, false, st);
+                self.learn_from(b, false, st);
+            }
+            Kind::Compare(op, a, b) => {
+                let (Some(ra), Some(rb)) = (self.known(a, st), self.known(b, st)) else { return };
+                let op = match (op, is_true) {
+                    (Lt, true) | (Ge, false) => Lt,
+                    (Le, true) | (Gt, false) => Le,
+                    (Gt, true) | (Le, false) => Gt,
+                    (Ge, true) | (Lt, false) => Ge,
+                    (Eq, true) | (Ne, false) => Eq,
+                    _ => return,
+                };
+                let least = |r: Range, more: i128| (r.0 + more, i128::MAX);
+                let most = |r: Range, less: i128| (i128::MIN, r.1 - less);
+                let (for_a, for_b) = match op {
+                    Lt => (most(rb, 1), least(ra, 1)),
+                    Le => (most(rb, 0), least(ra, 0)),
+                    Gt => (least(rb, 1), most(ra, 1)),
+                    Ge => (least(rb, 0), most(ra, 0)),
+                    _ => (rb, ra),
+                };
+                self.limit(a, for_a, st);
+                self.limit(b, for_b, st);
+            }
+            _ => {}
+        }
+    }
+
+    /// `e` is in this range, so what it is made of has limits too.
+    fn limit(&self, e: &Expr, to: Range, st: &mut State) {
+        match &e.kind {
+            Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) => self.limit(x, to, st),
+            Kind::Local(name) if matches!(e.ty, Ty::Int(_)) => {
+                let Some(now) = self.known(e, st) else { return };
+                let both = (now.0.max(to.0), now.1.min(to.1));
+                if both.0 <= both.1 {
+                    self.set(name, Some(both), st);
+                }
+            }
+            Kind::Arith(op @ (BinOp::Add | BinOp::Sub), a, b, _) => {
+                let (Some(ra), Some(rb)) = (self.known(a, st), self.known(b, st)) else { return };
+                let minus = |x: Range, y: Range| (x.0.saturating_sub(y.1), x.1.saturating_sub(y.0));
+                let plus = |x: Range, y: Range| (x.0.saturating_add(y.0), x.1.saturating_add(y.1));
+                if *op == BinOp::Add {
+                    self.limit(a, minus(to, rb), st);
+                    self.limit(b, minus(to, ra), st);
+                } else {
+                    self.limit(a, plus(to, rb), st);
+                    self.limit(b, minus(ra, to), st);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// As `value`, for an expression that it went through already.
+    fn known(&self, e: &Expr, st: &State) -> Option<Range> {
+        let any = range_of(&e.ty)?;
+        let found = match &e.kind {
+            Kind::Int(n) => n.to_string().parse().ok().map(|n| (n, n)),
+            Kind::Local(name) => st.ranges.get(name).copied(),
+            Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::Deref(x) => self.known(x, st),
+            Kind::Arith(op, a, b, _) => {
+                let found = arith(*op, self.known(a, st)?, self.known(b, st)?);
+                self.settle(*op, found, Some(any), &mut false)
+            }
+            Kind::Std("int.from", xs) => self.known(&xs[0], st),
+            Kind::Call(name, _) if name == "string_len" || name == "map_len" => Some((0, LONGEST)),
+            Kind::Call(name, xs) if name == "vector_len" && self.takes_memory(xs[0].ty.strip()) => Some((0, LONGEST)),
+            _ => None,
+        };
+        Some(found.map_or(any, |r| (r.0.clamp(any.0, any.1), r.1.clamp(any.0, any.1))))
+    }
+}
+
+/// The names of a pattern are new ones: nothing is known about them.
+fn bind(pat: &Pat, st: &mut State) {
+    match pat {
+        Pat::Bind(name, ..) => st.set(name, None),
+        Pat::Tuple(ps) | Pat::Variant(_, _, ps) => ps.iter().for_each(|p| bind(p, st)),
+        Pat::Struct(_, fields) => fields.iter().for_each(|f| bind(&f.1, st)),
+        Pat::Slice { before, rest, after, .. } => {
+            before.iter().chain(after).for_each(|p| bind(p, st));
+            rest.iter().for_each(|p| bind(p, st));
+        }
+        Pat::Deref(_, p) | Pat::Rust(_, p) => bind(p, st),
+        Pat::As(a, b) => [a, b].iter().for_each(|p| bind(p, st)),
+        Pat::Wild | Pat::Bool(_) | Pat::Int(_) | Pat::Char(_) | Pat::Str(_) => {}
+    }
+}
+
+/// The expressions right inside `e`, in the order they run.
+fn parts(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut e.kind {
+        Kind::Unit | Kind::Bool(_) | Kind::Int(_) | Kind::Float(_) | Kind::Char(_) | Kind::Str(_) => {}
+        Kind::Local(_) | Kind::Limit(_) | Kind::Ordering(_) | Kind::Dispatch(..) => {}
+        Kind::Break | Kind::Next | Kind::Todo => {}
+        Kind::Field(x, ..) | Kind::Deref(x) | Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::RefMut(x) => f(x),
+        Kind::Not(x) | Kind::Neg(x) | Kind::Dyn(x) | Kind::Return(x) | Kind::FromRust(_, x) | Kind::Each(_, x) => f(x),
+        Kind::Closure { body, .. } => f(body),
+        Kind::Index(a, b) | Kind::Arith(_, a, b, _) | Kind::Compare(_, a, b) | Kind::Range(a, b, _) => {
+            f(a);
+            f(b);
+        }
+        Kind::And(a, b) | Kind::Or(a, b) | Kind::InRust { place: a, body: b, .. } => {
+            f(a);
+            f(b);
+        }
+        Kind::Call(_, xs) | Kind::Std(_, xs) | Kind::Tuple(xs) | Kind::Vector(xs) => xs.iter_mut().for_each(f),
+        Kind::Variant(_, xs) | Kind::Rust(_, xs) => xs.iter_mut().for_each(f),
+        Kind::CallValue(x, xs) => {
+            f(x);
+            xs.iter_mut().for_each(f);
+        }
+        Kind::Struct(fields) => fields.iter_mut().for_each(|x| f(&mut x.1)),
+        Kind::Update(x, fields) => {
+            f(x);
+            fields.iter_mut().for_each(|x| f(&mut x.1));
+        }
+        Kind::Format(holes) => {
+            for part in holes {
+                if let Part::Hole(x, _) = part {
+                    f(x);
+                }
+            }
+        }
+        Kind::If(test, then, other) => {
+            f(test);
+            f(then);
+            other.iter_mut().for_each(|x| f(x));
+        }
+        Kind::Match(x, arms) => {
+            f(x);
+            for arm in arms {
+                arm.guard.iter_mut().for_each(|g| f(&mut g.1));
+                f(&mut arm.body);
+            }
+        }
+        Kind::Block(stmts, last) => {
+            for s in stmts {
+                match s {
+                    Stmt::Let { value, else_, .. } => {
+                        f(value);
+                        else_.iter_mut().for_each(&mut *f);
+                    }
+                    Stmt::Assign(place, value) | Stmt::Update(place, _, value, ..) => {
+                        f(value);
+                        f(place);
+                    }
+                    Stmt::For { iter, body, .. } => {
+                        match iter {
+                            Iter::Range(a, b, _) => {
+                                f(a);
+                                f(b);
+                            }
+                            Iter::Items(x) | Iter::User(x, _) | Iter::Rust(x, _) | Iter::Parts(x) => f(x),
+                        }
+                        f(body);
+                    }
+                    Stmt::While(test, body) => {
+                        f(test);
+                        f(body);
+                    }
+                    Stmt::Expr(x) => f(x),
+                }
+            }
+            last.iter_mut().for_each(|x| f(x));
+        }
+    }
+}

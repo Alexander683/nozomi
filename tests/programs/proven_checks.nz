@@ -1,0 +1,55 @@
+/// Overflow checks that the compiler can leave out, next to ones that it must
+/// keep (D237). A debug build stops if it left out a wrong one.
+let add_100 (n: &mut u8) =
+  n += 100
+
+let first_over (limit: u8) : u8 =
+  let mut n: u8 = 1
+  while true
+    return n if n > limit
+    n = n * 2
+
+let main () =
+  // Up to the greatest number of the type.
+  let mut last: u8 = 0
+  for n in 250..=255
+    last = n
+  print "#{last}"
+
+  // Counts at most 4 * 50.
+  let mut count: u8 = 0
+  let size: u8 = 50
+  for _ in 0..4
+    for n in 0..size
+      next if n % 2 == 1
+      count += 1
+  print "#{count}"
+
+  // Down to 0, and out of the loop before that.
+  let mut left: u8 = 200
+  while left > 0
+    left -= 50
+    break if left == 50
+  print "#{left} #{left + 200}"
+
+  // Changed through a borrow, of which the name is used again.
+  let mut a: u8 = 1
+  let mut b: u8 = 2
+  let mut r = &mut a
+  r = &mut b
+  r = 200
+  print "#{*r - 100}"
+  let mut n: u8 = 5
+  add_100 &mut n
+  print "#{n + 100}"
+
+  // Changed in a closure.
+  let mut total: u8 = 0
+  let each: Vector<u8> = [50, 60].map fun x ->
+    total += x
+    x
+  print "#{each.len} #{total + 100}"
+
+  print "#{first_over 100}"
+  // No proof here: 256 doesn't fit.
+  print "#{first_over 128}"

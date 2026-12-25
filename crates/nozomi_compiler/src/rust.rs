@@ -644,7 +644,7 @@ impl{args} nz::Show for {name}{args} {{
                     _ => put!(self, " = {v};\n"),
                 }
             }
-            Stmt::Update(place, op, value, span) => {
+            Stmt::Update(place, op, value, span, fits) => {
                 let v = self.fresh("by_");
                 put!(self, "let {v} = ");
                 self.expr(value);
@@ -652,7 +652,7 @@ impl{args} nz::Show for {name}{args} {{
                 let p = self.fresh("place_");
                 put!(self, "let {p} = &mut ");
                 self.place_mut(place);
-                let (before, between, after) = self.arith(*op, &place.ty, span);
+                let (before, between, after) = self.arith(*op, &place.ty, span, *fits);
                 put!(self, ";\n*{p} = {before}*{p}{between}{v}{after};\n");
             }
             Stmt::For { par: true, pat, iter, body } => self.par_for(pat, iter, body),
@@ -1005,7 +1005,7 @@ impl{args} nz::Show for {name}{args} {{
     // ------------------------------------------------------------- expressions
 
     /// The code before, between and after the two operands.
-    fn arith(&self, op: BinOp, ty: &Ty, span: &Span) -> (String, &'static str, String) {
+    fn arith(&self, op: BinOp, ty: &Ty, span: &Span, fits: bool) -> (String, &'static str, String) {
         use BinOp::*;
         let f = match op {
             Add => "add",
@@ -1028,6 +1028,7 @@ impl{args} nz::Show for {name}{args} {{
             Ty::Lanes(..) => "WholeLanes",
             _ => "Int",
         };
+        let of = if fits { "Fits" } else { of };
         (format!("nz::{of}::{f}("), ", ", format!(", {})", self.at(span)))
     }
 
@@ -1166,8 +1167,8 @@ impl{args} nz::Show for {name}{args} {{
                 self.place_mut(p);
                 put!(self, ")");
             }
-            Kind::Arith(op, a, b) => {
-                let (before, between, after) = self.arith(*op, &e.ty, &e.span);
+            Kind::Arith(op, a, b, fits) => {
+                let (before, between, after) = self.arith(*op, &e.ty, &e.span, *fits);
                 put!(self, "{before}");
                 self.expr(a);
                 put!(self, "{between}");

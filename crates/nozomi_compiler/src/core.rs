@@ -296,8 +296,9 @@ pub enum Kind {
     Ref(Box<Expr>),
     RefMut(Box<Expr>),
 
-    /// Arithmetic on two numbers of one type; overflow traps (D75).
-    Arith(BinOp, Box<Expr>, Box<Expr>),
+    /// Arithmetic on two numbers of one type; overflow traps (D75). `true`
+    /// when `ranges.rs` shows that it can't happen.
+    Arith(BinOp, Box<Expr>, Box<Expr>, bool),
     /// Both operands are references.
     Compare(BinOp, Box<Expr>, Box<Expr>),
     And(Box<Expr>, Box<Expr>),
@@ -415,8 +416,8 @@ pub enum Stmt {
         else_: Option<Expr>,
     },
     Assign(Expr, Expr),
-    /// `place op= value`
-    Update(Expr, BinOp, Expr, Span),
+    /// `place op= value`, and whether it always fits.
+    Update(Expr, BinOp, Expr, Span, bool),
     /// `par`: the items run on several threads, in any order. The body has
     /// no jumps out and changes nothing from outside.
     For {
