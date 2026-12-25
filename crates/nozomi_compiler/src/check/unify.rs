@@ -147,6 +147,9 @@ impl<'a> Checker<'a> {
             let (es, fs) = (self.show(&e), self.show(&f));
             let err = self.error("type-mismatch", span, format!("expected `{es}`, found `{fs}`"));
             err.label = Some(format!("this is a `{fs}`"));
+            if is_dyn(&es) && !is_dyn(&fs) {
+                err.help = Some("make one with `dyn &…`".into());
+            }
             if let Some(o) = origin {
                 if o != *span {
                     err.notes.push((o, format!("this makes it a `{es}`")));
@@ -435,6 +438,10 @@ impl<'a> Checker<'a> {
                 Deferred::Iter { coll, elem, .. } => {
                     self.free_vars(coll, &mut locked);
                     self.free_vars(elem, &mut locked);
+                }
+                Deferred::Dyn { value, result, .. } => {
+                    self.free_vars(value, &mut locked);
+                    self.free_vars(result, &mut locked);
                 }
                 Deferred::Item { of, result, .. } => {
                     self.free_vars(of, &mut locked);

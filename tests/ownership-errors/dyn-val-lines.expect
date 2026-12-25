@@ -1,0 +1,2 @@
+10: error[move-out-of-borrow]: `look` needs its own `name`, but a call of the `dyn` only lends it
+14: error[move-out-of-borrow]: `name` returns a value, but its `val` line says a borrow

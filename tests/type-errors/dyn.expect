@@ -1,0 +1,11 @@
+error[type-mismatch]: a `dyn Shape` is always borrowed
+error[annotation-needed]: the type of this number isn't known
+error[type-mismatch]: expected `dyn Shape`, found `Square`
+error[missing-impl]: `Other` doesn't implement `Shape`
+error[annotation-needed]: which trait is this a `dyn` of?
+error[type-mismatch]: a `dyn` can't be a `u32`
+error[type-mismatch]: a `dyn Shape` has no field or method `side`
+error[type-mismatch]: a `dyn Shape` has no field or method `clone`
+error[missing-impl]: `dyn Shape` has no `==`
+error[type-mismatch]: a `dyn Shape` is always borrowed
+error[missing-impl]: `dyn Shape` has no `Display`, so `#{…}` can't show it

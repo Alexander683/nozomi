@@ -1,0 +1,3 @@
+26: error[borrow-conflict]: `square.side` is still borrowed, so it can't be changed or moved here
+29: error[borrow-conflict]: `square` is still borrowed, so it can't be changed or moved here
+33: error[use-after-move]: `square` was moved, so it can't be used here

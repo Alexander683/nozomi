@@ -423,7 +423,8 @@ impl Builder<'_> {
                 self.stop();
                 None
             }
-            Kind::Todo => {
+            Kind::Dyn(x) => self.value(x),
+            Kind::Todo | Kind::Dispatch(..) => {
                 self.stop();
                 None
             }

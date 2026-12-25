@@ -31,6 +31,8 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
     // inside a call's argument is found, however deep the expression nests.
     let mut stack: Vec<(u32, bool)> = vec![(tree.root, false)];
     while let Some((id, in_arg)) = stack.pop() {
+        // `dyn &circle` keeps its `&`.
+        let in_arg = in_arg && tree.node(id).kind != NodeKind::Type;
         let children = tree.child_ids(id).to_vec();
         // `Some &x` stores the borrow, so there it means something: only a
         // function's argument is borrowed by itself.

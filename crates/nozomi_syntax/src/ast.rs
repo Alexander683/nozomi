@@ -201,6 +201,8 @@ pub enum Type {
         len: Option<Box<Expr>>,
     },
     Slice(Box<Type>),
+    /// `dyn Shape`: any type with this trait. It is always behind a `&`.
+    Dyn(String),
     Option(Box<Type>),
     Fn {
         params: Vec<Type>,
@@ -422,6 +424,8 @@ pub enum ExprKind {
         expr: Box<Expr>,
     },
     /// `move x`
+    /// `dyn &circle`
+    Dyn(Box<Expr>),
     Move(Box<Expr>),
     Unsafe(Box<Expr>),
     Index(Box<Expr>, Box<Expr>),

@@ -93,6 +93,11 @@ impl<'a> Lowerer<'a> {
                     self.borrow(x)
                 }
             }
+            ExprKind::Dyn(x) => {
+                let to = self.type_of(e);
+                let x = self.expr(x, None);
+                self.as_dyn(x, to)
+            }
             ExprKind::Unsafe(x) => self.expr(x, want),
             ExprKind::Move(x) if matches!(x.kind, ExprKind::Closure { .. } | ExprKind::Function(_)) => {
                 let outside = self.cx.copied.clone();

@@ -1657,3 +1657,12 @@ fn a_needless_last_ok_goes() {
     let other = "let f xs : Result<i32, E> =\n  x = 1\n  Ok ()\n";
     assert_eq!(format(other), other);
 }
+
+/// A `dyn` is made from a borrow, so its `&` stays.
+#[test]
+fn a_dyn_keeps_its_borrow() {
+    let source = "show (dyn &rect)\nlet shapes = [dyn &square, dyn &mut rect]\nshow (dyn &cart.items) (area rect)\n";
+    assert_eq!(format(source), source);
+    let bad = "show(dyn &rect)\nshow (dyn &cart.items) (area &rect)\n";
+    assert_eq!(format(bad), "show (dyn &rect)\nshow (dyn &cart.items) (area rect)\n");
+}

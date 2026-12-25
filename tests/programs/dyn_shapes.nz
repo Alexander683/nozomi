@@ -1,0 +1,66 @@
+/// `&dyn Shape`: a value of any type with the trait.
+trait Named
+  val name : &self -> String
+
+trait Shape: Named
+  val area : &self -> u32
+  val grow : &mut self -> u32 -> ()
+  val label : &self -> String -> ~loud:bool -> String
+  default val describe : &self -> String
+  let describe &self = "#{self.name} of #{self.area}"
+
+struct Square
+  side: u32
+
+impl Named for Square
+  let name &self = "square"
+
+impl Shape for Square
+  let area &self = self.side * self.side
+  let grow &mut self by =
+    self.side += by
+  let label &self text ~loud = "#{text} square #{loud}"
+
+struct Rect
+  width: u32
+  height: u32
+  names: Vector<String>
+
+impl Named for Rect
+  let name &self = "rect"
+
+impl Shape for Rect
+  let area &self = self.width * self.height
+  let grow &mut self by =
+    self.width += by
+  let label &self text ~loud =
+    let mut names = self.names.clone
+    names.push text
+    "#{names:?} #{loud}"
+  let describe &self = "a #{self.name}"
+
+let show (shape: &dyn Shape) = print "#{shape.describe}, #{shape.label "big" ~loud:true}"
+
+let total (shapes: &[&dyn Shape]) : u32 =
+  let mut sum: u32 = 0
+  for shape in shapes
+    sum += shape.area
+  sum
+
+let grow_all (shape: &mut dyn Shape) = shape.grow 1
+
+let largest<T: Named> (x: &T) = "generic #{x.name}"
+
+let main () =
+  let mut square = Square { side: 2 }
+  let rect = Rect { width: 3, height: 5, names: ["r"] }
+  let shape: &dyn Shape = dyn &square
+  print shape.area
+  show shape
+  show (dyn &rect)
+  let shapes: Vector<&dyn Shape> = [dyn &square, dyn &rect]
+  print (total shapes)
+  print (shapes.map (fun s -> s.name)).len
+  print (largest shape)
+  grow_all (dyn &mut square)
+  print square.side

@@ -69,7 +69,11 @@ impl Parser<'_> {
             }
             K::Ident if self.text() == "dyn" => {
                 self.bump();
-                self.ty_atom()?
+                let mut name = self.ident()?;
+                while self.eat_p(Punct::Dot) {
+                    name = format!("{name}.{}", self.ident()?);
+                }
+                Type::Dyn(name)
             }
             K::Ident => {
                 let mut segments = vec![self.bump_text()];

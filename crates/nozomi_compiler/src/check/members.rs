@@ -127,7 +127,7 @@ impl<'a> Checker<'a> {
             return Ty::Fn(rest, ret);
         }
         let foreign = tn.starts_with("Rust.");
-        if (name == "clone" || name == "share") && tn != "Atomic" {
+        if (name == "clone" || name == "share") && tn != "Atomic" && !is_dyn(tn) {
             if foreign && self.implements(&rt, "Clone") == Some(false) {
                 self.error(
                     "missing-impl",

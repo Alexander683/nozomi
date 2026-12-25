@@ -143,6 +143,12 @@ impl<'a> Checker<'a> {
                 }
                 self.infer(expr)
             }
+            ExprKind::Dyn(expr) => {
+                let value = self.infer(expr);
+                let result = self.fresh(Kind::Any, span);
+                self.deferred.push(Deferred::Dyn { value, result: result.clone(), span: span.clone() });
+                result
+            }
             ExprKind::Move(expr) | ExprKind::Await(expr) => self.infer(expr),
             ExprKind::Unsafe(expr) => {
                 let outer = std::mem::replace(&mut self.trusted, true);

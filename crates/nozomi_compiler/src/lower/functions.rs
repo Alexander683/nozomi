@@ -1,6 +1,7 @@
 //! The program: one copy of each function for each set of argument types.
 
 use super::*;
+use crate::core::DynType;
 
 /// A function, and the type it is a method of.
 pub(super) type Root<'a> = (Option<String>, &'a FnDef);
@@ -25,6 +26,7 @@ impl<'a> Lowerer<'a> {
             self.generic(tn, def);
         }
         let mut glue: HashMap<Ty, [Option<String>; 2]> = HashMap::new();
+        let mut as_dyn = Vec::new();
         let mut roots = roots.iter();
         loop {
             while let Some(job) = self.jobs.pop() {
@@ -41,6 +43,10 @@ impl<'a> Lowerer<'a> {
                 let of = ["Drop", "Clone"].map(|tr| self.trait_fn(&ty, tr));
                 glue.insert(ty, of);
             }
+            while let Some((of, to)) = self.dyns.get(as_dyn.len()).cloned() {
+                let methods = self.dyn_impl(&of, &to);
+                as_dyn.push((of, to, methods));
+            }
             if self.jobs.is_empty() && glue.len() == self.types.len() {
                 break;
             }
@@ -53,6 +59,12 @@ impl<'a> Lowerer<'a> {
             let Ty::Named(n, _) = &ty else { continue };
             if is_rust(&ty) {
                 p.rust_types.push(ty);
+                continue;
+            }
+            if is_dyn(n) {
+                let methods = self.dyn_methods(&ty);
+                let impls = as_dyn.iter().filter(|d| d.1 == ty).map(|d| (d.0.clone(), d.2.clone())).collect();
+                p.dyns.push(DynType { ty, methods, impls });
                 continue;
             }
             let vs = self.variants(&ty);
@@ -342,7 +354,11 @@ impl<'a> Lowerer<'a> {
         let implicit_ok = matches!(&ret, Ty::Result(ok, _) if **ok == Ty::Unit)
             && crate::eval::fn_is_fallible(def)
             && self.type_of(&def.body) == Ty::Unit;
-        let body = if implicit_ok {
+        let is_method_of_dyn = self.cx.self_name.as_deref().is_some_and(is_dyn);
+        let body = if is_method_of_dyn {
+            let names = params.iter().map(|p| p.0.clone()).collect();
+            ex(Kind::Dispatch(def.name.clone(), names), ret.clone(), &def.span)
+        } else if implicit_ok {
             let b = self.tail(&def.body, &Ty::Unit);
             stmts.push(Stmt::Expr(b));
             let ok = ex(Kind::Variant("Ok".into(), vec![unit(&def.span)]), ret.clone(), &def.span);

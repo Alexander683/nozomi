@@ -77,6 +77,7 @@ impl Ty {
 #[derive(Debug, Default)]
 pub struct Program {
     pub types: Vec<TypeDef>,
+    pub dyns: Vec<DynType>,
     pub fns: Vec<Function>,
     /// The function `main` became, and how to fill its parameters from the
     /// command line.
@@ -89,6 +90,24 @@ pub struct Program {
     pub filled_maps: HashMap<Ty, String>,
     /// Where each name for a borrowed value is written; `true` for a `&mut`.
     pub borrows: HashMap<usize, bool>,
+}
+
+/// `dyn Shape`: what every value behind it can do.
+#[derive(Debug)]
+pub struct DynType {
+    pub ty: Ty,
+    pub methods: Vec<DynMethod>,
+    /// The types that become one, each with a function for every method and
+    /// how that takes its parameters.
+    pub impls: Vec<(Ty, Vec<(String, Vec<Ty>)>)>,
+}
+
+#[derive(Debug)]
+pub struct DynMethod {
+    pub name: String,
+    /// `self` is the first.
+    pub params: Vec<Ty>,
+    pub ret: Ty,
 }
 
 #[derive(Debug, Clone)]
@@ -222,6 +241,11 @@ pub enum Kind {
     Variant(String, Vec<Expr>),
     /// The base by value, and the fields that change.
     Update(Box<Expr>, Vec<(String, Expr)>),
+    /// A borrow of a value as a borrow of the `dyn` that `Expr::ty` says.
+    Dyn(Box<Expr>),
+    /// The body of a method of a `dyn`: the value's own method, called with
+    /// the function's parameters.
+    Dispatch(String, Vec<String>),
 
     /// The string a literal with holes builds.
     Format(Vec<Part>),

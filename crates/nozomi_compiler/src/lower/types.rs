@@ -53,7 +53,7 @@ impl<'a> Lowerer<'a> {
             check::Ty::Error => Ty::Unit,
             check::Ty::Tuple(ts) if ts.is_empty() => Ty::Unit,
             check::Ty::Tuple(ts) => {
-                let ts: Vec<Ty> = ts.iter().map(|t| self.ty_with(t, s)).collect();
+                let ts: Vec<Ty> = ts.iter().map(|t| stored(self.ty_with(t, s))).collect();
                 self.no_functions(&ts);
                 Ty::Tuple(ts)
             }
@@ -65,7 +65,7 @@ impl<'a> Lowerer<'a> {
                 Ty::Fn(ps, bx(self.ty_with(r, s)))
             }
             check::Ty::Con(n, args) => {
-                let args: Vec<Ty> = args.iter().map(|a| self.ty_with(a, s)).collect();
+                let args: Vec<Ty> = args.iter().map(|a| stored(self.ty_with(a, s))).collect();
                 self.no_functions(&args);
                 self.named(n, args)
             }
@@ -146,6 +146,7 @@ impl<'a> Lowerer<'a> {
                 self.unsupported(&(0..0), "a borrow stored in a struct or an enum");
                 Ty::Unit
             }
+            Type::Dyn(name) => self.named(&dyn_type(name), vec![]),
             Type::Ptr { mutable, inner } => Ty::Ptr(bx(self.written(inner, generics)), *mutable),
             Type::Tuple(ts) if ts.is_empty() => Ty::Unit,
             Type::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.written(t, generics)).collect()),
@@ -323,5 +324,13 @@ fn builtin_args(t: &Ty) -> Vec<Ty> {
         Ty::Vector(t) | Ty::Option(t) => vec![(**t).clone()],
         Ty::Map(a, b) | Ty::Result(a, b) => vec![(**a).clone(), (**b).clone()],
         _ => vec![],
+    }
+}
+
+/// A `dyn` inside another value: a borrow of it.
+fn stored(t: Ty) -> Ty {
+    match &t {
+        Ty::Named(n, _) if is_dyn(n) => t.by_ref(),
+        _ => t,
     }
 }

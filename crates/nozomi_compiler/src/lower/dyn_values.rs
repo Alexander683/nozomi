@@ -1,0 +1,82 @@
+//! `dyn &circle`, and the methods that each such value brings.
+
+use super::*;
+use crate::core::DynMethod;
+
+impl<'a> Lowerer<'a> {
+    /// A borrow as a `&dyn Shape` or a `&mut dyn Shape`.
+    pub(super) fn as_dyn(&mut self, x: Expr, to: Ty) -> Expr {
+        let of = x.ty.strip().clone();
+        if of == to {
+            return x;
+        }
+        let pair = (of, to.clone());
+        if !self.dyns.contains(&pair) {
+            self.dyns.push(pair);
+        }
+        let ty = if matches!(x.ty, Ty::RefMut(_)) { Ty::RefMut(bx(to)) } else { to.by_ref() };
+        let span = x.span.clone();
+        ex(Kind::Dyn(bx(x)), ty, &span)
+    }
+
+    pub(super) fn dyn_methods(&mut self, ty: &Ty) -> Vec<DynMethod> {
+        let Ty::Named(n, _) = ty else { return vec![] };
+        let defs: Vec<&'a FnDef> = self.t.methods.get(n).into_iter().flatten().map(|m| m.0).collect();
+        defs.into_iter().map(|def| self.dyn_method(def, n, ty).1).collect()
+    }
+
+    /// A method as its `val` line has it, and the types a call gives it.
+    fn dyn_method(&mut self, def: &'a FnDef, n: &str, ty: &Ty) -> (Vec<Ty>, DynMethod) {
+        let check::Ty::Fn(ps, _) = self.t.fns[&(def as *const _)].clone() else { unreachable!() };
+        let none = Subst::default();
+        let given: Vec<Ty> =
+            [ty.clone()].into_iter().chain(ps[1..].iter().map(|p| self.ty_with(&p.ty, &none))).collect();
+        let (_, params, ret) = self.instance(def, Some(n.to_string()), None, given.clone(), None);
+        (given, DynMethod { name: def.name.clone(), params, ret })
+    }
+
+    /// The function of `of` for each method of the `dyn` type `to`, and how
+    /// it takes its parameters.
+    pub(super) fn dyn_impl(&mut self, of: &Ty, to: &Ty) -> Vec<(String, Vec<Ty>)> {
+        let Ty::Named(n, _) = to else { return vec![] };
+        let name = match of {
+            Ty::Named(n, _) => n.clone(),
+            of => types::builtin_name(of).unwrap_or_default().to_string(),
+        };
+        let defs: Vec<&'a FnDef> = self.t.methods.get(n).into_iter().flatten().map(|m| m.0).collect();
+        let mut out = Vec::new();
+        for def in defs {
+            let (mut given, method) = self.dyn_method(def, n, to);
+            given[0] = of.clone();
+            let Some(own) = self.method_of(&name, &def.name) else {
+                self.unsupported(&def.span, &format!("`{}` as a method of a `dyn`", def.name));
+                continue;
+            };
+            let (call, params, ret) = self.instance(own, Some(name.clone()), None, given, Some(method.ret.strip()));
+            let mut pairs = params.iter().zip(&method.params).skip(1).zip(&own.params);
+            let kept = pairs.find(|((is, given), _)| is != given && **is != (*given).clone().by_ref());
+            let problem = if let Some((_, p)) = kept {
+                let name = crate::print::pat(&p.pat);
+                Some((
+                    format!("`{}` needs its own `{name}`, but a call of the `dyn` only lends it", own.name),
+                    format!("copy it, as in `{name}.clone`, or write the type without `&` in the `val` line"),
+                ))
+            } else if ret != method.ret {
+                let (is, needed) = if holds_borrow(&ret) { ("borrow", "value") } else { ("value", "borrow") };
+                Some((
+                    format!("`{}` returns a {is}, but its `val` line says a {needed}", own.name),
+                    "write the same type in both".into(),
+                ))
+            } else {
+                None
+            };
+            if let Some((message, help)) = problem {
+                let e = self.error("move-out-of-borrow", &own.span, message);
+                e.notes.push((def.span.clone(), "the `val` line".into()));
+                e.help = Some(help);
+            }
+            out.push((call, params));
+        }
+        out
+    }
+}

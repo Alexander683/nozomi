@@ -45,7 +45,21 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Type::Ref { inner, .. } => self.conv_type(inner, params, span),
+            Type::Ref { inner, .. } => match &**inner {
+                Type::Dyn(name) => con(&dyn_type(name)),
+                Type::Option(some) if matches!(**some, Type::Dyn(_)) => {
+                    let Type::Dyn(name) = &**some else { unreachable!() };
+                    Ty::Con("Option".into(), vec![con(&dyn_type(name))])
+                }
+                inner => self.conv_type(inner, params, span),
+            },
+            Type::Dyn(name) => {
+                let message = format!("a `dyn {name}` is always borrowed");
+                if !self.errors.iter().any(|e| e.message == message && e.span == *span) {
+                    self.error("type-mismatch", span, message).help = Some(format!("write `&dyn {name}`"));
+                }
+                Ty::Error
+            }
             Type::Ptr { mutable, inner } => {
                 Ty::Con(if *mutable { "MutPtr" } else { "ConstPtr" }.into(), vec![self.conv_type(inner, params, span)])
             }
@@ -67,6 +81,7 @@ impl<'a> Checker<'a> {
     fn known_type(&mut self, name: &str, span: &Span) -> bool {
         let known = crate::builtins::is_builtin_type(name)
             || name.contains('.')
+            || is_dyn(name)
             || matches!(name, "Error" | "Range" | "MutPtr" | "ConstPtr" | "Ordering");
         let message = format!("there is no type `{name}`");
         if !known && !self.errors.iter().any(|e| e.message == message) {
@@ -472,6 +487,8 @@ impl<'a> Checker<'a> {
                         "Ord" | "Hash" if n == "Map" => Some(false),
                         _ => all(self, &args),
                     }
+                } else if is_dyn(n) {
+                    Some(tr == "Debug" || has(tr))
                 } else if n == "Atomic" {
                     Some(tr == "Debug")
                 } else if self.structs.contains_key(n) || self.enums.contains_key(n) {
@@ -533,6 +550,7 @@ impl<'a> Checker<'a> {
         };
         let tr = if tr == "Compare" { "Ord" } else { tr };
         let help = help.or_else(|| match (&user, is_param) {
+            (Some((_, n)), _) if self.traits.contains_key(tr) => Some(format!("add `impl {tr} for {n}`")),
             (Some((kind, n)), _) => Some(format!("derive it: `{kind} {n} deriving {tr}`")),
             (None, true) => Some(format!("add the bound to the type parameter: `<{t}: {tr}>`")),
             _ => None,
@@ -635,7 +653,8 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check_node(&mut self, n: NodeId) {
         let def = self.node_def(n);
-        if crate::rust_crates::is_foreign(def) {
+        let is_of_dyn = matches!(n, NodeId::Method(i) if is_dyn(&self.method_defs[i].0));
+        if is_of_dyn || crate::rust_crates::is_foreign(def) {
             return;
         }
         let Ty::Fn(params, ret) = self.node_ty[&n].ty.clone() else { return };
@@ -721,6 +740,7 @@ pub(super) fn collect_letters(t: &Type, f: &mut impl FnMut(&str)) {
             }
             args.iter().for_each(|a| collect_letters(a, f));
         }
+        Type::Dyn(_) => {}
         Type::Ref { inner, .. } | Type::Ptr { inner, .. } | Type::Slice(inner) | Type::Option(inner) => {
             collect_letters(inner, f)
         }

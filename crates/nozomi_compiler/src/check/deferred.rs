@@ -63,6 +63,12 @@ impl<'a> Checker<'a> {
                     e.label = Some("a method call or a field needs the receiver's type".into());
                     e.help = Some("annotate the binding or parameter this value comes from".into());
                 }
+                Deferred::Dyn { result, span, .. } => {
+                    if matches!(self.resolve(&result), Ty::Var(_)) {
+                        let e = self.error("annotation-needed", &span, "which trait is this a `dyn` of?");
+                        e.help = Some("say it, as in `let shape: &dyn Shape = dyn &circle`".into());
+                    }
+                }
                 Deferred::Index { span, .. } => {
                     self.error(
                         "annotation-needed",
@@ -120,6 +126,26 @@ impl<'a> Checker<'a> {
                 let t = self.member(&recv, &name, &span);
                 self.trusted = outer;
                 self.expect(&result, &t, &span);
+                None
+            }
+            Deferred::Dyn { value, result, span } => {
+                let of = match self.resolve(&result) {
+                    Ty::Var(_) => return Some(Deferred::Dyn { value, result, span }),
+                    Ty::Con(of, _) if is_dyn(&of) => of,
+                    Ty::Error => return None,
+                    _ => {
+                        let message = format!("a `dyn` can't be a `{}`", self.show(&result));
+                        self.error("type-mismatch", &span, message).help = Some("remove the `dyn`".into());
+                        return None;
+                    }
+                };
+                let tr = of.trim_start_matches(&dyn_type("")).to_string();
+                let is_same = matches!(self.resolve(&value), Ty::Con(n, _) if n == of);
+                match self.implements(&value, &tr) {
+                    None => return Some(Deferred::Dyn { value, result, span }),
+                    Some(false) if !is_same => self.impl_error(&value, &tr, &span, None),
+                    _ => {}
+                }
                 None
             }
             Deferred::Item { of, name, result, span } => match self.resolve(&of) {

@@ -25,6 +25,7 @@ const PAGES: &[(&str, &str)] = &[
     ("missing-mut-borrow", include_str!("../explain/missing-mut-borrow.md")),
     ("move-out-of-borrow", include_str!("../explain/move-out-of-borrow.md")),
     ("needs-unsafe", include_str!("../explain/needs-unsafe.md")),
+    ("no-dyn", include_str!("../explain/no-dyn.md")),
     ("no-main", include_str!("../explain/no-main.md")),
     ("non-canonical", include_str!("../explain/non-canonical.md")),
     ("non-exhaustive", include_str!("../explain/non-exhaustive.md")),

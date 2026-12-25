@@ -491,7 +491,8 @@ impl<'a> Lowerer<'a> {
 
     /// An argument that the function changes needs a `&mut` at the call.
     pub(super) fn said_mut(&mut self, x: &Expr, function: &str) {
-        if matches!(x.kind, Kind::RefMut(_)) {
+        let borrow = if let Kind::Dyn(x) = &x.kind { x } else { x };
+        if matches!(borrow.kind, Kind::RefMut(_)) {
             return;
         }
         let is_value = self.value_of.is_some_and(|f| f.span == x.span);
@@ -659,7 +660,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// A method of a type, or one that a trait of the type gives it.
-    fn method_of(&self, tn: &str, name: &str) -> Option<&'a FnDef> {
+    pub(super) fn method_of(&self, tn: &str, name: &str) -> Option<&'a FnDef> {
         let own = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
         let traits = self.t.impls.get(tn).into_iter().flatten();
         let mut defaults = traits.filter_map(|tr| self.t.defaults.get(tr)).flatten();

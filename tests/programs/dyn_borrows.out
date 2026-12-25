@@ -1,0 +1,7 @@
+tile 3 Tile { n: 3, parts: ["a", "b"] } 3 2
+Some "b" None
+30
+there tile 3
+true
+["newer"]
+["newer"]

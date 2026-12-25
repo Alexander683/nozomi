@@ -1,0 +1,5 @@
+error[no-dyn]: there can't be a `dyn Two`: `both` has another `Self` in its type
+error[no-dyn]: there can't be a `dyn Same`: `same` has another `Self` in its type
+error[no-dyn]: there can't be a `dyn Made`: `make` has no `self`
+error[no-dyn]: there can't be a `dyn Holder`: the type `Item` of `Holder` is different for every value
+error[no-dyn]: there can't be a `dyn Nowhere`: `Nowhere` isn't a trait of the program
