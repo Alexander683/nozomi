@@ -1,0 +1,7 @@
+struct Vault
+
+impl Vault
+  val new : _ -> Self
+  val coins : &self -> u32
+  val name : &self -> &'a String
+  val add : &mut self {coins} -> u32 -> ()

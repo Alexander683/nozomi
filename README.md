@@ -196,6 +196,7 @@ target/release/nozomi run examples/orders.nz
 | `nozomi explain code` | Explains an error or a warning, such as `use-after-move`. `--last` takes the last one |
 | `nozomi guide` | Teaches Nozomi to an AI. It is also a [skill](skills/nozomi/SKILL.md) |
 | `nozomi types file.nz` | Shows the file with every type written out |
+| `nozomi interface file.nz` | Shows a draft of a module's `.nzi`, with `_` where the code doesn't say the type |
 | `nozomi fmt file.nz` | Formats a file |
 | `nozomi bench` | Times the programs in `benches`, against the last run and against the best Rust and C++ libraries |
 

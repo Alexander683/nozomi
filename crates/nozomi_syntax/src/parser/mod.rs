@@ -204,6 +204,10 @@ impl<'s> Parser<'s> {
             self.error(span, format!("`{}` is a word of the language, so it can't be a name", self.text()));
             return Err(());
         }
+        if self.kind() == K::Kw(Keyword::Async) {
+            self.error(span, "`async` isn't supported yet");
+            return Err(());
+        }
         let found = match self.kind() {
             K::Newline => "the end of the line".to_string(),
             K::Indent => "an indented block".to_string(),

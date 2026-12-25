@@ -1,0 +1,8 @@
+/// `vault.nzi` still has lines that say too little or too much.
+mod Vault
+
+use Crate.Vault.Vault
+
+let main () =
+  let vault = Vault.new 5
+  print "#{vault.coins}"

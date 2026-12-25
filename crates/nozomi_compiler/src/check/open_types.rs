@@ -32,10 +32,12 @@ pub struct Open {
 
 /// Each place of a program without errors, in order, with its type. `names`
 /// gives the name that a type has where it is used, and `borrows` the borrows
-/// in the types of names, by where those are written.
+/// in the types of names, by where those are written. In a function that
+/// `holes` has, what can't be known is `_`.
 pub fn open_types(
     file: &File,
     borrows: &HashMap<usize, Type>,
+    holes: &[Span],
     name: impl Fn(&Span, &str) -> Option<String>,
 ) -> Vec<(Open, String)> {
     let mut c = Checker::new();
@@ -50,6 +52,10 @@ pub fn open_types(
         if o.place == Place::Generics && o.span.start >= outer.end {
             (letters, outer) = (Vec::new(), o.span.clone());
         }
+        let has_holes = holes.iter().any(|hole| hole.contains(&o.span.start));
+        if has_holes {
+            c.leave_open(&o.ty, &mut names);
+        }
         let new = c.name_vars(&o.ty, &mut names, &mut letters);
         if o.is_main {
             // Its arguments are text if nothing else says what they are.
@@ -60,6 +66,12 @@ pub fn open_types(
             new.join(", ")
         } else {
             let ty = renamed(&c.subst_vars(&o.ty, &names), &|n| name(&o.span, n));
+            // Nothing says whether it borrows its argument.
+            let is_param = matches!(o.place, Place::Parameter | Place::Label);
+            if has_holes && is_param && !matches!(ty, Ty::Fn(..)) && !is_number_like(&ty) {
+                all.push((o, "_".into()));
+                continue;
+            }
             let written = o.written.as_ref().or_else(|| borrows.get(&o.span.start));
             c.show(&written.into_iter().fold(ty, |ty, written| c.with_borrows(ty, written)))
         };
@@ -73,6 +85,10 @@ pub(super) fn is_shorthand(p: &Pat) -> bool {
     let PatKind::Bind { name, .. } = &p.kind else { return false };
     let is_hole = |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_digit());
     name == nozomi_syntax::parser::SHORTHAND || name.strip_prefix('_').is_some_and(is_hole)
+}
+
+fn is_number_like(ty: &Ty) -> bool {
+    matches!(ty, Ty::Con(n, _) if INTS.contains(&n.as_str()) || ["f32", "f64", "bool", "char"].contains(&n.as_str()))
 }
 
 fn renamed(ty: &Ty, name: &impl Fn(&str) -> Option<String>) -> Ty {
@@ -125,7 +141,8 @@ impl Checker<'_> {
         match (ty, written) {
             (ty, Type::Ref { mutable, inner }) => {
                 let borrow = if *mutable { "&mut " } else { "&" };
-                con(&format!("{borrow}{}", self.show(&self.with_borrows(ty, inner))))
+                let inner = crate::print::behind_borrow(self.show(&self.with_borrows(ty, inner)));
+                con(&format!("{borrow}{inner}"))
             }
             (Ty::Con(n, items), Type::Path { args, .. }) if items.len() == args.len() => Ty::Con(n, all(items, args)),
             (Ty::Con(n, items), Type::Option(t)) if n == "Option" => Ty::Con(n, all(items, std::slice::from_ref(t))),
@@ -145,6 +162,17 @@ impl Checker<'_> {
             let generics = def.generics.iter().map(generic).collect::<Vec<_>>().join(", ");
             let is_main = def.name == "main";
             open.push(Open { place: Place::Generics, span: def.span.clone(), ty, is_main, generics, written: None });
+        }
+    }
+
+    fn leave_open(&self, ty: &Ty, names: &mut HashMap<u32, Ty>) {
+        match self.resolve(ty) {
+            Ty::Var(v) => drop(names.entry(v).or_insert_with(|| con("_"))),
+            Ty::Con(_, items) | Ty::Tuple(items) => items.iter().for_each(|t| self.leave_open(t, names)),
+            Ty::Fn(params, result) => {
+                params.iter().map(|p| &p.ty).chain([&*result]).for_each(|t| self.leave_open(t, names))
+            }
+            Ty::Param(_) | Ty::Error => {}
         }
     }
 

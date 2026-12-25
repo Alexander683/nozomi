@@ -1,0 +1,139 @@
+//! `nozomi interface` prints a draft of a module's `.nzi`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn nozomi(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi")).args(args).output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+/// A program with one module, `order.nz`. Gives the module's path.
+fn module(name: &str, text: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interface").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("main.nz"), "mod Order\n\nlet main () = print \"hi\"\n").unwrap();
+    std::fs::write(folder.join("order.nz"), text).unwrap();
+    std::fs::write(folder.join("order.nzi"), "").unwrap();
+    std::fs::remove_file(folder.join("order.nzi")).unwrap();
+    folder.join("order.nz")
+}
+
+fn draft(file: &Path) -> String {
+    let (ok, text) = nozomi(&["interface", &file.to_string_lossy()]);
+    assert!(ok, "{}: {text}", file.display());
+    text
+}
+
+/// Nothing calls `ship_all`, so nothing says what `orders` is.
+#[test]
+fn it_leaves_holes() {
+    let file = module(
+        "holes",
+        r##"use Nozomi.Heap
+use Nozomi.Deque
+
+/// What one customer wants.
+#[expect(dead-code)]
+struct Order deriving Clone
+  id: u64
+  prices: Vector<u32>
+
+enum State
+  | Open
+  | Sent u32
+
+const LIMIT: usize = 5
+
+/// Sends every order.
+let ship_all orders carrier ~(dry_run = false) =
+  for order in orders
+    order.send carrier
+  dry_run
+
+let same x = x
+
+let queue () : Heap<u32> = Heap.new
+
+let name_of order ~label =
+  match order with
+    | Some n -> "#{label}#{n.id}"
+    | None -> ""
+
+impl Order
+  let new id = Order { id, prices: [] }
+
+  /// What it costs.
+  let total &self = self.prices.iter |> .sum
+
+  let add &mut self price =
+    self.prices.push price
+"##,
+    );
+    let expected = r##"use Nozomi.Heap
+
+/// What one customer wants.
+struct Order deriving Clone
+
+enum State
+  | Open
+  | Sent u32
+
+val LIMIT : usize
+
+/// Sends every order.
+val ship_all : _ -> _ -> ~dry_run:bool = false -> bool
+
+val same<A> : A -> A
+
+val queue : () -> Heap<u32>
+
+val name_of : _ -> ~label:_ -> String
+
+impl Order
+  val new : u64 -> Self
+  /// What it costs.
+  val total : &self -> u32
+  val add : &mut self -> u32 -> ()
+"##;
+    assert_eq!(draft(&file), expected);
+}
+
+/// The interface decides what is public, so nothing is added to it.
+#[test]
+fn it_asks_before_it_shows_what_is_private() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/modules/bank/account.nz");
+    let path = file.to_string_lossy();
+    let (ok, text) = nozomi(&["interface", &path]);
+    assert!(!ok && text.contains("is there already"), "{text}");
+    let (ok, text) = nozomi(&["interface", "--all", &path]);
+    assert!(ok && text.contains("val record : &mut self -> String -> i64 -> ()"), "{text}");
+    assert!(text.contains("~note:String = \"cash\" -> Result<(), Refusal>"), "{text}");
+}
+
+/// Every program as a module, with its draft as the interface. Only the types
+/// that are in both files have to go from one.
+#[test]
+fn a_draft_fits_its_source() {
+    let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs");
+    let files = std::fs::read_dir(programs).unwrap().map(|f| f.unwrap().path());
+    let files: Vec<PathBuf> = files.filter(|f| f.extension().is_some_and(|e| e == "nz")).collect();
+    let fits = |program: &PathBuf| {
+        let name = program.file_stem().unwrap().to_string_lossy();
+        // Its statements can't be in a module.
+        if name == "script" {
+            return;
+        }
+        let file = module(&name, &std::fs::read_to_string(program).unwrap());
+        std::fs::write(file.with_extension("nzi"), draft(&file)).unwrap();
+        let (_, errors) = nozomi(&["check", "--json", &file.to_string_lossy()]);
+        let is_twice = |e: &&str| e.contains("\"duplicate-name\"") || e.contains("the lines of the trait");
+        let errors: Vec<&str> = errors.lines().filter(|e| e.contains("\"level\":\"error\"") && !is_twice(e)).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    };
+    std::thread::scope(|s| {
+        for part in files.chunks(files.len().div_ceil(8)) {
+            s.spawn(|| part.iter().for_each(fits));
+        }
+    });
+}

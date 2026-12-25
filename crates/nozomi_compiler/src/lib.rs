@@ -11,6 +11,7 @@ pub mod core;
 mod dyn_traits;
 pub mod eval;
 pub mod fix;
+mod interface;
 mod json;
 pub mod lanes;
 pub mod link;
