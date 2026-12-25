@@ -623,8 +623,8 @@ impl Linker {
         let mut out = Vec::new();
         for (m, module) in self.modules.iter().enumerate() {
             let Some(l) = &module.interface else { continue };
-            let inside =
-                (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone()).collect();
+            let own = (0..self.modules.len()).filter(|a| self.within(*a, m)).map(|a| self.modules[a].range.clone());
+            let inside = own.chain(self.written_for_types.clone()).collect();
             let types = l.types.iter().map(|(n, t)| (module.full(n), t.clone())).collect();
             let functions = l.names.iter().map(|n| module.full(n)).collect();
             out.push(Interface { file: l.file.clone(), inside, types, functions });

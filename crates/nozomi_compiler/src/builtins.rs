@@ -689,9 +689,14 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
     }
     let full = match (ty, name) {
         (_, "all" | "load" | "from") if lanes(ty).is_some() => format!("{ty}.{name}"),
-        ("Vector", "new") => return Ok(Value::list(vec![])),
-        ("Map", "new") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
-        ("String", "new") => return Ok(Value::str("")),
+        ("Vector", "new" | "default") => return Ok(Value::list(vec![])),
+        ("Option", "default") => return Ok(Value::none()),
+        ("bool", "default") => return Ok(Value::Bool(false)),
+        ("char", "default") => return Ok(Value::Char('\0')),
+        ("f32" | "f64", "default") => return Ok(Value::float(0.0, ty == "f32")),
+        (_, "default") if INTS.contains(&ty) => return Ok(Value::whole(0)),
+        ("Map", "new" | "default") => return Ok(Value::Map(Rc::new(RefCell::new(MapData::default())))),
+        ("String", "new" | "default") => return Ok(Value::str("")),
         ("Ptr", "null" | "null_mut") => return Ok(Value::Ptr(None, 0)),
         ("Ptr", "from_mut" | "from_ref") => format!("Ptr.{name}"),
         ("Intrinsics", "alloc" | "free" | "replace" | "hash" | "debug_check" | "eight_bytes" | "trailing_zeros") => {

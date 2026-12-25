@@ -239,6 +239,11 @@ let main () =
 Field { side: 3.0, name: "north" } 15.0
 ```
 
+- `deriving` writes `Eq`, `Ord`, `Hash`, `Copy`, `Clone`, `Debug` and `Default`
+  for a type whose parts have it. `Settings.default` has empty and zero fields,
+  and `{ Settings.default with port: 80 }` changes some.
+- A trait can have a function without `self`, `val zero : () -> Self`. In
+  `<T: Default>` it is called on the type: `T.default`.
 - Patterns: `| 0 -> …`, `| n when n > 9 -> …`, `| "a" | "b" -> …`, `| (x, _) -> …`,
   `| Some (.Circle r) -> …`, `| _ -> …`. Every case must be covered, and an arm
   that can't match is an error.

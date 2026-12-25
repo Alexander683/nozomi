@@ -3,7 +3,7 @@
 //! dies, or point into the middle of one.
 
 use crate::ast::*;
-use crate::check::{refs_stmt, INTS};
+use crate::check::{impl_args, refs_expr, refs_stmt, INTS};
 use crate::eval::type_last_name;
 use std::collections::HashSet;
 
@@ -40,6 +40,9 @@ pub fn must_build(file: &File) -> bool {
     if file.items.iter().filter(|i| !is_library(&crate::link::stmt_span(i))).any(uses_one) {
         return true;
     }
+    if file.items.iter().any(asks_type_parameter) {
+        return true;
+    }
     file.items.iter().any(|item| match item {
         Stmt::Impl(d) if !is_library(&d.span) => {
             // The interpreter doesn't call these when it copies, compares or
@@ -55,6 +58,23 @@ pub fn must_build(file: &File) -> bool {
         }
         Stmt::Fns { fns, .. } if fns.first().is_some_and(|f| is_library(&f.span)) => false,
         item => is_beyond(item, &shared),
+    })
+}
+
+/// `T.default`: the interpreter doesn't know which type `T` is.
+fn asks_type_parameter(item: &Stmt) -> bool {
+    let of_impl: Vec<String> = if let Stmt::Impl(i) = item { impl_args(i).collect() } else { vec![] };
+    let fns = match item {
+        Stmt::Fns { fns, .. } => vec![fns],
+        Stmt::Impl(ImplDef { items, .. }) | Stmt::Trait(TraitDef { items, .. }) => {
+            items.iter().filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns) } else { None }).collect()
+        }
+        _ => vec![],
+    };
+    fns.into_iter().flatten().filter(|f| !(f.generics.is_empty() && of_impl.is_empty())).any(|f| {
+        let (mut names, mut members) = (Vec::new(), Vec::new());
+        refs_expr(&f.body, &mut names, &mut members);
+        names.iter().any(|n| f.generics.contains(n) || of_impl.contains(n))
     })
 }
 

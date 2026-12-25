@@ -31,7 +31,7 @@ impl<'a> Lowerer<'a> {
         let none = Subst::default();
         let given: Vec<Ty> =
             [ty.clone()].into_iter().chain(ps[1..].iter().map(|p| self.ty_with(&p.ty, &none))).collect();
-        let (_, params, ret) = self.instance(def, Some(n.to_string()), None, given.clone(), None);
+        let (_, params, ret) = self.instance(def, Some(n.into()), None, given.clone(), None);
         (given, DynMethod { name: def.name.clone(), params, ret })
     }
 
@@ -52,7 +52,8 @@ impl<'a> Lowerer<'a> {
                 self.unsupported(&def.span, &format!("`{}` as a method of a `dyn`", def.name));
                 continue;
             };
-            let (call, params, ret) = self.instance(own, Some(name.clone()), None, given, Some(method.ret.strip()));
+            let (call, params, ret) =
+                self.instance(own, Some(name.clone().into()), None, given, Some(method.ret.strip()));
             if ret != method.ret {
                 let (is, needed) = if self.holds(&ret) { ("borrow", "value") } else { ("value", "borrow") };
                 let message = format!("`{}` returns a {is}, but its `val` line says a {needed}", own.name);

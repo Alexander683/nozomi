@@ -374,7 +374,7 @@ impl<'a> Lowerer<'a> {
         let Ty::Named(n, _) = t.strip() else { return None };
         let methods = self.t.methods.get(n)?;
         let def = methods.iter().find(|(f, tr)| f.name == "fmt" && tr.as_deref() == Some("Display"))?.0;
-        Some(self.instance(def, Some(n.clone()), None, vec![t.strip().clone()], None))
+        Some(self.instance(def, Some(n.clone().into()), None, vec![t.strip().clone()], None))
     }
 
     pub(super) fn shown_by(&mut self, (fmt, params, text): (String, Vec<Ty>, Ty), x: Expr) -> Expr {

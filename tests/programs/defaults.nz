@@ -1,0 +1,52 @@
+use Nozomi.SortedMap
+
+type Row = Vector<u32>
+
+enum Level deriving Debug
+  | Low
+  | High u32
+
+impl Default for Level
+  let default () = .Low
+
+struct Point deriving Default, Debug
+  x: i32
+  y: f32
+
+struct Settings deriving Default, Debug
+  level: Level
+  name: String
+  point: Point
+  row: Row
+  found: Point?
+  both: (char, bool)
+  seen: Map<String, u32>
+
+struct Empty deriving Default, Debug
+
+struct Bag<T> deriving Default, Debug
+  items: Vector<T>
+
+trait Named
+  val name : () -> String
+  default val twice : () -> String
+  let twice () = "#{Self.name} #{Self.name}"
+
+struct Cat
+
+impl Named for Cat
+  let name () = "cat"
+
+let main () =
+  print "#{Settings.default:?}"
+  let changed = { Settings.default with level: .High 3, name: "high" }
+  print "#{changed:?} #{Empty.default:?}"
+  let bag: Bag<Level> = Bag.default
+  print "#{bag:?}"
+  let n = i32.default
+  let text = String.default
+  print "#{n} #{f64.default} #{text:?}"
+  let set: Set<u32> = Set.default
+  let map: SortedMap<u32, String> = SortedMap.default
+  print "#{set.len} #{map.len}"
+  print Cat.twice

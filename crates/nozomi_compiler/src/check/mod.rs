@@ -35,9 +35,9 @@ use crate::Whole;
 use exhaustive::*;
 use expressions::*;
 use module::*;
-pub(crate) use names::refs_stmt;
 use names::*;
 pub use names::{names_in, names_in_fn};
+pub(crate) use names::{refs_expr, refs_stmt};
 use nozomi_syntax::parser::parse_type;
 use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
@@ -335,6 +335,10 @@ pub struct Typed<'a> {
     pub promised: HashMap<*const FnDef, &'a ValDef>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
+    /// The type that each `T.default` and `Self.zero` asks.
+    pub asked: HashMap<Span, Ty>,
+    /// The type of each function in an `impl` that has no `self`.
+    pub self_types: HashMap<*const FnDef, Ty>,
 }
 
 /// `type Item = u32` in an `impl`, by the type's name and its own.
@@ -411,6 +415,8 @@ pub struct Checker<'a> {
     trait_methods: HashMap<String, Vec<NodeId>>,
     /// Where they are used.
     trait_calls: HashSet<Span>,
+    asked: HashMap<Span, Ty>,
+    self_types: HashMap<*const FnDef, Ty>,
     /// The type parameters each function's annotations can name.
     fn_generics: HashMap<*const FnDef, HashMap<String, Ty>>,
     /// Those of the functions around the code being checked.
@@ -530,6 +536,8 @@ impl<'a> Checker<'a> {
             shapes: None,
             trait_methods: HashMap::new(),
             trait_calls: HashSet::new(),
+            asked: HashMap::new(),
+            self_types: HashMap::new(),
             fn_generics: HashMap::new(),
             generics: Vec::new(),
             map_entries: Vec::new(),
@@ -596,6 +604,7 @@ impl<'a> Checker<'a> {
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
         t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
+        t.asked = std::mem::take(&mut self.asked);
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         t.param_items = self.params.iter().enumerate().filter_map(|(i, p)| Some((i as u32, p.of.clone()?))).collect();
         t.items = self.items.clone();
@@ -604,6 +613,9 @@ impl<'a> Checker<'a> {
         }
         for (f, ty) in std::mem::take(&mut self.local_fns) {
             t.fns.insert(f, self.zonk(&ty));
+        }
+        for (def, ty) in std::mem::take(&mut self.self_types) {
+            t.self_types.insert(def, self.zonk(&ty));
         }
         for (id, s) in &self.node_ty {
             t.fns.insert(self.node_def(*id), self.zonk(&s.ty));

@@ -1,0 +1,6 @@
+Settings { level: Low, name: "", point: Point { x: 0, y: 0.0 }, row: [], found: None, both: ('\0', false), seen: {} }
+Settings { level: High 3, name: "high", point: Point { x: 0, y: 0.0 }, row: [], found: None, both: ('\0', false), seen: {} } Empty {  }
+Bag { items: [] }
+0 0.0 ""
+0 0
+cat cat

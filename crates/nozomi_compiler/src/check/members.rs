@@ -225,11 +225,33 @@ impl<'a> Checker<'a> {
         Some(if rest.is_empty() { ret } else { Ty::Fn(rest, ret.into()) })
     }
 
+    /// `T.name`: a function without `self` of a trait that `T` has.
+    pub(super) fn of_param(&mut self, t: &Ty, name: &str, base: &Span, span: &Span) -> Ty {
+        let Ty::Param(p) = t else { return Ty::Error };
+        let info = &self.params[*p as usize];
+        let (pn, bounds) = (info.name.clone(), self.with_supers(&info.bounds));
+        let Some(v) = bounds.iter().find_map(|b| self.trait_val(b, name)) else {
+            let e = self.error("missing-impl", span, format!("`{pn}` has no function `{name}`"));
+            e.help = Some(if bounds.is_empty() {
+                format!("`{pn}` has no bounds, so nothing is known about it: add one, as in `<{pn}: Default>`")
+            } else {
+                format!("its bounds ({}) don't have `{name}`", bounds.join(", "))
+            });
+            return Ty::Error;
+        };
+        self.asked.insert(base.clone(), t.clone());
+        self.val_function(v, t, span)
+    }
+
     /// `Type.name`: a function without `self`, a variant, or a built-in.
-    pub(super) fn associated(&mut self, tn: &str, name: &str, span: &Span) -> Ty {
+    pub(super) fn associated(&mut self, tn: &str, name: &str, base: &Span, span: &Span) -> Ty {
         let tn = if tn == "Self" {
             match self.self_ty.last().map(|t| self.resolve(t)) {
-                Some(Ty::Con(n, _)) => n,
+                Some(Ty::Con(n, args)) => {
+                    self.asked.insert(base.clone(), Ty::Con(n.clone(), args));
+                    n
+                }
+                Some(t @ Ty::Param(_)) => return self.of_param(&t, name, base, span),
                 _ => return Ty::Error,
             }
         } else {
@@ -258,6 +280,15 @@ impl<'a> Checker<'a> {
                 None => Ty::Error,
             };
         }
+        // One that the `impl` leaves to the trait.
+        for tr in self.impls.get(&tn).cloned().unwrap_or_default() {
+            if let Some(v) = self.trait_val(&tr, name).filter(|v| v.receiver.is_none()) {
+                let args =
+                    self.structs.get(&tn).map(|s| s.params.len()).or(self.enums.get(&tn).map(|e| e.params.len()));
+                let args = (0..args.unwrap_or(0)).map(|_| self.fresh(Kind::Any, span)).collect();
+                return self.val_function(v, &Ty::Con(tn, args), span);
+            }
+        }
         if let Some(t) = self.lanes_function(&tn, name, span) {
             return t;
         }
@@ -285,7 +316,12 @@ impl<'a> Checker<'a> {
         }
         match self.refused.and_then(|r| r.get(&format!("{tn}.{name}"))) {
             Some(why) => self.error("unsupported", span, format!("`{tn}.{name}` can't be used yet: {why}")),
-            None => self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined")),
+            None => {
+                let can_derive = name == "default" && self.structs.contains_key(&tn);
+                let e = self.error("unknown-name", span, format!("`{tn}.{name}` isn't defined"));
+                e.help = can_derive.then(|| format!("derive it: `struct {tn} deriving Default`"));
+                e
+            }
         };
         Ty::Error
     }
@@ -529,11 +565,13 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
 
 pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
     Some(match (tn, name) {
-        ("Vector", "new") => "Vector<T>",
+        ("Vector", "new" | "default") => "Vector<T>",
         ("Vector", "from") => "Vector<T> -> Vector<T>",
         ("Vector", "filled") => "usize -> T -> Vector<T>",
         ("Vector", "with_capacity") => "usize -> Vector<T>",
-        ("Map", "new") => "Map<K, V>",
+        ("Map", "new" | "default") => "Map<K, V>",
+        ("Option", "default") => "Option<T>",
+        ("String" | "bool" | "char", "default") => "Self",
         ("Atomic", "new") => "T -> Atomic<T>",
         ("String", "new") => "String",
         ("String", "from") => "T -> String",
@@ -555,6 +593,7 @@ pub(super) fn builtin_static(tn: &str, name: &str) -> Option<&'static str> {
         (t, "from") if INTS.contains(&t) || FLOATS.contains(&t) || t == "char" => "A -> Self",
         (t, "truncate_from") if INTS.contains(&t) => "A -> Self",
         (t, "try_from") if INTS.contains(&t) || t == "char" => "A -> Result<Self, String>",
+        (t, "default") if INTS.contains(&t) || FLOATS.contains(&t) => "Self",
         (t, "MAX" | "MIN") if INTS.contains(&t) => "Self",
         (t, "PI") if FLOATS.contains(&t) => "Self",
         _ => return None,

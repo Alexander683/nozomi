@@ -1,0 +1,119 @@
+trait Named
+  val name : () -> String
+  default val twice : () -> String
+  let twice () = "#{Self.name} #{Self.name}"
+
+struct Cat
+struct Dog
+  age: u32
+
+impl Named for Cat
+  let name () = "cat"
+
+impl Named for Dog
+  let name () = "dog"
+
+struct Bag<T>
+  items: Vector<T>
+
+impl<T: Named> Named for Bag<T>
+  let name () = "bag of #{T.name}"
+
+struct Pool<T>
+  free: Vector<T>
+
+impl<T: Default> Pool<T>
+  let new () = Self { free: [] }
+  let take &mut self : T = self.free.pop |> .unwrap_or T.default
+
+let name_of<T: Named> (_: &T) = T.twice
+
+trait Zero
+  val zero : () -> Self
+  val of : u32 -> Self
+  default val pair : () -> (Self, Self)
+  let pair () = (Self.zero, Self.of 7)
+
+type Row = Vector<u32>
+
+enum Level deriving Debug
+  | Low
+  | High
+
+impl Default for Level
+  let default () = .Low
+
+struct Point deriving Default, Debug, Clone
+  x: i32
+  y: f32
+
+struct Big<T> deriving Default, Debug
+  item: T
+  many: Vector<T>
+  point: Point
+  level: Level
+  text: String
+  row: Row
+  found: T?
+  both: (T, bool)
+  map: Map<String, u32>
+  letter: char
+
+struct Sack<T> deriving Default, Debug
+  items: Vector<T>
+
+struct Plain deriving Debug
+  x: i32
+
+impl Zero for i32
+  let zero () = 0
+  let of n = i32.truncate_from n
+
+impl Zero for Point
+  let zero () = Self { x: 0, y: 1.0 }
+  let of n = Self { x: i32.truncate_from n, y: 2.0 }
+
+impl<T: Zero> Zero for Sack<T>
+  let zero () = Self { items: [T.zero, T.zero] }
+  let of n = Self { items: [T.of n] }
+
+let filled<T: Default> (count: usize) : Vector<T> =
+  let mut all = []
+  for _ in 0..count
+    all.push T.default
+  all
+
+let sum<T: Zero> (xs: &Vector<T>) (add: T -> T -> T) : T =
+  let mut total = T.zero
+  for _ in 0..xs.len
+    total = add total (T.of 3)
+  total
+
+let main () =
+  print Cat.twice
+  print (name_of (Dog { age: 1 }))
+  let mut pool: Pool<String> = Pool.new
+  print "#{pool.take:?}"
+  print (name_of (Bag { items: [Dog { age: 1 }] }))
+  print (name_of (Bag { items: [Cat { }] }))
+  print (name_of (Bag { items: [Bag { items: [Cat { }] }] }))
+  let ps: Vector<Point> = filled 2
+  print "#{ps:?}"
+  let bigs: Vector<Big<i64>> = filled 1
+  print "#{bigs:?}"
+  let bag: Sack<Plain> = Sack.default
+  print "#{bag:?}"
+  let tuples: Vector<(i32, (String, Vector<Plain>))> = filled 2
+  print "#{tuples:?}"
+  let xs: Vector<i32> = [1, 2]
+  print (sum xs (+))
+  let zeros: Sack<Sack<i32>> = Sack.zero
+  print "#{zeros:?}"
+  let three: Sack<Point> = Sack.of 3
+  print "#{three:?}"
+  print "#{Point.pair:?}"
+  let n = i32.default
+  let t = String.default
+  print "#{n} #{t:?} #{Point.default:?} #{f64.default}"
+  let options: Vector<Plain?> = filled 1
+  print "#{options:?}"

@@ -166,6 +166,11 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Field(base, name) => {
                 if let ExprKind::Name(tn) = &base.kind {
+                    let of = self.t.asked.get(&base.span).cloned().map(|of| self.ty(&of));
+                    if let Some(of) = of.clone().filter(|_| tn != "Self") {
+                        let t = result(self);
+                        return self.function_of(of, name, f, args, t, want, span);
+                    }
                     let known = self.structs.contains_key(tn)
                         || self.enums.contains_key(tn)
                         || crate::builtins::is_builtin_type(tn)
@@ -173,7 +178,7 @@ impl<'a> Lowerer<'a> {
                     if self.lookup(tn).is_none() && known {
                         let tn = if tn == "Self" { self.cx.self_name.clone().unwrap_or_default() } else { tn.clone() };
                         let t = if self.has_variant(&tn, name) { made(self) } else { result(self) };
-                        return self.associated(&tn, name, f, args, t, want, span);
+                        return self.associated((&tn, of), name, f, args, t, want, span);
                     }
                 }
                 let recv = self.receiver(base, name);
@@ -270,7 +275,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn call_fn(
         &mut self,
         def: &'a FnDef,
-        self_name: Option<String>,
+        of: Option<Owner>,
         local: Option<&LocalFn<'a>>,
         recv: Option<Expr>,
         args: Args<'a>,
@@ -278,7 +283,7 @@ impl<'a> Lowerer<'a> {
         span: &Span,
     ) -> Expr {
         if crate::rust_crates::is_foreign(def) {
-            return self.call_rust(def, self_name, recv, args, hint, span);
+            return self.call_rust(def, of.map(|of| of.name), recv, args, hint, span);
         }
         // Match arguments to parameters.
         let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);
@@ -318,7 +323,7 @@ impl<'a> Lowerer<'a> {
         for c in &captures {
             actual.push(self.cx.vars[c].ty.strip().clone());
         }
-        let (name, params, ret) = self.instance(def, self_name, local, actual, hint.as_ref());
+        let (name, params, ret) = self.instance(def, of, local, actual, hint.as_ref());
         let mut tys = params.into_iter();
         let mut out = Vec::new();
         if let Some(r) = recv {
@@ -366,11 +371,39 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Call(name, out), ret, span)
     }
 
+    /// `T.name args`, where `T` is `of` here.
+    #[allow(clippy::too_many_arguments)]
+    fn function_of(
+        &mut self,
+        of: Ty,
+        name: &str,
+        f: E<'a>,
+        args: Args<'a>,
+        ty: Ty,
+        want: Option<&Ty>,
+        span: &Span,
+    ) -> Expr {
+        if let Ty::Tuple(parts) = &of {
+            let parts = parts.iter().map(|t| self.function_of(t.clone(), name, f, vec![], t.clone(), None, span));
+            return ex(Kind::Tuple(parts.collect()), of.clone(), span);
+        }
+        let tn = if let Ty::Named(n, _) = &of { n.clone() } else { builtin_name(&of).unwrap_or("()").to_string() };
+        self.associated((&tn, Some(of)), name, f, args, ty, want, span)
+    }
+
+    /// The type with this name, if it has no type parameters.
+    fn simple(&mut self, name: &str) -> Option<Ty> {
+        let of_struct = self.structs.get(name).map(|s| &s.generics);
+        let is_plain = of_struct.or(self.enums.get(name).map(|e| &e.generics)).is_some_and(|g| g.is_empty());
+        (is_plain || INTS.contains(&name) || matches!(name, "f32" | "f64" | "bool" | "char" | "String"))
+            .then(|| self.named(name, vec![]))
+    }
+
     /// `Type.name args`
     #[allow(clippy::too_many_arguments)]
     pub(super) fn associated(
         &mut self,
-        tn: &str,
+        (tn, of): (&str, Option<Ty>),
         name: &str,
         f: E<'a>,
         mut args: Args<'a>,
@@ -378,16 +411,19 @@ impl<'a> Lowerer<'a> {
         want: Option<&Ty>,
         span: &Span,
     ) -> Expr {
-        let method = self.t.methods.get(tn).and_then(|ms| ms.iter().find(|(d, _)| d.name == name)).map(|m| m.0);
-        if let Some(def) = method {
+        if let Some(def) = self.method_of(tn, name) {
             if args.is_empty() && (!def.params.is_empty() || def.receiver.is_some()) {
                 return self.function_value(f, want);
             }
             let recv = if def.receiver.is_some() { Some(self.arg(&args.remove(0).1, None)) } else { None };
-            return self.call_fn(def, Some(tn.to_string()), None, recv, args, Some(ty), span);
+            let owner = Owner { name: tn.to_string(), ty: of.or_else(|| self.simple(tn)) };
+            return self.call_fn(def, Some(owner), None, recv, args, Some(ty), span);
         }
         if self.enums.get(tn).is_some_and(|e| e.variants.iter().any(|v| v.name == name)) {
             return self.variant(name, f, args, ty, want, span);
+        }
+        if name == "default" {
+            return ex(Kind::Std("default", vec![]), ty, span);
         }
         let int = INTS.contains(&tn);
         let float = matches!(tn, "f32" | "f64");
@@ -661,7 +697,7 @@ impl<'a> Lowerer<'a> {
                     return self.function_value(f, want);
                 }
                 let t = hint.unwrap_or_else(|| self.type_of(site));
-                return self.call_fn(def, Some(n.clone()), None, Some(recv), args, Some(t), span);
+                return self.call_fn(def, Some(n.clone().into()), None, Some(recv), args, Some(t), span);
             }
             // `.clone` of an `Arc` is another `Arc`, not a copy of what it holds.
             let target = if matches!(name, "clone" | "share") { None } else { self.rust_deref(&recv, name, span) };
@@ -694,7 +730,7 @@ impl<'a> Lowerer<'a> {
             if args.is_empty() && !def.unit_param && def.params.iter().any(|p| p.default.is_none()) {
                 return self.function_value(f, want);
             }
-            return self.call_fn(def, builtin.map(String::from), None, Some(recv), args, Some(t), span);
+            return self.call_fn(def, builtin.map(Owner::from), None, Some(recv), args, Some(t), span);
         }
         if args.is_empty() && matches!(t, Ty::Fn(..)) {
             return self.function_value(f, want);

@@ -1,0 +1,37 @@
+struct Two deriving Default
+  text: &String
+  both: Result<i32, String>
+
+enum Level deriving Default
+  | Low
+
+struct Plain
+  x: i32
+
+struct Holder deriving Default
+  plain: Plain
+
+struct Twice deriving Default
+  x: i32
+
+impl Default for Twice
+  let default () = Self { x: 1 }
+
+trait Zero
+  val zero : () -> Self
+  val show : &self -> String
+
+let make<T> (n: u32) : T = T.default
+
+let show<T: Zero> (n: u32) : String = T.show
+
+let other<T: Zero> (n: u32) : T = T.none
+
+let filled<T: Default> (count: usize) : Vector<T> = [T.default]
+
+let main () =
+  let p: Vector<Plain> = filled 1
+  let q = Plain.default
+  let t = Twice.default
+  print t.x
+  let r = T.default

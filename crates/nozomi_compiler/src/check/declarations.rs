@@ -20,7 +20,8 @@ fn language_traits() -> &'static [Stmt] {
     TRAITS.get_or_init(|| {
         let text = "trait Iterator\n  type Item\n  val next : &mut self -> Self.Item?\n\
                     trait Eq\n  val eq : &self -> &Self -> bool\n\
-                    trait Ord\n  val cmp : &self -> &Self -> i32\n";
+                    trait Ord\n  val cmp : &self -> &Self -> i32\n\
+                    trait Default\n  val default : () -> Self\n";
         let (mut file, errors) = nozomi_syntax::parser::parse_file(text);
         assert!(errors.is_empty(), "{errors:?}");
         // These lines aren't in the program, so no error can show them.
@@ -280,6 +281,9 @@ impl<'a> Checker<'a> {
 
     /// What a type can't both derive and have an `impl` for.
     fn check_derived(&mut self, imp: &ImplDef, tr: &str, of: &str) {
+        if self.library.iter().any(|l| l.contains(&imp.span.start)) {
+            return;
+        }
         let kind = if self.enums.contains_key(of) { "enum" } else { "struct" };
         if DERIVED.contains(&tr) && !is_dyn(of) {
             let e = self.error("unsupported", &imp.span, format!("`{tr}` can't be written by hand"));

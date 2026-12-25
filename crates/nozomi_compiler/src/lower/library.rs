@@ -493,7 +493,7 @@ impl<'a> Lowerer<'a> {
         let Ty::Named(n, _) = &t else { return of_iter };
         let Some(def) = self.method_of(n, "next") else { return of_iter };
         let x = self.own_as(x, &t);
-        let (next, _, ret) = self.instance(def, Some(n.clone()), None, vec![t.clone()], None);
+        let (next, _, ret) = self.instance(def, Some(n.clone().into()), None, vec![t.clone()], None);
         let Ty::Option(item) = &ret else { return None };
         let walk = self.fresh("walk");
         let lent = Ty::RefMut(bx(t));
@@ -510,7 +510,7 @@ impl<'a> Lowerer<'a> {
             return None;
         }
         let def = self.method_of(of, "iter")?;
-        let (name, _, items) = self.instance(def, Some(of.clone()), None, vec![t.clone()], None);
+        let (name, _, items) = self.instance(def, Some(of.clone().into()), None, vec![t.clone()], None);
         let x = if matches!(x.ty, Ty::Ref(_) | Ty::RefMut(_)) { x.clone() } else { self.borrow(x.clone()) };
         let span = x.span.clone();
         Some(ex(Kind::Call(name, vec![x]), items, &span))
