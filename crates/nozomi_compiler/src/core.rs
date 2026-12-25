@@ -14,7 +14,7 @@ use crate::ast::{BinOp, Span};
 use crate::check::CheckError;
 use crate::rust_crates::{Crates, RustFn, RustTy};
 use crate::Whole;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -89,10 +89,36 @@ pub struct Program {
     pub crates: Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
     pub filled_maps: HashMap<Ty, String>,
-    /// Where each name for a borrowed value is written; `true` for a `&mut`.
-    pub borrows: HashMap<usize, bool>,
+    /// The borrows in the type of each name that has any, by where it is
+    /// written.
+    pub borrows: HashMap<usize, crate::ast::Type>,
     /// Code that could be simpler (`lint/`).
     pub warnings: Vec<CheckError>,
+}
+
+impl Program {
+    /// Does a value of this type have a borrow in it?
+    pub fn holds(&self, t: &Ty) -> bool {
+        self.holds_in(t, &mut Vec::new())
+    }
+    fn holds_in(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        match t {
+            Ty::Ref(_) | Ty::RefMut(_) => true,
+            Ty::Vector(t) | Ty::Option(t) | Ty::Ptr(t, _) => self.holds_in(t, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self.holds_in(a, seen) || self.holds_in(b, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.holds_in(t, seen)),
+            Ty::Named(..) if !seen.contains(t) => {
+                seen.push(t.clone());
+                let fields: Vec<&Field> = match self.types.iter().find(|d| d.ty == *t).map(|d| &d.kind) {
+                    Some(TypeKind::Struct(fields)) => fields.iter().collect(),
+                    Some(TypeKind::Enum(variants)) => variants.iter().flat_map(|v| &v.fields).collect(),
+                    None => return false,
+                };
+                fields.iter().any(|f| self.holds_in(&f.ty, seen))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// `dyn Shape`: what every value behind it can do.
@@ -166,8 +192,19 @@ pub struct Function {
     pub ret: Ty,
     pub body: Expr,
     pub span: Span,
-    /// The parameter that a returned borrow is a part of.
-    pub lends: Option<usize>,
+    pub lending: Lending,
+}
+
+/// What a function does with borrows it is given. A parameter's number comes
+/// with `true` for the borrows inside its value, such as the items of a
+/// `&mut Walk`, and with `false` for the parameter itself.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Lending {
+    /// Where a returned borrow comes from.
+    pub returned: BTreeSet<(usize, bool)>,
+    /// What stays in the value of a `&mut` parameter, which is the first
+    /// number: `all.push name`.
+    pub kept: BTreeSet<(usize, usize, bool)>,
 }
 
 #[derive(Debug, Clone)]

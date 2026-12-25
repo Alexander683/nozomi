@@ -198,6 +198,11 @@ impl<'a> Checker<'a> {
                 }
             }
             let info = &self.traits[&tr];
+            for f in given.iter().filter(|f| f.ret.is_none()) {
+                if let Some(val) = info.vals.iter().find(|v| v.name == f.name) {
+                    self.promised.insert(*f as *const _, &val.ret);
+                }
+            }
             let has_body = |name: &String| info.bodies.iter().any(|b| b.name == *name);
             let vals = info.vals.iter().map(|v| (v.name.clone(), v.receiver, !v.default && !has_body(&v.name)));
             let is_val = |name: &String| info.vals.iter().any(|v| v.name == *name);

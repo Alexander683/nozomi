@@ -317,6 +317,8 @@ pub struct Typed<'a> {
     pub param_items: HashMap<u32, (u32, String)>,
     /// What each `impl` says `Item` is, by the type's name.
     pub items: Items<'a>,
+    /// What a trait says that a method without a written type returns.
+    pub promised: HashMap<*const FnDef, &'a Type>,
     /// Where the program calls a method of a Rust trait on a Nozomi value.
     pub trait_calls: HashSet<Span>,
 }
@@ -335,6 +337,7 @@ pub struct Checker<'a> {
     default_defs: Vec<(String, &'a FnDef)>,
     /// Each trait's abstract `Self`.
     trait_self: HashMap<String, Ty>,
+    promised: HashMap<*const FnDef, &'a Type>,
     impl_defs: Vec<&'a ImplDef>,
     items: Items<'a>,
     int_ops: Vec<(Span, Ty)>,
@@ -481,6 +484,7 @@ impl<'a> Checker<'a> {
             vals: HashMap::new(),
             default_defs: Vec::new(),
             trait_self: HashMap::new(),
+            promised: HashMap::new(),
             impl_defs: Vec::new(),
             items: HashMap::new(),
             int_ops: Vec::new(),
@@ -557,6 +561,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut t = Typed { impls: self.impls.clone(), trait_self: self.trait_self.clone(), ..Typed::default() };
+        t.promised = std::mem::take(&mut self.promised);
         t.trait_calls = std::mem::take(&mut self.trait_calls);
         t.params = self.params.iter().map(|p| (p.name.clone(), p.bounds.clone())).collect();
         t.param_items = self.params.iter().enumerate().filter_map(|(i, p)| Some((i as u32, p.of.clone()?))).collect();

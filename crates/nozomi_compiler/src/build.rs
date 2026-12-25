@@ -36,8 +36,8 @@ pub fn check(path: &str, source: &str) -> Result<(Vec<CheckError>, Sources), Bui
 /// The text of a file, with the type of everything it leaves without one.
 pub fn types(path: &str, source: &str) -> Result<String, BuildError> {
     let t = checked(path, source)?;
-    let open = crate::check::open_types::open_types(&t.file, |at, name| t.names.of(at, name));
-    Ok(crate::annotate::annotate(path, source, &t.sources, &open, &t.program.borrows))
+    let open = crate::check::open_types::open_types(&t.file, &t.program.borrows, |at, name| t.names.of(at, name));
+    Ok(crate::annotate::annotate(path, source, &t.sources, &open))
 }
 
 fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
@@ -118,6 +118,7 @@ fn translate_with(
             return Err(BuildError::Program(errors, sources));
         }
     };
+    crate::ownership::find_lending(&mut program, &file.library);
     let mut errors = crate::ownership::check(&program, &file.library);
     if !errors.is_empty() {
         for e in &mut errors {

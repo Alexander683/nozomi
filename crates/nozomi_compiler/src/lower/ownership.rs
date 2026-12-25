@@ -207,7 +207,12 @@ impl<'a> Lowerer<'a> {
         ex(Kind::Ref(bx(e)), ty, &span)
     }
     pub(super) fn borrow_mut(&mut self, e: Expr) -> Expr {
-        let e = deref_all(e);
+        // A place can hold a borrow, and get another one.
+        let e = match (&e.kind, &e.ty) {
+            (Kind::Field(..) | Kind::Index(..), Ty::Ref(_)) => e,
+            (_, Ty::RefMut(t)) if matches!(**t, Ty::Ref(_)) => deref(e),
+            _ => deref_all(e),
+        };
         if matches!(e.kind, Kind::FromRust(..)) {
             self.unsupported(&e.span, "a `&mut` of text or a list inside a Rust value");
         }

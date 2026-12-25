@@ -13,10 +13,10 @@ impl<'a> Lowerer<'a> {
             Ty::RefMut(t) => (t, |t| Ty::RefMut(Box::new(t))),
             t => (t, |t| t),
         };
+        self.note_borrows(p, ty);
         match &p.kind {
             PatKind::Wild | PatKind::Unit => Pat::Wild,
             PatKind::Bind { name, mutable } => {
-                self.note_borrow(p, ty);
                 let bound = self.bind(name, *mutable, ty);
                 if let Pat::Bind(core, ..) = &bound {
                     self.bound.insert(core.clone(), p.span.start);

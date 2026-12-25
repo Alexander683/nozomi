@@ -4,34 +4,22 @@ use crate::check::open_types::{Open, Place};
 use crate::link::Sources;
 use crate::program::same_file;
 use nozomi_syntax::lexer::{lex, Punct, TokenKind};
-use std::collections::HashMap;
 use std::ops::Range;
 
 /// The text of the file at `path`, with the types that it leaves open.
-pub fn annotate(
-    path: &str,
-    source: &str,
-    sources: &Sources,
-    open: &[(Open, String)],
-    borrows: &HashMap<usize, bool>,
-) -> String {
+pub fn annotate(path: &str, source: &str, sources: &Sources, open: &[(Open, String)]) -> String {
     let mut edits: Vec<Edit> = Vec::new();
     for (o, ty) in open {
         let (file, _, at) = sources.locate(&o.span);
         if !same_file(file, path) {
             continue;
         }
-        let ty = match borrows.get(&o.span.start) {
-            Some(true) => format!("&mut {ty}"),
-            Some(false) => format!("&{ty}"),
-            None => ty.clone(),
-        };
         let file_start = o.span.start - at.start;
         let before = |value: usize| header_end(source, at.start, value - file_start);
         edits.extend(match o.place {
             Place::Name => (!has_type(source, at.end)).then(|| (at.end..at.end, format!(": {ty}"))),
-            Place::Parameter => parameter(source, at, &ty),
-            Place::Label => label(source, at, &ty),
+            Place::Parameter => parameter(source, at, ty),
+            Place::Label => label(source, at, ty),
             Place::Generics => generics(source, at, &ty, &o.generics),
             Place::Constant(value) => before(value).map(|end| (end..end, format!(": {ty}"))),
             Place::Result(body) => before(body).map(|end| (end..end, format!(" : {ty}"))),

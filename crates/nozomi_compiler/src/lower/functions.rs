@@ -1,5 +1,6 @@
 //! The program: one copy of each function for each set of argument types.
 
+use super::borrows::{borrows_in, has_borrow, without_borrows};
 use super::*;
 use crate::core::DynType;
 
@@ -193,42 +194,32 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        for (p, a) in def.params.iter().zip(actual.iter_mut().skip(first)) {
+            if let Some(written) = p.ty.as_ref().filter(|t| has_borrow(t)) {
+                *a = self.with_borrows(written, without_borrows(a)).strip().clone();
+            }
+        }
         for (p, a) in ps.iter().zip(&actual) {
             self.learn(&p.ty, a, &mut subst);
         }
         if let Some(h) = hint {
             self.learn(r, h, &mut subst);
         }
+        // In a `Map<K, &V>` the value to insert is a borrow.
+        for (p, a) in ps.iter().zip(&mut actual) {
+            let found = self.ty_with(&p.ty, &subst);
+            if *a != found && *a == without_borrows(&found) {
+                *a = found;
+            }
+        }
         let ret = self.ty_with(r, &subst);
         let key: Key = (def, actual.clone(), ret.clone());
         // `-> &Vector<Entry>` and `-> &Entry?` lend a part of a parameter.
-        let ret = match (&def.ret, ret) {
-            // `&Entry?`: maybe a borrowed one.
-            (Some(Type::Ref { mutable: false, inner }), Ty::Option(t))
-                if matches!(**inner, Type::Option(_)) && !self.is_copy(&t) =>
-            {
-                Ty::Option(bx(t.by_ref()))
-            }
-            (Some(Type::Ref { mutable: false, .. }), t) if !self.is_copy(&t) => t.by_ref(),
-            (Some(Type::Option(inner)), Ty::Option(t))
-                if matches!(**inner, Type::Ref { mutable: false, .. }) && !self.is_copy(&t) =>
-            {
-                Ty::Option(bx(t.by_ref()))
-            }
-            (Some(Type::Ref { mutable: true, .. }), t) => Ty::RefMut(bx(t)),
-            (_, t) => t,
+        let promised = self.t.promised.get(&(def as *const _)).copied().filter(|t| has_borrow(t));
+        let ret = match def.ret.as_ref().or(promised) {
+            Some(written) => self.with_borrows(written, ret),
+            None => self.next_item(def, self_name.as_deref(), actual.first()).unwrap_or(ret),
         };
-        if holds_borrow(&ret) && def.receiver.is_none() {
-            match def.params.iter().filter(|p| matches!(p.ty, Some(Type::Ref { .. }))).count() {
-                0 => {
-                    let message = format!("`{}` returns a borrow, but none of its parameters is one", def.name);
-                    let e = self.error("borrow-outlives-value", &def.span, message);
-                    e.help = Some("return the value itself: what a function makes is gone when it ends".into());
-                }
-                1 => {}
-                _ => self.unsupported(&def.span, "a function that returns a borrow of one of several parameters"),
-            }
-        }
         // How each parameter is passed: as written, or as inferred.
         let mut written: Vec<Option<Mode>> = Vec::new();
         if let Some(r) = def.receiver {
@@ -264,6 +255,11 @@ impl<'a> Lowerer<'a> {
             .collect();
         if let Some(name) = self.names.get(&key) {
             return (name.clone(), params, ret);
+        }
+        if matches!(&ret, Ty::Ref(_) | Ty::RefMut(_)) && !params.iter().any(|t| self.holds(t)) {
+            let message = format!("`{}` returns a borrow, but none of its parameters is one", def.name);
+            let e = self.error("borrow-outlives-value", &def.span, message);
+            e.help = Some("return the value itself: what a function makes is gone when it ends".into());
         }
         let generics = self.generics(&key.1, &key.2, &subst);
         let name = match &self_name {
@@ -310,7 +306,7 @@ impl<'a> Lowerer<'a> {
         }
         for p in &def.params {
             let ty = tys.next().unwrap();
-            self.note_borrow(&p.pat, &ty);
+            self.note_borrows(&p.pat, &ty);
             match &p.pat.kind {
                 PatKind::Bind { name, mutable } => {
                     let inferred = p.ty.is_none() && def.name != "main";
@@ -375,13 +371,21 @@ impl<'a> Lowerer<'a> {
                 ex(Kind::Block(stmts, Some(bx(b))), ret.clone(), &def.span)
             }
         };
-        let lent = def
-            .receiver
-            .is_none()
-            .then(|| def.params.iter().position(|p| matches!(p.ty, Some(Type::Ref { .. }))))
-            .flatten();
-        let lends = holds_borrow(&ret).then_some(lent.unwrap_or(0));
-        Function { name: job.name, generics: job.generics, params, ret, body, span: def.span.clone(), lends }
+        Function {
+            name: job.name,
+            generics: job.generics,
+            params,
+            ret,
+            body,
+            span: def.span.clone(),
+            lending: Lending::default(),
+        }
+    }
+
+    /// `type Item = &T` says what a `next` without a written type returns.
+    fn next_item(&mut self, def: &FnDef, of: Option<&str>, actual: Option<&Ty>) -> Option<Ty> {
+        let (of, actual) = (of.filter(|_| def.name == "next")?, actual?);
+        self.t.items.contains_key(&(of.to_string(), "Item".to_string())).then(|| option(self.item_of(actual, "Item")))
     }
 
     pub(super) fn declare(&mut self, name: &str, ty: Ty, mutable: bool, param: Option<(usize, bool)>) -> String {
@@ -390,11 +394,17 @@ impl<'a> Lowerer<'a> {
         self.cx.scopes.last_mut().unwrap().insert(name.to_string(), Entry::Var(core.clone()));
         core
     }
-    pub(super) fn note_borrow(&mut self, pat: &ast::Pat, ty: &Ty) {
-        if let Ty::Ref(_) | Ty::RefMut(_) = ty {
-            if !matches!(ty.strip(), Ty::Fn(..)) {
-                self.borrows.insert(pat.span.start, matches!(ty, Ty::RefMut(_)));
-            }
+    pub(super) fn note_borrows(&mut self, pat: &ast::Pat, ty: &Ty) {
+        if matches!(ty.strip(), Ty::Fn(..)) || !self.holds(ty) {
+            return;
+        }
+        // A `T` that is a borrow here isn't one for every `T`.
+        let subst = &self.cx.subst;
+        let chosen: Vec<Ty> = subst.vars.values().chain(subst.params.values()).cloned().collect();
+        if chosen.iter().any(|t| self.holds(t)) {
+            self.borrows.entry(pat.span.start).or_insert_with(|| borrows_in(ty));
+        } else {
+            self.borrows.insert(pat.span.start, borrows_in(ty));
         }
     }
     pub(super) fn lookup(&self, name: &str) -> Option<Entry<'a>> {

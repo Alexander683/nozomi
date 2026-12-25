@@ -1,0 +1,14 @@
+2
+hm
+one bee sea
+1
+["deed"] ["bee", "sea"]
+["bee", "sea"] ["hm"]
+2
+["deed"] 0 one
+x y
+["a"] ["bee", "sea", "deed"]
+2
+[("a", "bee")] {'a': ["a"], 'b': ["bee"], 's': ["sea"], 'd': ["deed"]}
+d3
+true false

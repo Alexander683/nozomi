@@ -1,0 +1,67 @@
+struct Walk<T>
+  items: &Vector<T>
+  at: usize
+
+struct Bag
+  names: Vector<&String>
+  best: &String?
+
+impl Bag
+  let new () = Self { names: [], best: None }
+  let add &mut self (name: &String) =
+    self.names.push name
+    self.best = Some name
+  let rest &self : &String? = self.best
+
+let add (all: &mut Vector<&String>) (name: &String) = all.push name
+let pick (all: &Vector<&String>) (i: usize) : &String = all[i]
+let first (all: &Vector<String>) : (usize, &String) = (all.len, &all[0])
+
+let from_a_function () =
+  let mut all: Vector<&String> = []
+  if true then
+    let name = "short"
+    add (&mut all) name
+  print all.len
+
+let from_a_method () =
+  let mut bag = Bag.new
+  if true then
+    let name = "short"
+    bag.add name
+  print "#{bag.rest:?}"
+
+let in_a_struct () =
+  let mut names = ["a"]
+  let walk = Walk { items: &names, at: 0 }
+  names.push "b"
+  print walk.at
+
+let in_a_tuple () =
+  let mut names = ["a"]
+  let (count, name) = first names
+  names.clear
+  print "#{count} #{name}"
+
+let from_a_vector () =
+  let mut name = "a"
+  let mut all: Vector<&String> = []
+  add (&mut all) name
+  let found = pick all 0
+  name = "b"
+  print found
+
+let returned () : Vector<&String> =
+  let names = ["a"]
+  let mut all: Vector<&String> = []
+  for name in names
+    all.push name
+  all
+
+let main () =
+  from_a_function
+  from_a_method
+  in_a_struct
+  in_a_tuple
+  from_a_vector
+  print returned.len

@@ -1,0 +1,95 @@
+/// Borrows can be stored in other values, and returned in them.
+struct Walk<T>
+  items: &Vector<T>
+  at: usize
+
+impl Walk<T>
+  let over (items: &Vector<T>) = Self { items, at: 0 }
+
+impl Iterator for Walk<T>
+  type Item = &T
+
+  let next &mut self =
+    return None if self.at == self.items.len
+    self.at += 1
+    Some &self.items[self.at - 1]
+
+struct Sorted<K, V>
+  keys: Vector<Vector<K>>
+  values: Vector<Vector<V>>
+
+impl<K: Ord, V> Sorted<K, V>
+  let pairs &self : Vector<(&K, &V)> =
+    let mut all: Vector<(&K, &V)> = []
+    for i in 0..self.keys.len
+      for j in 0..self.keys[i].len
+        all.push (self.keys[i][j], self.values[i][j])
+    all
+
+  let first &self : (&K, &V)? =
+    return None if self.keys.is_empty
+    Some (&self.keys[0][0], &self.values[0][0])
+
+/// A part of a text, or a number.
+enum Token
+  | Word &String
+  | Number u32
+  | Pair { left: &String, right: &String }
+
+let tokens (words: &Vector<String>) : Vector<Token> =
+  words.map fun word -> if word.len > 3 then .Word word else .Number (u32.truncate_from word.len)
+
+struct Reader deriving Clone, Debug
+  text: &String
+  done: usize
+
+impl Reader
+  let next_word &mut self : String? =
+    return None if self.done == self.text.len
+    self.done = self.text.len
+    Some self.text.clone
+
+let longer (a: &String) (b: &String) : &String = if a.len >= b.len then a else b
+
+let both (a: &String) (b: &String) : (&String, &String) = (a, b)
+
+let main () =
+  let names = ["ann", "bob", "caroline"]
+  for name in Walk.over names
+    print name
+  // The items last longer than the walk, and `mut` changes the walk itself.
+  let mut long: Vector<&String> = []
+  let mut walk = Walk { items: &names, at: 1 }
+  for mut name in walk
+    if name.len > 3 then long.push name
+  print "#{long:?}"
+
+  let sorted: Sorted<String, u32> = Sorted { keys: [["a", "b"], ["c"]], values: [[1, 2], [3]] }
+  for (key, value) in sorted.pairs
+    print "#{key} #{value}"
+  if let Some (key, value) = sorted.first then print "first #{key} #{value}"
+
+  for token in tokens names
+    match token with
+      | .Word word -> print "word #{word}"
+      | .Number n -> print "number #{n}"
+      | .Pair { left, right } -> print "#{left} #{right}"
+  let pair: Token = .Pair { left: &names[0], right: &names[1] }
+  if let .Pair { left, right } = pair then print "#{left} and #{right}"
+
+  let reader = Reader { text: &names[2], done: 0 }
+  let mut other = reader.clone
+  print "#{other.next_word:?} #{other.next_word:?} #{reader:?}"
+
+  print (longer names[0] names[2])
+  let (a, b) = both names[0] names[1]
+  print "#{a} #{b}"
+
+  let mut by_length: Map<usize, &String> = Map.new
+  for name in names
+    by_length[name.len] = name
+  print "#{by_length:?}"
+  let mut lengths: Map<&String, usize> = Map.new
+  for name in names
+    _ = lengths.insert name name.len
+  print "#{lengths:?} #{lengths.get &names[0]:?}"

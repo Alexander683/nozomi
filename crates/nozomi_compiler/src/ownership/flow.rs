@@ -3,6 +3,7 @@
 use super::graph::{Act, From, Graph, Local, Node, Place, Step};
 use crate::ast::Span;
 use crate::check::CheckError;
+use crate::core::Lending;
 use crate::fix::{Applies, Fix};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -32,6 +33,28 @@ pub fn errors(graph: &Graph) -> Vec<CheckError> {
 /// Every `x.clone` that is the last use of `x`.
 pub fn needless_clones(graph: &Graph) -> Vec<CheckError> {
     graph.bodies.iter().flat_map(|nodes| Flow::new(&graph.locals, nodes).needless_clones()).collect()
+}
+
+/// Which of the borrows that a function gets it returns, and which it keeps.
+pub fn lending(graph: &Graph) -> Lending {
+    let nodes = graph.bodies.last().expect("the function's own body");
+    let flow = Flow::new(&graph.locals, nodes);
+    let origin = |b: &usize| {
+        let of = flow.borrowed(*b).0.local;
+        graph.origins.iter().find(|o| o.0 == of).map(|o| (o.1, o.2))
+    };
+    let mut lending = Lending::default();
+    for (node, state) in nodes.iter().zip(flow.states()) {
+        let Some(state) = state else { continue };
+        if let Act::Return(value) = node.act {
+            lending.returned.extend(state.held(value).iter().filter_map(origin));
+        }
+        for &(value, into, _) in graph.origins.iter().filter(|o| !o.2) {
+            let kept = state.held(value).iter().filter_map(origin).collect::<Vec<_>>();
+            lending.kept.extend(kept.into_iter().filter(|k| k.0 != into).map(|(from, inside)| (into, from, inside)));
+        }
+    }
+    lending
 }
 
 struct Flow<'a> {
@@ -190,14 +213,11 @@ impl<'a> Flow<'a> {
             }
             Act::Store { into, from } => {
                 let held = self.all_from(state, from);
-                self.add_behind(state, *into, held);
+                self.add_behind(state, *into, &held);
             }
             Act::StoreAt { into, from } => {
                 let held = state.held(*from);
-                if into.is_behind_reference() {
-                    self.add_behind(state, into.local, held.clone());
-                }
-                state.holds.entry(into.local).or_default().extend(held);
+                self.add_at(state, into, &held);
             }
             Act::Start(local) | Act::End(local) => {
                 state.holds.remove(local);
@@ -214,11 +234,29 @@ impl<'a> Flow<'a> {
             held.retain(|&b| !is_gone(self.borrowed(b).0));
         }
     }
-    fn add_behind(&self, state: &mut State, reference: usize, held: Borrows) {
-        for b in state.held(reference) {
-            let to = self.borrowed(b).0.local;
-            state.holds.entry(to).or_default().extend(&held);
+    fn add_behind(&self, state: &mut State, reference: usize, held: &Borrows) {
+        let (mut work, mut seen) = (vec![reference], BTreeSet::new());
+        while let Some(reference) = work.pop() {
+            for b in state.held(reference).into_iter().filter(|&b| seen.insert(b)).collect::<Vec<_>>() {
+                let place = self.borrowed(b).0;
+                if self.leads_on(state, place) {
+                    work.push(place.local);
+                } else {
+                    state.holds.entry(place.local).or_default().extend(held);
+                }
+            }
         }
+    }
+    fn add_at(&self, state: &mut State, place: &Place, held: &Borrows) {
+        if self.leads_on(state, place) {
+            self.add_behind(state, place.local, held);
+        } else {
+            state.holds.entry(place.local).or_default().extend(held);
+        }
+    }
+    /// What `*all` is can hold more, and not the reference `all`.
+    fn leads_on(&self, state: &State, place: &Place) -> bool {
+        place.is_behind_reference() && !state.held(place.local).is_empty()
     }
 
     fn moved_place(&self, step: usize) -> &'a Place {

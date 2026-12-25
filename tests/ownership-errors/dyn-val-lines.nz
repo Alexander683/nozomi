@@ -11,7 +11,7 @@ impl Shape for Square
     let mut mine = [""]
     mine.push name
     mine.len
-  let name &self = self.names[0].clone
+  let name &self : String = self.names[0].clone
   let code &self : &String = &self.names[0]
 
 let main () =
