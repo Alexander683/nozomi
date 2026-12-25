@@ -122,6 +122,7 @@ fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translate
         Err(mut errors) => {
             for e in &mut errors {
                 e.fix = e.fix.take().map(|f| f.keep_parens(|span| sources.text(span).to_string()));
+                e.fix = e.fix.take().map(|f| f.name_fields(sources.whole()));
             }
             return Err(BuildError::Program(errors, sources));
         }
@@ -131,7 +132,7 @@ fn translate_program(path: &str, source: &str, lower: Lower) -> Result<Translate
     if !errors.is_empty() {
         for e in &mut errors {
             let text = |span: &Span| sources.text(span).to_string();
-            e.fix = e.fix.take().filter(|f| f.fits(text));
+            e.fix = e.fix.take().filter(|f| f.fits(text)).map(|f| f.name_fields(sources.whole()));
         }
         return Err(BuildError::Program(errors, sources));
     }
