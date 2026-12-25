@@ -1534,6 +1534,8 @@ impl{args} nz::Show for {name}{args} {{
             "items.copied" => self.method(&xs[0], ".iter().copied()"),
             "option.lent" => self.method(&xs[0], ".as_ref()"),
             "items.borrowed" => self.method(&xs[0], ".iter()"),
+            "range.start" => self.method(&xs[0], ".start"),
+            "range.end" => self.method(&xs[0], ".end"),
             "items.range" => self.method(&xs[0], ".iter()"),
             _ => {
                 let turbofish = match (n, &e.ty) {
