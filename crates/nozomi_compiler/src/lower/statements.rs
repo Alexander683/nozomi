@@ -50,6 +50,14 @@ impl<'a> Lowerer<'a> {
     pub(super) fn stmt(&mut self, s: &'a ast::Stmt, out: &mut Vec<Stmt>) {
         match s {
             ast::Stmt::Let { pat, ty, value, else_, .. } => {
+                if let ExprKind::Ref { mutable: true, expr } = &value.kind {
+                    if self.is_in_rust(expr) {
+                        let place = self.changing(expr);
+                        if let Some(named) = self.name_in_rust(pat, &place, value) {
+                            return out.push(named);
+                        }
+                    }
+                }
                 let x = match ty {
                     Some(ty) => {
                         let found = self.type_of(value);
@@ -58,6 +66,9 @@ impl<'a> Lowerer<'a> {
                     }
                     None => self.expr(value, None),
                 };
+                if let Some(named) = self.name_in_rust(pat, &x, value) {
+                    return out.push(named);
+                }
                 let x = if matches!(x.ty, Ty::Future(_)) { self.kept(x, None) } else { x };
                 let simple = matches!(pat.kind, PatKind::Bind { .. });
                 let value = if simple {
@@ -404,7 +415,13 @@ impl<'a> Lowerer<'a> {
         let mut siblings: Vec<(String, &'a FnDef)> = Vec::new();
         for n in names {
             match self.lookup(&n) {
-                Some(Entry::Var(core)) if !captures.iter().any(|c| c.1 == core) => captures.push((n, core)),
+                Some(Entry::Var(core)) if !captures.iter().any(|c| c.1 == core) => {
+                    if self.cx.in_rust.contains_key(&core) {
+                        let what = "a function inside another one that uses a part of a Rust value";
+                        self.unsupported(&fns[0].span, what);
+                    }
+                    captures.push((n, core))
+                }
                 Some(Entry::Fn(f)) if !siblings.iter().any(|s| s.0 == n) => {
                     // Calling it needs what it captured.
                     for c in f.captures {

@@ -1141,7 +1141,8 @@ impl{args} nz::Show for {name}{args} {{
                 let n = self.fresh("i");
                 put!(self, "(*{{ let {n} = ");
                 self.expr(i);
-                put!(self, "; nz::at_mut(&mut ");
+                let of = if b.ty == Ty::hidden() { "rust_at_mut" } else { "at_mut" };
+                put!(self, "; nz::{of}(&mut ");
                 self.place_mut(b);
                 let at = self.at(&e.span);
                 put!(self, ", {n}, {at}) }})");

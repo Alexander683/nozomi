@@ -969,3 +969,149 @@ pub fn keep<T: Part>(parts: Vec<T>, test: impl Fn(&T) -> bool) -> Vec<T> {
 pub fn read<T: Part>(is_there: bool) -> std::result::Result<T, String> {
     if is_there { Ok(T::blank()) } else { Err("nothing".into()) }
 }
+
+/// Spots in two and three dimensions, which have the same methods, each in an
+/// `impl` of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct Spot<T, const N: usize> {
+    pub at: [T; N],
+}
+pub type Flat<T> = Spot<T, 2>;
+pub type Solid<T> = Spot<T, 3>;
+impl<T> Spot<T, 2> {
+    pub const SIDES: u32 = 4;
+    pub fn new(x: T, y: T) -> Self {
+        Spot { at: [x, y] }
+    }
+    pub fn deeper(self, z: T) -> Spot<T, 3> {
+        let [x, y] = self.at;
+        Spot { at: [x, y, z] }
+    }
+}
+impl<T> Spot<T, 3> {
+    pub const SIDES: u32 = 6;
+    pub fn new(x: T, y: T, z: T) -> Self {
+        Spot { at: [x, y, z] }
+    }
+    pub fn raise(&mut self, by: T) {
+        self.at[2] = by;
+    }
+}
+impl Spot<f64, 2> {
+    pub fn size(&self) -> f64 {
+        self.at[0] * self.at[1]
+    }
+}
+impl Spot<f64, 3> {
+    pub fn size(&self) -> f64 {
+        self.at[0] * self.at[1] * self.at[2]
+    }
+}
+impl Spot<u8, 3> {
+    pub fn size(&self) -> String {
+        format!("{:?} small ones", self.at)
+    }
+}
+/// The names of its parts, as `nalgebra` has them.
+#[repr(C)]
+pub struct Xyz<T> {
+    pub x: T,
+    pub y: T,
+    pub z: T,
+}
+impl std::ops::Deref for Spot<f64, 3> {
+    type Target = Xyz<f64>;
+    fn deref(&self) -> &Xyz<f64> {
+        // SAFETY: three `f64`, one after the other, in both.
+        unsafe { &*(self as *const Self).cast() }
+    }
+}
+impl std::ops::DerefMut for Spot<f64, 3> {
+    fn deref_mut(&mut self) -> &mut Xyz<f64> {
+        // SAFETY: as in `deref`.
+        unsafe { &mut *(self as *mut Self).cast() }
+    }
+}
+
+impl Card {
+    /// The line that is longest, to change it.
+    pub fn longest(&mut self) -> &mut String {
+        self.lines.iter_mut().max_by_key(|l| l.len()).expect("there is a line")
+    }
+}
+/// Functions that Rust gives.
+pub fn adder(by: i32) -> impl Fn(i32) -> i32 {
+    move |n| n + by
+}
+pub fn greeter(word: &str) -> Box<dyn Fn(&str, u32) -> String + Send + Sync> {
+    let word = word.to_string();
+    Box::new(move |name, times| format!("{word} {name}").repeat(times as usize))
+}
+pub fn plain_double() -> fn(i32) -> i32 {
+    |n| n * 2
+}
+pub fn counter() -> impl FnMut() -> u32 {
+    let mut n = 0;
+    move || {
+        n += 1;
+        n
+    }
+}
+
+impl Pen {
+    pub fn resident(&self) -> &dyn Animal {
+        &*self.animal
+    }
+    pub fn resident_mut(&mut self) -> &mut dyn Animal {
+        &mut *self.animal
+    }
+}
+pub fn loudest<'a>(animals: &'a [Box<dyn Animal + Send>]) -> Option<&'a (dyn Animal + Send)> {
+    animals.iter().max_by_key(|a| a.name().len()).map(|a| &**a)
+}
+
+/// A trait with types in its brackets, which builds on another one.
+pub trait Keeper<K> {
+    fn keep(&mut self, key: K);
+    fn kept(&self) -> usize;
+}
+pub trait Handler<A, B = A>: Keeper<A> {
+    type Out;
+    fn handle(&self, a: &A, b: B) -> Self::Out;
+    fn first(&self) -> Option<&A>;
+}
+pub struct Shelf(Vec<String>);
+impl Keeper<String> for Shelf {
+    fn keep(&mut self, key: String) {
+        self.0.push(key);
+    }
+    fn kept(&self) -> usize {
+        self.0.len()
+    }
+}
+impl Handler<String, u32> for Shelf {
+    type Out = (String, u32);
+    fn handle(&self, a: &String, b: u32) -> (String, u32) {
+        (format!("{a}{}", self.0.len()), b + 1)
+    }
+    fn first(&self) -> Option<&String> {
+        self.0.first()
+    }
+}
+pub fn handler() -> Box<dyn Handler<String, u32, Out = (String, u32)>> {
+    Box::new(Shelf(vec![]))
+}
+pub fn run(handler: &dyn Handler<String, u32, Out = (String, u32)>, times: u32) -> u32 {
+    handler.handle(&"x".to_string(), times).1
+}
+
+pub fn starts_with(start: &str) -> impl Fn(&str) -> bool + '_ {
+    move |text| text.starts_with(start)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Deck {
+    pub cards: Vec<Card>,
+    pub top: Option<Card>,
+}

@@ -1,0 +1,10 @@
+use Rust.shapes.Solid
+use Rust.shapes.Spot
+
+let main () =
+  let flat = Spot.new 1.0 2.0
+  let solid = Solid.new 1.0 2.0 3.0
+  let deeper = solid.deeper 1.0
+  let small = Solid.new 1.0 2.0
+  let letters: Spot<char, 2> = Spot { at: ['a', 'b'] }
+  print "#{letters.size}"

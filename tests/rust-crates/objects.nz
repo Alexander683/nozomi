@@ -2,17 +2,20 @@ use Rust.shapes.boxed_dog
 use Rust.shapes.boxed_spider
 use Rust.shapes.dog
 use Rust.shapes.feed
+use Rust.shapes.handler
 use Rust.shapes.legs_of
+use Rust.shapes.loudest
 use Rust.shapes.maybe_dog
 use Rust.shapes.pen
+use Rust.shapes.run
 use Rust.shapes.sell
 use Rust.shapes.spider
 use Rust.shapes.sum_all
 use Rust.shapes.up_to
 use Rust.shapes.zoo
 
-/// Values that Rust only gives a trait for: `Box<dyn Animal>` and
-/// `impl Animal`.
+/// Values that Rust only gives a trait for: `Box<dyn Animal>`, `impl Animal`
+/// and `&dyn Animal`.
 let meals animal = animal.eat "bone" + animal.eat "ham"
 
 let main () =
@@ -47,3 +50,17 @@ let main () =
   print "#{up_to 4:?} #{sum_all [1, 2, 3]}"
   for n in up_to 2
     print "#{n}"
+
+  let guest = home.resident
+  let same = guest
+  print "#{guest.name} #{guest.legs} #{same} #{legs_of guest}"
+  let hungry = home.resident_mut
+  print "#{hungry.eat "ham"} #{hungry.eat "egg"}"
+  print "#{home.resident}"
+  if let Some found = loudest all then
+    print "#{found.name}"
+
+  let mut h = handler
+  h.keep "k"
+  h.keep "l"
+  print "#{h.handle "a" 4:?} #{h.kept} #{h.first:?} #{run h 7}"

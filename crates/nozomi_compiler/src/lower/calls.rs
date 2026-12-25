@@ -208,6 +208,7 @@ impl<'a> Lowerer<'a> {
                 self.variant(n, f, args, t, want, span)
             }
             ExprKind::Field(base, name) => {
+                let name = &self.t.versions.get(&f.span).unwrap_or(name).clone();
                 if let ExprKind::Name(tn) = &base.kind {
                     let of = self.t.asked.get(&base.span).cloned().map(|of| self.ty(&of));
                     if let Some(of) = of.clone().filter(|_| tn != "Self") {
@@ -326,7 +327,7 @@ impl<'a> Lowerer<'a> {
         span: &Span,
     ) -> Expr {
         if crate::rust_crates::is_foreign(def) {
-            return self.call_rust(def, of.map(|of| of.name), recv, args, hint, span);
+            return self.call_rust(def, of, recv, args, hint, span);
         }
         // Match arguments to parameters.
         let mut positional = args.iter().filter(|a| a.0.is_none()).map(|a| &a.1);

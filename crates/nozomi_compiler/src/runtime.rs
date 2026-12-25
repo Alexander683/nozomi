@@ -796,6 +796,8 @@ pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
     let count = items.len();
     items.try_into().unwrap_or_else(|_| trap(&format!("this Rust function takes {N} items, not {count}"), ""))
 }
+/// An item of a list inside a Rust value.
+pub fn rust_at_mut<'a, T>(v: &'a mut [T], i: usize, at: &str) -> &'a mut T { let i = index(i, v.len(), at); &mut v[i] }
 pub fn rust_range<T>(r: Range<T>) -> std::ops::Range<T> { r.start..r.end }
 pub fn range_from<T>(r: std::ops::Range<T>) -> Range<T> { Range { start: r.start, end: r.end } }
 pub fn rust_error(e: Error) -> Box<dyn std::error::Error + Send + Sync> { rust_text(e.0).into() }

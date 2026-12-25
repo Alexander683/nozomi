@@ -266,6 +266,13 @@ impl Linker {
         Some((generics, ty))
     }
 
+    /// The Rust type that `full` is another name for.
+    pub(super) fn rust_meaning(&mut self, full: &str) -> Option<Type> {
+        let (generics, mut ty) = self.meaning(full)?;
+        fill_in(&mut ty, &generics, &vec![Type::Infer; generics.len()]);
+        matches!(&ty, Type::Path { segments, .. } if segments[0].starts_with("Rust.")).then_some(ty)
+    }
+
     /// `type Row = Vector<u32>`: `Row.new` is `Vector.new`.
     pub(super) fn item_meaning(&mut self, full: String) -> String {
         match self.meaning(&full) {

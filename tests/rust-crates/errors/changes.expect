@@ -1,6 +1,6 @@
-9: error[unsupported]: `nozomi build` can't compile a name for the `&mut` of text or a list inside a Rust value yet
-10: error[unsupported]: `nozomi build` can't compile a call that returns a borrow of text or a list inside a Rust value yet
-11: error[type-mismatch]: the field `degrees` is missing
-13: error[not-mutable]: `kept` can't be changed
+10: error[unsupported]: `nozomi build` can't compile a function inside another one that uses a part of a Rust value yet
+11: error[unsupported]: `nozomi build` can't compile a call that returns a borrow of text or a list inside a Rust value yet
+12: error[type-mismatch]: the field `degrees` is missing
 14: error[not-mutable]: `kept` can't be changed
-15: error[private]: a `Rust.shapes.Secret` can't be made from its fields: this program can't use all of them
+15: error[not-mutable]: `kept` can't be changed
+16: error[private]: a `Rust.shapes.Secret` can't be made from its fields: this program can't use all of them

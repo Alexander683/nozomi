@@ -239,7 +239,8 @@ fn link_with(path: &str, source: &str, core: &[(&str, &str, &str)], with_example
     let tests = l.modules.iter().flat_map(|m| m.tests.iter().map(|t| Test { name: m.full(&t.name), ..t.clone() }));
     let mut tests: Vec<Test> = tests.collect();
     tests.sort_by_key(|t| t.span.start);
-    let file = File { items, interfaces, library, refused, unnamed, shapes, tests };
+    let aliased = std::mem::take(&mut l.aliased);
+    let file = File { items, interfaces, library, refused, unnamed, aliased, shapes, tests };
     Linked { file, sources: l.sources, errors: l.errors, names: l.names, crates: imported.crates, warnings: l.warnings }
 }
 
@@ -335,6 +336,8 @@ struct Linker {
     dyns: Vec<(String, Span)>,
     /// `type Row = Vector<u32>`, by the full name.
     aliases: HashMap<String, type_names::Alias>,
+    /// See `File`.
+    aliased: HashMap<Span, Type>,
     /// Those whose meaning is being looked up.
     inside_aliases: Vec<String>,
     /// The text of the methods that `distinct` types get.
@@ -1710,6 +1713,9 @@ impl Linker {
                         self.members.insert(name.to_string());
                         let ExprKind::Field(b, _) = &mut at.kind else { unreachable!() };
                         at = b;
+                    }
+                    if let Some(t) = self.rust_meaning(&full) {
+                        self.aliased.insert(at.span.clone(), t);
                     }
                     at.kind = ExprKind::Name(self.item_meaning(full));
                 }

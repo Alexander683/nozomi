@@ -66,10 +66,15 @@ impl<'a> Checker<'a> {
         if self.structs.get(tn).is_some_and(|s| s.fields.iter().any(|(f, _)| f == name)) {
             return self.field_type(&rt, name, span);
         }
-        if let Some(id) = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+        let found = if tn.starts_with("Rust.") {
+            self.rust_method(name, Some(&rt), tn, span)
+        } else {
+            let id = self.methods.get(tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id);
+            id.map(|id| (id, self.node_scheme_ty(id, span)))
+        };
+        if let Some((id, ft)) = found {
             self.private_method(tn, id, name, span);
             let def = self.node_def(id);
-            let ft = self.node_scheme_ty(id, span);
             let Ty::Fn(params, ret) = ft else { return Ty::Error };
             if def.receiver.is_none() {
                 self.error("type-mismatch", span, format!("`{name}` has no `self`: call it as `{tn}.{name}`"));
@@ -177,7 +182,21 @@ impl<'a> Checker<'a> {
         // What `Deref` leads to.
         let refused = self.refused.is_some_and(|r| r.contains_key(&format!("{tn}.{name}")));
         if let Some(target) = Some(&rt).filter(|_| foreign && !refused).and_then(|t| self.rust_target(t, span)) {
-            return self.member(&target, name, span);
+            let is_there = match &target {
+                Ty::Con(n, _) if n.starts_with("Rust.") => {
+                    self.has_method(n, name)
+                        || self.structs.get(n).is_some_and(|s| s.fields.iter().any(|f| f.0 == name))
+                }
+                _ => true,
+            };
+            if is_there || !self.has_method(tn, name) {
+                return self.member(&target, name, span);
+            }
+        }
+        if foreign && self.has_method(tn, name) {
+            let (s, kinds) = (self.show(&rt), self.kinds_with(tn, name));
+            self.error("type-mismatch", span, format!("a `{s}` has no `{name}`: Rust has it for {kinds}"));
+            return Ty::Error;
         }
         // A Rust iterator has the methods of the Vector of its items.
         if foreign && self.has_method(tn, "next") {
@@ -283,10 +302,20 @@ impl<'a> Checker<'a> {
         } else {
             tn.to_string()
         };
-        if let Some(id) = self.methods.get(&tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id) {
+        let found = if tn.starts_with("Rust.") {
+            let of = self.aliased.and_then(|a| a.get(base)).map(|t| self.conv_type(t, &HashMap::new(), base));
+            let found = self.rust_method(name, of.as_ref(), &tn, span);
+            if let (Some(_), Some(of)) = (&found, of) {
+                self.asked.insert(base.clone(), of);
+            }
+            found
+        } else {
+            let id = self.methods.get(&tn).and_then(|ms| ms.iter().find(|(m, _)| m == name)).map(|(_, id)| *id);
+            id.map(|id| (id, self.node_scheme_ty(id, span)))
+        };
+        if let Some((id, ft)) = found {
             self.private_method(&tn, id, name, span);
             let def = self.node_def(id);
-            let ft = self.node_scheme_ty(id, span);
             if def.params.is_empty() && def.receiver.is_none() {
                 return self.call(&ft, vec![], span);
             }

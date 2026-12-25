@@ -61,6 +61,11 @@ fn rust_word(name: &str) -> String {
         name.to_string()
     }
 }
+/// `dyn Handler<{0}>` with the types in it.
+fn filled(text: &str, args: &[String]) -> String {
+    let each = args.iter().enumerate();
+    each.fold(text.to_string(), |text, (i, t)| text.replace(&format!("{{{i}}}"), t))
+}
 const LIST: &str = "collect::<Vector<_>>()";
 const RUST_LIST: &str = "collect::<::std::vec::Vec<_>>()";
 
@@ -96,7 +101,7 @@ impl Printer<'_> {
             RustTy::Named(n, args) => {
                 let Some(t) = self.crates.types.get(n) else { return "_".into() };
                 if t.object.is_some() {
-                    return t.path.clone();
+                    return filled(&t.path, &all(args));
                 }
                 let mut inside = vec!["'_".to_string(); t.lifetimes];
                 inside.extend(all(args));
@@ -109,8 +114,9 @@ impl Printer<'_> {
     }
     /// `dyn ::shapes::Shape` for a box with one.
     fn object(&self, t: &RustTy) -> Option<String> {
-        let RustTy::Named(n, _) = t else { return None };
-        self.crates.types.get(n)?.object.clone()
+        let RustTy::Named(n, args) = t else { return None };
+        let args: Vec<String> = args.iter().map(|t| self.rust_ty(t)).collect();
+        Some(filled(self.crates.types.get(n)?.object.as_ref()?, &args))
     }
     /// A type as it starts a path or a pattern: `::regex::Regex`.
     pub(super) fn type_path(&self, t: &Ty) -> String {
@@ -138,7 +144,7 @@ impl Printer<'_> {
         let Ty::Named(n, _) = t else { return };
         let Some(info) = self.crates.types.get(n) else { return };
         // What is in a box is shown, and then so is the box.
-        let name = match &info.object {
+        let name = match self.object(&self.crates.inside(t)) {
             Some(object) => format!("{} + '_", object.trim_end_matches(" + '_")),
             None => self.ty(t),
         };
@@ -403,6 +409,7 @@ impl Printer<'_> {
     fn lend(&self, x: &str, t: &RustTy) -> String {
         let each = |t: &RustTy| self.lend("x", t);
         match t {
+            RustTy::Ref(_, t) if t.is_unboxed() => x.to_string(),
             RustTy::Ref(m, t) if t.is_object() => format!("&{}**{x}", if *m { "mut " } else { "" }),
             RustTy::Ref(false, t) => match &**t {
                 RustTy::Text(Text::Str) => format!("&**{x}"),
@@ -532,6 +539,26 @@ impl Printer<'_> {
             RustTy::Result(a, b) => format!("{x}.map(|x| {}).map_err(|x| {})", each(a), each(b)),
             RustTy::Tuple(ts) if ts.iter().all(|t| self.stays(t)) => x.to_string(),
             RustTy::Tuple(ts) => self.tuple(x, ts, |t, x| self.take(x, t)),
+            RustTy::Box(t) if matches!(**t, RustTy::Fn(..)) => self.take(x, t),
+            RustTy::Fn(ps, r) => {
+                let names: Vec<String> = (0..ps.len()).map(|i| format!("a{i}")).collect();
+                let given = |(x, t): (&String, &RustTy)| {
+                    if t.holds_borrow() {
+                        self.lend(x, t)
+                    } else {
+                        self.give(x, t)
+                    }
+                };
+                let args: Vec<String> = names.iter().zip(ps).map(given).collect();
+                let result = self.take(&format!("f({})", args.join(", ")), r);
+                let mut typed = String::new();
+                for (x, t) in names.iter().zip(ps) {
+                    let lent = if let RustTy::Ref(true, _) = t { "&mut " } else { "&" };
+                    let lent = if t.holds_borrow() { lent } else { "" };
+                    typed += &format!("{x}: {lent}{}, ", self.ty(&owned(t)));
+                }
+                format!("{{ let mut f = {x}; move |{typed}| {{ {result} }} }}")
+            }
             RustTy::Box(t) => self.take(&format!("(*{x})"), t),
             RustTy::Impl(t) => format!("(Box::new({x}) as {})", self.rust_ty(t)),
             RustTy::Range(_) => format!("nz::range_from({x})"),

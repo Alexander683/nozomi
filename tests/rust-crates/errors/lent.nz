@@ -1,8 +1,10 @@
+use Rust.shapes.Card
 use Rust.shapes.Token
 use Rust.shapes.Words
 use Rust.shapes.boxed_spider
 use Rust.shapes.first_token
 use Rust.shapes.spider
+use Rust.shapes.starts_with
 
 /// What Rust values borrow from.
 let words () =
@@ -25,6 +27,18 @@ let copied () =
   text.push_str "c"
   print "#{tags}"
 
+let returned () =
+  let mut start = "a"
+  let test = starts_with start
+  start.push_str "b"
+  print "#{test "abc"}"
+
+let part () =
+  let mut card = Card.default
+  let lines = &mut card.lines
+  print "#{card.lines.len}"
+  lines.push "a"
+
 let main () =
   let name = "ann"
   let ann = spider name
@@ -35,3 +49,5 @@ let main () =
   words
   token
   copied
+  returned
+  part
