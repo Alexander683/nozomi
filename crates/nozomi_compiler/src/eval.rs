@@ -8,6 +8,7 @@
 
 use crate::ast::*;
 use crate::builtins;
+use crate::builtins::steps::takes_steps;
 use crate::check::INTS;
 use crate::value::*;
 use crate::Whole;
@@ -60,6 +61,9 @@ pub struct Interp<'a> {
     /// What the function that just returned left in its receiver and its
     /// parameters, if it borrows any of them with `&mut`.
     lent: Lent<'a>,
+    /// The value of the next expression goes to something that takes its items
+    /// one by one, so the steps of a chain may stay steps.
+    wants_steps: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +115,7 @@ impl<'a> Interp<'a> {
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
             lent: Lent::default(),
+            wants_steps: false,
         }
     }
 
@@ -419,7 +424,10 @@ impl<'a> Interp<'a> {
                 self.assign(target, *op, rhs, env, span)
             }
             // `par for` may run its items in any order (D100), so in order is fine.
-            Stmt::For { pat, iter, body, span, .. } => self.exec_for(pat, iter, body, env, span),
+            Stmt::For { par, pat, iter, body, span } => {
+                self.wants_steps = !par;
+                self.exec_for(pat, iter, body, env, span)
+            }
             Stmt::While { cond, body, .. } => {
                 loop {
                     let c = self.eval(cond, env)?;
@@ -527,6 +535,13 @@ impl<'a> Interp<'a> {
                         break;
                     }
                     i += 1;
+                }
+            }
+            Value::Steps(steps) => {
+                while let Some(item) = steps.next(self)? {
+                    if !run(self, item, None)? {
+                        break;
+                    }
                 }
             }
             Value::Range(a, b) => {
@@ -826,6 +841,7 @@ impl<'a> Interp<'a> {
     // ------------------------------------------------------------- expressions
 
     pub fn eval(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, Value<'a>> {
+        let wants_steps = std::mem::take(&mut self.wants_steps);
         match &e.kind {
             ExprKind::Unit => Ok(Value::Unit),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
@@ -841,10 +857,15 @@ impl<'a> Interp<'a> {
             ExprKind::Name(n) => self.lookup_name(n, &e.span, env),
             ExprKind::Variant(name) => self.variant_value(name, &e.span),
             ExprKind::Field(base, name) => {
-                let b =
-                    if crate::check::changes_in_place(name) { self.entry(base, env)? } else { self.eval(base, env)? };
+                let b = if crate::check::changes_in_place(name) {
+                    self.entry(base, env)?
+                } else {
+                    self.wants_steps = takes_steps(name);
+                    self.eval(base, env)?
+                };
                 self.lent = Lent::default();
                 let r = self.member(&b, name, &e.span)?;
+                let r = if wants_steps { r } else { self.collected(r)? };
                 self.give_back(Some(base), &[], env)?;
                 Ok(r)
             }
@@ -858,17 +879,31 @@ impl<'a> Interp<'a> {
                     }
                 }
                 let callee = self.eval(f, env)?;
+                let is_zip = matches!(&callee, Value::Func(f) if matches!(&**f, Func::Builtin { name, .. } if name == "list.zip"));
                 let mut argv = Vec::with_capacity(args.len());
                 for a in args {
+                    self.wants_steps = is_zip;
                     let v = self.eval(&a.value, env)?.copied();
                     argv.push((a.label.clone(), v));
                 }
                 // `x.pow 2` has its type at `x.pow`.
                 let at = if self.int_ops.contains_key(&f.span) { &f.span } else { &e.span };
-                let r = self.apply(&callee, argv, at)?;
+                let r = self.apply_step(&callee, argv, at)?;
+                let r = if wants_steps { r } else { self.collected(r)? };
                 let receiver = if let ExprKind::Field(base, _) = &f.kind { Some(&**base) } else { None };
                 self.give_back(receiver, args, env)?;
                 Ok(r)
+            }
+            ExprKind::Binary(BinOp::Pipe, a, b) => {
+                let Some((it, name, body)) = section(b) else {
+                    return self.eval_binary(BinOp::Pipe, a, b, env, &e.span);
+                };
+                self.wants_steps = takes_steps(name);
+                let v = self.eval(a, env)?;
+                let scope = Scope::new(Some(env.clone()));
+                scope.define(it, Slot::own(v.copied()));
+                self.wants_steps = wants_steps;
+                self.eval(body, &scope)
             }
             ExprKind::Binary(op, a, b) => self.eval_binary(*op, a, b, env, &e.span),
             ExprKind::Unary(op, a) => {
@@ -1515,7 +1550,26 @@ impl<'a> Interp<'a> {
 
     // ------------------------------------------------------------- calls
 
+    /// A Vector of the items that the steps of a chain make.
+    fn collected(&mut self, v: Value<'a>) -> R<'a, Value<'a>> {
+        match v {
+            Value::Steps(steps) => Ok(Value::list(steps.collect(self)?)),
+            v => Ok(v),
+        }
+    }
+
     pub fn apply(
+        &mut self,
+        callee: &Value<'a>,
+        args: Vec<(Option<String>, Value<'a>)>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
+        let r = self.apply_step(callee, args, span)?;
+        self.collected(r)
+    }
+
+    /// The same, but a step such as `xs.map f` hasn't made its items yet.
+    fn apply_step(
         &mut self,
         callee: &Value<'a>,
         args: Vec<(Option<String>, Value<'a>)>,
@@ -1751,6 +1805,14 @@ impl<'a> Interp<'a> {
 
 fn ctor<'a>(name: &str, arity: usize) -> Value<'a> {
     Value::Func(Rc::new(Func::VariantCtor { ty: None, name: name.to_string(), arity }))
+}
+
+/// The name, the method and the call in the second half of `x |> .method args`.
+fn section(step: &Expr) -> Option<(&str, &str, &Expr)> {
+    let ExprKind::Closure { params, body, .. } = &step.kind else { return None };
+    let (_, name, _) = crate::lower::section(params, body)?;
+    let PatKind::Bind { name: it, .. } = &params[0].kind else { return None };
+    Some((it, name, body))
 }
 
 pub fn is_item(s: &Stmt) -> bool {

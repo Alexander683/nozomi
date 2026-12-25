@@ -5,7 +5,7 @@ use super::*;
 
 /// The `.name args` of `x |> .name args`, which the parser writes as a
 /// function of `_it`.
-fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a str, &'a [ast::Arg])> {
+pub(crate) fn section<'a>(params: &'a [APat], body: E<'a>) -> Option<(E<'a>, &'a str, &'a [ast::Arg])> {
     let [APat { kind: PatKind::Bind { name: it, .. }, .. }] = params else { return None };
     let (f, args): (E<'a>, &'a [ast::Arg]) = match &body.kind {
         ExprKind::Call(f, args) => (f, args),
@@ -154,7 +154,9 @@ impl<'a> Lowerer<'a> {
                     // `x |> .iter` on a Rust value: a name for `x` would end
                     // what the result borrows from too soon.
                     let x = self.arg(a, None);
-                    if let (true, Some((f, name, rest))) = (is_rust(x.ty.strip()), section(params, body)) {
+                    // And the steps of a chain have to follow each other.
+                    let is_new = !is_place(&x) && matches!(x.ty, Ty::Vector(_) | Ty::Range(_));
+                    if let (true, Some((f, name, rest))) = (is_new || is_rust(x.ty.strip()), section(params, body)) {
                         let rest = rest.iter().map(|a| (a.label.clone(), Arg::Ast(&a.value))).collect();
                         return self.member(x, name, f, rest, Some(t), body, want);
                     }

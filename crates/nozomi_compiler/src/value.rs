@@ -231,6 +231,9 @@ pub enum Value<'a> {
     List(Rc<RefCell<Vec<Value<'a>>>>),
     Map(Rc<RefCell<MapData<'a>>>),
     Range(i64, i64),
+    /// A Vector whose items are still to be made. Only the next step of a chain
+    /// gets to see it.
+    Steps(Rc<crate::builtins::steps::Steps<'a>>),
     /// `Atomic<T>`. The interpreter has one thread.
     Atomic(Rc<RefCell<Value<'a>>>),
     /// A raw pointer: some allocated slots, and which one. No slots is null.
@@ -418,6 +421,7 @@ impl<'a> Value<'a> {
             Value::List(_) => "Vector".into(),
             Value::Map(_) => "Map".into(),
             Value::Range(..) => "Range".into(),
+            Value::Steps(_) => "Vector".into(),
             Value::Atomic(_) => "Atomic".into(),
             Value::Ptr(..) => "raw pointer".into(),
             Value::Lanes(l) => l.ty.clone(),

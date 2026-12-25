@@ -1,0 +1,62 @@
+//! The steps of a chain take turns: each item goes through all of them before
+//! the next one starts (D264).
+
+let seen (step: &String) (n: i64) =
+  print "#{step}#{n}"
+  n
+
+let a (n: i64) = seen "a" n
+let b (n: i64) = seen "b" n
+let c (n: i64) = seen "c" n
+
+let is_even (n: i64) =
+  print "even #{n}?"
+  n % 2 == 0
+
+let of_words (words: &Vector<String>) (least: usize) =
+  words.filter (fun w -> w.len >= least) |> .map (fun w -> w.upper) |> .join "-"
+
+let main () =
+  let xs: Vector<i64> = [1, 2, 3, 4]
+  print "#{xs.map a |> .map b |> .sum}"
+
+  // Only as many as the last step asks for.
+  print "#{xs.map a |> .find is_even:?}"
+  print "#{xs.map a |> .first:?}"
+  print "#{xs.map a |> .take 2 |> .map b:?}"
+  print "#{(xs.map a).get 1:?}"
+  print "#{xs.map a |> .any (_ > 1)} #{xs.map a |> .all (_ < 2)}"
+
+  // These need all of them.
+  print "#{xs.map a |> .last:?}"
+  print "#{(xs.filter is_even).len}"
+  print "#{xs.map a |> .skip 3 |> .count}"
+  print "#{xs.map a |> .max:?}"
+
+  // A name for a step makes it a Vector.
+  let evens = xs.filter is_even
+  print "#{evens.map b |> .sum} of #{evens:?}"
+
+  for x in xs.map a
+    break if x == 3
+    print "loop #{x}"
+  for (i, x) in xs.filter is_even |> .enumerate
+    print "#{i}: #{x}"
+
+  let short: Vector<i64> = [10, 20]
+  print "#{xs.map a |> .zip (short.map c):?}"
+  print "#{short.map c |> .zip (xs.map a) |> .count}"
+
+  let up: Range<i64> = 0..1000000000000
+  print "#{up.map (_ * 3) |> .filter (_ % 7 == 1) |> .take 3:?}"
+
+  let words = ["one", "three", "of", "seven"]
+  print (of_words words 3)
+  let mut total: usize = 0
+  let count (w: &String) =
+    total += w.len
+    w.len
+  let longest: usize = words.map count |> .fold 0 (fun (best: usize) n -> best.max n)
+  print "#{longest} #{total}"
+  print "#{"b a c".words |> .filter (fun w -> w != "a") |> .map (fun w -> "<#{w}>") |> .join ""}"
+  print "#{words.filter (fun w -> w.len > 2) |> .take_while (fun w -> w.len > 3) |> .len}"

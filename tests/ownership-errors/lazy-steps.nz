@@ -1,0 +1,32 @@
+let twice () =
+  let xs: Vector<i64> = [1, 2, 3]
+  let mut n: i64 = 0
+  let add (x: i64) =
+    n += x
+    x
+  print "#{xs.map (fun x -> add x) |> .filter (fun x -> x > n) |> .sum}"
+
+let grows () =
+  let mut xs: Vector<i64> = [1, 2, 3]
+  let more (x: i64) =
+    xs.push x
+    x
+  print "#{xs.filter (fun x -> x > 1) |> .map more |> .sum}"
+
+let grows_in_loop () =
+  let mut xs: Vector<i64> = [1, 2, 3]
+  for x in xs.map (fun x -> x * 2)
+    xs.push x
+
+let named () =
+  let mut xs: Vector<i64> = [1, 2, 3]
+  let twice = xs.map (fun x -> x * 2)
+  for x in twice
+    xs.push x
+  print "#{xs:?}"
+
+let main () =
+  twice
+  grows
+  grows_in_loop
+  named

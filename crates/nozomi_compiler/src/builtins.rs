@@ -15,8 +15,10 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::rc::Rc;
+use steps::Steps;
 
 pub mod lanes;
+pub mod steps;
 
 pub type Span = std::ops::Range<usize>;
 
@@ -158,6 +160,7 @@ pub fn debug(v: &Value) -> String {
                 .join(", ")
         ),
         Value::Range(a, b) => format!("{a}..{b}"),
+        Value::Steps(_) => "a chain".into(),
         Value::Atomic(a) => format!("Atomic {}", debug(&a.borrow())),
         Value::Ptr(..) => "*mut".into(),
         Value::Lanes(l) => format!("[{}]", l.items.iter().map(debug).collect::<Vec<_>>().join(", ")),
@@ -538,7 +541,7 @@ const ZERO_ARG: &[&str] = &[
 fn kind_prefix(v: &Value) -> &'static str {
     match v {
         Value::Str(_) => "str",
-        Value::List(_) => "list",
+        Value::List(_) | Value::Steps(_) => "list",
         Value::Map(_) => "map",
         Value::Int(_) | Value::Large(_) => "int",
         Value::Float(_) | Value::Single(_) => "float",
@@ -956,8 +959,11 @@ pub fn call<'a>(
         }
         "Vector.with_capacity" => Ok(Value::list(vec![])),
         "list.collect" | "list.iter" => Ok(r),
-        "list.len" | "list.count" => Ok(Value::Int(items_of(&r, span)?.len() as i64)),
-        "range.len" | "range.count" => Ok(Value::Int(items_of(&r, span)?.len() as i64)),
+        "list.len" => match &r {
+            Value::List(l) => Ok(Value::Int(l.borrow().len() as i64)),
+            _ => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
+        },
+        "list.count" | "range.len" | "range.count" => Ok(Value::Int(Steps::of(&r, span)?.collect(it)?.len() as i64)),
         "list.is_empty" => Ok(Value::Bool(items_of(&r, span)?.is_empty())),
         "list.push" => {
             let Value::List(l) = &r else { unreachable!() };
@@ -969,12 +975,26 @@ pub fn call<'a>(
             let v = l.borrow_mut().pop();
             Ok(Value::option(v))
         }
-        "list.first" => Ok(Value::option(items_of(&r, span)?.first().cloned())),
-        "list.last" => Ok(Value::option(items_of(&r, span)?.last().cloned())),
+        "list.first" => Ok(Value::option(match &r {
+            Value::List(l) => l.borrow().first().cloned(),
+            _ => Steps::of(&r, span)?.next(it)?,
+        })),
+        "list.last" => Ok(Value::option(match &r {
+            Value::List(l) => l.borrow().last().cloned(),
+            _ => Steps::of(&r, span)?.collect(it)?.pop(),
+        })),
         "list.get" => {
-            let items = items_of(&r, span)?;
             let i = as_int(&a(0)?, span)?;
-            Ok(Value::option(if i >= 0 { items.get(i as usize).cloned() } else { None }))
+            if let Value::List(l) = &r {
+                return Ok(Value::option(l.borrow().get(i as usize).cloned()));
+            }
+            let items = Steps::of(&r, span)?;
+            for _ in 0..i {
+                if items.next(it)?.is_none() {
+                    return Ok(Value::none());
+                }
+            }
+            Ok(Value::option(items.next(it)?))
         }
         "list.contains" => {
             let x = a(0)?;
@@ -1045,28 +1065,26 @@ pub fn call<'a>(
             *l.borrow_mut() = items;
             Ok(Value::Unit)
         }
-        "list.enumerate" | "range.enumerate" => Ok(Value::list(
-            items_of(&r, span)?
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| Value::tuple(vec![Value::Int(i as i64), v]))
-                .collect(),
-        )),
+        "list.map" | "range.map" | "list.filter" | "range.filter" | "list.enumerate" | "range.enumerate"
+        | "list.zip" | "list.take" | "list.skip" => {
+            let step = name.split_once('.').expect("the type stands before the dot").1;
+            Steps::add(Steps::of(&r, span)?, step, || a(0), span)
+        }
         "list.sum" | "range.sum" => {
-            let items = items_of(&r, span)?;
+            let items = Steps::of(&r, span)?;
             let mut acc = match it.int_ops.contains_key(span) {
                 true => Value::Int(0),
                 false => Value::float(0.0, it.singles.contains(span)),
             };
-            for x in items {
+            while let Some(x) = items.next(it)? {
                 acc = binop(it, BinOp::Add, acc, x, span)?;
             }
             Ok(acc)
         }
         "list.max" | "list.min" => {
-            let items = items_of(&r, span)?;
+            let items = Steps::of(&r, span)?;
             let mut best: Option<Value> = None;
-            for x in items {
+            while let Some(x) = items.next(it)? {
                 best = Some(match best {
                     None => x,
                     Some(b) => {
@@ -1082,28 +1100,11 @@ pub fn call<'a>(
             }
             Ok(Value::option(best))
         }
-        "list.map" | "range.map" => {
-            let f = a(0)?;
-            let mut out = Vec::new();
-            for x in items_of(&r, span)? {
-                out.push(it.apply(&f, vec![(None, x)], span)?);
-            }
-            Ok(Value::list(out))
-        }
-        "list.filter" | "range.filter" => {
-            let f = a(0)?;
-            let mut out = Vec::new();
-            for x in items_of(&r, span)? {
-                if let Value::Bool(true) = it.apply(&f, vec![(None, x.clone())], span)? {
-                    out.push(x);
-                }
-            }
-            Ok(Value::list(out))
-        }
         "list.fold" | "range.fold" => {
             let mut acc = a(0)?;
             let f = a(1)?;
-            for x in items_of(&r, span)? {
+            let items = Steps::of(&r, span)?;
+            while let Some(x) = items.next(it)? {
                 acc = it.apply(&f, vec![(None, acc), (None, x)], span)?;
             }
             Ok(acc)
@@ -1111,7 +1112,8 @@ pub fn call<'a>(
         "list.any" | "list.all" => {
             let f = a(0)?;
             let want_any = name == "list.any";
-            for x in items_of(&r, span)? {
+            let items = Steps::of(&r, span)?;
+            while let Some(x) = items.next(it)? {
                 let Value::Bool(b) = it.apply(&f, vec![(None, x)], span)? else {
                     return err(span, "the function must return a bool");
                 };
@@ -1123,7 +1125,8 @@ pub fn call<'a>(
         }
         "list.find" => {
             let f = a(0)?;
-            for x in items_of(&r, span)? {
+            let items = Steps::of(&r, span)?;
+            while let Some(x) = items.next(it)? {
                 if let Value::Bool(true) = it.apply(&f, vec![(None, x.clone())], span)? {
                     return Ok(Value::some(x));
                 }
@@ -1133,28 +1136,17 @@ pub fn call<'a>(
         "list.join" => {
             let sep = as_str(&a(0)?, span)?;
             let mut texts = Vec::new();
-            for item in items_of(&r, span)? {
+            let items = Steps::of(&r, span)?;
+            while let Some(item) = items.next(it)? {
                 texts.push(display(&it.displayed(item, span)?));
             }
             Ok(Value::str(texts.join(&sep)))
-        }
-        "list.zip" => {
-            let other = items_of(&a(0)?, span)?;
-            Ok(Value::list(items_of(&r, span)?.into_iter().zip(other).map(|(x, y)| Value::tuple(vec![x, y])).collect()))
         }
         "list.extend" => {
             let Value::List(l) = &r else { unreachable!() };
             let more = items_of(&a(0)?, span)?;
             l.borrow_mut().extend(more);
             Ok(Value::Unit)
-        }
-        "list.take" => {
-            let n = as_int(&a(0)?, span)?.max(0) as usize;
-            Ok(Value::list(items_of(&r, span)?.into_iter().take(n).collect()))
-        }
-        "list.skip" => {
-            let n = as_int(&a(0)?, span)?.max(0) as usize;
-            Ok(Value::list(items_of(&r, span)?.into_iter().skip(n).collect()))
         }
 
         // ---- maps

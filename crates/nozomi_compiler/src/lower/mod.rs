@@ -13,6 +13,7 @@
 
 mod borrows;
 mod calls;
+pub(crate) use calls::section;
 mod dyn_values;
 mod expressions;
 mod functions;

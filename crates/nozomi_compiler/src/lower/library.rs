@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The items of a step such as `.map f`, one by one: it does nothing until
+/// something asks for them. `items.collect` around it makes the Vector (D264).
+fn step(name: &'static str, xs: Vec<Expr>, item: Ty, span: &Span) -> Expr {
+    let ty = vector(item);
+    let items = ex(Kind::Std(name, xs), ty.clone(), span);
+    ex(Kind::Std("items.collect", vec![items]), ty, span)
+}
+/// What `items.collect` is about to collect. Other values stay as they are.
+pub(super) fn lazy(e: Expr) -> Expr {
+    match e.kind {
+        Kind::Std("items.collect", mut xs) => xs.remove(0),
+        _ => e,
+    }
+}
+fn is_lazy(e: &Expr) -> bool {
+    matches!(&e.kind, Kind::Std(name, _) if name.starts_with("steps."))
+}
+
 impl<'a> Lowerer<'a> {
     /// A method the Rust stand-ins provide. `ty` is the result type the
     /// checker found.
@@ -11,6 +29,10 @@ impl<'a> Lowerer<'a> {
         let usize_ = Ty::Int("usize");
         let std = |n: &'static str, xs: Vec<Expr>, ty: Ty| ex(Kind::Std(n, xs), ty, span);
         if matches!(name, "clone" | "share") {
+            // A `T` that is a borrow: its copy borrows the same value.
+            if matches!(ty, Ty::Ref(_)) {
+                return self.own_as(recv, &ty);
+            }
             if !self.cloneable(&base, &mut HashSet::new()) {
                 let e = self.error("missing-impl", span, "this can't be copied");
                 e.help = Some("it holds a value of a Rust type that has no `Clone`".into());
@@ -279,6 +301,9 @@ impl<'a> Lowerer<'a> {
             "len" | "count" if Self::one_by_one(&recv).is_some() => {
                 return std("items.count", vec![Self::one_by_one(&recv).unwrap()], ty);
             }
+            "len" | "count" if matches!(recv.kind, Kind::Std("items.collect", _)) => {
+                return std("items.count", vec![lazy(recv)], ty);
+            }
             "len" | "count" | "is_empty" if !range => {
                 let r = self.borrow(recv);
                 return self.core_vector(if name == "is_empty" { name } else { "len" }, vec![r], ty, span);
@@ -354,8 +379,7 @@ impl<'a> Lowerer<'a> {
         // elements of a temporary, or borrows. A function that returns part of
         // its own Vector gives those elements away.
         let is_given_away = match (&recv.kind, &recv.ty) {
-            // `_it` is what stands before a `|>`: nothing else can use it.
-            (Kind::Local(n), Ty::Vector(_)) => self.last_steps.contains(span) || n.starts_with("_it_"),
+            (Kind::Local(_), Ty::Vector(_)) => self.last_steps.contains(span),
             _ => false,
         };
         if is_given_away && matches!(name, "take" | "skip" | "filter") && !self.is_copy(&t) {
@@ -380,23 +404,24 @@ impl<'a> Lowerer<'a> {
             "len" | "count" => std("items.count", vec![items], ty),
             "sum" => std("items.sum", vec![items], elem.strip().clone()),
             "max" | "min" => std(if name == "max" { "items.max" } else { "items.min" }, vec![items], option(elem)),
-            "first" | "last" => {
-                std(if name == "first" { "items.first" } else { "items.last" }, vec![items], option(elem))
-            }
+            "first" => std("items.first", vec![items], option(elem)),
+            "last" => std(if is_lazy(&items) { "steps.last" } else { "items.last" }, vec![items], option(elem)),
             "get" => {
                 let i = self.arg_as(&a(0), &usize_);
                 std("items.get", vec![items, i], option(elem))
             }
-            "enumerate" => std("items.enumerate", vec![items], vector(Ty::Tuple(vec![usize_, elem]))),
+            "enumerate" => step("steps.enumerate", vec![items], Ty::Tuple(vec![usize_, elem]), span),
             "take" | "skip" => {
                 let n = self.arg_as(&a(0), &usize_);
-                std(if name == "take" { "items.take" } else { "items.skip" }, vec![items, n], vector(elem))
+                step(if name == "take" { "steps.take" } else { "steps.skip" }, vec![items, n], elem, span)
             }
             "zip" => {
                 let o = self.arg(&a(0), None);
                 let (Ty::Vector(u) | Ty::Range(u)) = o.ty.strip().clone() else { return self.no_std(name, span) };
                 let (other, oe) = self.items(o, &u);
-                std("items.zip", vec![items, other], vector(Ty::Tuple(vec![elem, oe])))
+                let in_turn = is_lazy(&items) || is_lazy(&other);
+                let name = if in_turn { "steps.zip_in_turn" } else { "steps.zip" };
+                step(name, vec![items, other], Ty::Tuple(vec![elem, oe]), span)
             }
             "join" => {
                 let sep = self.arg_as(&a(0), &Ty::Str.by_ref());
@@ -407,24 +432,22 @@ impl<'a> Lowerer<'a> {
                 let text = self.shown_by(fmt, ex(Kind::Local(item.clone()), elem.clone(), span));
                 let to_text = Ty::Fn(vec![elem.clone()], bx(text.ty.clone()));
                 let f = ex(Kind::Closure { params: vec![(item, elem)], body: bx(text), moves: false }, to_text, span);
-                let texts = std("items.map", vec![items, f], vector(Ty::Str));
-                let (texts, _) = self.items(texts, &Ty::Str);
+                let texts = lazy(step("steps.map", vec![items, f], Ty::Str, span));
                 std("items.join", vec![texts, sep], Ty::Str)
             }
             "map" => {
                 let Ty::Vector(u) = &ty else { return self.no_std(name, span) };
                 let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], u.clone())));
-                std("items.map", vec![items, f], ty)
+                step("steps.map", vec![items, f], (**u).clone(), span)
             }
             "filter" | "find" => {
                 let f = self.arg(&a(0), Some(&Ty::Fn(vec![looked_at], bx(Ty::Bool))));
-                let n = match (name, copy) {
-                    ("filter", true) => "items.filter_copied",
-                    ("filter", false) => "items.filter",
-                    (_, true) => "items.find_copied",
-                    _ => "items.find",
-                };
-                std(n, vec![items, f], if name == "filter" { vector(elem) } else { option(elem) })
+                match (name, copy) {
+                    ("filter", true) => step("steps.filter_copied", vec![items, f], elem, span),
+                    ("filter", false) => step("steps.filter", vec![items, f], elem, span),
+                    (_, true) => std("items.find_copied", vec![items, f], option(elem)),
+                    _ => std("items.find", vec![items, f], option(elem)),
+                }
             }
             "any" | "all" => {
                 let f = self.arg(&a(0), Some(&Ty::Fn(vec![elem], bx(Ty::Bool))));
@@ -463,6 +486,10 @@ impl<'a> Lowerer<'a> {
             let ty = recv.ty.strip().clone();
             let r = self.own_as(recv, &ty);
             return (ex(Kind::Std("items.range", vec![r]), vector(t.clone()), &span), t.clone());
+        }
+        let recv = lazy(recv);
+        if is_lazy(&recv) {
+            return (recv, t.clone());
         }
         let owned = !is_place(&recv) && matches!(recv.ty, Ty::Vector(_));
         if let Some(each) = Self::one_by_one(&recv).filter(|_| self.is_copy(t)) {
