@@ -126,14 +126,14 @@ impl<'a> Layout<'a> {
     /// and drop out; a multi-line token keeps the lines it spans together.
     fn group_lines(&self) -> Vec<Line> {
         let mut lines: Vec<Line> = Vec::new();
+        let mut last_line = 0;
         for (index, token) in self.lexed.tokens.iter().enumerate() {
             let index = index as u32;
             match lines.last_mut() {
-                Some(line) if token.line == self.lexed.tokens[line.first as usize].line => {
-                    line.end = index + 1;
-                }
+                Some(line) if token.line == last_line => line.end = index + 1,
                 _ => lines.push(Line { first: index, end: index + 1, indent: self.lexed.line_indent(token) }),
             }
+            last_line = self.lexed.last_line(token);
         }
         lines
     }

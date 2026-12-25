@@ -302,6 +302,12 @@ pub struct Lexed {
 impl Lexed {
     /// The 0-based indentation column of the line `token` starts. A block
     /// comment before the token counts as part of the line.
+    /// The line a token ends on: a text can span several.
+    pub fn last_line(&self, token: &Token) -> u32 {
+        let breaks = if token.multiline { token.text(&self.source).matches('\n').count() } else { 0 };
+        token.line + breaks as u32
+    }
+
     pub fn line_indent(&self, token: &Token) -> u32 {
         let line_start = self.lines[(token.line - 1) as usize];
         let before = &self.source[line_start..token.range.start];
@@ -500,11 +506,18 @@ impl<'a> Lexer<'a> {
     /// `r"…"`: nothing in it has a meaning, and the next quote ends it.
     fn lex_raw_string(&mut self, start: usize) {
         let end = self.source[self.pos + 1..].find('"');
-        self.pos = end.map_or(self.source.len(), |end| self.pos + 1 + end + 1);
+        self.skip_to(end.map_or(self.source.len(), |end| self.pos + 1 + end + 1));
         if end.is_none() {
             self.error(start, "unterminated string");
         }
         self.push_token(TokenKind::Literal, start);
+    }
+
+    /// Goes on to `end`, and counts the lines on the way.
+    fn skip_to(&mut self, end: usize) {
+        while self.pos < end {
+            self.bump();
+        }
     }
 
     /// `"""…"""` isn't Nozomi, but Python, Swift and Java have it.
@@ -512,7 +525,7 @@ impl<'a> Lexer<'a> {
         self.pos += 3;
         self.error(start, "text has one `\"` on each side, also when it spans several lines");
         let end = self.source[self.pos..].find("\"\"\"");
-        self.pos = end.map_or(self.source.len(), |end| self.pos + end + 3);
+        self.skip_to(end.map_or(self.source.len(), |end| self.pos + end + 3));
         self.push_token(TokenKind::Literal, start);
     }
 
@@ -877,6 +890,15 @@ mod tests {
         assert_lossless(&lexed);
         assert!(lexed.tokens[0].multiline);
         assert_eq!(lexed.tokens.len(), 2);
+    }
+
+    #[test]
+    fn lines_are_counted_in_every_text() {
+        for text in ["\"a\nb\"", "r\"a\nb\"", "\"#{f\n x}\"", "\"\"\"a\nb\"\"\""] {
+            let lexed = lex(&format!("{text} x\ny"));
+            let lines: Vec<u32> = lexed.tokens.iter().map(|t| t.line).collect();
+            assert_eq!(lines, [1, 2, 3], "{text}");
+        }
     }
 
     #[test]

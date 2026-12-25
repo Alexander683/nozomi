@@ -79,11 +79,8 @@ pub(super) fn discard_spelling(source: &str) -> String {
 /// rewrite would eat it). The rewrite is idempotent: the result holds no
 /// `fun … -> match …` or `fun a b -> a <op> b` closure.
 ///
-/// DESIGN-Q: no doc example spells `move function` / `async function`, so
-/// the inner closure of a `move fun` / `async fun` rewrites anyway.
-/// DESIGN-Q: a swapped pair (`fun a b -> b - a`) keeps its spelling —
-/// `(−)` takes its arguments in order — but the docs' "only applies an
-/// operator" could mean it too.
+/// A `move fun` or `async fun` can become a `function` too, but not an operator:
+/// `move (+)` isn't Nozomi.
 pub(super) fn closure_canonicalization(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -204,6 +201,10 @@ pub(super) fn closure_canonicalization(source: &str) -> String {
         }
 
         // D185: `(op)`.
+        let before = source[..tree.node(id).range.start].trim_end();
+        if before.ends_with("move") || before.ends_with("async") {
+            continue;
+        }
         if params.len() == 2 && body.len() == 2 {
             // Each parameter is one identifier token.
             let single_ident = |p: u32| -> bool {
@@ -484,15 +485,16 @@ pub(super) fn wrapping_op_removal(source: &str) -> String {
 /// parenthesised target keep their `*`, and a `*` that prefixes an
 /// expression (`let y = *x`) is never touched: `*` remains for reads.
 ///
-/// The machine rewrite says "on a binding", but the formatter cannot see
-/// types, and a raw-pointer write cannot be told apart from a `&mut`-bound
-/// place syntactically, so every single-identifier `*x = …` target is
-/// rewritten. No doc or fixture writes through a raw pointer yet.
-/// // DESIGN-Q: should a raw-pointer write (`*ptr = 0`) keep its `*`?
+/// A write through a raw pointer keeps its `*` (D276). The formatter cannot
+/// see types, but such a write is always inside `unsafe`, so every `*x = …`
+/// there stays.
 pub(super) fn deref_assign_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
     let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+
+    let is_unsafe = |kind| kind == NodeKind::Unsafe;
+    let unsafe_parts: Vec<_> = tree.nodes.iter().filter(|n| is_unsafe(n.kind)).map(|n| n.range.clone()).collect();
 
     // Walk with parents; an `AssignStmt`'s left-hand side is the sibling
     // Prefix in front of it (`statement` parses the expression first, then
@@ -506,6 +508,10 @@ pub(super) fn deref_assign_removal(source: &str) -> String {
         // The AssignStmt's left-hand side is a sibling in its parent's
         // children, so the walk needs the parent, not the node's children.
         if tree.node(id).kind != NodeKind::AssignStmt || parent == u32::MAX {
+            continue;
+        }
+        let start = tree.node(id).range.start;
+        if unsafe_parts.iter().any(|part| part.contains(&start)) {
             continue;
         }
         // The non-trivia sibling just before the AssignStmt.
@@ -670,18 +676,16 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 ///   with an ASCII letter (`String`, `u32`): a generics annotation
 ///   (`Vector<u32>` — a `Generics` node), an optional annotation
 ///   (`String?` — two tokens) and no annotation at all keep their spelling
-///   (DESIGN-Q below).
+///   (see below).
 /// - the operand→dot gap and the `into`→`()` gap must be whitespace on one
 ///   line, and the `()` must hold only whitespace trivia: a comment keeps
 ///   the author's spelling (the rewrite would eat it).
 /// - `.try_from()` is not in the machine list: the docs spell no
 ///   non-canonical form for it, so nothing rewrites it here.
 ///
-/// DESIGN-Q: does a `.into()` whose target is not the binding's annotation
-/// keep its spelling? The formatter cannot see inference (`let x =
-/// y.into()`) or a parameter type from the `.nzi` (`push (z.into ())`), so
-/// every other `.into()` keeps its spelling; the D256 syntactic-guard
-/// precedent is the basis.
+/// Every other `.into()` keeps its spelling: the formatter cannot see
+/// inference (`let x = y.into()`) or the type of a parameter
+/// (`push (z.into ())`).
 pub(super) fn into_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -984,10 +988,8 @@ pub(super) fn variant_path_removal(source: &str) -> String {
 /// `()`, or a non-whitespace gap between the member and its `()`; and a
 /// parameter type from the `.nzi` (`push (z.clone ())`) — D44's dependency.
 ///
-/// DESIGN-Q: does a `.clone()` on a field or chain whose element type is an
-/// `Rc`/`Arc` keep its spelling? The formatter cannot see the type of
-/// `self.texture`, so only single-name receivers bound to an `Rc`/`Arc` in
-/// this file are rewritten (the D256 syntactic-guard precedent).
+/// A `.clone()` on a field or a chain keeps its spelling: the formatter cannot
+/// see the type of `self.texture`.
 pub(super) fn rc_clone_removal(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;

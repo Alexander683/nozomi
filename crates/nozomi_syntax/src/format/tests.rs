@@ -93,8 +93,7 @@ fn wide_statement_ifs_break_after_then() {
 }
 
 /// A run of consecutive blank lines collapses to one. The docs hand
-/// blank lines to the formatter but no example spells the rule (a
-/// DESIGN-Q in `blank_lines`); every fixture uses at most one blank
+/// blank lines to the formatter but no example spells the rule; every fixture uses at most one blank
 /// line, so they all format to themselves under it.
 #[test]
 fn blank_line_runs_collapse_to_one() {
@@ -226,8 +225,8 @@ fn deref_assign_becomes_plain() {
     let read = "let y = *x\n";
     assert_eq!(format(read), read);
 
-    // A bare `*` on a raw pointer is rewritten like any binding (the
-    // formatter cannot see types — see the DESIGN-Q above).
+    // The formatter cannot see types, so outside `unsafe` a raw pointer looks
+    // like any binding.
     let ptr = "*ptr = 0\n";
     let canonical = "ptr = 0\n";
     assert_eq!(format(ptr), canonical);
@@ -1159,7 +1158,7 @@ fn optional_types_become_question_marks() {
     assert_eq!(format(alias), alias);
 
     // Kept: `::` before `Option` is a path segment (`std::Option<User>`
-    // keeps its path — DESIGN-Q).
+    // keeps its path).
     let path = "let j: std.Option<User> = None\n";
     assert_eq!(format(path), path);
 
@@ -1553,7 +1552,7 @@ fn rc_clones_become_shares() {
     assert_eq!(format(kept), kept); // stable
 
     // Kept: a receiver chain or field — the formatter cannot see the
-    // field's type (DESIGN-Q).
+    // field's type.
     let chain = "let texture: Arc<Texture> = load ()\nlet r = self.texture.clone\n";
     assert_eq!(format(chain), chain);
 
@@ -1673,4 +1672,35 @@ fn a_dyn_keeps_its_borrow() {
     assert_eq!(format(source), source);
     let bad = "show(dyn &rect)\nshow (dyn &cart.items) (area &rect)\n";
     assert_eq!(format(bad), "show (dyn &rect)\nshow (dyn &cart.items) (area rect)\n");
+}
+
+/// A text over several lines moves with its block, and keeps what it says.
+#[test]
+fn texts_keep_their_lines() {
+    let source =
+        "\n\nlet main () =\n    let t = \"\n        one\n\n\n          two\n        \" |> .upper\n    print t\n\n\n";
+    let canonical = "let main () =\n  let t = \"\n      one\n\n\n        two\n      \" |> .upper\n  print t\n";
+    assert_eq!(format(source), canonical);
+    assert_eq!(format(canonical), canonical);
+
+    // Its lines can't move further left than the first column.
+    let left = "let main () =\n    print \"a\n b\n  c\"\n";
+    let canonical = "let main () =\n  print \"a\nb\n c\"\n";
+    assert_eq!(format(left), canonical);
+    assert_eq!(format(canonical), canonical);
+}
+
+/// D276: `*` stays for a write through a raw pointer, which needs `unsafe`.
+#[test]
+fn a_write_through_a_pointer_keeps_its_star() {
+    let source = "let f (p: *mut u32) =\n  // SAFETY: a test.\n  unsafe\n    *p = 0\n    *p += 1\n";
+    assert_eq!(format(source), source);
+}
+
+/// D185: only a plain closure can become an operator.
+#[test]
+fn a_move_closure_stays_a_closure() {
+    let source = "let f x = g (move fun a b -> a + b)\n";
+    assert_eq!(format(source), source);
+    assert_eq!(format("let f x = g (fun a b -> a + b)\n"), "let f x = g (+)\n");
 }

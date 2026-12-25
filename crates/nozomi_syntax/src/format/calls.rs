@@ -110,11 +110,7 @@ pub(super) fn call_borrow_removal(source: &str) -> String {
 /// formatter cannot see which values are payloads (the D256 precedent:
 /// the rule is syntactic). A comment or a line break in the gap between
 /// `new` and the argument keeps the author's spelling (the rewrite would
-/// eat it). // DESIGN-Q: once the file declares a recursive enum, does a
-/// `Box::new` around a value that is *not* a payload (a std `Box` for
-/// another type) keep its spelling? The formatter cannot see types, so
-/// this pass removes every `Box::new` in the file; the D256 precedent (a
-/// syntactic guard) is the basis.
+/// eat it).
 /// The pass runs after `call_parens` (so a touching
 /// `Box::new(x)` is already the juxtaposed `Box::new x`) and after
 /// `call_borrow_removal` (so `Box::new &x` is already `Box::new x`),

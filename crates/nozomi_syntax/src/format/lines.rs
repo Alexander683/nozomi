@@ -18,6 +18,9 @@ pub(super) fn indentation(source: &str) -> String {
     let mut shift = 0;
     let mut head: Option<u32> = None;
     let mut last_token = None;
+    // How far the lines inside a text move, which is as far as the line it
+    // starts on: only the indentation they share isn't part of the text.
+    let mut in_text: Vec<Option<i64>> = vec![None; lexed.lines.len()];
     for event in &layouted.events {
         match event.kind {
             EventKind::Indent => {
@@ -47,6 +50,7 @@ pub(super) fn indentation(source: &str) -> String {
             EventKind::Token => {
                 let token = &lexed.tokens[event.token as usize];
                 let line = token.line as usize - 1;
+                let end = lexed.last_line(token) as usize - 1;
                 if last_line != Some(line) && line < columns.len() {
                     let old = lexed.line_indent(token);
                     // `.sum` and `)` go on with the line that opened the
@@ -68,8 +72,14 @@ pub(super) fn indentation(source: &str) -> String {
                         columns[line] = Some(old + shift);
                     }
                 }
+                if end > line {
+                    let old = lexed.line_indent(token) as i64;
+                    let moved = in_text[line].unwrap_or(columns[line].map_or(0, |new| new as i64 - old));
+                    let shared = shared_indent(token.text(source)) as i64;
+                    in_text[line + 1..=end].fill(Some(moved.max(-shared)));
+                }
                 boundary = false;
-                last_line = Some(line);
+                last_line = Some(end);
                 last_token = Some(event.token);
             }
         }
@@ -80,6 +90,15 @@ pub(super) fn indentation(source: &str) -> String {
         if index > 0 {
             out.push('\n');
         }
+        if let Some(moved) = in_text.get(index).copied().flatten() {
+            let text = line.trim_start_matches(' ');
+            let column = (line.len() - text.len()) as i64 + moved;
+            if !line.is_empty() {
+                out.push_str(&" ".repeat(column.max(0) as usize));
+            }
+            out.push_str(text);
+            continue;
+        }
         match columns.get(index).copied().flatten() {
             Some(column) => {
                 out.push_str(&" ".repeat(column as usize));
@@ -89,6 +108,12 @@ pub(super) fn indentation(source: &str) -> String {
         }
     }
     out
+}
+
+/// The indentation that the lines of a text share, without its first line.
+fn shared_indent(text: &str) -> usize {
+    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    text.split('\n').skip(1).filter(|line| !line.trim_end().is_empty()).map(indent).min().unwrap_or(0)
 }
 
 /// The 1-based line a byte offset starts on.
@@ -110,9 +135,8 @@ pub(super) fn line_of(source: &str, byte: usize) -> usize {
 /// statement that spans lines, and a gap (or a trailing comment position)
 /// that is not plain whitespace keeps its bytes.
 ///
-/// DESIGN-Q: D307 says "whenever it fits in 80 columns" but not whether a
-/// trailing comment counts toward the width; the comment after the statement
-/// is counted (the joined *line* must fit), the simplest reading.
+/// A comment after the statement counts toward the 80 columns: the whole line
+/// must fit.
 pub(super) fn statement_if_lines(source: &str) -> String {
     let parse = crate::parse(source);
     let tree = &parse.tree;
@@ -273,16 +297,23 @@ pub(super) fn token_span(tree: &crate::tree::Tree, id: u32) -> Option<(usize, us
 /// rule, so the simplest one is taken: a run of consecutive empty lines
 /// collapses to a single empty line.
 ///
-/// DESIGN-Q: which blank lines the canonical form wants (between top-level
-/// items? around definitions?) is unanswered; the docs only say the
-/// formatter owns them.
+/// None stay at the start and at the end of the file. The ones inside a text
+/// or a comment are part of it.
 pub(super) fn blank_lines(source: &str) -> String {
+    let lexed = lex(source);
+    let mut inside = vec![false; lexed.lines.len() + 1];
+    let comments = lexed.trivia.iter().filter(|t| t.kind == TriviaKind::BlockComment).map(|t| t.range.clone());
+    let texts = lexed.tokens.iter().filter(|t| t.multiline).map(|t| t.range.clone());
+    for range in comments.chain(texts) {
+        let line = |at| lexed.lines.partition_point(|&start| start <= at);
+        inside[line(range.start)..line(range.end)].fill(true);
+    }
     let mut kept: Vec<&str> = Vec::new();
-    let mut in_run = false;
+    let mut in_run = true;
     // `split('\n')` keeps the empty last piece when the source ends with a
     // newline, so `join` below restores any trailing newline exactly.
-    for line in source.split('\n') {
-        let empty = line.chars().all(|c| c == ' ' || c == '\t');
+    for (index, line) in source.split('\n').enumerate() {
+        let empty = !inside[index] && line.chars().all(|c| c == ' ' || c == '\t');
         if empty && in_run {
             continue;
         }
