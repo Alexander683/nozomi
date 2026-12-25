@@ -1,0 +1,2 @@
+error[type-mismatch]: a `Up` can't be looped over
+error[type-mismatch]: a `Alone` can't be looped over

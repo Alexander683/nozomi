@@ -1,0 +1,82 @@
+/// A loop over a value goes over what its `iter` gives.
+struct Team
+  names: Vector<String>
+  points: Vector<u32>
+
+impl Team
+  let iter &self : &Vector<String> = self.names
+
+struct Pairs
+  team: &Team
+  at: usize
+
+impl Iterator for Pairs
+  type Item = (&String, u32)
+  let next &mut self =
+    return None if self.at == self.team.names.len
+    self.at += 1
+    Some (&self.team.names[self.at - 1], self.team.points[self.at - 1])
+
+struct League
+  team: Team
+
+impl League
+  let iter &self = Pairs { team: &self.team, at: 0 }
+
+let make () : Team = Team { names: ["x", "y"], points: [1, 2] }
+
+let words () = Set.from ["c", "a", "b", "a"]
+
+let main () =
+  print "#{count &(Shape.Line [1, 2])} #{count &Shape.Dot}"
+  for word in words
+    print word
+  let mut set = words
+  _ = set.remove "a"
+  let mut long: Vector<&String> = []
+  for word in set
+    long.push word
+  print "#{long:?} #{set.to_vector:?} #{(set.union words).to_vector:?}"
+  let numbers: Set<u32> = Set.from [3, 1, 2]
+  let mut sum = 0
+  for n in numbers
+    sum += n
+  print sum
+  let team = make
+  for name in team
+    print name
+  for name in make
+    print name
+  let league = League { team }
+  for (name, points) in league
+    print "#{name} #{points}"
+  let empty: Set<String> = Set.new
+  for x in empty
+    print x
+  let club = Club { team: make }
+  for name in club
+    print name
+  par for name in club
+    if name.len > 1 then print name
+
+struct Club
+  team: Team
+
+impl Club
+  let iter &self : &Team = self.team
+
+enum Shape
+  | Dot
+  | Line Vector<u32>
+
+impl Shape
+  let iter &self : Vector<u32> =
+    match self with
+      | .Dot -> []
+      | .Line points -> points.clone
+
+let count (shape: &Shape) : u32 =
+  let mut n = 0
+  for _ in shape
+    n += 1
+  n

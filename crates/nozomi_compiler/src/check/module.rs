@@ -133,6 +133,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn check(&mut self, file: &'a File) {
         self.interfaces = &file.interfaces;
+        self.library = &file.library;
         self.refused = Some(&file.refused);
         self.unnamed = Some(&file.unnamed);
         self.shapes = Some(&file.shapes);

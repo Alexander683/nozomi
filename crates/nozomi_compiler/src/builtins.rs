@@ -633,6 +633,7 @@ const WITH_ARGS: &[&str] = &[
     "map.insert",
     "map.remove",
     "map.contains_key",
+    "map.entry_from",
     "int.pow",
     "int.min",
     "int.max",
@@ -1143,7 +1144,7 @@ pub fn call<'a>(
 
         // ---- maps
         "map.len" | "map.is_empty" | "map.keys" | "map.values" | "map.get" | "map.insert" | "map.remove"
-        | "map.contains_key" => {
+        | "map.contains_key" | "map.entry_from" => {
             let Value::Map(m) = &r else { unreachable!() };
             let key = |v: &Value<'a>| {
                 v.key().ok_or(()).or_else(|_| err(span, format!("a {} can't be a map key", v.type_name())))
@@ -1156,6 +1157,11 @@ pub fn call<'a>(
                 "map.get" => {
                     let k = key(&a(0)?)?;
                     Ok(Value::option(m.borrow().get(&k).cloned()))
+                }
+                "map.entry_from" => {
+                    let place = as_int(&a(0)?, span)?;
+                    let entry = m.borrow().entries.get(place as usize).cloned();
+                    Ok(Value::option(entry.map(|(k, v)| Value::tuple(vec![Value::Int(place), k, v]))))
                 }
                 "map.contains_key" => {
                     let k = key(&a(0)?)?;

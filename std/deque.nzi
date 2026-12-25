@@ -1,6 +1,9 @@
 /// A queue that is open at both ends.
 struct Deque<T>
 
+/// The items of a deque, from front to back.
+struct DequeItems<T>
+
 impl Deque<T>
   val new : () -> Self
   val len : &self -> usize
@@ -9,3 +12,5 @@ impl Deque<T>
   val push_back : &mut self -> T -> ()
   val pop_front : &mut self -> T?
   val pop_back : &mut self -> T?
+  /// What a loop over the deque uses: `for item in deque`.
+  val iter : &self -> DequeItems<T>

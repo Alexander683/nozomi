@@ -1,0 +1,14 @@
+struct Team
+  names: Vector<String>
+
+impl Team
+  let iter &self : &Vector<String> = self.names
+
+let main () =
+  let mut set = Set.from ["a", "b"]
+  let mut team = Team { names: ["a"] }
+  for name in team
+    print name
+    team.names.clear
+  for name in set
+    _ = set.remove name

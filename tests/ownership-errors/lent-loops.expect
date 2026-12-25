@@ -1,0 +1,2 @@
+3: error[move-out-of-borrow]: the `iter` of this type only lends its items to a loop
+5: error[move-out-of-borrow]: the `iter` of this type only lends its items to a loop

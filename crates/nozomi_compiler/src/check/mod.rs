@@ -378,6 +378,8 @@ pub struct Checker<'a> {
     /// Inside an `unsafe`.
     trusted: bool,
     interfaces: &'a [Interface],
+    /// The standard library's part of the text.
+    library: &'a [Span],
     /// Methods of Rust types that can't be used, and why.
     refused: Option<&'a HashMap<String, String>>,
     /// The types of Rust crates that the program never names.
@@ -492,6 +494,7 @@ impl<'a> Checker<'a> {
             par_depth: 0,
             trusted: false,
             interfaces: &[],
+            library: &[],
             refused: None,
             unnamed: None,
             shapes: None,
