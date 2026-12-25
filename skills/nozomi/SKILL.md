@@ -211,7 +211,7 @@ impl HasArea for Shape
       | .Box { width, height } -> width * height
       | .Point -> 0.0
 
-struct Field deriving Clone, Debug, Eq
+struct Field deriving Clone
   side: f64
   name: String
 

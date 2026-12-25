@@ -1,0 +1,8 @@
+error[missing-impl]: `Two` can't derive `Eq` and `Hash`, which `Plain` lacks
+error[missing-impl]: `Two` can't derive `Eq` and `Hash`, which `f64` lacks
+error[missing-impl]: `Many` can't derive `Copy`, which `String` lacks
+error[missing-impl]: `Many` can't derive `Copy`, which `Plain` lacks
+error[unsupported]: `Show` can't be derived
+error[unsupported]: `Display` can't be derived
+error[missing-impl]: `Held<Held<Plain>>` doesn't implement `Show`
+error[missing-impl]: `Pair<Plain>` doesn't implement `Eq`
