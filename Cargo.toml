@@ -6,6 +6,10 @@ members = ["crates/nozomi_syntax", "crates/nozomi_compiler", "crates/nozomi"]
 [profile.release]
 codegen-units = 1
 
+# The tests run the compiler many times, so it pays to optimise it a little.
+[profile.dev]
+opt-level = 1
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

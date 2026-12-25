@@ -1,0 +1,37 @@
+use Rust.shapes.Token
+use Rust.shapes.Words
+use Rust.shapes.boxed_spider
+use Rust.shapes.first_token
+use Rust.shapes.spider
+
+/// What Rust values borrow from.
+let words () =
+  let text = "a b"
+  let mut all = Words.of text
+  let first = all.next |> .unwrap
+  let gone = move text
+  print "#{first.text} #{gone}"
+
+let token () =
+  let mut text = "a b"
+  let one = first_token text
+  text.push_str "c"
+  print "#{one.tags:?}"
+
+/// A copy of the text, so `text` is free again.
+let copied () =
+  let mut text = "a b"
+  let tags = first_token text |> .as_str
+  text.push_str "c"
+  print "#{tags}"
+
+let main () =
+  let name = "ann"
+  let ann = spider name
+  let moved = move name
+  print "#{ann.name} #{moved}"
+  let mut bob = boxed_spider moved
+  _ = bob.eat moved
+  words
+  token
+  copied

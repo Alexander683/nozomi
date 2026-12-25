@@ -1,0 +1,7 @@
+use Rust.shapes.Matrix
+use Rust.shapes.first_of
+
+let main () =
+  let xs: Vector<u32> = [1, 2]
+  print "#{first_of xs}"
+  let open = Matrix.from_rows [[1.0, 2.0], [3.0, 4.0]]

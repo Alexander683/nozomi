@@ -204,8 +204,8 @@ More programs are in [`examples/`](examples).
 
 ## What Doesn't Work Yet
 
-- **Rust crates**: macros, derives, async functions, and numbers as type
-  parameters.
+- **Rust crates**: macros, derives, async functions, and crates that lean on
+  associated types, such as `nalgebra`.
 - **Nozomi libraries.** There is no package manager for them.
 - **Async, networking and C interop** are designed, but not built.
 - **Editors** have no Nozomi plugin yet.

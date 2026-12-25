@@ -254,7 +254,7 @@ impl<'a> Lowerer<'a> {
             _ => deref_all(e),
         };
         if matches!(e.kind, Kind::FromRust(..)) {
-            self.unsupported(&e.span, "a `&mut` of text or a list inside a Rust value");
+            self.unsupported(&e.span, "a name for the `&mut` of text or a list inside a Rust value");
         }
         self.need_mut(&e);
         let (ty, span) = (Ty::RefMut(bx(e.ty.clone())), e.span.clone());

@@ -1,0 +1,2 @@
+5: error[type-mismatch]: expected `Rust.shapes.Matrix<f64, 2, 3>`, found `Rust.shapes.Matrix<f64, 2, 2>`
+6: error[unknown-type]: there is no type `3`

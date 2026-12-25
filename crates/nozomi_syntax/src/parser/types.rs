@@ -113,6 +113,9 @@ impl Parser<'_> {
             while !p.at_p(Punct::Gt) {
                 if p.kind() == K::Lifetime {
                     p.bump();
+                } else if p.kind() == K::Lit && p.text().chars().all(|c| c.is_ascii_digit()) {
+                    // The `3` of a Rust crate's `Matrix<f64, 3>`.
+                    args.push(Type::Path { segments: vec![p.bump_text()], args: vec![] });
                 } else {
                     args.push(p.ty()?);
                 }

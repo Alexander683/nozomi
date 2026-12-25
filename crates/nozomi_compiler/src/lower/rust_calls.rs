@@ -13,8 +13,22 @@ pub(super) fn is_rust(t: &Ty) -> bool {
 
 fn made(path: Path, params: Vec<RustTy>, xs: Vec<Expr>, ty: Ty, span: &Span) -> Expr {
     let ret = RustTy::inside(&ty);
-    let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false };
+    let lends = (0..xs.len()).map(|i| (i, false)).collect();
+    let f = RustFn { path, params, ret, generics: vec![], is_unsafe: false, is_value: false, lends };
     ex(Kind::Rust(bx(f), xs), ty, span)
+}
+/// A list that is written out has a length: `[1, 2]` for a `[u32; N]`. The
+/// checker doesn't see that, so a number in the result must be written.
+fn learn_lengths(t: &RustTy, e: E, ret: &RustTy, types: &mut HashMap<String, RustTy>) {
+    if let (RustTy::Array(t, len), ExprKind::Array(items)) = (t, &e.kind) {
+        let is_open = len.parse::<usize>().is_err() && !ret.mentions(len);
+        if is_open && !matches!(types.get(len), Some(RustTy::Number(_))) {
+            types.insert(len.clone(), RustTy::Number(items.len().to_string()));
+        }
+        if let Some(first) = items.first() {
+            learn_lengths(t, first, ret, types);
+        }
+    }
 }
 /// The result of a call as Rust returns it.
 fn raw(f: &RustFn) -> RustFn {
@@ -100,7 +114,8 @@ impl<'a> Lowerer<'a> {
                 self.filled_map(k, v)
             }
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.plain(t, span)).collect()),
-            RustTy::Box(t) | RustTy::Ref(_, t) => self.plain(t, span),
+            RustTy::Box(t) | RustTy::Impl(t) | RustTy::Ref(_, t) => self.plain(t, span),
+            RustTy::Number(n) => Ty::Named(n.clone(), vec![]),
             RustTy::Range(t) | RustTy::AnyRange(t) => Ty::Range(bx(self.plain(t, span))),
             RustTy::Fn(ps, r) => {
                 let ps = ps.iter().map(|p| self.taken(p, span)).collect();
@@ -169,7 +184,7 @@ impl<'a> Lowerer<'a> {
             RustTy::Option(t) => option(self.taken(t, span)),
             RustTy::Result(a, b) => Ty::Result(bx(self.taken(a, span)), bx(self.taken(b, span))),
             RustTy::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.taken(t, span)).collect()),
-            RustTy::Box(t) => self.taken(t, span),
+            RustTy::Box(t) | RustTy::Impl(t) => self.taken(t, span),
             RustTy::Fn(..) => {
                 self.unsupported(span, "a Rust function that returns a function");
                 Ty::Unit
@@ -257,7 +272,7 @@ impl<'a> Lowerer<'a> {
                 f
             }
         };
-        let types: HashMap<String, RustTy> = known
+        let mut types: HashMap<String, RustTy> = known
             .iter()
             .map(|(name, t)| {
                 let own = f.generics.iter().find(|g| g.name == *name);
@@ -280,6 +295,12 @@ impl<'a> Lowerer<'a> {
                 (name.clone(), t)
             })
             .collect();
+        let skipped = f.params.len() - args.len();
+        for ((_, a), t) in args.iter().zip(&f.params[skipped..]) {
+            if let Arg::Ast(e) = a {
+                learn_lengths(t, e, &f.ret, &mut types);
+            }
+        }
         let path = match &f.path {
             Path::Method(of, tr, name) => {
                 let tr = tr.as_ref().map(|(p, ts)| (p.clone(), ts.iter().map(|t| t.with(&types)).collect()));
@@ -289,6 +310,16 @@ impl<'a> Lowerer<'a> {
         };
         let params: Vec<RustTy> = f.params.iter().map(|t| t.with(&types)).collect();
         let ret = f.ret.with(&types);
+        let of = if let Path::Method(of, ..) = &path { Some(of) } else { None };
+        if let Some(n) = params.iter().chain([&ret]).chain(of).find_map(|t| self.unknown_number(t)) {
+            let e = self.error(
+                "annotation-needed",
+                span,
+                format!("the number `{n}` in a type of this Rust call isn't known"),
+            );
+            e.help = Some("write the type of an argument or the result, as in `let m: Matrix<f64, 3> = …`".into());
+            return unit(span);
+        }
         let mut xs = Vec::new();
         let mut rest = params.iter();
         if let Some(recv) = recv {
@@ -310,9 +341,24 @@ impl<'a> Lowerer<'a> {
             xs.push(self.given(a, t, span));
         }
         let ty = self.taken(&ret, span);
-        let call =
-            RustFn { path, params, ret, generics: f.generics.clone(), is_unsafe: f.is_unsafe, is_value: f.is_value };
+        let call = RustFn { path, params, ret, ..f.clone() };
         ex(Kind::Rust(bx(call), xs), ty, span)
+    }
+
+    /// A number in this type that nothing says yet: the `N` of a `[T; N]`.
+    fn unknown_number(&self, t: &RustTy) -> Option<String> {
+        match t {
+            RustTy::Array(_, len) if len.parse::<usize>().is_err() => return Some(len.clone()),
+            RustTy::Named(n, args) => {
+                let numbers = &self.crates.types.get(n)?.numbers;
+                let unknown = args.iter().zip(numbers).find(|(t, is)| **is && !matches!(t, RustTy::Number(_)));
+                if let Some((t, _)) = unknown {
+                    return Some(if let RustTy::Param(p) = t { p.clone() } else { "N".into() });
+                }
+            }
+            _ => {}
+        }
+        t.parts().into_iter().find_map(|t| self.unknown_number(t))
     }
 
     /// The method that a Rust trait has for this type of the program.
@@ -680,6 +726,23 @@ impl<'a> Lowerer<'a> {
         let body = body(self, place);
         let ty = body.ty.clone();
         Ok(ex(Kind::InRust { name, ty: t, place: bx(there), body: bx(body) }, ty, &span))
+    }
+
+    /// The first `&mut` of text or a list inside a Rust value, and which
+    /// argument it is.
+    pub(super) fn lent_from_rust(&mut self, args: &Args<'a>) -> Option<(usize, Expr)> {
+        if !self.crates.is_used() {
+            return None;
+        }
+        args.iter().enumerate().find_map(|(i, (_, a))| {
+            let Arg::Ast(e) = a else { return None };
+            let ExprKind::Ref { mutable: true, expr } = &e.kind else { return None };
+            if !matches!(self.type_of(expr).strip(), Ty::Str | Ty::Vector(_) | Ty::Map(..)) {
+                return None;
+            }
+            let mut place = self.changing(expr);
+            starts_in_rust(&mut place).then_some((i, place))
+        })
     }
 
     /// Does this method change the text, list or Map it is called on?

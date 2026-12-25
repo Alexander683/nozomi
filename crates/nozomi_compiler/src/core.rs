@@ -121,6 +121,8 @@ pub struct Program {
     pub args: Vec<MainArg>,
     /// The types of Rust crates it uses, and those crates.
     pub rust_types: Vec<Ty>,
+    /// The names of Rust types that hold a borrow: `Rust.regex.Match`.
+    pub lent_types: std::collections::HashSet<String>,
     pub crates: Crates,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
     pub filled_maps: HashMap<Ty, String>,

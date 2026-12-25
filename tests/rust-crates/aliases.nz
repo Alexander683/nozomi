@@ -1,0 +1,30 @@
+use Rust.shapes.half
+use Rust.shapes.Outcome
+use Rust.shapes.Rows
+use Rust.shapes.Square
+
+struct Board
+  cells: Square<2>
+
+let quarter (n: u32) : Outcome<u32> =
+  let once = try half n
+  half once
+
+let longest (rows: &Rows) : usize =
+  rows.iter.map .len |> .max |> .unwrap_or 0
+
+let main () =
+  let board = Board { cells: Square.filled 1.5 }
+  print "#{board.cells:?}"
+  let same: Square<2> = Square.from_rows [[1.0, 2.0], [3.0, 4.0]]
+  print "#{same:?} #{same.determinant}"
+
+  for n in [12, 6, 7]
+    match quarter n with
+      | Ok q -> print "#{q}"
+      | Err e -> print "#{e:?}"
+
+  let mut rows: Rows = Rows.new
+  rows.push ["a", "b"]
+  rows.push ["c"]
+  print "#{longest rows}"

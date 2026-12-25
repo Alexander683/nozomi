@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::lanes;
+use crate::rust_crates::is_number;
 
 const FLOAT_ORDER: &str = "floats have no `Ord`, because of NaN: use the `_with` functions, \
      such as `xs.sort_with f64.total_cmp` or `xs.max_with f64.total_cmp`";
@@ -23,7 +24,7 @@ impl<'a> Checker<'a> {
                         return items.iter().fold(of, |t, name| self.item_of(&t, name, span));
                     }
                 }
-                let args: Vec<Ty> = args.iter().map(|a| self.conv_type(a, params, span)).collect();
+                let args: Vec<Ty> = args.iter().map(|a| self.conv_arg(&name, a, params, span)).collect();
                 match name.as_str() {
                     "Self" => self.self_ty.last().cloned().unwrap_or(Ty::Error),
                     "str" | "String" => con("String"),
@@ -77,6 +78,14 @@ impl<'a> Checker<'a> {
                 fn_ty(ps, r)
             }
             Type::Infer => self.fresh(Kind::Any, span),
+        }
+    }
+
+    /// An argument of the type `of`, which is a number in `Matrix<f64, 3>`.
+    fn conv_arg(&mut self, of: &str, arg: &Type, params: &HashMap<String, Ty>, span: &Span) -> Ty {
+        match arg {
+            Type::Path { segments, .. } if of.starts_with("Rust.") && is_number(&segments[0]) => con(&segments[0]),
+            _ => self.conv_type(arg, params, span),
         }
     }
 
@@ -713,7 +722,7 @@ impl<'a> Checker<'a> {
                 let names = self.impl_params(i);
                 let imp = self.method_impls[i];
                 let written: &[Type] = if let Type::Path { args, .. } = &imp.ty { args } else { &[] };
-                let mut args: Vec<Ty> = written.iter().map(|t| self.conv_type(t, &names, span)).collect();
+                let mut args: Vec<Ty> = written.iter().map(|t| self.conv_arg(&tname, t, &names, span)).collect();
                 args.truncate(nparams);
                 while args.len() < nparams {
                     args.push(self.fresh(Kind::Any, span));

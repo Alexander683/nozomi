@@ -173,7 +173,7 @@ impl CheckError {
         for text in
             [&mut self.message].into_iter().chain(&mut self.label).chain(&mut self.help).chain(notes).chain(edits)
         {
-            *text = text.replace(crate::link::OWN, "");
+            *text = crate::rust_crates::with_dyn_first(&text.replace(crate::link::OWN, ""));
         }
     }
 }

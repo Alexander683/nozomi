@@ -85,6 +85,7 @@ impl<'a> Lowerer<'a> {
         }
         p.filled_maps = std::mem::take(&mut self.filled);
         p.borrows = std::mem::take(&mut self.borrows);
+        p.lent_types = self.crates.types.iter().filter(|t| t.1.lifetimes > 0).map(|t| t.0.clone()).collect();
         p
     }
 

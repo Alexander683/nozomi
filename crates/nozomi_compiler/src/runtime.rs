@@ -474,8 +474,9 @@ impl<T: Show + ?Sized> Show for &mut T {
     fn display(&self, out: &mut String) { (**self).display(out) }
     fn compound(&self) -> bool { (**self).compound() }
 }
-impl<T: Show> Show for Box<T> {
+impl<T: Show + ?Sized> Show for Box<T> {
     fn debug(&self, out: &mut String) { (**self).debug(out) }
+    fn display(&self, out: &mut String) { (**self).display(out) }
     fn compound(&self) -> bool { (**self).compound() }
 }
 impl Show for () { fn debug(&self, out: &mut String) { out.push_str("()") } }
@@ -763,6 +764,23 @@ pub fn rust_vec<T>(items: Vector<T>) -> Vec<T> {
     let items = std::mem::ManuallyDrop::new(items);
     // SAFETY: the memory is from the same allocator, with this many slots.
     unsafe { Vec::from_raw_parts(items.f_block.f_start.as_ptr(), items.f_count, items.f_block.f_size) }
+}
+/// Text or a list that was taken out of a Rust value to change it. It goes
+/// back however the change ends, also with a `return`.
+pub struct PutBack<'a, T, R, F: FnMut(T) -> R> { value: Option<T>, place: &'a mut R, back: F }
+impl<'a, T, R, F: FnMut(T) -> R> PutBack<'a, T, R, F> {
+    pub fn new(value: T, place: &'a mut R, back: F) -> Self { PutBack { value: Some(value), place, back } }
+    pub fn value(&mut self) -> &mut T {
+        match &mut self.value {
+            Some(x) => x,
+            None => trap("a bug in the compiler: this value is gone", ""),
+        }
+    }
+}
+impl<T, R, F: FnMut(T) -> R> Drop for PutBack<'_, T, R, F> {
+    fn drop(&mut self) {
+        if let Some(x) = self.value.take() { *self.place = (self.back)(x); }
+    }
 }
 pub fn rust_array<T, const N: usize>(items: Vec<T>) -> [T; N] {
     let count = items.len();

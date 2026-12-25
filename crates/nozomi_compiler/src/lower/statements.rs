@@ -247,8 +247,25 @@ impl<'a> Lowerer<'a> {
             out.push(stmt);
             return;
         }
-        let x = self.expr(iter, None);
         let in_place = matches!(pat.kind, PatKind::Bind { mutable: true, .. });
+        let of = self.type_of(iter).strip().clone();
+        if in_place && !par && self.crates.is_used() && (is_rust(&of) || matches!(of, Ty::Vector(_))) {
+            let mut place = self.changing(iter);
+            if is_rust(&of) {
+                place = self.rust_target(&place, true, &iter.span).unwrap_or(place);
+            }
+            if matches!(place.ty.strip(), Ty::Vector(_)) && starts_in_rust(&mut place) {
+                let done = self.in_rust(place, |l, there| {
+                    let Ty::Vector(elem) = there.ty.clone() else { unreachable!("it was one just now") };
+                    let items = l.borrow_mut(there);
+                    let stmt = l.for_body(false, pat, &Ty::RefMut(elem), Iter::Items(items), body);
+                    ex(Kind::Block(vec![stmt], None), Ty::Unit, &iter.span)
+                });
+                let (Ok(x) | Err(x)) = done;
+                return out.push(Stmt::Expr(x));
+            }
+        }
+        let x = self.expr(iter, None);
         if !par && !in_place {
             if let Some((x, item)) = lent_items(&x) {
                 let elem = self.taken(&item, &iter.span);
@@ -266,9 +283,6 @@ impl<'a> Lowerer<'a> {
                 let stmt = self.for_body(par, pat, &elem.clone().by_ref(), Iter::Parts(each), body);
                 return out.push(stmt);
             }
-        }
-        if in_place && matches!(x.kind, Kind::FromRust(..)) {
-            return self.unsupported(&iter.span, "a loop that changes a list inside a Rust value");
         }
         let mut x = match &iter.kind {
             ExprKind::Move(_) => self.take(x),

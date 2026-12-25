@@ -2,13 +2,12 @@ use Rust.shapes.Card
 use Rust.shapes.Move
 use Rust.shapes.Secret
 
-let add (xs: &mut Vector<String>) = xs.push "x"
+let first (xs: &mut Vector<String>) : &mut String = &mut xs[0]
 
 let main () =
   let mut card = Card.default
-  add &mut card.lines
-  for mut line in card.lines
-    line.push_str "x"
+  let lines = &mut card.lines
+  (first &mut card.lines).push_str "x"
   let way: Move = .Turn { }
   let kept = Card.default
   kept.lines.push "x"

@@ -1,0 +1,7 @@
+use Rust.shapes.Matrix
+
+let main () =
+  let square: Matrix<f64, 2, 2> = Matrix.filled 1.0
+  let wide: Matrix<f64, 2, 3> = square
+  let list: Vector<3> = []
+  print "#{wide.size:?} #{list.len}"
