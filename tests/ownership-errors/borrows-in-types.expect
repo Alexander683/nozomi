@@ -1,0 +1,5 @@
+13: error[move-out-of-borrow]: this holds borrowed values, but owned ones are needed here
+14: error[move-out-of-borrow]: this holds borrowed values, but owned ones are needed here
+16: error[type-mismatch]: expected `Vector<String>`, found `Vector<&String>`
+17: error[type-mismatch]: expected `Vector<String>`, found `Vector<&String>`
+19: error[type-mismatch]: expected `Vector<(&String, &String)>`, found `Vector<(&String, String)>`

@@ -291,12 +291,13 @@ impl<'a> Lowerer<'a> {
                 Some(a) if matches!(t, Ty::RefMut(_)) => {
                     let x = self.arg(a, None);
                     self.said_mut(&x, &def.name);
-                    x
+                    self.same_borrows(x, &t)
                 }
                 Some(a) => match &t {
                     Ty::Ref(inner) => {
                         let x = self.arg(a, Some(inner));
-                        self.borrow(x)
+                        let x = self.borrow(x);
+                        self.same_borrows(x, &t)
                     }
                     t => self.arg_as(a, t),
                 },
