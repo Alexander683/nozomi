@@ -16,6 +16,7 @@ const PAGES: &[(&str, &str)] = &[
     ("data-race", include_str!("../explain/data-race.md")),
     ("duplicate-name", include_str!("../explain/duplicate-name.md")),
     ("foreign-impl", include_str!("../explain/foreign-impl.md")),
+    ("endless-type", include_str!("../explain/endless-type.md")),
     ("format-spec", include_str!("../explain/format-spec.md")),
     ("interface-mismatch", include_str!("../explain/interface-mismatch.md")),
     ("jump-in-par-for", include_str!("../explain/jump-in-par-for.md")),

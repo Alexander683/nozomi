@@ -1,0 +1,18 @@
+struct Pair
+  left: String
+  right: String
+
+impl Pair
+  let both &self = self.left.len + self.right.len
+
+let tick () = 1.5
+
+let main () =
+  let pair = Pair { left: "a".clone, right: "b".clone }
+  let words = ["a".clone]
+  _ = words
+  _ = pair.left
+  _ = pair.both
+  _ = tick
+  let _ = words
+  _ = words.len + 1

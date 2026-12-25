@@ -110,6 +110,66 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `struct Node` with a `next: Node` needs another one for each one.
+    pub(super) fn check_endless(&mut self, items: &'a [Stmt]) {
+        for item in items {
+            let (name, span) = match item {
+                Stmt::Struct(s) => (&s.name, &s.span),
+                Stmt::Enum(e) => (&e.name, &e.span),
+                _ => continue,
+            };
+            let mut again = false;
+            if !self.ends(name, &HashMap::new(), &mut vec![], &mut again) && again {
+                let e = self.error("endless-type", span, format!("a `{name}` never ends: it always holds another one"));
+                e.help = Some(format!("put it in an Option, as in `next: {name}?`, or in a Vector"));
+            }
+        }
+    }
+
+    /// Can there be a value of this type? `args` has the answer for its type
+    /// parameters, and `again` tells whether it is about the first one in `inside`.
+    fn ends(&self, name: &str, args: &HashMap<&str, bool>, inside: &mut Vec<String>, again: &mut bool) -> bool {
+        if inside.iter().any(|n| n == name) {
+            *again |= inside[0] == name;
+            return false;
+        }
+        inside.push(name.to_string());
+        let mut all = |ts: &mut dyn Iterator<Item = &Type>| {
+            ts.fold(true, |ends, t| self.type_ends(t, args, inside, again) && ends)
+        };
+        let ends = match (self.structs.get(name), self.enums.get(name)) {
+            (Some(s), _) => all(&mut s.fields.iter().map(|f| f.1)),
+            (_, Some(e)) if !e.variants.is_empty() => {
+                e.variants.iter().fold(false, |ends, v| all(&mut v.payload.iter()) || ends)
+            }
+            _ => true,
+        };
+        inside.pop();
+        ends
+    }
+
+    fn type_ends(&self, t: &Type, args: &HashMap<&str, bool>, inside: &mut Vec<String>, again: &mut bool) -> bool {
+        match t {
+            Type::Path { segments, args: of } => {
+                let name = segments.join(".");
+                if let Some(ends) = args.get(name.as_str()) {
+                    return *ends;
+                }
+                let of: Vec<bool> = match name.as_str() {
+                    "Vector" | "Map" | "Option" => return true,
+                    _ => of.iter().map(|t| self.type_ends(t, args, inside, again)).collect(),
+                };
+                let params = self.structs.get(&name).map(|s| &s.params);
+                let params = params.or(self.enums.get(&name).map(|e| &e.params));
+                let args = params.into_iter().flatten().map(|p| p.as_str()).zip(of).collect();
+                self.ends(&name, &args, inside, again)
+            }
+            Type::Tuple(ts) => ts.iter().fold(true, |ends, t| self.type_ends(t, args, inside, again) && ends),
+            Type::Ref { inner, .. } => self.type_ends(inner, args, inside, again),
+            _ => true,
+        }
+    }
+
     fn once<'b>(&mut self, place: &str, names: impl Iterator<Item = (&'b String, &'b Span)>) {
         let mut seen: HashMap<&String, &Span> = HashMap::new();
         for (name, span) in names {

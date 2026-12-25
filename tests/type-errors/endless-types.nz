@@ -1,0 +1,35 @@
+struct Node
+  value: i32
+  next: Node
+
+struct Hand
+  arm: (Arm, i32)
+
+struct Arm
+  hand: Hand
+
+enum Bad
+  | More Bad
+  | Both (Bad, i32)
+
+struct Held<T>
+  item: T
+
+struct Holds
+  itself: Held<Holds>
+
+/// These can end.
+struct Fine
+  next: Fine?
+  others: Held<Vector<Fine>>
+  twice: Held<Held<i32>>
+
+enum Tree
+  | Leaf
+  | Fork Tree Tree
+
+/// It can't be made, but that is up to `Node`.
+struct Uses
+  node: Node
+
+let main () = print "never"

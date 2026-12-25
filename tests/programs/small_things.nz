@@ -1,0 +1,32 @@
+// A Range as a Vector.
+let grown (n: usize) =
+  let mut numbers = (0..n).collect
+  numbers.push 7
+  numbers
+
+// `Eq` comes from `cmp`, with the same bounds.
+trait Container
+  type Item
+  val first : &self -> Self.Item
+
+struct One deriving Copy
+  a: u32
+
+impl Container for One
+  type Item = u32
+
+  let first &self = self.a
+
+struct By<C>
+  c: C
+
+impl<C: Container<Item = u32>> Ord for By<C>
+  let cmp &self other = self.c.first.cmp other.c.first
+
+let main () =
+  let words = ["a", "b"]
+  print "#{grown 3:?} #{(0..words.len).collect.len}"
+  for n in (0..grown 1 |> .len).iter.map fun n -> n + 1
+    print n
+  let (small, large) = (By { c: One { a: 1 } }, By { c: One { a: 2 } })
+  print "#{small < large} #{small == large}"

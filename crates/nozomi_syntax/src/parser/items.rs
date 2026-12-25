@@ -29,27 +29,13 @@ impl Parser<'_> {
     }
 
     pub(super) fn generic_names(&mut self) -> PResult<Vec<String>> {
-        let mut out = Vec::new();
-        if self.at_p(Punct::Lt) {
-            self.flat_node(NodeKind::Generics, |p| p.generic_names_inner(&mut out));
+        let start = self.peek().span.start;
+        let params = self.generic_params()?;
+        if let Some(b) = params.iter().find(|b| !b.traits.is_empty()) {
+            let span = start..self.peek().span.start;
+            self.error(span, format!("a type has no bounds: write `{}: {}` on its `impl`", b.param, b.traits[0]));
         }
-        Ok(out)
-    }
-
-    pub(super) fn generic_names_inner(&mut self, out: &mut Vec<String>) {
-        self.bump();
-        let mut depth = 1;
-        while depth > 0 {
-            match self.kind() {
-                K::P(Punct::Lt) => depth += 1,
-                K::P(Punct::Gt) => depth -= 1,
-                K::P(Punct::ShiftRight) => depth -= 2,
-                K::Ident if depth == 1 && is_upper(self.text()) => out.push(self.text().to_string()),
-                K::Eof | K::Newline => break,
-                _ => {}
-            }
-            self.bump();
-        }
+        Ok(params.into_iter().map(|b| b.param).collect())
     }
 
     /// `<T: Shape + Eq, U, const N: usize>`: names and bounds.
