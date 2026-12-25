@@ -4,3 +4,4 @@ target/
 /STOP
 /scripts
 /tests/rust-crates/package.lock
+__pycache__/

@@ -509,7 +509,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
     Some(match (key, name) {
         ("String", "len") => "String -> usize",
         ("String", "is_empty") => "String -> bool",
-        ("String", "lower" | "upper" | "trim" | "clone" | "share") => "String -> String",
+        ("String", "lower" | "upper" | "trim" | "trim_start" | "trim_end" | "clone" | "share") => "String -> String",
         ("String", "lines" | "words") => "String -> Vector<String>",
         ("String", "chars") => "String -> Vector<char>",
         ("String", "bytes") => "String -> Vector<u8>",
@@ -577,7 +577,10 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("float", "ieee_eq") => "N -> N -> bool",
         ("float", "min" | "max") => "N -> N -> N",
         ("float", "total_cmp") => "N -> N -> i32",
-        ("char", "is_digit" | "is_alphabetic" | "is_whitespace" | "is_uppercase" | "is_lowercase") => "char -> bool",
+        (
+            "char",
+            "is_digit" | "is_alphabetic" | "is_alphanumeric" | "is_whitespace" | "is_uppercase" | "is_lowercase",
+        ) => "char -> bool",
         ("char", "to_digit") => "char -> u32?",
         ("char", "lower" | "upper") => "char -> char",
         ("Option", "is_some" | "is_none") => "T? -> bool",

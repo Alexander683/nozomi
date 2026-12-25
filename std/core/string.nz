@@ -108,15 +108,26 @@ impl String
     part
 
   let trim &self =
-    let mut start: usize = 0
-    let mut end = self.len
-    while start < end && self.space_at start
+    let start = self.spaces_before
+    self.part start (self.end_of_text start)
+
+  let trim_start &self = self.part self.spaces_before self.len
+  let trim_end &self = self.part 0 (self.end_of_text 0)
+
+  let spaces_before &self : usize =
+    let mut start = 0
+    while start < self.len && self.space_at start
       start += self.width_at start
+    start
+
+  /// The end of the last character after `start` that isn't a space.
+  let end_of_text &self (start: usize) : usize =
+    let mut end = self.len
     while start < end
       let last = self.start_of_last end
       break if !(self.space_at last)
       end = last
-    self.part start end
+    end
 
   /// Where the next word starts and ends, from `at` on.
   let next_word &self (at: usize) : (usize, usize)? =

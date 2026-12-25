@@ -811,6 +811,7 @@ fn not_a_number(s: &str) -> String { format!("`{s}` is not a number").into() }
 
 pub fn char_is_digit(c: char) -> bool { c.is_ascii_digit() }
 pub fn char_is_alphabetic(c: char) -> bool { c.is_alphabetic() }
+pub fn char_is_alphanumeric(c: char) -> bool { c.is_alphanumeric() }
 pub fn char_is_whitespace(c: char) -> bool { c.is_whitespace() }
 pub fn char_is_uppercase(c: char) -> bool { c.is_uppercase() }
 pub fn char_is_lowercase(c: char) -> bool { c.is_lowercase() }
