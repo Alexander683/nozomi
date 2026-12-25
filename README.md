@@ -207,8 +207,9 @@ More programs are in [`examples/`](examples).
 - **Rust crates**: macros, derives, async functions, and crates that lean on
   associated types, such as `nalgebra`.
 - **Nozomi libraries.** There is no package manager for them.
-- **Networking and C interop** are designed, but not built. `async` functions
-  and tasks work on one core, without channels.
+- **C interop** is designed, but not built.
+- **`async`** works on one core, without channels. `Net` has TCP, but no TLS or
+  HTTP yet, and has never run on Linux.
 - **Editors** have no Nozomi plugin yet.
 
 ## Inside the Repo

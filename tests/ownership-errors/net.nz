@@ -1,0 +1,8 @@
+/// A socket stays on the thread that made it.
+let main () =
+  let listener = Net.listen "127.0.0.1:0" |> .unwrap
+  let count: u32 = 10
+  par for i in 0..count
+    print "#{i} #{listener.address}"
+  par for one in [listener]
+    print one.address

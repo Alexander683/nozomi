@@ -1,8 +1,9 @@
 
 // ---- `async` (D285)
 //
-// One thread runs all tasks. A task that waits is in `timers`, and in the
-// `Limits` that can stop it. What wakes it puts it in `ready`.
+// One thread runs all tasks. A task that waits is in `timers`, or a socket
+// knows it, and it is in the `Limits` that can stop it. What wakes it puts it
+// in `ready`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -32,7 +33,14 @@ struct Runtime {
     /// What runs now.
     task: RefCell<Rc<Task>>,
     limits: RefCell<Rc<Limits>>,
+    /// How much the task may still do before others get their turn.
+    turns: Cell<u32>,
+    /// How many wait for something outside the program, and how to look if
+    /// it is there, or wait this long for it.
+    waiting_outside: Cell<usize>,
+    look: Cell<Option<fn(Option<Duration>)>>,
 }
+const TURNS: u32 = 64;
 thread_local! {
     static HERE: Runtime = Runtime {
         ready: RefCell::default(),
@@ -40,6 +48,9 @@ thread_local! {
         timers_made: Cell::new(0),
         task: RefCell::new(Rc::new(Task { work: RefCell::new(None), is_ready: Cell::new(false) })),
         limits: RefCell::new(Rc::new(Limits::new(None, None))),
+        turns: Cell::new(TURNS),
+        waiting_outside: Cell::new(0),
+        look: Cell::new(None),
     };
 }
 
@@ -56,6 +67,7 @@ pub fn run<T>(main: impl Future<Output = T>) -> T {
     let program = task();
     let mut context = Context::from_waker(Waker::noop());
     wake(&program);
+    let mut not_looked = 0;
     loop {
         // Those that become ready meanwhile wait for the next round, so that
         // timers are looked at in between.
@@ -63,7 +75,10 @@ pub fn run<T>(main: impl Future<Output = T>) -> T {
         for _ in 0..count {
             let next = HERE.with(|h| h.ready.borrow_mut().pop_front()).expect("counted just now");
             next.is_ready.set(false);
-            HERE.with(|h| *h.task.borrow_mut() = next.clone());
+            HERE.with(|h| {
+                *h.task.borrow_mut() = next.clone();
+                h.turns.set(TURNS);
+            });
             if Rc::ptr_eq(&next, &program) {
                 if let Poll::Ready(result) = main.as_mut().poll(&mut context) {
                     return result;
@@ -76,18 +91,26 @@ pub fn run<T>(main: impl Future<Output = T>) -> T {
             }
         }
         let is_idle = HERE.with(|h| h.ready.borrow().is_empty());
-        let Some(first) = HERE.with(|h| h.timers.borrow().first_key_value().map(|t| t.0.0)) else {
-            if is_idle {
-                trap("every task waits for another one, so none can go on", "the tasks of this program");
-            }
-            continue;
-        };
-        let mut now = Instant::now();
-        if is_idle && first > now {
-            flush();
-            std::thread::sleep(first - now);
-            now = Instant::now();
+        let first = HERE.with(|h| h.timers.borrow().first_key_value().map(|t| t.0.0));
+        if is_idle && first.is_none() && HERE.with(|h| h.waiting_outside.get()) == 0 {
+            trap("every task waits for another one, so none can go on", "the tasks of this program");
         }
+        not_looked += count;
+        let mut now = if first.is_some() { Some(Instant::now()) } else { None };
+        let time = first.zip(now).map(|(first, now)| first.saturating_duration_since(now));
+        if is_idle && time != Some(Duration::ZERO) {
+            flush();
+            match (HERE.with(|h| h.look.get()), time) {
+                (Some(look), _) => look(time),
+                (None, Some(time)) => std::thread::sleep(time),
+                (None, None) => {}
+            }
+            (now, not_looked) = (first.map(|_| Instant::now()), 0);
+        } else if not_looked >= 64 {
+            HERE.with(|h| h.look.get()).into_iter().for_each(|look| look(Some(Duration::ZERO)));
+            not_looked = 0;
+        }
+        let Some(now) = now else { continue };
         let due = HERE.with(|h| {
             let mut timers = h.timers.borrow_mut();
             let later = timers.split_off(&(now, u64::MAX));
@@ -156,7 +179,7 @@ impl Limits {
         limits.number.set(above.below.borrow_mut().add(Rc::downgrade(&limits)));
         limits
     }
-    fn stopped(&self, now: Instant) -> Option<u8> {
+    fn stopped(&self) -> Option<u8> {
         let mut at = Some(self);
         while let Some(limits) = at {
             if limits.is_cancelled.get() {
@@ -164,7 +187,7 @@ impl Limits {
             }
             at = limits.above.as_deref();
         }
-        self.until.is_some_and(|until| until <= now).then_some(TIMED_OUT)
+        self.until.is_some_and(|until| until <= Instant::now()).then_some(TIMED_OUT)
     }
     fn cancel(&self) {
         self.is_cancelled.set(true);
@@ -202,15 +225,19 @@ pub fn time_now() -> u64 {
 }
 pub async fn time_sleep(nanos: u64) -> u8 {
     let until = Instant::now().checked_add(Duration::from_nanos(nanos));
+    pause(until, || until.is_some_and(|until| until <= Instant::now())).await
+}
+/// Waits until something stops it, or until `is_done`. What makes it done wakes
+/// the task, or it is the time `until`.
+async fn pause(until: Option<Instant>, mut is_done: impl FnMut() -> bool) -> u8 {
     let limits = HERE.with(|h| h.limits.borrow().clone());
     let mut place = None;
     let wakes_at = [until, limits.until].into_iter().flatten().min();
     let result = poll_fn(|_| {
-        let now = Instant::now();
-        if let Some(why) = limits.stopped(now) {
+        if let Some(why) = limits.stopped() {
             return Poll::Ready(why);
         }
-        if until.is_some_and(|until| until <= now) {
+        if is_done() {
             return Poll::Ready(DONE);
         }
         if place.is_none() {
@@ -230,6 +257,21 @@ pub async fn time_sleep(nanos: u64) -> u8 {
         timer.map(|key| HERE.with(|h| h.timers.borrow_mut().remove(&key)));
     }
     result
+}
+
+/// Lets the others go on after a while, for work that never has to wait.
+async fn breathe() {
+    let mut is_new_turn = false;
+    poll_fn(|_| {
+        let left = HERE.with(|h| h.turns.replace(h.turns.get().saturating_sub(1)));
+        if left > 0 || is_new_turn {
+            return Poll::Ready(());
+        }
+        is_new_turn = true;
+        wake(&task());
+        Poll::Pending
+    })
+    .await;
 }
 
 // ---- side by side (D290, D291)

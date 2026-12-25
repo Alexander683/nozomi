@@ -20,6 +20,7 @@ mod convert;
 const RUNTIME: &str = include_str!("runtime.rs");
 const LANES: &str = include_str!("runtime/lanes.rs");
 const THREADS: &str = include_str!("runtime/threads.rs");
+const NET: &str = include_str!("runtime/net.rs");
 const TASKS: &str = include_str!("runtime/tasks.rs");
 const SMALL_BLOCKS: &str = include_str!("runtime/small_blocks.rs");
 /// Not for debug builds, whose tools must see every block.
@@ -140,8 +141,12 @@ pub fn print<'a>(p: &'a Program, sources: &'a crate::link::Sources, copied: &'a 
     if has_threads {
         w.out.push_str(THREADS);
     }
-    if has_tasks {
+    let has_net = w.out.contains("nz::net_");
+    if has_tasks || has_net {
         w.out.push_str(TASKS);
+    }
+    if has_net {
+        w.out.push_str(NET);
     }
     w.out.push_str(&lanes);
     w.out.push_str("}\n");

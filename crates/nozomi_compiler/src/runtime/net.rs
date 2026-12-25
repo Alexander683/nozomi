@@ -1,0 +1,387 @@
+
+// ---- `Net` (D123): sockets that don't block, and the system telling which
+// of them can go on. `std/net.nz` holds a socket as a pointer to its `Socket`.
+
+use std::io;
+use std::mem::ManuallyDrop;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+
+const READ: usize = 0;
+const WRITE: usize = 1;
+
+pub struct Socket {
+    file: OwnedFd,
+    /// The one at the other end.
+    peer: Option<SocketAddr>,
+    ends: [End; 2],
+}
+/// The `READ` or the `WRITE` side of a socket.
+struct End {
+    /// Is it worth trying? Only an event makes this true again.
+    is_ready: Cell<bool>,
+    /// There is no event after the one that said this.
+    is_over: Cell<bool>,
+    waiting: RefCell<Vec<Rc<Task>>>,
+}
+
+impl Socket {
+    /// The system tells about it until its file is closed. It stays at one
+    /// place until then.
+    fn new(file: OwnedFd, peer: Option<SocketAddr>, is_ready: bool) -> io::Result<Rc<Socket>> {
+        let end = || End { is_ready: Cell::new(is_ready), is_over: Cell::new(false), waiting: RefCell::default() };
+        let socket = Rc::new(Socket { file, peer, ends: [end(), end()] });
+        EVENTS.with(|events| events.watch(&socket))?;
+        HERE.with(|h| h.look.set(Some(|time| EVENTS.with(|events| events.look(time)))));
+        Ok(socket)
+    }
+    fn of_stream(stream: TcpStream, peer: Option<SocketAddr>, is_ready: bool) -> io::Result<Rc<Socket>> {
+        stream.set_nonblocking(true)?;
+        // Small messages leave at once.
+        stream.set_nodelay(true)?;
+        Socket::new(stream.into(), peer, is_ready)
+    }
+    fn stream(&self) -> ManuallyDrop<TcpStream> { ManuallyDrop::new(unsafe { FromRawFd::from_raw_fd(self.file.as_raw_fd()) }) }
+    fn listener(&self) -> ManuallyDrop<TcpListener> { ManuallyDrop::new(unsafe { FromRawFd::from_raw_fd(self.file.as_raw_fd()) }) }
+
+    fn event(&self, side: usize, is_over: bool) {
+        let end = &self.ends[side];
+        end.is_ready.set(true);
+        end.is_over.set(end.is_over.get() || is_over);
+        end.waiting.take().iter().for_each(wake);
+    }
+    /// Waits until one of the ends may be ready.
+    async fn ready(&self, side: usize) -> Result<(), Problem> {
+        let end = &self.ends[side];
+        if end.is_ready.get() {
+            return Ok(());
+        }
+        HERE.with(|h| h.waiting_outside.set(h.waiting_outside.get() + 1));
+        let why = pause(None, || {
+            let mut waiting = end.waiting.borrow_mut();
+            let task = task();
+            if !end.is_ready.get() && !waiting.iter().any(|t| Rc::ptr_eq(t, &task)) {
+                waiting.push(task);
+            }
+            end.is_ready.get()
+        })
+        .await;
+        HERE.with(|h| h.waiting_outside.set(h.waiting_outside.get() - 1));
+        stopped(why)
+    }
+    /// Tries `work` whenever it can go on, until it has a result.
+    async fn attempt<T>(&self, side: usize, mut work: impl FnMut() -> io::Result<T>) -> Result<T, Problem> {
+        let limits = HERE.with(|h| h.limits.borrow().clone());
+        loop {
+            breathe().await;
+            stopped(limits.stopped().unwrap_or(DONE))?;
+            self.ready(side).await?;
+            match work() {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.is_empty(side),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                result => return result.map_err(Problem::from),
+            }
+        }
+    }
+    /// Nothing is left to do until the next event.
+    fn is_empty(&self, side: usize) {
+        let end = &self.ends[side];
+        end.is_ready.set(end.is_over.get());
+    }
+}
+
+// ---- problems
+
+/// A number that `std/net.nz` knows, and a text for the ones without a name.
+struct Problem(u8, std::string::String);
+impl From<io::Error> for Problem {
+    fn from(e: io::Error) -> Self {
+        let kind = match e.kind() {
+            io::ErrorKind::ConnectionRefused => 3,
+            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => 4,
+            io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected => 4,
+            io::ErrorKind::AddrInUse => 5,
+            _ => 7,
+        };
+        let text = e.to_string();
+        Problem(kind, text.split(" (os error").next().unwrap_or(&text).to_lowercase())
+    }
+}
+fn stopped(why: u8) -> Result<(), Problem> {
+    if why == DONE { Ok(()) } else { Err(Problem(why, std::string::String::new())) }
+}
+thread_local! { static PROBLEM: RefCell<Problem> = const { RefCell::new(Problem(DONE, std::string::String::new())) }; }
+
+/// The result for `std/net.nz`, which asks for the problem at once.
+fn or_problem<T>(result: Result<T, Problem>, otherwise: T) -> T {
+    result.unwrap_or_else(|problem| {
+        PROBLEM.with(|p| *p.borrow_mut() = problem);
+        otherwise
+    })
+}
+fn given(result: Result<Rc<Socket>, Problem>) -> *mut u8 {
+    or_problem(result.map(|s| Rc::into_raw(s).cast_mut().cast()), std::ptr::null_mut())
+}
+/// The caller has closed none of its sockets that it still uses.
+fn socket(at: *mut u8) -> ManuallyDrop<Rc<Socket>> { ManuallyDrop::new(unsafe { Rc::from_raw(at.cast()) }) }
+
+pub fn net_problem() -> u8 { PROBLEM.with(|p| p.borrow().0) }
+pub fn net_message() -> String { PROBLEM.with(|p| p.borrow().1.clone().into()) }
+
+// ---- what `std/net.nz` calls
+
+pub fn net_listen(address: &String) -> *mut u8 {
+    let make = || {
+        let listener = TcpListener::bind(&**address)?;
+        listener.set_nonblocking(true)?;
+        Socket::new(listener.into(), None, true)
+    };
+    given(make().map_err(|e| of_address(address, e)))
+}
+pub async fn net_accept(listener: *mut u8) -> *mut u8 {
+    let from = socket(listener);
+    let accepted = from.attempt(READ, || {
+        let (stream, peer) = from.listener().accept()?;
+        Socket::of_stream(stream, Some(peer), true)
+    });
+    given(accepted.await)
+}
+pub async fn net_connect(address: &String) -> *mut u8 { given(connect(address).await) }
+async fn connect(address: &str) -> Result<Rc<Socket>, Problem> {
+    let mut why = Problem(6, std::string::String::new());
+    for to in find(address).await? {
+        match connect_to(to).await {
+            Err(problem) if problem.0 > TIMED_OUT => why = problem,
+            result => return result,
+        }
+    }
+    Err(why)
+}
+async fn connect_to(to: SocketAddr) -> Result<Rc<Socket>, Problem> {
+    let (stream, is_connected) = system::start_connecting(to)?;
+    let socket = Socket::of_stream(stream, Some(to), is_connected)?;
+    let limits = HERE.with(|h| h.limits.borrow().clone());
+    stopped(limits.stopped().unwrap_or(DONE))?;
+    socket.ready(WRITE).await?;
+    if let Some(e) = socket.stream().take_error()? {
+        return Err(e.into());
+    }
+    socket.ends[READ].is_ready.set(true);
+    Ok(socket)
+}
+/// The addresses that a name stands for. Asking the system blocks, so another
+/// thread does it, and closes its end of a pair of sockets when it is done.
+async fn find(address: &str) -> Result<Vec<SocketAddr>, Problem> {
+    if let Ok(known) = address.parse() {
+        return Ok(vec![known]);
+    }
+    let (here, there) = UnixStream::pair()?;
+    here.set_nonblocking(true)?;
+    let here = Socket::new(here.into(), None, false)?;
+    let name = address.to_string();
+    let thread = std::thread::spawn(move || {
+        let _there = there;
+        std::net::ToSocketAddrs::to_socket_addrs(&name).map(|all| all.collect())
+    });
+    here.ready(READ).await?;
+    let found = thread.join().unwrap_or_else(|_| Err(io::ErrorKind::Other.into()));
+    found.map_err(|e| of_address(address, e))
+}
+fn of_address(address: &str, e: io::Error) -> Problem {
+    let has_port = address.rsplit_once(':').is_some_and(|p| p.1.parse::<u16>().is_ok());
+    match e.kind() {
+        _ if !has_port => Problem(7, format!("`{address}` needs a port up to 65535, as in `example.org:80`")),
+        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied | io::ErrorKind::AddrNotAvailable => e.into(),
+        _ => Problem(6, std::string::String::new()),
+    }
+}
+
+/// Fills `buffer` from its start with what has arrived.
+pub async fn net_read(from: *mut u8, buffer: &mut Vector<u8>) -> bool {
+    let from = socket(from);
+    if buffer.f_block.f_size < 4096 {
+        *buffer = super::vector_with_capacity(8192);
+    }
+    let (start, room) = (buffer.f_block.f_start.as_ptr(), buffer.f_block.f_size);
+    buffer.f_count = 0;
+    let count = from.attempt(READ, || match unsafe { read_file(from.file.as_raw_fd(), start, room) } {
+        -1 => Err(io::Error::last_os_error()),
+        count => Ok(count as usize),
+    });
+    let result = count.await.map(|count| {
+        if count < room && count > 0 {
+            from.is_empty(READ);
+        }
+        buffer.f_count = count;
+        true
+    });
+    or_problem(result, false)
+}
+pub async fn net_write(to: *mut u8, bytes: &Vector<u8>) -> bool { or_problem(write(to, bytes).await, false) }
+pub async fn net_write_text(to: *mut u8, text: &String) -> bool { or_problem(write(to, text.as_bytes()).await, false) }
+async fn write(to: *mut u8, mut bytes: &[u8]) -> Result<bool, Problem> {
+    let to = socket(to);
+    while !bytes.is_empty() {
+        let count = to.attempt(WRITE, || io::Write::write(&mut &*to.stream(), bytes)).await?;
+        bytes = &bytes[count..];
+    }
+    Ok(true)
+}
+pub fn net_finish(at: *mut u8) -> bool {
+    let result = socket(at).stream().shutdown(std::net::Shutdown::Write);
+    or_problem(result.map(|()| true).map_err(Problem::from), false)
+}
+pub fn net_address(at: *mut u8) -> String { shown(socket(at).stream().local_addr().ok()) }
+pub fn net_peer(at: *mut u8) -> String { shown(socket(at).peer) }
+fn shown(address: Option<SocketAddr>) -> String { address.map_or_else(String::default, |a| a.to_string().into()) }
+pub fn net_close(at: *mut u8) { drop(ManuallyDrop::into_inner(socket(at))) }
+
+// ---- events
+
+struct Events { queue: io::Result<OwnedFd> }
+thread_local! { static EVENTS: Events = Events { queue: system::queue() }; }
+
+impl Events {
+    fn queue(&self) -> io::Result<i32> {
+        self.queue.as_ref().map(|q| q.as_raw_fd()).map_err(|e| io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0)))
+    }
+    fn watch(&self, socket: &Rc<Socket>) -> io::Result<()> {
+        system::watch(self.queue()?, socket.file.as_raw_fd(), Rc::as_ptr(socket))
+    }
+    /// Waits this long for events, or until there is one, and wakes their
+    /// tasks. A socket that is closed has no events, so all of these are there.
+    fn look(&self, time: Option<Duration>) {
+        let Ok(queue) = self.queue() else { return };
+        system::look(queue, time, |socket, side, is_over| unsafe { &*socket }.event(side, is_over));
+    }
+}
+
+fn checked(result: i32) -> io::Result<i32> { if result == -1 { Err(io::Error::last_os_error()) } else { Ok(result) } }
+
+/// Both ends are watched from the start, and an event comes only when
+/// something is new, so waiting needs no call to the system.
+#[cfg(target_os = "macos")]
+mod system {
+    use super::*;
+    const FAMILY_V6: u8 = 30;
+    const IN_PROGRESS: i32 = 36;
+    const FOR_READ: i16 = -1;
+    const FOR_WRITE: i16 = -2;
+    const ADD_AND_CLEAR: u16 = 0x1 | 0x20;
+    const AT_END: u16 = 0x8000;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Event { file: usize, filter: i16, flags: u16, more: u32, data: isize, socket: *const Socket }
+    #[repr(C)]
+    struct Time { seconds: i64, nanos: i64 }
+    unsafe extern "C" {
+        fn kqueue() -> i32;
+        fn kevent(queue: i32, new: *const Event, count: i32, out: *mut Event, room: i32, time: *const Time) -> i32;
+    }
+
+    pub fn queue() -> io::Result<OwnedFd> { checked(unsafe { kqueue() }).map(|q| unsafe { OwnedFd::from_raw_fd(q) }) }
+    pub fn watch(queue: i32, file: i32, socket: *const Socket) -> io::Result<()> {
+        let event = |filter| Event { file: file as usize, filter, flags: ADD_AND_CLEAR, more: 0, data: 0, socket };
+        let new = [event(FOR_READ), event(FOR_WRITE)];
+        checked(unsafe { kevent(queue, new.as_ptr(), 2, std::ptr::null_mut(), 0, std::ptr::null()) }).map(|_| ())
+    }
+    pub fn look(queue: i32, time: Option<Duration>, mut each: impl FnMut(*const Socket, usize, bool)) {
+        let none = Event { file: 0, filter: 0, flags: 0, more: 0, data: 0, socket: std::ptr::null() };
+        let mut events = [none; 256];
+        let time = time.map(|t| Time { seconds: t.as_secs() as i64, nanos: t.subsec_nanos().into() });
+        let time = time.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        let count = unsafe { kevent(queue, std::ptr::null(), 0, events.as_mut_ptr(), 256, time) };
+        for e in &events[..count.max(0) as usize] {
+            each(e.socket, if e.filter == FOR_READ { READ } else { WRITE }, e.flags & AT_END != 0);
+        }
+    }
+    pub fn start_connecting(to: SocketAddr) -> io::Result<(TcpStream, bool)> { connect_with(to, FAMILY_V6, IN_PROGRESS, |size, family| [size, family]) }
+}
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod system {
+    use super::*;
+    const FAMILY_V6: u8 = 10;
+    const IN_PROGRESS: i32 = 115;
+    const IN: u32 = 0x1;
+    const OUT: u32 = 0x4;
+    const ERROR: u32 = 0x8;
+    const HANG_UP: u32 = 0x10;
+    const PEER_DONE: u32 = 0x2000;
+    const ONLY_NEW: u32 = 1 << 31;
+
+    #[cfg_attr(target_arch = "x86_64", repr(C, packed))]
+    #[cfg_attr(not(target_arch = "x86_64"), repr(C))]
+    #[derive(Clone, Copy)]
+    struct Event { what: u32, socket: u64 }
+    unsafe extern "C" {
+        fn epoll_create1(flags: i32) -> i32;
+        fn epoll_ctl(queue: i32, todo: i32, file: i32, event: *mut Event) -> i32;
+        fn epoll_wait(queue: i32, out: *mut Event, room: i32, millis: i32) -> i32;
+    }
+
+    pub fn queue() -> io::Result<OwnedFd> {
+        checked(unsafe { epoll_create1(0x80000) }).map(|q| unsafe { OwnedFd::from_raw_fd(q) })
+    }
+    pub fn watch(queue: i32, file: i32, socket: *const Socket) -> io::Result<()> {
+        let mut event = Event { what: IN | OUT | PEER_DONE | ONLY_NEW, socket: socket as u64 };
+        checked(unsafe { epoll_ctl(queue, 1, file, &mut event) }).map(|_| ())
+    }
+    pub fn look(queue: i32, time: Option<Duration>, mut each: impl FnMut(*const Socket, usize, bool)) {
+        let mut events = [Event { what: 0, socket: 0 }; 256];
+        // Never too early.
+        let millis = time.map_or(-1, |t| t.as_micros().div_ceil(1000).min(1 << 30) as i32);
+        let count = unsafe { epoll_wait(queue, events.as_mut_ptr(), 256, millis) };
+        for &Event { what, socket } in &events[..count.max(0) as usize] {
+            let is_over = what & (ERROR | HANG_UP) != 0;
+            if is_over || what & (IN | PEER_DONE) != 0 {
+                each(socket as *const Socket, READ, is_over || what & PEER_DONE != 0);
+            }
+            if is_over || what & OUT != 0 {
+                each(socket as *const Socket, WRITE, is_over);
+            }
+        }
+    }
+    pub fn start_connecting(to: SocketAddr) -> io::Result<(TcpStream, bool)> { connect_with(to, FAMILY_V6, IN_PROGRESS, |_, family| [family, 0]) }
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+compile_error!("`Net` works only on macOS and Linux yet");
+
+unsafe extern "C" {
+    #[link_name = "read"]
+    fn read_file(file: i32, to: *mut u8, size: usize) -> isize;
+    #[link_name = "socket"]
+    fn new_socket(family: i32, kind: i32, protocol: i32) -> i32;
+    #[link_name = "connect"]
+    fn start_connect(file: i32, address: *const u8, size: u32) -> i32;
+    fn fcntl(file: i32, todo: i32, ...) -> i32;
+}
+/// Asks for a connection without waiting for it. Says if it is already there.
+fn connect_with(to: SocketAddr, v6: u8, in_progress: i32, head: impl Fn(u8, u8) -> [u8; 2]) -> io::Result<(TcpStream, bool)> {
+    // As the system wants it: `sockaddr_in` or `sockaddr_in6`.
+    let mut address = [0; 28];
+    address[2..4].copy_from_slice(&to.port().to_be_bytes());
+    let (family, size) = match to {
+        SocketAddr::V4(to) => {
+            address[4..8].copy_from_slice(&to.ip().octets());
+            (2, 16)
+        }
+        SocketAddr::V6(to) => {
+            address[8..24].copy_from_slice(&to.ip().octets());
+            address[24..].copy_from_slice(&to.scope_id().to_ne_bytes());
+            (v6, 28)
+        }
+    };
+    address[..2].copy_from_slice(&head(size, family));
+    let file = checked(unsafe { new_socket(family.into(), 1, 0) })?;
+    let stream = unsafe { TcpStream::from_raw_fd(file) };
+    // Programs that this one starts don't get it.
+    checked(unsafe { fcntl(file, 2, 1) })?;
+    stream.set_nonblocking(true)?;
+    match checked(unsafe { start_connect(file, address.as_ptr(), size.into()) }) {
+        Ok(_) => Ok((stream, true)),
+        Err(e) if e.raw_os_error() == Some(in_progress) => Ok((stream, false)),
+        Err(e) => Err(e),
+    }
+}

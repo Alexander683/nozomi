@@ -1,0 +1,11 @@
+/// What `read` gives is in the buffer.
+let async use_after (socket: &Net.TcpStream) : Result<(), Net.Error> =
+  let mut buffer = []
+  let bytes = try await socket.read &mut buffer
+  buffer.clear
+  print bytes.len
+  Ok ()
+
+let async main () =
+  let socket = await Net.connect "127.0.0.1:1" |> .unwrap
+  _ = await use_after socket

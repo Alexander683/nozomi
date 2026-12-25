@@ -1,0 +1,96 @@
+let show (r: &Result<Net.TcpStream, Net.Error>) =
+  match r with
+    | Ok s -> "connected to #{s.peer == s.address}"
+    | Err e -> "#{e}"
+
+/// Several at once, and each one closes when it is done.
+let async echo (socket: Net.TcpStream) : Result<(), Net.Error> =
+  let mut buffer = []
+  while true
+    let bytes = try await socket.read &mut buffer
+    return Ok () if bytes.is_empty
+    try await socket.write bytes
+
+let async serve (listener: &Net.TcpListener) (count: u32) : Result<(), Net.Error> =
+  await Task.scope fun tasks ->
+    for _ in 0..count
+      tasks.spawn (echo (try await listener.accept))
+    Ok ()
+
+let async ask (address: &String) (text: String) : Result<String, Net.Error> =
+  let socket = try await Net.connect address
+  try await socket.write_text text
+  try socket.finish
+  let bytes = try await socket.read_all
+  Ok (String.from_utf8 bytes |> .unwrap_or "not text")
+
+let async quiet (listener: &Net.TcpListener) : Result<(), Net.Error> =
+  let _socket = try await listener.accept
+  _ = await Time.sleep (millis 200)
+
+let async no_answer (address: &String) : Result<usize, Net.Error> =
+  let socket = try await Net.connect address
+  let mut buffer = []
+  let bytes = try await within (millis 30) (socket.read &mut buffer)
+  Ok bytes.len
+
+let async send_much (socket: &Net.TcpStream) : Result<(), Net.Error> =
+  let block: Vector<u8> = Vector.filled 1000000 7
+  for _ in 0..20
+    try await socket.write block
+  socket.finish
+
+let async count_all (socket: &Net.TcpStream) : Result<usize, Net.Error> =
+  let mut buffer = []
+  let mut total = 0
+  while true
+    let bytes = try await socket.read &mut buffer
+    return Ok total if bytes.is_empty
+    total += bytes.len
+
+let async both_ways (socket: Net.TcpStream) : Result<usize, Net.Error> =
+  let (sent, got) = await join (send_much socket) (count_all socket)
+  try sent
+  got
+
+let async mirror (listener: &Net.TcpListener) : Result<usize, Net.Error> =
+  await both_ways (try await listener.accept)
+let async caller (address: &String) : Result<usize, Net.Error> =
+  await both_ways (try await Net.connect address)
+
+let async gone (listener: &Net.TcpListener) : Result<(), Net.Error> =
+  let socket = try await listener.accept
+  for _ in 0..1000
+    try await socket.write_text ("x".repeat 10000)
+    _ = await Time.sleep (millis 1)
+
+let async hang_up (address: &String) : Result<(), Net.Error> =
+  let _socket = try await Net.connect address
+  Ok ()
+
+let async run_all () : Result<(), Net.Error> =
+  let listener = try Net.listen "127.0.0.1:0"
+  let address = listener.address
+  match Net.listen address with
+    | Ok _ -> print "twice?"
+    | Err e -> print e
+  print (show (await Net.connect "127.0.0.1:1"))
+  print (show (await Net.connect "localhost"))
+  print "#{Net.listen "127.0.0.1:99999":?}"
+  let port = address.split ":" |> .last |> .unwrap_or ""
+  let (_, there) = await join (quiet listener) (Net.connect "localhost:#{port}")
+  print (show there)
+  let (_, answer) = await join (quiet listener) (no_answer address)
+  print "#{answer:?}"
+  print "#{await join (mirror &listener) (caller &address):?}"
+  print "#{await join (gone &listener) (hang_up &address):?}"
+  let questions = ["one", "zwölf", "twenty"].map fun text -> ask address text
+  print "#{await join (serve &listener 3) (join_all questions):?}"
+  let waited = await within (millis 20) listener.accept
+  print (show waited)
+  Ok ()
+
+let async main () =
+  match await run_all with
+    | Ok () -> print "end"
+    | Err e -> print "failed: #{e}"

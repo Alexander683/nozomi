@@ -516,6 +516,44 @@ task 2
 - All tasks share one thread: use `par for` for long calculations. A `fun` can't
   `await`, and an `async` method can't be called through a `dyn`.
 
+## Network
+
+`Net.listen` and `Net.connect` take an address with a port. What they give closes
+when it goes out of scope. This server sends back what it gets:
+
+```nozomi
+let async serve (listener: &Net.TcpListener) : Result<(), Net.Error> =
+  await Task.scope fun tasks ->
+    while true
+      tasks.spawn_isolated (echo (try await listener.accept))
+
+let async echo (socket: Net.TcpStream) : Result<(), Net.Error> =
+  let mut buffer = []
+  while true
+    let bytes = try await socket.read &mut buffer
+    return Ok () if bytes.is_empty
+    try await socket.write bytes
+
+let async ask (address: &String) : Result<(), Net.Error> =
+  let socket = try await Net.connect address
+  try await socket.write_text "hello"
+  try socket.finish
+  let bytes = try await within (secs 5) socket.read_all
+  print "#{String.from_utf8 bytes:?}"
+  Err Net.Error.Closed
+
+let async main () : Result<(), Net.Error> =
+  let listener = try Net.listen "127.0.0.1:0"
+  _ = await try_join (serve listener) (ask listener.address)
+```
+
+```text
+Some "hello"
+```
+
+`read` gives what has arrived, which may be a part of a message, and nothing (an
+empty Vector) when the other side has finished. `nozomi guide Net` shows the rest.
+
 ## Files, Modules and Crates
 
 A file is either a script, with statements at the top level, or it has a `main`.
@@ -579,7 +617,7 @@ types: `val double : u32 -> u32`, and `struct Square` to hide its fields.
 write a type for each `_`. A listed method borrows all of `self`, unless its line
 names the fields: `val note : &mut self { log } -> String -> ()`.
 
-`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Fs` and `Io` need no `use`. `Deque`,
+`Set`, `List`, `Json`, `Math`, `Random`, `Time`, `Net`, `Fs` and `Io` need no `use`. `Deque`,
 `Heap`, `SortedMap` and `Block` do: `use Nozomi.Heap`. For a Rust crate, list it under
 `[rust]` in `package.toml`, and write `use Rust.regex.Regex`. Rust's own library
 is there without that, as in `use Rust.std.time.Instant`. A Rust type can have
@@ -592,7 +630,7 @@ value is marked with `!`, which isn't part of its name.
 
 | Type | What it has |
 | --- | --- |
-| `String` | `len` (bytes), `is_empty`, `trim`, `trim_start`, `trim_end`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s` (a place), `get (0..place)`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
+| `String` | `String.from_utf8 bytes` (an Option), `len` (bytes), `is_empty`, `trim`, `trim_start`, `trim_end`, `lower`, `upper`, `chars`, `bytes`, `words`, `lines`, `split sep`, `split_once sep`, `contains s`, `find s` (a place), `get (0..place)`, `starts_with s`, `ends_with s`, `strip_prefix s`, `strip_suffix s`, `replace old new`, `repeat n`, `parse`, `push c`!, `push_str s`! |
 | `Vector<T>` | `len`, `is_empty`, `first`, `last`, `get i`, `xs[2..5]`, `xs[2..]`, `xs[..5]`, `contains x`, `push x`!, `pop`!, `insert i x`!, `remove i`!, `swap i j`!, `extend ys`!, `clear`!, `truncate n`!, `split_off n`!, `retain f`!, `dedup`!, `sort`!, `sort_by key`!, `sort_with order`!, `reverse`!, `sorted`, `map f`, `filter f`, `filter_map f`, `flat_map f`, `fold start f`, `any f`, `all f`, `find f`, `position f`, `sum`, `min`, `max`, `min_by key`, `max_by key`, `min_with order`, `max_with order`, `top n`, `top_by n key`, `take n`, `skip n`, `take_while f`, `skip_while f`, `zip ys`, `enumerate`, `chunks n`, `windows n`, `partition f`, `group_by key`, `tally`, `to_set`, `join sep` |
 | `Map<K, V>` | `len`, `is_empty`, `get k`, `contains_key k`, `insert k v`!, `remove k`!, `keys`, `values`, `to_vector`, `top n`, `retain f`!, `clear`!. It keeps the order in which things were added |
 | `SortedMap<K, V>` | What a Map has up to `to_vector`, but no `m[k]`, and `first`, `last`, `pop_first`!, `pop_last`!, `before k`, `after k`, `starting k`, `between k l`. It keeps its keys in order |
@@ -608,7 +646,7 @@ value is marked with `!`, which isn't part of its name.
 | `Fs`, `Io` | `Fs.read path`, `Fs.write path text` (both give a Result), `Io.read_all`, `Io.read_line` (an Option) |
 
 `nozomi guide Json` shows the types and the docs of a library module: `Block`,
-`Deque`, `Heap`, `Json`, `List`, `Math`, `Random`, `Set`, `SortedMap` or `Time`.
+`Deque`, `Heap`, `Json`, `List`, `Math`, `Net`, `Random`, `Set`, `SortedMap` or `Time`.
 
 ## Habits That Give Errors
 

@@ -1,0 +1,11 @@
+another program listens at this address
+nothing listens at this address
+`localhost` needs a port up to 65535, as in `example.org:80`
+Err (Other "`127.0.0.1:99999` needs a port up to 65535, as in `example.org:80`")
+connected to false
+Err (Stopped TimedOut)
+(Ok 20000000, Ok 20000000)
+(Err Closed, Ok ())
+(Ok (), [Ok "one", Ok "zwölf", Ok "twenty"])
+timed out
+end

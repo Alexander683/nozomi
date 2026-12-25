@@ -1,0 +1,47 @@
+/// Connections to other programs, on this computer or another one.
+///
+/// An address is a name or a number and a port: `example.org:80`,
+/// `127.0.0.1:8080` or `[::1]:8080`.
+
+/// Why something didn't work.
+enum Error deriving Eq
+  /// It was cancelled, or its time is over.
+  | Stopped Stopped from
+  /// Nothing listens at that address.
+  | Refused
+  /// The other side is gone.
+  | Closed
+  | AddressInUse
+  | UnknownName
+  | Other String
+
+val connect : &String -> async Result<TcpStream, Error>
+
+/// Port 0 means any free port. `0.0.0.0` lets other computers connect too.
+val listen : &String -> Result<TcpListener, Error>
+
+struct TcpListener
+
+impl TcpListener
+  /// Waits for the next connection.
+  val accept : &self -> async Result<TcpStream, Error>
+  val address : &self -> String
+
+/// It closes when it goes out of scope.
+struct TcpStream
+
+impl TcpStream
+  /// Waits until something arrives, and gives it. It is empty when the other
+  /// side has finished. The old contents of `buffer` are gone, and its capacity
+  /// is the most that one `read` gives, but at least 4096 bytes.
+  val read : &self -> &mut Vector<u8> -> async Result<&Vector<u8>, Error>
+  /// Everything until the other side has finished.
+  val read_all : &self -> async Result<Vector<u8>, Error>
+  /// Ends when the system has taken all of it.
+  val write : &self -> &Vector<u8> -> async Result<(), Error>
+  val write_text : &self -> &String -> async Result<(), Error>
+  /// Tells the other side that nothing more comes. Reading still works.
+  val finish : &self -> Result<(), Error>
+  /// The address of the other side.
+  val peer : &self -> String
+  val address : &self -> String
