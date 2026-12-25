@@ -1,0 +1,6 @@
+[
+  { "customer": "Ada", "cents": 1250, "paid": true, "note": "gift" },
+  { "customer": "Bob", "cents": 800, "paid": false, "note": null },
+  { "customer": "Bob", "cents": 450, "paid": true },
+  { "customer": "Ada", "cents": 300, "paid": true }
+]

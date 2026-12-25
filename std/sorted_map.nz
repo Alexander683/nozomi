@@ -56,7 +56,7 @@ impl<K: Ord, V> SortedMap<K, V>
     old
 
   /// The value under the key, which is `start` if the key is new: what
-  /// `m[k] += 1` and `m[k].push x` change (D267). A full node on the way down
+  /// `m[k] += 1` and `m[k].push x` change. A full node on the way down
   /// is split first, so a new key has room in its leaf.
   let entry &mut self (key: &K) (start: V) : &mut V =
     if self.root.keys.len == MOST then self.grow

@@ -292,10 +292,8 @@ pub(super) fn token_span(tree: &crate::tree::Tree, id: u32) -> Option<(usize, us
     }
 }
 
-/// Pass 0: blank lines. The docs hand blank lines to the formatter
-/// (`toolchain.md`, "## `nozomi fmt`") but no doc example spells a canonical
-/// rule, so the simplest one is taken: a run of consecutive empty lines
-/// collapses to a single empty line.
+/// Pass 0: blank lines. A run of consecutive empty lines collapses to a
+/// single empty line, which is the simplest rule.
 ///
 /// None stay at the start and at the end of the file. The ones inside a text
 /// or a comment are part of it.

@@ -453,7 +453,7 @@ impl<'a> Checker<'a> {
             Ty::Con(n, _) if self.has_entries(n) => {
                 let _ = self.unify(idx, &Ty::Error, span);
                 let e = self.error("type-mismatch", span, "reading `m[k]` isn't allowed");
-                e.help = Some("write `m.get k`, which returns an Option (D267)".into());
+                e.help = Some("write `m.get k`, which returns an Option, because the key may be missing".into());
                 Ty::Error
             }
             Ty::Error => {

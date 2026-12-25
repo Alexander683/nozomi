@@ -217,3 +217,9 @@ fn derive_attributes_are_errors() {
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && text.contains("write `struct Order deriving Eq`"), "{text}");
 }
+
+#[test]
+fn it_says_its_version() {
+    let (code, stdout, _) = check(&["--version"]);
+    assert_eq!((code, stdout), (Some(0), format!("nozomi {}\n", env!("CARGO_PKG_VERSION"))));
+}

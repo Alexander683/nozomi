@@ -191,7 +191,7 @@ fn an_unknown_method_gives_a_hint() {
         "write `\"#{x}\"`, which makes text of any value",
         "did you mean `greeting`?",
         "did you mean `name`?",
-        "write `m.get k`, which returns an Option (D267)",
+        "write `m.get k`, which returns an Option, because the key may be missing",
         "it is called `contains_key`",
         "`nozomi guide SortedMap` shows what it has",
         "`Io.read_all.lines` has every line, and `Io.read_line` reads the next one",

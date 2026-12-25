@@ -1,0 +1,34 @@
+# The Rust programs of the comparisons. It isn't part of the compiler.
+[package]
+name = "comparisons"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "word_count"
+path = "word_count/main.rs"
+
+[[bin]]
+name = "todos"
+path = "todos/main.rs"
+
+[[bin]]
+name = "json"
+path = "json/main.rs"
+
+[[bin]]
+name = "primes"
+path = "primes/main.rs"
+
+[[bin]]
+name = "expressions"
+path = "expressions/main.rs"

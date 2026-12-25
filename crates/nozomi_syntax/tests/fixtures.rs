@@ -1,12 +1,11 @@
-//! Doc fixtures: every `.nz` file in `tests/fixtures/` must parse with no
+//! Fixtures: every `.nz` file in `tests/fixtures/` must parse with no
 //! errors and reconstruct its source byte-for-byte. There is one
-//! fixture per section of `syntax-sketch.md`.
+//! fixture for each part of the language.
 
 use nozomi_syntax::{parse, tree};
 
-/// Fixtures that don't parse yet under the D308–D326 syntax (D326 reopened
-/// M0; this list is the owner's decision, not a weakened test). The test
-/// fails if a listed fixture starts passing, so the list only shrinks.
+/// Fixtures that don't parse yet. The test fails if a listed fixture starts
+/// passing, so the list only shrinks.
 /// `cargo run --example fixture_status` shows the current state.
 const KNOWN_FAILING: &[&str] = &[];
 

@@ -53,7 +53,7 @@ pub fn warnings(sources: &Sources, all: &[CheckError]) {
     }
 }
 
-/// A type error as `toolchain.md` shows them: `error[code]`, the line with
+/// A type error: `error[code]`, the line with
 /// its label, notes that point at other lines, a help line, and the
 /// `nozomi explain` pointer.
 pub fn print_error(sources: &Sources, e: &CheckError) {

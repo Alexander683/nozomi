@@ -964,7 +964,7 @@ impl<'a> Checker<'a> {
                 let bound = self.untyped.iter().filter(|(_, t)| self.resolve(t) == Ty::Var(v as u32));
                 let span = bound.map(|(at, _)| at).min_by_key(|at| at.start).cloned().unwrap_or(span);
                 let e = self.error("annotation-needed", &span, "the type of this number isn't known");
-                e.label = Some("integers have no default type (D24)".into());
+                e.label = Some("integers have no default type".into());
                 e.help = Some(
                     "annotate a binding or parameter it flows into, as in `let n: u32 = …` or `let f (n: u32) = …`"
                         .into(),

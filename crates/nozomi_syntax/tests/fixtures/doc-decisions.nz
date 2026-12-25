@@ -1,9 +1,5 @@
-// Fixtures from ../docs/design/decisions.md: the six current-style `text`
-// blocks, concatenated. The three older-style examples (before D157/D196,
-// D197, D198 — `fn`, `pub`, return-type colons and `end`) are not Nozomi as
-// it stands and are skipped. The `// puzzle.nzi`, `// src/…` and
-// `// nozomi/src/…` header comments kept as trivia; no `// error` lines in
-// the doc.
+// Six short examples, one after the other. The `// puzzle.nzi`, `// src/…` and
+// `// nozomi/src/…` comments name the file that each would be in.
 
 // puzzle.nzi
 val fits : &[u8] -> usize -> bool

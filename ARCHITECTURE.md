@@ -1,0 +1,110 @@
+# How the Compiler Works
+
+For someone who knows Rust and wants to change something. All paths without a
+folder are in `crates/nozomi_compiler/src`.
+
+## The Way of a Program
+
+```text
+source ─ lexer ─ layout ─ parser ─┬─ tree ─ format            nozomi fmt
+                                  └─ ast
+                                      │
+                                     link       all files become one
+                                      │
+                                     check      types
+                                      │
+                                     lower      the typed core
+                                      │
+                                   ownership    moves and borrows
+                                      │
+                          ┌───────────┴──────────┐
+                        eval                   ranges, rust, rustc
+                      nozomi run                nozomi build
+```
+
+| Step | Open | What it does |
+| --- | --- | --- |
+| Lexer | `crates/nozomi_syntax/src/lexer.rs` | Text to tokens. Every byte belongs to a token, a space or a comment |
+| Layout | `crates/nozomi_syntax/src/layout.rs` | Indentation becomes the start and end of blocks |
+| Parser | `crates/nozomi_syntax/src/parser/` | One reading, two results: `ast.rs` has the meaning, for the compiler, and `tree.rs` every byte, for the formatter |
+| Formatter | `crates/nozomi_syntax/src/format/` | A list of small passes over the text, each for one spelling |
+| Link | `link.rs` | Joins the files of a program and the library into one, and gives each item its full name. A `.nzi` file says what is public |
+| Check | `check/` | Gives everything a type, and finds missing cases in a `match` |
+| Lower | `lower/` | Writes the program again in a small language, `core.rs`: each generic function once for each type, and every copy, move and borrow written out |
+| Ownership | `ownership/` | Finds uses after a move, and borrows that clash or last too long |
+| Ranges | `ranges.rs` | Finds the arithmetic that can't overflow, so that it needs no check |
+| Rust | `rust.rs`, `build.rs` | Prints the core as one Rust file, with `runtime.rs` in it, and gives it to `rustc` |
+| Interpreter | `eval.rs`, `builtins.rs` | Runs the `ast` that `link` made, after all the checks |
+
+`build.rs` calls the steps in this order, in `translate_program`. `lint/` puts the
+warnings together that the steps find on their way.
+
+The rest:
+
+- **The runtime**, `runtime.rs` and `runtime/`, is Rust code that is pasted into each
+  built program: stopping with a message, threads, tasks, sockets.
+- **The library**, `std/`, is Nozomi, and is built into the compiler. `x.nzi` lists
+  what `x.nz` offers. `std/core` has the Vector, String and Map of built programs.
+- **Rust crates**, `rust_crates/`: `rustdoc` says what is in a crate, and `rust_crates/import.rs`
+  makes Nozomi declarations of the part that a program uses.
+- **The command**, `crates/nozomi/src`: `main.rs` has the commands, `report.rs`
+  draws errors, `lsp/` is the language server, and `../explain` has the
+  pages of `nozomi explain`. It calls `analyze` in `build.rs`, which runs the same steps and
+  keeps what they found.
+
+## Ideas That Explain the Rest
+
+**There is an interpreter and a build.** `rustc` makes fast programs, but takes half
+a second for the smallest one. The interpreter starts at once, so `nozomi run` feels
+like a script. It can't run everything: programs with Rust crates, `async` or
+`par for` are built by `nozomi run` too, and `must_build.rs` finds a few more. Both
+must print the same, and most tests run a program both ways. The price is that a
+built-in function often exists twice, in `builtins.rs` and in `runtime.rs` or
+`std/core`.
+
+**Nobody writes lifetimes.** Rust asks for them in signatures, because it checks each
+function alone. Nozomi has the whole program: `ownership/lending.rs` reads the body of
+each function to find which arguments its result borrows from, and callers use that.
+Inside a function, `graph.rs` writes the small steps and which can follow which, and
+`flow.rs` follows them, to know what was moved before each step and which borrows are
+used after it.
+
+**`rustc` checks once more.** The Rust that Nozomi writes is ordinary, so `rustc` finds
+a wrong borrow that Nozomi missed. `rust.rs` remembers which Nozomi code each piece
+came from, so the error still points at the `.nz` file. A program that `check` accepts
+and `build` refuses is a bug here.
+
+**How a parameter is passed is inferred.** Without a type, it starts as a borrow. If the
+body changes it, it becomes a `&mut`, and if the body keeps it, it is moved in.
+`lower/` runs again until nothing changes.
+
+## If You Want to Change X, Start in Y
+
+| Change | Start in | Tests |
+| --- | --- | --- |
+| A function of the library | `std/`, and its line in the `.nzi` | `tests/programs` |
+| The text of an error | Search for its words in `crates/` | `tests/type-errors`, `tests/ownership-errors` |
+| What an error offers as a fix | `fix.rs`, and where the error is made | `crates/nozomi/tests/fixes.rs` |
+| Which method a wrong name suggests | `check/hints.rs` | `tests/type-errors` |
+| Syntax | `crates/nozomi_syntax/src/parser/`, then `ast.rs` and all that `match` on it | `crates/nozomi_syntax/tests/fixtures` |
+| How `nozomi fmt` writes something | `crates/nozomi_syntax/src/format/` | `format/tests.rs` next to it |
+| A warning | `lint/walk.rs` | `tests/lints` |
+| What a type is found to be | `check/expressions.rs`, `check/members.rs` | `tests/type-errors` |
+| A wrong borrow that is accepted | `ownership/graph.rs` | `tests/ownership-errors` |
+| A program that runs but doesn't build | `nozomi build --rust file.nz`, then `lower/` or `rust.rs` | `tests/programs` |
+| Calls of Rust crates | `rust_crates/import.rs`, `lower/rust_calls.rs` | `tests/rust-crates` |
+| Sockets, tasks, threads | `runtime/` | `tests/native` |
+| The language server | `crates/nozomi/src/lsp/mod.rs` | `crates/nozomi/tests/lsp.rs` |
+
+## The Tests
+
+The folders in `tests/` hold Nozomi programs and what they must print or which errors
+they must give. `crates/nozomi_compiler/tests` runs them. `native.rs` builds what
+`programs.rs` interprets. Fuzzing is part of the tests: `random_edits.rs` and
+`crates/nozomi_syntax/tests/mutations.rs` break programs at random, and nothing may
+crash. `cargo run --release --example fuzz -- 1 10000` in `crates/nozomi_syntax` does
+that for longer.
+
+Some comments in the code have a number such as D213. It is the number of a decision
+in private design notes. The comment should say what matters without it. If it doesn't,
+ask in an issue.

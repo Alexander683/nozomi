@@ -839,7 +839,7 @@ impl<'a> Checker<'a> {
                         ),
                     );
                     e.help =
-                        Some("there is no currying: a call passes every argument that has no default (D145)".into());
+                        Some("there is no currying: a call passes every argument that has no default".into());
                     for (_, at, aspan) in &args {
                         let _ = self.unify(at, &Ty::Error, aspan);
                     }

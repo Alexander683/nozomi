@@ -700,7 +700,7 @@ impl<'a> Checker<'a> {
         let t = self.show(ty);
         if tr == ATOMIC {
             let e = self.error("atomic-type", span, format!("an `Atomic` can't hold a `{t}`"));
-            e.help = Some("it holds an integer or a `bool`, which the processor can change in one step (D343)".into());
+            e.help = Some("it holds an integer or a `bool`, which the processor can change in one step".into());
             return;
         }
         if lanes::fits("", tr).is_some() {
@@ -741,7 +741,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let (message, help) = match tr {
-            "Eq" if is_float => ("floats have no `==`".to_string(), Some("use `.ieee_eq` or compare with a tolerance (D92)".to_string())),
+            "Eq" if is_float => ("floats have no `==`".to_string(), Some("use `.ieee_eq` or compare with a tolerance".to_string())),
             "Eq" => (format!("`{t}` has no `==`"), None),
             "Compare" => (format!("`{t}` can't be compared with `<`"), None),
             "Ord" if is_float => (format!("`{t}` has no total order"), Some(FLOAT_ORDER.to_string())),

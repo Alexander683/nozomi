@@ -48,8 +48,7 @@ impl Package {
             own_names: HashMap::new(),
             macros: HashMap::new(),
         };
-        // DESIGN-Q: the docs name no lock file for Rust crates; this keeps
-        // Cargo's, as `package.lock` next to `package.toml`.
+        // Cargo's lock file is kept as `package.lock`, next to `package.toml`.
         let lock = root.join("package.lock");
         let cargo = format!(
             "[package]\nname = \"nozomi-crates\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\npath = \"lib.rs\"\n\n\
@@ -317,9 +316,7 @@ pub fn rustc_version() -> String {
 /// The `[rust]` table of a `package.toml` as Cargo's `[dependencies]`, and
 /// whether it names a crate in a folder.
 ///
-/// DESIGN-Q: `toolchain.md` has no place for Rust crates in `package.toml`.
-/// This is the simplest: what goes under `[dependencies]` in a `Cargo.toml`
-/// goes under `[rust]`.
+/// What goes under `[dependencies]` in a `Cargo.toml` goes under `[rust]`.
 fn rust_table(text: &str, root: &Path) -> (String, bool) {
     let mut out = String::from("[dependencies]\n");
     let (mut inside, mut local) = (false, false);

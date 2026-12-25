@@ -1,6 +1,5 @@
 //! `nozomi fmt <file.nz>`: reads a file, formats it canonically and writes
-//! it back in place ("## `nozomi fmt`" in `toolchain.md`: no options, and the
-//! formatter formats broken code too). The tests copy each fixture to a
+//! it back in place. It has no options, and formats broken code too. The tests copy each fixture to a
 //! unique path in the temp dir so parallel tests don't race on one file.
 
 use std::process::Command;

@@ -1599,9 +1599,9 @@ impl<'a> Interp<'a> {
                 Ok(list.borrow()[n].clone())
             }
             (Value::Map(_), _) => {
-                err(span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option (D267)")
+                err(span, "reading `m[k]` isn't allowed: write `m.get k`, which returns an Option, because the key may be missing")
             }
-            (Value::Str(_), _) => err(span, "strings aren't indexed: use `.get`, `.chars` or `.bytes` (D91)"),
+            (Value::Str(_), _) => err(span, "strings aren't indexed: use `.get`, `.chars` or `.bytes`"),
             (other, _) => err(span, format!("can't index into a {}", other.type_name())),
         }
     }
@@ -2061,7 +2061,7 @@ impl<'a> Interp<'a> {
             return err(
                 span,
                 format!(
-                    "`{}` takes {wanted} argument{}, but {} {} given (there is no currying, D145)",
+                    "`{}` takes {wanted} argument{}, but {} {} given (there is no currying)",
                     def.name,
                     if wanted == 1 { "" } else { "s" },
                     positional.len(),

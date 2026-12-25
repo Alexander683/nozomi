@@ -1,4 +1,4 @@
-//! The parser builds the trees the syntax sketch describes.
+//! The parser builds the right tree for each construct.
 
 use nozomi_compiler::print;
 use nozomi_syntax::parser::parse_file;

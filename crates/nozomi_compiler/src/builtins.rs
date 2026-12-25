@@ -1,9 +1,6 @@
-//! What the interpreter provides in Rust: operators, formatting, and a
-//! small set of stand-ins for the standard library.
-//!
-//! The standard library is the owner's to write (AGENTS.md rule 12). The
-//! methods here exist only so programs can run before it does; each will
-//! be replaced by the owner's Nozomi code. `STAND_INS` lists them all.
+//! What the interpreter provides in Rust: operators, formatting, and
+//! stand-ins for the part of the standard library that is in `std/core`, whose
+//! code works with pointers. `STAND_INS` lists them.
 
 use crate::ast::BinOp;
 use crate::check::{by_int_type, int_range, INTS};
@@ -23,7 +20,7 @@ mod tools;
 
 pub type Span = std::ops::Range<usize>;
 
-/// Every stand-in, for the owner's std planning (`nozomi stand-ins`).
+/// Every stand-in.
 pub const STAND_INS: &[&str] = &[
     "print x", "eprint x", "log x", "drop x",
     "String: len is_empty lower upper trim trim_start trim_end lines words chars bytes parse clone share push_str push contains starts_with ends_with split replace repeat find get",
@@ -276,7 +273,7 @@ pub fn values_eq<'a>(a: &Value<'a>, b: &Value<'a>, span: &Span) -> R<'a, bool> {
         (Value::Char(x), Value::Char(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => *x.borrow() == *y.borrow(),
         (Value::Float(_), Value::Float(_)) | (Value::Single(_), Value::Single(_)) => {
-            return err(span, "floats have no `==`: use `.ieee_eq` or compare with a tolerance (D92)")
+            return err(span, "floats have no `==`: use `.ieee_eq` or compare with a tolerance")
         }
         (Value::Tuple(x), Value::Tuple(y)) => {
             let (x, y) = (x.borrow(), y.borrow());

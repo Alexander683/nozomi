@@ -1,7 +1,6 @@
 use super::*;
 
-/// Every fixture must format to itself: they were copied straight out
-/// of the design docs, which the formatter must leave alone.
+/// Every fixture must format to itself: they are written as Nozomi should be.
 /// Examples that aren't meant to format to themselves. The test fails if
 /// one of them starts to.
 /// `cargo run --example fixture_status` shows the current state.
@@ -233,11 +232,9 @@ fn deref_assign_becomes_plain() {
 }
 
 /// A literal's type suffix moves to the binding (D44: types go on the
-/// binding; suffixes like `0_u32` don't exist canonically — the second
-/// `check --canonical` example in `toolchain.md`).
+/// binding; suffixes like `0_u32` don't exist canonically).
 #[test]
 fn literal_suffix_moves_to_the_binding() {
-    // The doc example (toolchain.md, "## Canonical Form").
     let bad = "let mut count = 0_u32\n";
     let canonical = "let mut count: u32 = 0\n";
     assert_eq!(format(bad), canonical);
@@ -464,8 +461,7 @@ fn let_in_is_canonical() {
 /// line).
 #[test]
 fn match_only_closures_become_function() {
-    // The doc example (syntax-sketch.md, "Loops, Recursion and
-    // Closures"): `fun slot -> match slot with …` is non-canonical and
+    // `fun slot -> match slot with …` is non-canonical and
     // the formatter writes it as `function`.
     let bad =
         "let sizes = slots.map(fun slot -> match slot with\n  | Some page -> page.len()\n  | None -> 0\n).sum()\n";
@@ -1466,8 +1462,8 @@ fn into_calls_become_target_from() {
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical); // stable
 
-    // A lower-case primitive target (syntax-sketch: `u32::from initial`
-    // — the conversion names its target).
+    // A lower-case primitive target (`u32::from initial`: the
+    // conversion names its target).
     let bad = "let code: u32 = initial.into()\n";
     let canonical = "let code: u32 = u32.from initial\n";
     assert_eq!(format(bad), canonical);
@@ -1544,7 +1540,7 @@ fn rc_clones_become_shares() {
     assert_eq!(format(bad), canonical);
     assert_eq!(format(canonical), canonical); // stable
 
-    // An `Rc::new` value (syntax-sketch: `let clicks = Rc::new (…)`).
+    // An `Rc::new` value (`let clicks = Rc::new (…)`).
     let bad = "let clicks = Rc::new (Cell::new 0)\nlet c = clicks.clone()\n";
     let canonical = "let clicks = Rc.new (Cell.new 0)\nlet c = clicks.share\n";
     assert_eq!(format(bad), canonical);

@@ -622,8 +622,7 @@ pub(super) fn deref_assign_removal(source: &str) -> String {
 
 /// Pass 0: a literal's type suffix moves to the binding (D44): types go on
 /// the binding (`let n: u32 = 0`) or come from context, and suffixes like
-/// `0_u32` don't exist canonically (the second `check --canonical` example
-/// in `toolchain.md`). The lexer keeps the suffix inside the Literal token
+/// `0_u32` don't exist canonically. The lexer keeps the suffix inside the Literal token
 /// (`0_u32` is one token), so this pass reads it from the token text. The
 /// suffix is deleted everywhere;
 /// when the literal is the direct value of a `let` binding with no type
@@ -703,8 +702,7 @@ pub(super) fn literal_suffix_removal(source: &str) -> String {
 
 /// Rewrites **`.into()` → `Target::from x`** (D45:
 /// "`Target::from(x)` and `Target::try_from(x)` only. No `.into()`, no
-/// `as` casts"). A conversion always names its target (syntax-sketch:
-/// "Conversions always name the target type"), and the formatter can see
+/// `as` casts"). A conversion always names its target, and the formatter can see
 /// the target only where it is written: the type annotation of the binding
 /// or definition the `.into()` is the value of (D44: the type goes on the
 /// binding). The rewrite replaces the `.into()` member call with

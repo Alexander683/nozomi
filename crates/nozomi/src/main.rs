@@ -6,13 +6,12 @@
 //!
 //! `nozomi check --canonical <file.nz>` — also report every region the
 //! formatter rewrites as `file:line:column: error[non-canonical]: …`,
-//! naming the pass that rewrote it ("## Canonical Form" in
-//! `toolchain.md`: CI runs this, so committed code still has one
-//! spelling). Parse errors are reported too — the formatter formats
+//! naming the pass that rewrote it. CI can run this, so that committed code
+//! has one spelling. Parse errors are reported too — the formatter formats
 //! broken code, and CI wants both.
 //!
-//! `nozomi fmt <file.nz>` — format a file in place ("## `nozomi fmt`" in
-//! `toolchain.md`: no options, and the formatter formats broken code too).
+//! `nozomi fmt <file.nz>` — format a file in place. It has no options, and
+//! formats broken code too.
 //!
 //! `nozomi run <file.nz> [args…]` — run a program with the interpreter
 //! (`nozomi_compiler::eval`); the arguments after the file go to `main`
@@ -98,7 +97,8 @@ nozomi bench [name…]            time the benchmarks: --against <commit>
                                 compares with an older version
 
 In a project, `run`, `build` and `check` need no file: they take `src/main.nz`.
-`lint` and `fmt` then take all of its files.";
+`lint` and `fmt` then take all of its files.
+`nozomi --version` says which one this is.";
 
 #[global_allocator]
 static MEMORY: SmallBlocks = SmallBlocks;
@@ -122,6 +122,10 @@ fn main() -> ExitCode {
     let own = if is_run { 2 } else { args.len() };
     if args.iter().take(own).any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
         println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|a| a == "--version") {
+        println!("nozomi {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     if args.first().is_some_and(|a| a == "new") {
@@ -310,8 +314,8 @@ fn check(path: &str, source: &str, canonical: bool, json: bool, lint: Option<boo
 }
 
 /// Format `source` canonically and write it back in place. The formatter
-/// has no options and formats broken code too ("## `nozomi fmt`"), so this
-/// succeeds whatever the parse said.
+/// has no options and formats broken code too, so this succeeds whatever the
+/// parse said.
 fn fmt(path: &str, source: &str) -> bool {
     let formatted = nozomi_syntax::format::format(source);
     let parses = |text: &str| nozomi_syntax::parser::parse_file(text).1.is_empty();

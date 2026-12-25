@@ -723,7 +723,7 @@ impl<'a> Lowerer<'a> {
                 Some(format!("a function that changes its argument can't be a value: call it, `{function} &mut x`"));
             return false;
         }
-        e.help = Some("say so at the call: write `&mut` before it (D256)".into());
+        e.help = Some("say so at the call: write `&mut` before it".into());
         e.fix = Fix::insert(Applies::Machine, x.span.start, "&mut ");
         false
     }

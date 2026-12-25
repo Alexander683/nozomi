@@ -1,0 +1,24 @@
+/// Works out a sum, and shows it as text.
+enum Expr
+  | Number i64
+  | Add Expr Expr
+  | Times Expr Expr
+  | Minus Expr
+
+let value expr : i64 =
+  match expr with
+    | .Number n -> n
+    | .Add a b -> value a + value b
+    | .Times a b -> value a * value b
+    | .Minus a -> -(value a)
+
+let show expr =
+  match expr with
+    | .Number n -> "#{n}"
+    | .Add a b -> "(#{show a} + #{show b})"
+    | .Times a b -> "#{show a} * #{show b}"
+    | .Minus a -> "-#{show a}"
+
+let main () =
+  let expr = Expr.Times (.Add (.Number 2) (.Number 5)) (.Minus (.Number 6))
+  print "#{show expr} = #{value expr}"

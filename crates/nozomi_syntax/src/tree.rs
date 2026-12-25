@@ -15,9 +15,8 @@ use crate::lexer::{Lexed, TriviaKind};
 
 /// What a node is.
 ///
-/// Kinds cover the grammar of `docs/research/review-syntax-inference.md` and
-/// the fixtures of `docs/design/syntax-sketch.md`. Leaves are `Token` and
-/// `Trivia`; everything else wraps children.
+/// Kinds cover the whole grammar, as the programs in `tests/fixtures/` use it.
+/// Leaves are `Token` and `Trivia`; everything else wraps children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
     /// A leaf: a token, whose text is `source[range]`.

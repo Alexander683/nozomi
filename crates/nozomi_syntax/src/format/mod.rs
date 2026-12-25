@@ -5,9 +5,6 @@
 //! the text there. It never changes what a program does, or which lines are
 //! nested (D204). Broken code is formatted too, as far as the parser
 //! understands it.
-//!
-//! The rules are in "## `nozomi fmt`" and "## Canonical Form" of the design's
-//! `toolchain.md`.
 
 mod assert_parens;
 mod calls;
@@ -58,9 +55,8 @@ pub fn format(source: &str) -> String {
 }
 
 /// The formatter's passes, in order, with the name each rewritten region
-/// is reported under ("## Canonical Form" in `toolchain.md`: CI runs
-/// `nozomi check --canonical`, which reports what is left with the symbolic
-/// code `non-canonical`).
+/// is reported under: `nozomi check --canonical` reports what is left, with
+/// the code `non-canonical`.
 const PASSES: &[(&str, fn(&str) -> String)] = &[
     ("iter_removal", iter_removal),
     ("iter_mut_removal", iter_mut_removal),

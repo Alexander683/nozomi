@@ -1,7 +1,7 @@
 //! The layout pass (D204): physical lines become a token stream with
 //! NEWLINE, INDENT and DEDENT events.
 //!
-//! The rules, from the grammar review:
+//! The rules:
 //!
 //! * A line that ends with `=`, `->`, `then`, `else`, `with` or `in` opens a
 //!   block when the next line is deeper.

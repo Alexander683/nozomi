@@ -1,0 +1,24 @@
+/// Adds up what each customer has paid, from a JSON file.
+use Nozomi.SortedMap
+use Rust.serde_json.from_str
+use Rust.serde_json.to_string_pretty
+
+struct Order deriving Rust.serde.Deserialize
+  customer: String
+  cents: u32
+  paid: bool
+
+struct Total deriving Rust.serde.Serialize
+  customer: String
+  cents: u32
+
+let main path =
+  let text = try Fs.read path else "reading #{path}"
+  let orders: Vector<Order> = try from_str text
+  let mut totals: SortedMap<String, u32> = SortedMap.new
+  for order in orders.filter .paid
+    totals[order.customer] += order.cents
+  let mut shown = Vector.new
+  for (customer, cents) in totals
+    shown.push (Total { customer: customer.clone, cents })
+  print (try to_string_pretty shown)

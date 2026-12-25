@@ -1,0 +1,82 @@
+# Five Programs Side by Side
+
+The same five programs in Nozomi and in Rust, and in Go or Python where that says
+something. Each is written the way people who like that language write it, and all
+versions of a program print the same.
+
+| Lines | Nozomi | Rust | Go | Python |
+| --- | ---: | ---: | ---: | ---: |
+| [word_count](word_count) | 11 | 18 | 29 | 6 |
+| [todos](todos) | 17 | 35 |  | 20 |
+| [json](json) | 20 | 26 |  | 11 |
+| [primes](primes) | 13 | 9 | 37 |  |
+| [expressions](expressions) | 20 | 33 |  | 38 |
+
+Lines are counted without empty lines and comments, after `nozomi fmt`, `rustfmt`
+with the settings of this repository, and `gofmt`. Python is formatted by hand.
+
+## What They Show
+
+- **[word_count](word_count)** prints the ten most common words of a file. Python has
+  a `Counter`, and needs about half the lines of Nozomi. The Nozomi program looks much like
+  the Rust one, with less around it. Words that are equally common have to be
+  in alphabetical order here. Without that, `for (word, n) in text.lower.words.tally.top 10`
+  would do in Nozomi, as `most_common(10)` would in Python.
+- **[todos](todos)** is a command with an option, `--word`, that searches the files in a
+  folder. The parameters of `main` are the arguments of a Nozomi program, with their
+  types and defaults, so it needs no library for them. Rust uses `clap`, and Python
+  `argparse`. Both of those write a better `--help`: they can explain each option, and
+  Nozomi only lists them.
+- **[json](json)** adds up the orders in a JSON file. Python is the shortest by far, and it
+  finds a missing field only when it gets there. Nozomi uses `serde_json`, the same crate as
+  the Rust program, so the two are nearly the same. Rust can move the names out of the
+  sorted map, and Nozomi has to copy them. Rust can also rename a field with
+  `#[serde(rename = "…")]`, which Nozomi can't yet.
+- **[primes](primes)** counts primes on every core. Rust with `rayon` is the shortest.
+  Nozomi has the loop in the language, and needs no crate. In Go you hand out the work
+  yourself, which is most of the program.
+- **[expressions](expressions)** is an enum with `match`. Rust needs a `Box` for each part
+  that is an expression itself, and Nozomi puts it there without being asked. Python has
+  `match` too, but doesn't tell you when a case is missing, unless you use a type checker.
+
+## Time and Memory
+
+Only two of the five take long enough to measure. `word_count` reads a file with five
+million words, and `primes` goes to 20 million.
+
+| word_count | median | fastest | memory |
+| --- | ---: | ---: | ---: |
+| Nozomi | 113 ms | 104 ms | 74 MB |
+| Rust | 139 ms | 121 ms | 70 MB |
+| Go | 223 ms | 196 ms | 67 MB |
+| Python | 503 ms | 455 ms | 366 MB |
+
+| primes | median | fastest | memory |
+| --- | ---: | ---: | ---: |
+| Nozomi | 307 ms | 301 ms | 2 MB |
+| Rust | 292 ms | 291 ms | 3 MB |
+| Go | 259 ms | 258 ms | 5 MB |
+
+Ten runs each, in turns, of optimized programs: an Apple M4 Max with 14 cores, macOS
+27.2.1, rustc 1.100.1, Go 1.27.5 and Python 3.15.3. The computer had other work at the
+time, with a load of about 9, so read small differences as none.
+
+- In `word_count`, Nozomi is faster than the ordinary Rust program because its `Map` has a
+  faster hash than Rust's `HashMap`, whose hash is chosen to resist attacks. With the
+  `HashMap` of the crate `hashbrown` instead, the Rust program took 110 ms next to 118 ms
+  for Nozomi. The script doesn't measure that one.
+- In `primes`, Go is the fastest and Nozomi the slowest, by a little. Nozomi stops a program
+  whose numbers overflow, and the other two go on with a wrong number.
+- Building isn't in these numbers. Go is the fastest at that, and Python doesn't need it.
+  Nozomi first makes Rust, and then `rustc` compiles all of it, which
+  takes about half a second for `word_count`.
+
+## Try It Yourself
+
+```sh
+cargo build --release
+python3 comparisons/measure.py
+```
+
+The script needs `cargo`, `go` and Python 3.12 or newer. It builds everything, checks that
+all versions print the same, and prints the tables above.
