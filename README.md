@@ -187,7 +187,7 @@ target/release/nozomi run examples/orders.nz
 
 | Command | What it does |
 | --- | --- |
-| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates |
+| `nozomi run file.nz` | Checks and runs a program. It compiles only what the interpreter can't run, such as Rust crates and `par for` |
 | `nozomi run --check-unsafe file.nz` | Runs a program slowly, and stops at the first wrong use of memory |
 | `nozomi build file.nz` | Makes a native program |
 | `nozomi check file.nz` | Reports every error and warning, without running anything |
