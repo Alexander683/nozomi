@@ -1,0 +1,12 @@
+struct P
+  x: u32
+
+struct List
+  first: u32
+
+let main () =
+  let (p, list) = (P { x: 1 }, List { first: 1 })
+  print p
+  print (p == P { x: 2 })
+  print list.last
+  let q: P = list

@@ -162,6 +162,17 @@ impl CheckError {
         let (span, message) = (span.clone(), message.into());
         CheckError { code, message, span, label: None, notes: vec![], help: None, fix: None }
     }
+
+    /// With the names of types as the program writes them.
+    pub fn with_written_names(&mut self) {
+        let notes = self.notes.iter_mut().map(|n| &mut n.1);
+        let edits = self.fix.iter_mut().flat_map(|f| &mut f.edits).map(|e| &mut e.new);
+        for text in
+            [&mut self.message].into_iter().chain(&mut self.label).chain(&mut self.help).chain(notes).chain(edits)
+        {
+            *text = text.replace(crate::link::OWN, "");
+        }
+    }
 }
 
 // ------------------------------------------------------------- type definitions
@@ -457,7 +468,10 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
     let mut errors = c.errors;
     // What the library's code says doesn't help.
     let is_shown = |at: &Span| *at != NOWHERE && !file.library.iter().any(|part| part.contains(&at.start));
-    errors.iter_mut().for_each(|e| e.notes.retain(|n| is_shown(&n.0)));
+    for e in &mut errors {
+        e.notes.retain(|n| is_shown(&n.0));
+        e.with_written_names();
+    }
     if errors.iter().any(|e| is_shown(&e.span)) {
         errors.retain(|e| is_shown(&e.span));
     }

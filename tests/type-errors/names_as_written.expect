@@ -1,0 +1,4 @@
+error[missing-impl]: `P` has no `Display`, so `#{…}` can't show it
+error[missing-impl]: `P` has no `==`
+error[type-mismatch]: a `List` has no field or method `last`
+error[type-mismatch]: expected `P`, found `List`

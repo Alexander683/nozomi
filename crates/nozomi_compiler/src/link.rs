@@ -230,8 +230,9 @@ struct Listing {
 }
 
 /// What the name of a type gets in front of it, if the main file declares it
-/// and the language has one of that name too: `struct List` is `Main.List`.
-const OWN: &str = "Main.";
+/// and the language has one of that name too, or it is one letter: `struct List`
+/// is `Main.List`.
+pub(crate) const OWN: &str = "Main.";
 
 impl Module {
     fn full(&self, name: &str) -> String {
@@ -239,7 +240,8 @@ impl Module {
         let is_the_type = self.std && short_name(&self.name) == name;
         if self.name.is_empty() {
             let is_type = matches!(self.declared.get(name), Some(Item::Struct | Item::Type));
-            if is_type && is_taken(name) {
+            // A letter alone is a type parameter everywhere else.
+            if is_type && (is_taken(name) || name.len() == 1) {
                 format!("{OWN}{name}")
             } else {
                 name.to_string()
