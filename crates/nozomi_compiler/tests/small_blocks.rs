@@ -1,0 +1,117 @@
+//! The allocator of built programs, `runtime/small_blocks.rs`.
+
+use nozomi_compiler::small_blocks::{keep_blocks, SmallBlocks};
+use std::alloc::{GlobalAlloc, Layout};
+use std::sync::mpsc::sync_channel;
+
+/// A block with a mark at both ends, which shows when someone else writes to
+/// it.
+struct Marked {
+    start: *mut u8,
+    layout: Layout,
+    mark: u8,
+}
+unsafe impl Send for Marked {}
+impl Marked {
+    fn new(size: usize, mark: u8) -> Self {
+        let layout = Layout::from_size_align(size, 8).unwrap();
+        let start = unsafe { SmallBlocks.alloc(layout) };
+        assert!(!start.is_null() && start.addr() % 16 == 0);
+        unsafe { start.write_bytes(mark, size) }
+        Marked { start, layout, mark }
+    }
+    fn check(&self) {
+        let bytes = unsafe { std::slice::from_raw_parts(self.start, self.layout.size()) };
+        assert!(bytes.iter().all(|&b| b == self.mark), "somebody else wrote to this block");
+    }
+    fn resize(&mut self, size: usize) {
+        let kept = size.min(self.layout.size());
+        self.start = unsafe { SmallBlocks.realloc(self.start, self.layout, size) };
+        self.layout = Layout::from_size_align(size, 8).unwrap();
+        let bytes = unsafe { std::slice::from_raw_parts(self.start, kept) };
+        assert!(bytes.iter().all(|&b| b == self.mark), "a new size lost what was there");
+        unsafe { self.start.write_bytes(self.mark, size) }
+    }
+}
+impl Drop for Marked {
+    fn drop(&mut self) {
+        self.check();
+        unsafe { SmallBlocks.dealloc(self.start, self.layout) }
+    }
+}
+
+const STEPS: usize = if cfg!(miri) { 1500 } else { 200_000 };
+
+/// Asks for blocks of every size, resizes them, and frees some here and the
+/// rest on the next thread.
+#[test]
+fn threads_trade_blocks() {
+    let threads = 4;
+    let (send, mut receive): (Vec<_>, Vec<_>) = (0..threads).map(|_| sync_channel::<Marked>(500)).unzip();
+    receive.rotate_right(1);
+    std::thread::scope(|scope| {
+        for (i, (send, receive)) in send.into_iter().zip(receive).enumerate() {
+            scope.spawn(move || {
+                // Half of them are like the threads of a Rust crate.
+                if i % 2 == 0 {
+                    keep_blocks()
+                }
+                let mut held = Vec::new();
+                let mut state = i as u32 + 1;
+                for step in 0..STEPS {
+                    state = state.wrapping_mul(1103515245).wrapping_add(12345);
+                    let random = (state >> 16) as usize;
+                    held.push(Marked::new(random % 300 + 1, step as u8));
+                    if random % 3 == 0 {
+                        held[0].resize(random % 290 + 1)
+                    }
+                    if held.len() > 400 {
+                        held.swap_remove(random % 400);
+                    }
+                    if random % 2 == 0 {
+                        let one = held.swap_remove(random % held.len());
+                        let _ = send.try_send(one);
+                    }
+                    if let Ok(one) = receive.try_recv() {
+                        one.check()
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// One thread only asks and another only frees. The blocks have to come back.
+#[test]
+fn blocks_go_round() {
+    let (send, receive) = sync_channel::<Marked>(100);
+    let seen = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            keep_blocks();
+            receive.iter().for_each(drop);
+        });
+        let asks = scope.spawn(move || {
+            keep_blocks();
+            let mut seen = std::collections::HashSet::new();
+            for i in 0..STEPS * 5 {
+                let block = Marked::new(248, i as u8);
+                seen.insert(block.start.addr());
+                send.send(block).unwrap();
+            }
+            seen.len()
+        });
+        asks.join().unwrap()
+    });
+    assert!(seen < 6000, "{seen} blocks, where 100 were in use at a time");
+}
+
+#[test]
+fn zeroed_blocks_are_zero() {
+    for size in [1, 16, 100, 256, 257, 5000] {
+        drop(Marked::new(size, 7));
+        let layout = Layout::from_size_align(size, 16).unwrap();
+        let block = unsafe { SmallBlocks.alloc_zeroed(layout) };
+        assert!(unsafe { std::slice::from_raw_parts(block, size) }.iter().all(|&b| b == 0));
+        unsafe { SmallBlocks.dealloc(block, layout) }
+    }
+}
