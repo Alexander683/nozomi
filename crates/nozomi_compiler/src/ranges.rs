@@ -147,7 +147,7 @@ impl Names {
 }
 
 struct Loop {
-    /// What is known at each `break` and `next`.
+    /// What is known at each `break` and `continue`.
     exits: Vec<State>,
     nexts: Vec<State>,
 }
@@ -270,7 +270,7 @@ impl Prover<'_> {
                 self.loops.last_mut().expect("a loop").exits.push(st.clone());
                 st.over()
             }
-            Kind::Next => {
+            Kind::Continue => {
                 self.loops.last_mut().expect("a loop").nexts.push(st.clone());
                 st.over()
             }

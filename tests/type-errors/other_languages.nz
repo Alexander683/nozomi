@@ -24,7 +24,7 @@ let main () =
   for shape in &shapes
     if area shape > 1.0
       total += area shape
-      next if total > 5.0
+      continue if total > 5.0
     let y = if total > 1.0
       let z = total * 2.0
       z + 1.0
@@ -47,6 +47,6 @@ let main () =
   heap.push 3
   let mut shape = Shape.Rect 1.0 1.0
   for line in Io.lines
-    continue if line.is_empty
+    next if line.is_empty
     shape = Triangle 1.0 1.0 1.0
   println "#{area shape} #{heap.len}"

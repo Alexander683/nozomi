@@ -21,12 +21,12 @@ let sum (xs: &[u32?]) : u32 =
   let mut total = 0
   for x in xs
     let n = match x with
-      | Some 0 -> next
+      | Some 0 -> continue
       | Some 9 -> break
       | Some n -> *n
       | None ->
         print "nothing"
-        next
+        continue
     total += n
   total
 

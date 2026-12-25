@@ -173,7 +173,7 @@ pub(crate) fn refs_stmt(s: &Stmt, names: &mut Vec<String>, members: &mut Vec<Str
                 refs_expr(g, names, members);
             }
         }
-        Stmt::Next { guard, .. } | Stmt::Break { guard, .. } => {
+        Stmt::Continue { guard, .. } | Stmt::Break { guard, .. } => {
             if let Some(g) = guard {
                 refs_expr(g, names, members);
             }

@@ -335,9 +335,11 @@ pub enum Stmt {
         guard: Option<Expr>,
         span: Span,
     },
-    Next {
+    Continue {
         guard: Option<Expr>,
         span: Span,
+        /// Written `next if …`, which is an error.
+        is_old: bool,
     },
     Break {
         guard: Option<Expr>,

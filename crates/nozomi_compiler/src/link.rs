@@ -1611,7 +1611,7 @@ impl Linker {
                 }
                 guard(self, g);
             }
-            Stmt::Next { guard: g, .. } | Stmt::Break { guard: g, .. } => guard(self, g),
+            Stmt::Continue { guard: g, .. } | Stmt::Break { guard: g, .. } => guard(self, g),
             Stmt::Fail { value, guard: g, .. } => {
                 self.expr(value);
                 guard(self, g);
@@ -1864,7 +1864,7 @@ pub(crate) fn stmt_span(s: &Stmt) -> Span {
         | Stmt::For { span, .. }
         | Stmt::While { span, .. }
         | Stmt::Return { span, .. }
-        | Stmt::Next { span, .. }
+        | Stmt::Continue { span, .. }
         | Stmt::Break { span, .. }
         | Stmt::Fail { span, .. }
         | Stmt::Const { span, .. }

@@ -47,7 +47,6 @@ fn known_as(name: &str) -> &'static [&'static str] {
 /// What Nozomi calls a word of another language.
 pub(super) fn own_word(name: &str) -> Option<&'static str> {
     match name {
-        "continue" => Some("next"),
         "println" | "puts" | "printf" => Some("print"),
         "eprintln" => Some("eprint"),
         _ => None,

@@ -92,7 +92,7 @@ pub enum NodeKind {
     MatchExpr,
     /// `select` arms.
     SelectStmt,
-    /// `return`, `break`, `next`, optionally guarded by `if`.
+    /// `return`, `break`, `continue`, optionally guarded by `if`.
     Jump,
     /// The `if` guard after a jump.
     Guard,

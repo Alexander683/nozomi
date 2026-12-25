@@ -30,13 +30,13 @@ impl<'a> Checker<'a> {
     }
     pub(super) fn check_jump(&mut self, what: &str, span: &Span) {
         let forbidden = match self.jumps {
-            Jumps::OutsideLoops if matches!(what, "break" | "next") => {
+            Jumps::OutsideLoops if matches!(what, "break" | "continue") => {
                 self.error("outside-loop", span, format!("`{what}` only has a meaning in a loop"));
                 false
             }
             Jumps::OutsideLoops | Jumps::InLoop => false,
             Jumps::InPar => true,
-            Jumps::InInnerLoop => !matches!(what, "break" | "next"),
+            Jumps::InInnerLoop => !matches!(what, "break" | "continue"),
         };
         if forbidden {
             let e = self.error(
@@ -44,7 +44,7 @@ impl<'a> Checker<'a> {
                 span,
                 format!("`{what}` can't leave a `par for`: its items run at the same time"),
             );
-            e.help = Some(if what == "next" {
+            e.help = Some(if what == "continue" {
                 "put the rest of the body in an `if`".into()
             } else {
                 "use a plain `for`, or keep the result in an `Atomic`".into()

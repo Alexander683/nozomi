@@ -311,7 +311,7 @@ enum Jumps {
     InLoop,
     /// Right in the body of a `par for`: no jump has a meaning (D100).
     InPar,
-    /// In a loop inside that body: `break` and `next` leave that loop.
+    /// In a loop inside that body: `break` and `continue` leave that loop.
     InInnerLoop,
 }
 

@@ -563,7 +563,11 @@ impl Parser<'_> {
                 let s = self.jump()?;
                 ExprKind::Block(vec![s])
             }
-            K::Kw(Keyword::Return) | K::Kw(Keyword::Next) => {
+            K::Ident if self.text() == "next" && self.peek_at(1).kind == K::Kw(Keyword::If) => {
+                let s = self.jump()?;
+                ExprKind::Block(vec![s])
+            }
+            K::Kw(Keyword::Return) | K::Kw(Keyword::Continue) => {
                 let s = self.jump()?;
                 ExprKind::Block(vec![s])
             }

@@ -1,4 +1,4 @@
-`break` leaves a loop and `next` goes to its next item. Outside a loop, or in a
+`break` leaves a loop and `continue` goes to its next item. Outside a loop, or in a
 function inside one, there is nothing to leave.
 
 ```nozomi

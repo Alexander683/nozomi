@@ -128,7 +128,7 @@ impl<'a> Lowerer<'a> {
                 let r = ex(Kind::Variant("Err".into(), vec![v]), ret.clone(), span);
                 self.guarded(guard, ex(Kind::Return(bx(r)), Ty::Unit, span), out);
             }
-            ast::Stmt::Next { guard, span } => self.guarded(guard, ex(Kind::Next, Ty::Unit, span), out),
+            ast::Stmt::Continue { guard, span, .. } => self.guarded(guard, ex(Kind::Continue, Ty::Unit, span), out),
             ast::Stmt::Break { guard, span } => self.guarded(guard, ex(Kind::Break, Ty::Unit, span), out),
             ast::Stmt::Expr(e) => {
                 let x = self.tail(e, &Ty::Unit);

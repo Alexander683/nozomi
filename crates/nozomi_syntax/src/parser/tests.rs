@@ -22,7 +22,7 @@ fn dump_trees() {
         "let nested: Vector<Vector<u32>> = []\n",
         "let main () =\n  let text = try fs::read (try args::get 1)\n  for (word, n) in text.lower().words().tally().top(10)\n    print \"#{n}  #{word}\"\n  Ok ()\n",
         "let path = try args::get 1 else \"usage: wc FILE\"\n",
-        "// src/order.nzi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.nz\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    next if order.is_empty()\n    let label = try carrier.label_for(order)\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
+        "// src/order.nzi\n/// An order and everything in it.\nstruct Order\n\nenum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nenum ShipError\n  | NoCarrier Region\n  | Label LabelError from\n\nimpl Order\n  /// Makes an empty order.\n  val new : u64 -> Self\n  /// Total price of every item in the order.\n  val total : &self -> Money\n  val describe : &self -> String\n  val is_empty : &self -> bool\n\nval ship_all : &mut Vector<Order> -> &Carrier -> ~dry_run:bool = false -> Result<u32, ShipError>\n\n// src/order.nz\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let describe &self =\n    match self.status with\n      | .Pending -> \"waiting\"\n      | .Shipped at -> \"shipped #{at.ago()}\"\n      | .Cancelled why -> \"cancelled: #{why}\"\n\n  let is_empty &self = self.items.is_empty()\n\nlet ship_all orders carrier ~dry_run =\n  let mut shipped = 0\n  for order in &mut orders\n    continue if order.is_empty()\n    let label = try carrier.label_for(order)\n    log \"shipping #{order.id} via #{label.service}\"\n    if !dry_run then order.status = .Shipped (Time::now ())\n    shipped += 1\n  Ok shipped",
         "enum Status\n  | Pending\n  | Shipped Time\n  | Cancelled String\n\nstruct Item\n  name: String\n  price: Money\n  qty: u32\n\nstruct Order\n  id: u64\n  items: Vector<Item>\n  status: Status\n\ntype OrderId = distinct u64\n\nimpl Order\n  let new id = Self { id, items: [], status: .Pending }\n\n  let total &self =\n    self.items.map(fun item -> item.price * Money::from item.qty).sum()\n\n  let is_empty &self = self.items.is_empty()\n\nenum Hitbox\n  | Circle f32\n  | Rect { x: f32, y: f32, width: f32, height: f32 }\n\nenum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n  | Mul Box<Expr> Box<Expr>\n\nlet rec eval expr =\n  match expr with\n    | .Num n -> n\n    | .Add a b -> eval a + eval b\n    | .Mul a b -> eval a * eval b\n\nlet sum = .Add (.Num 1) (.Num 2)        // two boxes, written once in the enum\n\nlet mut cursor = Point { x: 1.0, y: 2.0 }  // Point shows its fields\ncursor.x += 0.5\nlet order = Order::new 42                  // Order is abstract: a constructor\n\nlet shipped = { order with status: .Shipped (Time::now ()) }   // inside `order`
 ",
         "enum Expr\n  | Num i64\n  | Add Box<Expr> Box<Expr>\n\nlet x = Box::new (.Num 1)\nlet y = Box::new (.Num 1)\n", 
@@ -132,7 +132,7 @@ fn random_token_soup_never_panics() {
     // parse, keep its bytes, and terminate.
     let words = [
         "let", "rec", "mut", "in", "and", "for", "while", "if", "then", "else", "match", "with", "when", "return",
-        "next", "fun", "function", "struct", "enum", "impl", "val", "x", "y", "f", "g",
+        "continue", "next", "distinct", "fun", "function", "struct", "enum", "impl", "val", "x", "y", "f", "g",
     ];
     let puncts = [
         "(", ")", "[", "]", "{", "}", ",", ".", "::", "->", "=", "+", "-", "*", "|", "|>", "&&", "||", "<", ">", ":",
@@ -247,4 +247,35 @@ fn the_parser_goes_on_after_nesting_too_deep() {
         let parsed = parse(&(source + "let y = )\n"));
         assert_eq!(parsed.errors.len(), 2, "{what}");
     }
+}
+
+/// `then` and `continue` stay reserved (D420).
+#[test]
+fn a_reserved_word_is_not_a_name() {
+    for (source, message) in [
+        ("let then = 1\n", "`then` is a word of the language, so it can't be a name"),
+        ("let continue = 1\n", "`continue` is a word of the language, so it can't be a name"),
+        ("let f x =\n  x + then\n", "expected an expression, found `then`, which is reserved and can't be a name"),
+        ("let f x =\n  then = x\n", "expected an expression, found `then`, which is reserved and can't be a name"),
+    ] {
+        let (_, errors) = crate::parser::parse_file(source);
+        assert_eq!(errors[0].message, message, "{source:?}");
+    }
+}
+
+/// `distinct` is a word only right after `type Name =` (D420).
+#[test]
+fn distinct_is_contextual() {
+    let (file, errors) =
+        crate::parser::parse_file("type Id = distinct u32\ntype Row = Vector<u32>\nlet distinct = 1\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    let is_distinct: Vec<bool> = file
+        .items
+        .iter()
+        .filter_map(|s| match s {
+            crate::ast::Stmt::Type(t) => Some(t.is_distinct),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(is_distinct, [true, false]);
 }

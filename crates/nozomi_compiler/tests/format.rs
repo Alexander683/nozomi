@@ -143,3 +143,13 @@ fn the_library_is_formatted() {
         .collect();
     report(failures);
 }
+
+#[test]
+fn next_distinct_and_continue_are_formatted() {
+    let source = "type Id=distinct u32\nlet next (distinct:u32)=distinct\nlet main () =\n  for next in 0..3\n    continue if next==1\n    if next == 2 then continue\n    let Some distinct = Some next else continue\n";
+    let formatted = "type Id = distinct u32\nlet next (distinct: u32) = distinct\nlet main () =\n  for next in 0..3\n    continue if next == 1\n    if next == 2 then continue\n    let Some distinct = Some next else continue\n";
+    assert_eq!(format(source), formatted);
+    // The old spelling is left for `nozomi fix`.
+    let old = "let main () =\n  for n in 0..3\n    next if n == 1\n    next\n";
+    assert_eq!(format(old), old);
+}

@@ -247,7 +247,7 @@ impl<'a> Lowerer<'a> {
                     ast::Stmt::Expr(e) => e,
                     ast::Stmt::Return { guard: None, .. }
                     | ast::Stmt::Fail { guard: None, .. }
-                    | ast::Stmt::Next { guard: None, .. }
+                    | ast::Stmt::Continue { guard: None, .. }
                     | ast::Stmt::Break { guard: None, .. } => return Some(Ty::Error),
                     _ => return Some(plain),
                 };

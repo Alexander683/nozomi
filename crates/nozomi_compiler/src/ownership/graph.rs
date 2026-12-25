@@ -696,7 +696,7 @@ impl Builder<'_> {
                 self.stop();
                 None
             }
-            Kind::Break | Kind::Next => {
+            Kind::Break | Kind::Continue => {
                 let around = self.loops.last().expect("a loop");
                 let (scopes, to) =
                     (around.scopes, if matches!(e.kind, Kind::Break) { around.exit } else { around.head });

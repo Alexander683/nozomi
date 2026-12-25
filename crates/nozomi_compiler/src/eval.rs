@@ -26,7 +26,7 @@ pub enum Ctrl<'a> {
     Err(RtError),
     Return(Value<'a>),
     Break,
-    Next,
+    Continue,
 }
 
 pub type R<'a, T> = Result<T, Ctrl<'a>>;
@@ -417,7 +417,10 @@ impl<'a> Interp<'a> {
                     Ok(())
                 } else if let Some(e) = else_ {
                     self.eval(e, env)?;
-                    err(span, "the `else` of a `let … else` must leave the block (`return`, `fail`, `next` or `break`)")
+                    err(
+                        span,
+                        "the `else` of a `let … else` must leave the block (`return`, `fail`, `continue` or `break`)",
+                    )
                 } else {
                     err(&pat.span, format!("the value {} doesn't match this pattern", builtins::debug(&v)))
                 }
@@ -454,7 +457,7 @@ impl<'a> Interp<'a> {
                         break;
                     }
                     match self.eval(body, env) {
-                        Ok(_) | Err(Ctrl::Next) => {}
+                        Ok(_) | Err(Ctrl::Continue) => {}
                         Err(Ctrl::Break) => break,
                         Err(e) => return Err(e),
                     }
@@ -471,9 +474,9 @@ impl<'a> Interp<'a> {
                 };
                 Err(Ctrl::Return(v))
             }
-            Stmt::Next { guard, .. } => {
+            Stmt::Continue { guard, .. } => {
                 if self.guard(guard, env)? {
-                    Err(Ctrl::Next)
+                    Err(Ctrl::Continue)
                 } else {
                     Ok(())
                 }
@@ -539,7 +542,7 @@ impl<'a> Interp<'a> {
                 scope.define(&n, s);
             }
             match this.eval(body, &scope) {
-                Ok(_) | Err(Ctrl::Next) => Ok(true),
+                Ok(_) | Err(Ctrl::Continue) => Ok(true),
                 Err(Ctrl::Break) => Ok(false),
                 Err(e) => Err(e),
             }
@@ -1897,7 +1900,7 @@ impl<'a> Interp<'a> {
             ),
             Ok(v) => Ok(v),
             Err(Ctrl::Return(v)) => Ok(v),
-            Err(Ctrl::Break) | Err(Ctrl::Next) => err(span, "`break` or `next` outside a loop"),
+            Err(Ctrl::Break) | Err(Ctrl::Continue) => err(span, "`break` or `continue` outside a loop"),
             Err(e) => Err(e),
         };
         if pushed {

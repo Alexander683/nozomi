@@ -309,7 +309,7 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
                 self.expr(body);
             }
             Stmt::Return { value, guard, .. } => value.iter().chain(guard).for_each(|e| self.expr(e)),
-            Stmt::Next { guard, .. } | Stmt::Break { guard, .. } => guard.iter().for_each(|e| self.expr(e)),
+            Stmt::Continue { guard, .. } | Stmt::Break { guard, .. } => guard.iter().for_each(|e| self.expr(e)),
             Stmt::Fail { value, guard, .. } => {
                 self.expr(value);
                 guard.iter().for_each(|e| self.expr(e));
@@ -505,7 +505,7 @@ fn never_ends(s: &Stmt) -> bool {
     match s {
         Stmt::Return { guard: None, .. }
         | Stmt::Fail { guard: None, .. }
-        | Stmt::Next { guard: None, .. }
+        | Stmt::Continue { guard: None, .. }
         | Stmt::Break { guard: None, .. } => true,
         Stmt::While { cond, body, .. } => matches!(cond.kind, ExprKind::Bool(true)) && !has_break(body),
         Stmt::Expr(e) => leaves(e),

@@ -1,5 +1,5 @@
 This can never run, because the code before it always leaves: with `return`,
-`fail`, `break` or `next`, or with a loop that never ends.
+`fail`, `break` or `continue`, or with a loop that never ends.
 
 ```nozomi
 let price (count: u64) : u64 =

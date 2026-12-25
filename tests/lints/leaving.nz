@@ -21,7 +21,7 @@ let looping () =
       break
       print "after `break`"
   for i in 0..n
-    next
+    continue
     print "#{i}"
   while true
     for _ in 0..n

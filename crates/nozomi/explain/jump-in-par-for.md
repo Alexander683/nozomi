@@ -4,7 +4,7 @@ to leave or to skip.
 ```nozomi
 let main () =
   par for n in [1.0, 2.0]
-    next if n > 1.5
+    continue if n > 1.5
     print "#{n}"
 ```
 

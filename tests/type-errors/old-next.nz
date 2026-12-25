@@ -1,0 +1,24 @@
+/// `next` skipped a round before D420. That is `continue` now.
+let sum (limit: u32) : u32 =
+  let mut total = 0
+  for n in 0..limit
+    next if n == 1
+    if n == 2 then next
+    let Some m = (Some n) else next
+    match m with
+      | 3 -> next
+      | 4 -> next if true
+      | _ -> ()
+    total += m
+    next
+  total
+
+/// A variable called `next` is in the way, so these have no fix.
+let other (next: u32) =
+  for n in 0..next
+    next if n == 1
+
+let outside (done: bool) =
+  next if done
+
+let main () = print (sum 9)

@@ -1,0 +1,67 @@
+/// `next` and `distinct` are ordinary names, and `continue` skips a round (D420).
+type Id = distinct u32
+type Row = Vector<u32>
+
+struct Node
+  next: u32
+  distinct: u32
+
+struct Counter
+  distinct: u32
+
+impl Counter
+  let next &mut self : u32? =
+    return None if self.distinct == 0
+    self.distinct -= 1
+    Some self.distinct
+
+let next (distinct: u32) = distinct + 1
+
+let distinct (next: u32) = next * 2
+
+let next_of (x: u32) = next x
+
+let twice (x: u32) = distinct x
+
+let count (limit: u32) : u32 =
+  let mut total = 0
+  for n in 0..limit
+    continue if n == 1
+    if n == 2 then continue
+    if n == 3 then
+      continue
+    let Some m = (if n == 4 then None else Some n) else continue
+    match m with
+      | 5 -> continue
+      | 6 -> continue if true
+      | _ -> ()
+    total += m
+    if n == 7 then total += 100 else continue
+  total
+
+let main () =
+  let node = Node { next: 1, distinct: 2 }
+  let { next, distinct: other } = node
+  print "#{next} #{other} #{node.next} #{node.distinct}"
+  print "#{next_of other} #{twice next}"
+  let mut distinct = next + other
+  distinct += 1
+  let next = distinct
+  print "#{next} #{Node { next, distinct }.distinct}"
+  let id = Id.from distinct
+  let row: Row = [id.value]
+  print "#{row:?}"
+  for next in Counter { distinct: 3 }
+    continue if next == 1
+    print next
+  let mut left: u32 = 3
+  while left > 0
+    left -= 1
+    continue
+  let doubled = fun (next: u32) -> next * 2
+  print (doubled left)
+  let found: u32? = Some 7
+  match found with
+    | Some next -> print next
+    | None -> ()
+  print (count 10)

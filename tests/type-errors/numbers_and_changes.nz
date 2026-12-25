@@ -4,5 +4,5 @@ let main () =
   let from: u32 = 3
   let wide = from as u64
   match Some 1 with
-    | Some next -> print next
+    | Some then -> print then
     | None -> ()

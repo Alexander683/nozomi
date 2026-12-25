@@ -1,6 +1,6 @@
 let main () =
   for x in ["a", "b"]
-    let skip = fun (s: &String) -> if s.is_empty then next
+    let skip = fun (s: &String) -> if s.is_empty then continue
     skip x
-    next if x == "a"
+    continue if x == "a"
   break

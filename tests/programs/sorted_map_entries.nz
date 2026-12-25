@@ -15,7 +15,7 @@ let small () =
   let mut totals = Totals { by_name: SortedMap.new }
   for line in "eve 3\nann 4\neve 5\nbob 1".lines
     let parts = line.words
-    let Ok amount: Result<i64, _> = parts[1].parse else next
+    let Ok amount: Result<i64, _> = parts[1].parse else continue
     totals.add parts[0] amount
   totals.by_name["ann"] = 10
   totals.by_name["cy"] = 7

@@ -117,7 +117,7 @@ impl Parser<'_> {
             edits.push((start..start, format!("if {} then ", &self.src[cond.span.clone()])));
             edits.push((end..cond.span.end, String::new()));
         }
-        let message = "only `return`, `fail`, `break` and `next` can have an `if` behind them";
+        let message = "only `return`, `fail`, `break` and `continue` can have an `if` behind them";
         self.mistake(word, message, "write `if … then …`", edits);
     }
 
@@ -251,8 +251,9 @@ impl Parser<'_> {
                 })?;
                 Ok(Stmt::While { cond, body: Box::new(body), span: self.span_from(start) })
             }
-            K::Kw(Keyword::Return) | K::Kw(Keyword::Next) => self.jump(),
+            K::Kw(Keyword::Return) | K::Kw(Keyword::Continue) => self.jump(),
             K::Ident if matches!(self.text(), "break" | "fail") => self.jump(),
+            K::Ident if self.text() == "next" && self.peek_at(1).kind == K::Kw(Keyword::If) => self.jump(),
             _ => {
                 let target = self.expr()?;
                 if let Some(op) = self.assign_op() {
@@ -291,7 +292,7 @@ impl Parser<'_> {
         }
     }
 
-    /// `return e`, `next`, `break`, `fail e`, each with an optional `if`.
+    /// `return e`, `continue`, `break`, `fail e`, each with an optional `if`.
     pub(super) fn jump(&mut self) -> PResult<Stmt> {
         let start = self.peek().span.start;
         let (word, value, guard) = self.node(NodeKind::Jump, |p| {
@@ -303,7 +304,9 @@ impl Parser<'_> {
         let span = self.span_from(start);
         Ok(match word.as_str() {
             "return" => Stmt::Return { value, guard, span },
-            "next" => Stmt::Next { guard, span },
+            "continue" => Stmt::Continue { guard, span, is_old: false },
+            // The spelling before D420: the checker says what it is now.
+            "next" => Stmt::Continue { guard, span, is_old: true },
             "break" => Stmt::Break { guard, span },
             _ => match value {
                 Some(value) => Stmt::Fail { value, guard, span },
@@ -370,8 +373,20 @@ impl Parser<'_> {
         let start = self.peek().span.start;
         let stmt = self.statement()?;
         Ok(match stmt {
-            Stmt::Expr(e) => e,
+            Stmt::Expr(e) => keep_next(e),
             other => Expr { kind: ExprKind::Block(vec![other]), span: self.span_from(start) },
         })
+    }
+}
+
+/// A `next` that is all of a body stays a statement, so that the checker can
+/// tell it from an operand: it was `continue` before D420.
+pub(super) fn keep_next(e: Expr) -> Expr {
+    match &e.kind {
+        ExprKind::Name(n) if n == "next" => {
+            let span = e.span.clone();
+            Expr { kind: ExprKind::Block(vec![Stmt::Expr(e)]), span }
+        }
+        _ => e,
     }
 }

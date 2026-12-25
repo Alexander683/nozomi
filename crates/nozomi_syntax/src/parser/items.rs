@@ -1,6 +1,7 @@
 //! `struct`, `enum`, `trait`, `impl`, `const`, `val` and `let`.
 
 use super::patterns::can_fail;
+use super::statements::keep_next;
 use super::tokens::K;
 use super::{is_upper, PResult, Parser};
 use crate::ast::*;
@@ -123,7 +124,11 @@ impl Parser<'_> {
         let generics = self.generic_names()?;
         let (bounds, _) = self.trait_list()?;
         let has_type = self.eat_p(Punct::Assign);
-        let is_distinct = has_type && self.eat_kw(Keyword::Distinct);
+        // `distinct` is a word only here (D420).
+        let is_distinct = has_type && self.at_ident_text("distinct");
+        if is_distinct {
+            self.bump();
+        }
         let ty = if has_type { Some(self.node(NodeKind::Type, |p| p.ty())?) } else { None };
         Ok(Stmt::Type(TypeItem { name, generics, bounds, is_distinct, ty, span: self.span_from(start) }))
     }
@@ -439,7 +444,11 @@ impl Parser<'_> {
             // claims the `else`.
             let taken = self.else_taken || can_fail(&pat);
             let value = self.with_else_taken(taken, |p| p.expr_or_block())?;
-            let else_ = if !self.else_taken && self.eat_kw(Keyword::Else) { Some(self.expr_or_block()?) } else { None };
+            let else_ = if !self.else_taken && self.eat_kw(Keyword::Else) {
+                Some(keep_next(self.expr_or_block()?))
+            } else {
+                None
+            };
             Stmt::Let { pat, ty, value, else_, span: self.span_from(start) }
         };
         // `let … in` and its body: the binding's scope ends with the body.
@@ -471,7 +480,7 @@ impl Parser<'_> {
     /// name followed by parameters (not `=` or `:`) is one.
     pub(super) fn function_ahead(&self, n: usize) -> bool {
         let t = self.peek_at(n);
-        if t.kind != K::Ident && t.kind != K::Kw(Keyword::Next) {
+        if t.kind != K::Ident {
             return false;
         }
         let name = self.text_of(t);

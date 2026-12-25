@@ -148,8 +148,12 @@ impl<'a> Checker<'a> {
                 let at = value.as_ref().map(|v| v.span.clone()).unwrap_or(span.clone());
                 self.expect(&r, &vt, &at);
             }
-            Stmt::Next { guard, span } => {
-                self.check_jump("next", span);
+            Stmt::Continue { guard, span, is_old } => {
+                if *is_old {
+                    self.old_next(span);
+                } else {
+                    self.check_jump("continue", span);
+                }
                 self.guard(guard);
             }
             Stmt::Break { guard, span } => {
@@ -167,13 +171,36 @@ impl<'a> Checker<'a> {
                 self.expect(&r, &res, &value.span);
             }
             Stmt::Expr(e) => {
-                let t = self.infer(e);
-                self.ignore(e, t);
+                if !self.is_old_next(e) {
+                    let t = self.infer(e);
+                    self.ignore(e, t);
+                }
             }
         }
     }
 
     /// Nothing takes this value, so there shouldn't be one (D121).
+    /// A bare `next` that names nothing, in a loop: `continue` before D420.
+    pub(super) fn is_old_next(&mut self, e: &Expr) -> bool {
+        let is_old = matches!(&e.kind, ExprKind::Name(n) if n == "next")
+            && matches!(self.jumps, Jumps::InLoop | Jumps::InInnerLoop)
+            && self.lookup("next").is_none();
+        if is_old {
+            self.old_next(&e.span);
+        }
+        is_old
+    }
+
+    fn old_next(&mut self, span: &Span) {
+        // The fix is certain where `next` can't be anything else.
+        let is_certain = matches!(self.jumps, Jumps::InLoop | Jumps::InInnerLoop) && self.lookup("next").is_none();
+        let e = self.error("unknown-name", span, "`next` doesn't go on with a loop: that is `continue`");
+        e.help = Some("write `continue`".into());
+        if is_certain {
+            e.fix = Fix::replace(Applies::Machine, span.start..span.start + "next".len(), "continue");
+        }
+    }
+
     pub(super) fn ignore(&mut self, e: &Expr, t: Ty) {
         self.ignored.push((last_expr_span(e), t));
     }

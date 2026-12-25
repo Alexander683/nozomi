@@ -240,7 +240,7 @@ impl<'s> Parser<'s> {
         let msg = msg.into();
         let is_name = match msg.as_str() {
             "expected a name" | "expected a pattern" => true,
-            "expected `->`" => self.at_kw(Keyword::Next),
+            "expected `->`" => self.at_kw(Keyword::Continue) || self.at_kw(Keyword::Then),
             _ => false,
         };
         if let (K::Kw(_), true) = (self.kind(), is_name) {
@@ -252,6 +252,7 @@ impl<'s> Parser<'s> {
             K::Indent => "an indented block".to_string(),
             K::Dedent => "the end of the block".to_string(),
             K::Eof => "the end of the file".to_string(),
+            K::Kw(Keyword::Then) => "`then`, which is reserved and can't be a name".to_string(),
             _ => format!("`{}`", self.text()),
         };
         self.error(span, format!("{msg}, found {found}"));
@@ -286,7 +287,7 @@ impl<'s> Parser<'s> {
         Ok(())
     }
     fn ident(&mut self) -> PResult<String> {
-        if self.kind() == K::Ident || self.kind() == K::Kw(Keyword::Next) {
+        if self.kind() == K::Ident {
             Ok(self.bump_text())
         } else {
             self.error_here("expected a name")?;

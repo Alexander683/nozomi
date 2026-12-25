@@ -323,7 +323,7 @@ fn stmt_span(s: &ast::Stmt) -> Span {
         | For { span, .. }
         | While { span, .. }
         | Return { span, .. }
-        | Next { span, .. }
+        | Continue { span, .. }
         | Break { span, .. }
         | Fail { span, .. } => span.clone(),
         Expr(e) => e.span.clone(),
@@ -460,7 +460,7 @@ fn step(e: &ast::Expr) -> Option<(&ast::Expr, &[ast::Arg])> {
 }
 
 fn diverges(e: &Expr) -> bool {
-    matches!(e.kind, Kind::Return(_) | Kind::Break | Kind::Next | Kind::Todo)
+    matches!(e.kind, Kind::Return(_) | Kind::Break | Kind::Continue | Kind::Todo)
 }
 
 /// `[align][width][.precision][?|x]` (D315). A width such as `05` fills up with

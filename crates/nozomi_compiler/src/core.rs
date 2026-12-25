@@ -300,7 +300,7 @@ impl Expr {
         match &mut self.kind {
             Kind::Unit | Kind::Bool(_) | Kind::Int(_) | Kind::Float(_) | Kind::Char(_) | Kind::Str(_) => {}
             Kind::Local(_) | Kind::Limit(_) | Kind::Ordering(_) | Kind::Dispatch(..) => {}
-            Kind::Break | Kind::Next | Kind::Todo => {}
+            Kind::Break | Kind::Continue | Kind::Todo => {}
             Kind::Field(x, ..) | Kind::Deref(x) | Kind::Copy(x) | Kind::Move(x) | Kind::Ref(x) | Kind::RefMut(x) => {
                 f(x)
             }
@@ -472,7 +472,7 @@ pub enum Kind {
     /// `return`, `fail` and the failing side of `?`.
     Return(Box<Expr>),
     Break,
-    Next,
+    Continue,
     /// `...`
     Todo,
 

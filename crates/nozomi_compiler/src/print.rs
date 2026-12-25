@@ -64,7 +64,7 @@ pub fn stmt(s: &Stmt) -> String {
         }
         Stmt::While { cond, body, .. } => format!("(while {} {})", expr(cond), expr(body)),
         Stmt::Return { value, guard, .. } => jump("return", value.as_ref(), guard.as_ref()),
-        Stmt::Next { guard, .. } => jump("next", None, guard.as_ref()),
+        Stmt::Continue { guard, .. } => jump("continue", None, guard.as_ref()),
         Stmt::Break { guard, .. } => jump("break", None, guard.as_ref()),
         Stmt::Fail { value, guard, .. } => jump("fail", Some(value), guard.as_ref()),
         Stmt::Expr(e) => expr(e),

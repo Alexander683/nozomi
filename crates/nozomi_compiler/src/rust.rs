@@ -1526,7 +1526,7 @@ impl{args} nz::Show for {name}{args} {{
                 self.expr(x);
             }
             Kind::Break => put!(self, "break {}", self.loops.last().expect("a loop around `break`")),
-            Kind::Next => put!(self, "continue {}", self.loops.last().expect("a loop around `next`")),
+            Kind::Continue => put!(self, "continue {}", self.loops.last().expect("a loop around `continue`")),
             Kind::Rust(f, xs) => self.rust_call(f, xs, false, &e.span),
             Kind::FromRust(t, x) => {
                 let v = self.fresh("r");

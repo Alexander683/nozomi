@@ -87,7 +87,7 @@ fn fix_translates_habits_from_other_languages() {
     let path = file("habits", &source);
     let (is_good, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
     assert!(is_good, "{err}");
-    assert_eq!(out.lines().count(), 22, "{out}");
+    assert_eq!(out.lines().count(), 21, "{out}");
     let (_, out, err) = nozomi(&["run", path.to_str().unwrap()]);
     assert_eq!(out, "1\n2\n3\n2 0.0\n31.0\n1.0 1\n", "{err}");
 }
@@ -328,4 +328,25 @@ fn fix_adds_a_use_to_a_module() {
     }
     let (is_good, _, err) = nozomi(&["check", main_path.to_str().unwrap()]);
     assert!(is_good, "{err}");
+}
+
+/// `next` skipped a round before D420.
+#[test]
+fn fix_writes_continue_for_next_only_where_it_is_certain() {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/");
+    let source = std::fs::read_to_string(format!("{tests}old-next.nz")).unwrap();
+    let path = file("next", &source);
+    let (_, out, err) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert_eq!(out.lines().count(), 6, "{out}{err}");
+    let fixed = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(fixed.matches("continue").count(), 7, "{fixed}");
+    assert!(fixed.contains("for n in 0..next\n    next if n == 1\n"), "{fixed}");
+    assert!(fixed.contains("  next if done\n"), "{fixed}");
+
+    // Where `next` names something, or could be a value, nothing is changed.
+    let kept = "let main () =\n  for n in 0..3\n    let x: u32 = next + n\n    print x\n";
+    let path = file("operand", kept);
+    let (is_good, _, _) = nozomi(&["fix", path.to_str().unwrap()]);
+    assert!(!is_good);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), kept);
 }

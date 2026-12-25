@@ -161,7 +161,7 @@ Dear Ada,
 
 `if … then … else` gives a value. A line with `if` always has `then`, and one with
 `match` always has `with`, also when a block follows. Loops have no such word.
-`next` goes on with the next round and `break` stops, and both can take an `if`
+`continue` goes on with the next round and `break` stops, and both can take an `if`
 behind them, like `return` and `fail`. Nothing else can.
 
 ```nozomi
@@ -173,7 +173,7 @@ let first_even (numbers: &Vector<u32>) =
 let main () =
   let mut total: u32 = 0
   for n in 0..10
-    next if n == 3
+    continue if n == 3
     break if n > 5
     total += n
   let size = if total > 10 then "big" else "small"
@@ -642,8 +642,8 @@ let main () =
   let mut totals: SortedMap<String, i64> = SortedMap.new
   for line in Io.read_all.lines
     let parts = line.words
-    next if parts.len != 2
-    let Ok amount: Result<i64, _> = parts[1].parse else next
+    continue if parts.len != 2
+    let Ok amount: Result<i64, _> = parts[1].parse else continue
     totals[parts[0]] += amount
   for (name, total) in totals
     print "#{name} #{total}"
@@ -791,8 +791,8 @@ value is marked with `!`, which isn't part of its name.
 | `vec![1, 2]`, `HashMap::new()` | `[1, 2]`, `Map.new` |
 | `Shape::Circle(r) => …` | `\| .Circle r -> …` |
 | `\|x\| x + 1` | `fun x -> x + 1` or `_ + 1` |
-| `continue` | `next` |
-| a variable called `next`, `then`, `with`, `type` or `distinct` | another name: these are words of the language |
+| `next` to skip a round | `continue` |
+| a variable called `then`, `with`, `type` or `continue` | another name: these are words of the language |
 | `if x > 3 { … }`, `match x { … }` | `if x > 3 then`, `match x with`, and a block |
 | `while let Some x = f` | `while true`, and `let Some x = f else break` in it |
 | `total = 0 if late` | `if late then total = 0` |

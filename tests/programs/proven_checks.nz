@@ -21,7 +21,7 @@ let main () =
   let size: u8 = 50
   for _ in 0..4
     for n in 0..size
-      next if n % 2 == 1
+      continue if n % 2 == 1
       count += 1
   print "#{count}"
 

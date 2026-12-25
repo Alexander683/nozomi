@@ -401,7 +401,6 @@ pub(super) fn where_clause_removal(source: &str) -> String {
                     | Keyword::Const
                     | Keyword::Type
                     | Keyword::And
-                    | Keyword::Distinct
                     | Keyword::Function
             )
         ) {
@@ -413,15 +412,13 @@ pub(super) fn where_clause_removal(source: &str) -> String {
             j += 1;
         }
         let name = match tokens.get(j) {
-            Some(t) if t.kind == TokenKind::Ident || matches!(t.kind, TokenKind::Keyword(Keyword::Next)) => t,
+            Some(t) if t.kind == TokenKind::Ident => t,
             _ => continue,
         };
         let mut name_end = name.range.end;
         j += 1;
         while tokens.get(j).is_some_and(|t| t.kind == TokenKind::Punct(Punct::ColonColon))
-            && tokens
-                .get(j + 1)
-                .is_some_and(|t| t.kind == TokenKind::Ident || matches!(t.kind, TokenKind::Keyword(Keyword::Next)))
+            && tokens.get(j + 1).is_some_and(|t| t.kind == TokenKind::Ident)
         {
             name_end = tokens[j + 1].range.end;
             j += 2;

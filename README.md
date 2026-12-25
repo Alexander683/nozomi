@@ -39,7 +39,7 @@ the "proper" way.
 let total_with_a_loop (orders: &[Order]) =
   let mut total = 0
   for order in orders
-    next if !(is_open order)
+    continue if !(is_open order)
     total += order.total
   total
 

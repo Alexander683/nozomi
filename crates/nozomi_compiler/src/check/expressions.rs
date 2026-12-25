@@ -331,7 +331,7 @@ impl<'a> Checker<'a> {
                 for (i, s) in stmts.iter().enumerate() {
                     if i + 1 == stmts.len() {
                         if let Stmt::Expr(e) = s {
-                            last = self.infer(e);
+                            last = if self.is_old_next(e) { self.fresh(Kind::Any, span) } else { self.infer(e) };
                             continue;
                         }
                     }
@@ -970,7 +970,7 @@ fn always_jumps(s: &Stmt) -> bool {
         s,
         Stmt::Return { guard: None, .. }
             | Stmt::Fail { guard: None, .. }
-            | Stmt::Next { guard: None, .. }
+            | Stmt::Continue { guard: None, .. }
             | Stmt::Break { guard: None, .. }
     )
 }

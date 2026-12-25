@@ -118,7 +118,7 @@ fn definitions() {
 
 #[test]
 fn control_flow() {
-    check("next if order.is_empty\n", "(next if (. order is_empty))");
+    check("continue if order.is_empty\n", "(continue if (. order is_empty))");
     check("fail .TooHeavy w if heavy\n", "(fail (call .TooHeavy w) if heavy)");
     check("let .Shipped at = s else return None\n", "(let (.Shipped at) s else {(return None)})");
     check(

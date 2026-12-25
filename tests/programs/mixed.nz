@@ -1,4 +1,4 @@
-/// Maps, Options, `try` inside text, captured variables, `while`, `next`.
+/// Maps, Options, `try` inside text, captured variables, `while`, `continue`.
 let first_word (line: &String) =
   let word = try line.words.first
   Some word.upper
@@ -6,7 +6,7 @@ let first_word (line: &String) =
 let parse_all text =
   let mut out: Vector<i32> = Vector.new
   for part in text.split ","
-    next if part.trim.is_empty
+    continue if part.trim.is_empty
     let n = try part.parse else "in #{part:?}"
     out.push n
   Ok out
