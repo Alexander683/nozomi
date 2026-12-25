@@ -72,6 +72,7 @@ impl<'a> Checker<'a> {
         self.once("in this file", types);
         self.once("in this file", functions(items).filter(|f| !f.name.starts_with('(')).map(|f| (&f.name, &f.span)));
         functions(items).for_each(|f| self.no_self(f));
+        functions(items).for_each(|f| self.not_assert(f));
         let mut methods = Vec::new();
         for item in items {
             match item {
@@ -186,6 +187,15 @@ impl<'a> Checker<'a> {
         if f.receiver.is_some() {
             let message = format!("only a method has a `self`, and `{}` isn't in an `impl` or a `trait`", f.name);
             self.error("type-mismatch", &f.span, message);
+        }
+    }
+
+    /// `assert` takes all that follows it (D403, D421), so a function of the
+    /// program couldn't be given its arguments.
+    pub(super) fn not_assert(&mut self, f: &FnDef) {
+        if f.name.rsplit('.').next() == Some("assert") {
+            let message = "`assert` is part of the language, so no function can be called that";
+            self.error("duplicate-name", &f.span, message).help = Some("give it another name".into());
         }
     }
 

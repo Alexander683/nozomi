@@ -1,0 +1,21 @@
+struct Holder
+  at: &mut u32
+
+let index (names: &Vector<String>) =
+  let mut kept: Vector<String> = []
+  kept.push names[0]
+  for name in names
+    kept.push name
+  match names.first with
+    | Some word -> kept.push word
+    | None -> ()
+  kept
+
+let held (holders: &Vector<Holder>) =
+  let holder = holders[0]
+  holder.at
+
+let main () =
+  let mut n: u32 = 1
+  print (index ["a"]).len
+  print (held [Holder { at: &mut n }])

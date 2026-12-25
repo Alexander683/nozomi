@@ -1,0 +1,6 @@
+let assert (ok: bool) (why: &String) =
+  print "#{ok} #{why}"
+
+let main () =
+  let assert x = x
+  print "#{assert true}"

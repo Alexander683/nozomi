@@ -1,0 +1,2 @@
+error[duplicate-name]: `assert` is part of the language, so no function can be called that
+error[duplicate-name]: `assert` is part of the language, so no function can be called that

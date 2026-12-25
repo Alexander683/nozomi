@@ -20,6 +20,9 @@ impl<'a> Lowerer<'a> {
                 let bound = self.bind(name, *mutable, ty);
                 if let Pat::Bind(core, ..) = &bound {
                     self.bound.insert(core.clone(), p.span.start);
+                    if let Some(from) = &self.from {
+                        self.lent_from.insert(p.span.start, from.clone());
+                    }
                     if self.sees_copies {
                         self.copied_parts.insert(p.span.start);
                     }
@@ -189,7 +192,9 @@ impl<'a> Lowerer<'a> {
                     })
                 });
                 let arm = self.scoped(|l| {
+                    l.from = Some(subject.span.clone());
                     let pat = l.arm_pat(&p, &sty, is_copy);
+                    l.from = None;
                     crate::core::Arm { pat, guard, body: l.tail(&arm.body, want) }
                 });
                 out.push(arm);

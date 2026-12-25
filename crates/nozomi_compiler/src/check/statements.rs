@@ -22,6 +22,9 @@ impl<'a> Checker<'a> {
         match s {
             Stmt::Let { pat, ty, value, else_, span } => {
                 let vt = self.infer(value);
+                if ty.is_none() && matches!(pat.kind, PatKind::Bind { .. }) {
+                    self.untyped.push((pat.span.clone(), vt.clone()));
+                }
                 if let Some(t) = ty {
                     let at = self.conv_type(t, &HashMap::new(), &pat.span);
                     self.expect(&at, &vt, &value.span);
@@ -46,6 +49,7 @@ impl<'a> Checker<'a> {
                 let mut types = Vec::new();
                 for f in fns {
                     self.no_self(f);
+                    self.not_assert(f);
                     let t = self.def_mono_type(f, HashMap::new());
                     self.scopes.last_mut().unwrap().insert(
                         f.name.clone(),

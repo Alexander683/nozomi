@@ -1,0 +1,22 @@
+let main () =
+  let n: u32 = 1
+  let xs: Vector<u32> = [1]
+  let m: Map<u32, u32> = Map.new
+  print "ab".all
+  print "ab".substring
+  print "ab".charAt
+  print "ab".toUpperCase
+  print "ab".startsWith
+  print "ab".to_i
+  print 'a'.to_string
+  print 'a'.ord
+  print 'a'.isDigit
+  print xs.indexOf
+  print xs.set
+  print xs.some
+  print (xs.first).unwrap_or_default
+  print m.getOrDefault
+  print m.put
+  print n.to_u64
+  print n.is_even
+  print 2.5.to_i

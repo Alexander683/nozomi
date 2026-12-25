@@ -422,6 +422,11 @@ pub struct Checker<'a> {
     int_ops: Vec<(Span, Ty)>,
     variant_enums: HashMap<Span, String>,
     int_lits: Vec<(Span, Whole, Ty)>,
+    /// The `let`s of a name without a type, which is where a number gets one.
+    untyped: Vec<(Span, Ty)>,
+    /// The call in an `assert` that ends with a message, if one does, and what
+    /// to take away to leave the message out.
+    message_of_assert: Option<(Span, Span)>,
     /// The values that nothing takes: a statement, or the end of a loop's body.
     ignored: Vec<(Span, Ty)>,
     /// The items of `for _ in 0..10`.
@@ -635,6 +640,8 @@ impl<'a> Checker<'a> {
             variant_args: 0,
             jumps: Jumps::OutsideLoops,
             int_lits: Vec::new(),
+            untyped: Vec::new(),
+            message_of_assert: None,
             ignored: Vec::new(),
             never_seen: Vec::new(),
             closure_params: Vec::new(),
@@ -907,6 +914,8 @@ impl<'a> Checker<'a> {
                 if self.errors.iter().any(|e| e.span == span) {
                     continue;
                 }
+                let bound = self.untyped.iter().filter(|(_, t)| self.resolve(t) == Ty::Var(v as u32));
+                let span = bound.map(|(at, _)| at).min_by_key(|at| at.start).cloned().unwrap_or(span);
                 let e = self.error("annotation-needed", &span, "the type of this number isn't known");
                 e.label = Some("integers have no default type (D24)".into());
                 e.help = Some(

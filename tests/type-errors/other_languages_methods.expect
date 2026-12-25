@@ -1,0 +1,18 @@
+error[type-mismatch]: a `String` has no field or method `all`
+error[type-mismatch]: a `String` has no field or method `substring`
+error[type-mismatch]: a `String` has no field or method `charAt`
+error[type-mismatch]: a `String` has no field or method `toUpperCase`
+error[type-mismatch]: a `String` has no field or method `startsWith`
+error[type-mismatch]: a `String` has no field or method `to_i`
+error[type-mismatch]: a `char` has no field or method `to_string`
+error[type-mismatch]: a `char` has no field or method `ord`
+error[type-mismatch]: a `char` has no field or method `isDigit`
+error[type-mismatch]: a `Vector<u32>` has no field or method `indexOf`
+error[type-mismatch]: a `Vector<u32>` has no field or method `set`
+error[type-mismatch]: a `Vector<u32>` has no field or method `some`
+error[type-mismatch]: a `u32?` has no field or method `unwrap_or_default`
+error[type-mismatch]: a `Map<u32, u32>` has no field or method `getOrDefault`
+error[type-mismatch]: a `Map<u32, u32>` has no field or method `put`
+error[type-mismatch]: a `u32` has no field or method `to_u64`
+error[type-mismatch]: a `u32` has no field or method `is_even`
+error[type-mismatch]: a `f64` has no field or method `to_i`

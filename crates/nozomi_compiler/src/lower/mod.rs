@@ -173,6 +173,10 @@ struct Lowerer<'a> {
     /// and whether the pattern being read makes such names.
     copied_parts: HashSet<usize>,
     sees_copies: bool,
+    /// What each name of a `for` or a `match` is borrowed from, by the place
+    /// of the name, and the same for the pattern being read.
+    lent_from: HashMap<usize, Span>,
+    from: Option<Span>,
     /// See `Program::borrows`.
     borrows: HashMap<usize, Type>,
     /// Where each `mut` is, with its pattern and name, and which of those
@@ -238,6 +242,8 @@ fn lower_from<'a>(
         at: 0..0,
         bound: HashMap::new(),
         copied_parts: HashSet::new(),
+        lent_from: HashMap::new(),
+        from: None,
         sees_copies: false,
         borrows: HashMap::new(),
         warnings: Vec::new(),

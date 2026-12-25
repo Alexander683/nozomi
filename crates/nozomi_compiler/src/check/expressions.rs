@@ -93,6 +93,19 @@ impl<'a> Checker<'a> {
                 self.member(&bt, name, span)
             }
             ExprKind::Call(f, args) => {
+                if matches!(&f.kind, ExprKind::Name(n) if n == "assert") {
+                    if let [asserted] = args.as_slice() {
+                        match &asserted.value.kind {
+                            // `assert(ok, "why")`
+                            ExprKind::Tuple(items) if matches!(items.as_slice(), [_, m] if is_text(m)) => {
+                                self.infer(&items[0]);
+                                self.no_message(&items[1].span, None);
+                                return unit();
+                            }
+                            _ => self.message_of_assert = message_in(&asserted.value),
+                        }
+                    }
+                }
                 self.variant_args = if matches!(f.kind, ExprKind::Variant(_)) { args.len() } else { 0 };
                 let ft = self.infer(f);
                 self.is_scope = is_scope(&ft) && matches!(args[0].value.kind, ExprKind::Closure { .. });
@@ -720,6 +733,24 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Is this the call of `assert` that ends with a message? Says so if it is.
+    fn is_message(&mut self, call: &Span) -> bool {
+        match self.message_of_assert.take_if(|(at, _)| at == call) {
+            Some((at, written)) => {
+                self.no_message(&at, Some(written));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `assert` has no message (D403).
+    fn no_message(&mut self, at: &Span, written: Option<Span>) {
+        let e = self.error("type-mismatch", at, "`assert` has no message");
+        e.help = Some("a failed one shows both sides of a comparison: say what it checks in a comment".into());
+        e.fix = written.and_then(|w| Fix::replace(Applies::Maybe, w, ""));
+    }
+
     pub(super) fn call(&mut self, ft: &Ty, args: Vec<(Option<String>, Ty, Span)>, span: &Span) -> Ty {
         match self.resolve(ft) {
             Ty::Error => {
@@ -739,6 +770,12 @@ impl<'a> Checker<'a> {
                 }
                 let positional: Vec<&FnParam> = params.iter().filter(|p| p.label.is_none()).collect();
                 let given: Vec<&(Option<String>, Ty, Span)> = args.iter().filter(|a| a.0.is_none()).collect();
+                if positional.len() + 1 == given.len() && self.is_message(span) {
+                    for (_, at, aspan) in &args {
+                        let _ = self.unify(at, &Ty::Error, aspan);
+                    }
+                    return Ty::Error;
+                }
                 if positional.len() != given.len() {
                     let n = positional.len();
                     let e = self.error(
@@ -785,6 +822,11 @@ impl<'a> Checker<'a> {
                 }
                 *ret
             }
+            // What a number literal is can't be called either.
+            Ty::Var(v) if self.vars[v as usize].kind != Kind::Any && self.is_message(span) => {
+                let _ = self.unify(ft, &Ty::Error, span);
+                Ty::Error
+            }
             Ty::Var(_) => {
                 let ret = self.fresh(Kind::Any, span);
                 let f = Ty::Fn(
@@ -795,6 +837,9 @@ impl<'a> Checker<'a> {
                 ret
             }
             other => {
+                if self.is_message(span) {
+                    return Ty::Error;
+                }
                 let s = self.show(&other);
                 self.error("type-mismatch", span, format!("a `{s}` can't be called"));
                 Ty::Error
@@ -936,6 +981,24 @@ impl<'a> Checker<'a> {
 
     pub(super) fn lookup_is_global(&self, n: &str) -> bool {
         !self.scopes[1..].iter().any(|s| s.contains_key(n))
+    }
+}
+
+fn is_text(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Str(_))
+}
+
+/// The call that takes a text written last in `e`, and what to take away to
+/// leave that text out: `n == 2 "n is two"`.
+fn message_in(e: &Expr) -> Option<(Span, Span)> {
+    match &e.kind {
+        ExprKind::Binary(_, _, b) | ExprKind::Unary(_, b) => message_in(b),
+        ExprKind::Call(f, args) => {
+            let (message, before) = args.split_last()?;
+            let from = before.last().map_or(f.span.end, |a| a.value.span.end);
+            is_text(&message.value).then(|| (e.span.clone(), from..message.value.span.end))
+        }
+        _ => None,
     }
 }
 

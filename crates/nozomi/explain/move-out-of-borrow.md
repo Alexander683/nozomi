@@ -19,4 +19,5 @@ let main () =
   print "#{kept.len} #{names.len}"
 ```
 
-To take the items instead of copying them, loop with `for name in move names`.
+Where a borrow is enough, `&names[0]` copies nothing. To take the items instead of
+copying them, loop with `for name in move names`.

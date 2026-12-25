@@ -60,6 +60,10 @@ impl<'a> Lowerer<'a> {
         let in_vector = matches!(e.kind, Kind::Index(..)) || is_part(e);
         let has_name = root(place).is_some();
         let name = root(place).map(source_name).unwrap_or("this").to_string();
+        let is_dyn_value = matches!(&place.ty, Ty::Named(n, _) if is_dyn(n));
+        // Neither an `Atomic` nor a `&mut` has a `.clone` of its own value.
+        let has_clone = !matches!(place.ty, Ty::Atomic(_)) && self.cloneable(&place.ty, &mut HashSet::new());
+        let lent_from = root(place).and_then(|n| self.bound.get(n)).and_then(|at| self.lent_from.get(at)).cloned();
         let err = self.error(
             "move-out-of-borrow",
             &place.span,
@@ -71,15 +75,24 @@ impl<'a> Lowerer<'a> {
             },
         );
         err.label = Some("an owned value is needed here".into());
-        if matches!(&place.ty, Ty::Named(n, _) if is_dyn(n)) {
+        if let Some(from) = &lent_from {
+            err.notes.push((from.clone(), format!("`{name}` is borrowed from here")));
+        }
+        if is_dyn_value {
             err.help = Some("a `dyn` is only ever a borrow: take it as `&x`".into());
+            return;
+        }
+        if !has_clone {
+            err.help = Some("it can't be copied: borrow it with `&`".into());
             return;
         }
         err.fix = Fix::insert(Applies::Maybe, place.span.end, ".clone").filter(|_| has_name);
         err.help = Some(if in_vector {
-            "copy it with `.clone`".into()
-        } else {
+            "borrow it with `&` where a borrow is enough, or copy it with `.clone`".into()
+        } else if lent_from.is_some() {
             "copy it with `.clone`, or take the value with `move` in the `match` or `for` that borrows it".into()
+        } else {
+            "copy it with `.clone`".into()
         });
     }
 

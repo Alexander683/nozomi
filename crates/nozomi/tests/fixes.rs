@@ -178,6 +178,198 @@ fn an_unknown_method_gives_a_hint() {
     assert_eq!(hints, expected, "{err}");
 }
 
+/// Methods of other languages, on each kind of built-in type.
+#[test]
+fn a_method_of_another_language_gives_a_hint() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/other_languages_methods.nz");
+    let (_, _, err) = nozomi(&["check", path]);
+    let hints: Vec<&str> = err.lines().filter_map(|l| l.trim().strip_prefix("= help: ")).collect();
+    let expected = [
+        "`.chars` gives its characters, as in `.chars.all`",
+        "`.get (a..b)` gives a part of it as an Option, counted in bytes",
+        "`.chars.get i` gives the character at `i`, as an Option",
+        "it is called `upper`",
+        "it is called `starts_with`",
+        "`.parse` reads a number from text, and gives a Result",
+        "write `\"#{x}\"` or `String.from x`",
+        "`u32.from x` gives its number",
+        "it is called `is_digit`",
+        "`.position (_ == x)` says where `x` is",
+        "write `xs[i] = x`",
+        "it is called `any`",
+        "write `.unwrap_or other`",
+        "write `.get key |> .unwrap_or other`",
+        "it is called `insert`",
+        "write `u64.from x`",
+        "write `x % 2 == 0`",
+        "`i64.truncate_from x` drops what is after the point",
+    ];
+    assert_eq!(hints, expected, "{err}");
+}
+
+/// What the hints say to write instead is accepted.
+#[test]
+fn what_the_method_hints_suggest_is_right() {
+    let text = "\
+let main () =
+  let mut xs: Vector<u32> = [2, 1]
+  let c = 'a'
+  let s = \"ab\"
+  let mut m: Map<u32, u32> = Map.new
+  _ = m.insert 1 2
+  let mut sorted = xs.clone
+  sorted.sort
+  xs[0] = 3
+  for d in s.chars
+    print d
+  print (s.chars.all (fun d -> d.is_alphabetic))
+  print (s.chars.get 0 |> .unwrap)
+  print (s.get (0..1) |> .unwrap)
+  print ([\"a\", \"b\"].join \", \")
+  print (xs.position (_ == 3) |> .unwrap)
+  print \"#{c} #{String.from c} #{u32.from c} #{f64.from xs[0]} #{u64.from xs[0]}\"
+  print (i64.truncate_from 2.5)
+  print (f64.from xs[0] |> .sqrt |> .floor)
+  print (xs.skip 1 |> .fold 1 (*))
+  print (m.values.contains 2)
+  print (m.get 1 |> .unwrap_or 0)
+  print sorted.len
+";
+    let path = file("instead", text);
+    let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+}
+
+/// `.clone` is only offered for what can be copied.
+#[test]
+fn a_value_that_cant_be_moved_out_has_a_copy_only_if_there_is_one() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/ownership-errors/cant-move.nz");
+    let (_, out, _) = nozomi(&["check", "--json", path]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert!(lines[0].contains("borrow it with `&` where a borrow is enough") && lines[0].contains("\"new\":\".clone\""), "{out}");
+    assert!(lines[1].contains("`name` is borrowed from here") && lines[1].contains("\"new\":\".clone\""), "{out}");
+    assert!(lines[2].contains("`word` is borrowed from here"), "{out}");
+    assert!(lines[3].contains("it can't be copied: borrow it with `&`") && !lines[3].contains("\"fix\":{"), "{out}");
+}
+
+/// Borrowing instead of copying, and taking the items with `move`.
+#[test]
+fn what_the_borrow_errors_suggest_is_right() {
+    let text = "\
+struct Holder
+  at: &mut u32
+
+let main () =
+  let names = [\"a\"]
+  let first = &names[0]
+  print first
+  let mut kept: Vector<String> = []
+  for name in move names
+    kept.push name
+  let mut n: u32 = 1
+  let holders = [Holder { at: &mut n }]
+  let holder = &holders[0]
+  print \"#{holder.at} #{kept.len}\"
+";
+    let path = file("borrowed", text);
+    let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+}
+
+/// `break done` may mean `break if done`, so nothing is changed.
+#[test]
+fn a_jump_with_a_value_is_left_as_it_is() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/jump-value.nz");
+    let source = std::fs::read_to_string(path).unwrap();
+    let copy = file("jump-value", &source);
+    let (is_good, _, err) = nozomi(&["fix", copy.to_str().unwrap()]);
+    assert!(!is_good && err.contains("`break if done`"), "{err}");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), source);
+}
+
+/// What may follow `continue` and `break`.
+#[test]
+fn a_jump_can_have_a_condition_and_no_value() {
+    let text = "\
+let main () =
+  let done = false
+  let limit: u32 = 9
+  for i in 0..limit
+    continue if i == 1
+    break if done
+    let Some _ = Some i else break
+    match i with
+      | 2 -> continue // the next one
+      | 3 -> break if done
+      | _ -> ()
+  while done
+    break
+";
+    let path = file("jumps", text);
+    let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+}
+
+/// `assert` has no message, and leaving one out is for a person: the text may
+/// say something worth keeping.
+#[test]
+fn an_assert_with_a_message_says_so() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/type-errors/assert_message.nz");
+    let source = std::fs::read_to_string(path).unwrap();
+    let copy = file("assert-message", &source);
+    let (is_good, out, err) = nozomi(&["check", "--json", copy.to_str().unwrap()]);
+    assert!(!is_good, "{err}");
+    let left = out.lines().filter(|l| l.contains("\"applies\":\"maybe\"")).count();
+    assert_eq!(left, 7, "{out}");
+    let (is_good, _, _) = nozomi(&["fix", copy.to_str().unwrap()]);
+    assert!(!is_good);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), source);
+}
+
+/// Text that is a part of what is asserted isn't a message.
+#[test]
+fn an_assert_can_end_with_a_text() {
+    let text = "\
+let shout (s: &String) = s.upper
+
+let same (a: &String) (b: &String) = a == b
+
+struct Door
+
+impl Door
+  let assert &self = true
+
+let main () =
+  let name = \"a\"
+  assert name == \"a\"
+  assert shout name == \"A\"
+  assert same name \"a\"
+  assert name.contains \"a\"
+  assert !name.starts_with \"b\"
+  assert (same name \"a\") && name == shout \"a\" || true
+  assert Door {}.assert
+";
+    let path = file("assert-text", text);
+    let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+    assert!(is_good, "{err}");
+}
+
+/// A number gets its type where it is bound, so that is what the error shows.
+#[test]
+fn a_number_without_a_type_is_shown_at_its_binding() {
+    for (body, place) in [
+        ("  let mut n = 0\n  n += 1\n  print n", ":2:7"),
+        ("  let n = 0\n  let m = n\n  print m", ":2:7"),
+        ("  let xs = [1, 2]\n  print xs.len", ":2:16"),
+        ("  print (1 + 2)", ":2:14"),
+    ] {
+        let path = file("binding", &format!("let main () =\n{body}\n"));
+        let (is_good, _, err) = nozomi(&["check", path.to_str().unwrap()]);
+        assert!(!is_good && err.contains(&format!("main.nz{place}")), "{body}:\n{err}");
+    }
+}
+
 #[test]
 fn fix_keeps_both_parentheses() {
     let source = "let main () =\n  let c: u32 = [1, 2].fold 0 (move (+))\n  print c\n";

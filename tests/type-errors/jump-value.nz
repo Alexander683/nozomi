@@ -1,0 +1,10 @@
+let main () =
+  let done = false
+  let limit: u32 = 3
+  for i in 0..limit
+    continue i
+    break done
+    continue (i + 1) if done
+    match i with
+      | 1 -> break 2
+      | _ -> continue ()

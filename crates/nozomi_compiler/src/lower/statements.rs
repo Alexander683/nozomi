@@ -395,9 +395,15 @@ impl<'a> Lowerer<'a> {
         } else {
             None
         };
+        let over = match &iter {
+            Iter::Items(x) | Iter::Parts(x) | Iter::Rust(x, _) | Iter::User(x, _) => Some(x.span.clone()),
+            _ => None,
+        };
         let stmt = self.scoped(|l| {
             let is_part = !matches!(pat.kind, PatKind::Bind { .. });
+            l.from = over;
             let pat = l.arm_pat(pat, elem, is_part && matches!(elem, Ty::Ref(_)));
+            l.from = None;
             if let (Iter::Parts(_), Pat::Bind(name, ..)) = (&iter, &pat) {
                 l.cx.parts.insert(name.clone());
             }

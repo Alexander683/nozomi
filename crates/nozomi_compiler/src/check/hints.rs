@@ -1,7 +1,7 @@
 //! What someone most likely meant by a method or function that isn't there.
 
 use super::members::{builtin_key, builtin_method};
-use super::{edit_distance, Checker, Ty};
+use super::{edit_distance, Checker, Ty, INTS};
 
 /// Methods of built-in types, which have no list.
 const BUILT_IN: &str =
@@ -18,23 +18,39 @@ fn known_as(name: &str) -> &'static [&'static str] {
         "empty" => &["is_empty"],
         "to_upper" | "to_uppercase" | "upcase" | "to_ascii_uppercase" | "uppercase" => &["upper"],
         "to_lower" | "to_lowercase" | "downcase" | "to_ascii_lowercase" | "lowercase" => &["lower"],
-        "strip" => &["trim"],
+        "strip" | "trim_space" => &["trim"],
         "lstrip" => &["trim_start"],
         "rstrip" => &["trim_end"],
-        "is_alnum" | "is_ascii_alphanumeric" => &["is_alphanumeric"],
+        "split_whitespace" | "fields" => &["words"],
+        "splitlines" | "split_lines" => &["lines"],
+        "has_prefix" => &["starts_with"],
+        "has_suffix" => &["ends_with"],
+        "removeprefix" | "trim_start_matches" => &["strip_prefix"],
+        "to_upper_case" => &["upper"],
+        "to_lower_case" => &["lower"],
+        "is_alnum" | "isalnum" | "is_ascii_alphanumeric" => &["is_alphanumeric"],
         "append" | "add" | "push_back" => &["push", "push_str", "insert"],
         "concat" => &["push_str", "extend"],
         "has" | "has_key" | "include" | "includes" | "contains" | "mem" => &["contains", "contains_key"],
         "reduce" | "fold_left" | "inject" => &["fold"],
+        "some" => &["any"],
+        "every" => &["all"],
+        "drop" => &["skip"],
+        "head" => &["first"],
+        "index" | "find_index" => &["position"],
+        "key_set" => &["keys"],
+        "put" | "set" => &["insert"],
         "select" => &["filter"],
         "index_of" => &["position", "find"],
         "is_numeric" | "is_ascii_digit" => &["is_digit"],
-        "is_alpha" | "is_letter" | "is_ascii_alphabetic" => &["is_alphabetic"],
-        "is_space" => &["is_whitespace"],
-        "is_upper" => &["is_uppercase"],
-        "is_lower" => &["is_lowercase"],
+        "is_alpha" | "isalpha" | "is_letter" | "is_ascii_alphabetic" => &["is_alphabetic"],
+        "is_space" | "isspace" | "is_ascii_whitespace" => &["is_whitespace"],
+        "is_upper" | "is_upper_case" | "is_ascii_uppercase" => &["is_uppercase"],
+        "is_lower" | "is_lower_case" | "is_ascii_lowercase" => &["is_lowercase"],
+        "is_nil" => &["is_none"],
+        "is_present" => &["is_some"],
         "delete" | "erase" => &["remove"],
-        "entries" | "items" | "to_list" | "to_array" | "to_vec" => &["to_vector"],
+        "entries" | "items" | "to_list" | "to_array" | "to_vec" | "to_a" => &["to_vector"],
         "dequeue" => &["pop_front"],
         "enqueue" => &["push_back"],
         "peek" => &["first", "last"],
@@ -42,6 +58,77 @@ fn known_as(name: &str) -> &'static [&'static str] {
         "sort_by_key" => &["sort_by"],
         _ => &[],
     }
+}
+
+/// `toUpperCase` as `to_upper_case`.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_uppercase() && !out.is_empty() && !out.ends_with('_') {
+            out.push('_');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+/// What to write for a method of another language that a built-in type has no
+/// method for under any name.
+fn instead(kind: &str, name: &str) -> Option<String> {
+    let text = match (kind, name) {
+        ("String", "all" | "any" | "map" | "filter" | "enumerate" | "zip" | "position" | "first" | "last") => {
+            return Some(format!("`.chars` gives its characters, as in `.chars.{name}`"));
+        }
+        ("String", "each" | "for_each") => "write `for c in x.chars`",
+        ("String", "iter" | "into_iter" | "reverse" | "reversed" | "rev" | "sort" | "sorted" | "char_indices") => {
+            "`.chars` gives its characters, as a Vector"
+        }
+        ("String", "char_at" | "at") => "`.chars.get i` gives the character at `i`, as an Option",
+        ("String", "substring" | "substr" | "slice") => {
+            "`.get (a..b)` gives a part of it as an Option, counted in bytes"
+        }
+        ("String", "join") => "the list joins the text: `parts.join \", \"`",
+        ("String", "to_i" | "to_int" | "to_f" | "to_float" | "int" | "float" | "parse_int" | "parse_float" | "atoi") => {
+            "`.parse` reads a number from text, and gives a Result"
+        }
+        ("char", "to_string" | "to_s" | "to_str" | "str") => "write `\"#{x}\"` or `String.from x`",
+        ("char", "to_i" | "to_int") => "`.to_digit` gives the value of a digit, and `u32.from x` the number of a `char`",
+        ("char", "to_u32" | "as_u32" | "ord" | "code" | "code_point") => "`u32.from x` gives its number",
+        ("Vector", "index_of") => "`.position (_ == x)` says where `x` is",
+        ("Vector", "reversed" | "rev") => "`.reverse` changes the Vector itself: reverse a `.clone` to keep both",
+        ("Vector", "shift" | "pop_front") => "`.remove 0` takes the first one out, and a `Deque` has `pop_front`",
+        ("Vector", "unshift" | "push_front") => "`.insert 0 x` puts it first, and a `Deque` has `push_front`",
+        ("Vector", "set") => "write `xs[i] = x`",
+        ("Vector", "tail" | "rest") => "`.skip 1` gives all but the first",
+        ("Vector", "count_if") => "write `.filter f |> .len`",
+        ("Vector", "product") => "write `.fold 1 (*)`",
+        ("Map", "get_or" | "get_or_default" | "get_or_else") => "write `.get key |> .unwrap_or other`",
+        ("Map", "entry" | "setdefault" | "set_default" | "get_or_insert" | "or_insert") => {
+            "`map[key] += 1` starts at 0, and `map[key].push x` at an empty Vector"
+        }
+        ("Map", "has_value") => "write `.values.contains x`",
+        ("Option", "unwrap_or_default" | "get_or" | "get_or_else" | "or_default" | "value_or") => {
+            "write `.unwrap_or other`"
+        }
+        ("Option", "get" | "value") => "`.unwrap` takes it out, and stops if there is none",
+        ("Option", "if_present") => "write `if let Some v = x then …`",
+        ("int", "is_even" | "even") => "write `x % 2 == 0`",
+        ("int", "is_odd" | "odd") => "write `x % 2 != 0`",
+        ("int", "sqrt") => "write `f64.from x |> .sqrt`",
+        ("int" | "float", "clamp") => "write `x.max low |> .min high`",
+        ("int", "times") => "write `for _ in 0..x`",
+        ("int", "to_f" | "to_float") => "write `f64.from x`",
+        ("float", "to_i" | "to_int" | "trunc") => "`i64.truncate_from x` drops what is after the point",
+        ("int" | "float", _) => {
+            let to = name.strip_prefix("to_").or_else(|| name.strip_prefix("as_")).filter(|t| INTS.contains(t))?;
+            return Some(match kind {
+                "int" => format!("write `{to}.from x`"),
+                _ => format!("`{to}.truncate_from x` drops what is after the point"),
+            });
+        }
+        _ => return None,
+    };
+    Some(text.into())
 }
 
 /// What Nozomi calls a word of another language.
@@ -57,10 +144,17 @@ impl Checker<'_> {
     pub(super) fn member_hint(&self, t: &Ty, name: &str) -> Option<String> {
         let Ty::Con(tn, _) = t else { return None };
         let has = |m: &str| self.has_method(tn, m) || builtin_method(builtin_key(tn), m).is_some();
-        if let Some(m) = known_as(name).iter().find(|m| has(m)) {
+        let as_here = snake(name);
+        if let Some(hint) = instead(builtin_key(tn), &as_here) {
+            return Some(hint);
+        }
+        if as_here != name && has(&as_here) {
+            return Some(format!("it is called `{as_here}`"));
+        }
+        if let Some(m) = known_as(&as_here).iter().find(|m| has(m)) {
             return Some(format!("it is called `{m}`"));
         }
-        match name {
+        match as_here.as_str() {
             "to_string" | "to_s" | "to_str" => return Some("write `\"#{x}\"`, which makes text of any value".into()),
             "iter" | "into_iter" | "iter_mut" | "collect" | "copied" | "cloned" | "as_str" | "to_owned" | "to_vec" => {
                 return Some(format!("leave out `.{name}`"));

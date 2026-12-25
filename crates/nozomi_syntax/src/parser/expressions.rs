@@ -229,6 +229,12 @@ impl Parser<'_> {
             Expr { kind: ExprKind::Name(name), span: p.span_from(start) }
         });
         let value = self.node(NodeKind::Arg, |p| p.nested(|p| p.expr()))?;
+        // `assert ok, "why"`
+        if self.at_p(Punct::Comma) && self.text_of(self.peek_at(1)).ends_with('"') {
+            self.bump();
+            let message = self.bump().span;
+            self.mistake(message, "`assert` has no message", "say what it checks in a comment", Vec::new());
+        }
         let kind = ExprKind::Call(Box::new(callee), vec![Arg { label: None, value }]);
         Ok(Expr { kind, span: self.span_from(start) })
     }

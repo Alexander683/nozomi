@@ -302,6 +302,12 @@ impl Parser<'_> {
             Ok((word, value, guard))
         })?;
         let span = self.span_from(start);
+        if let (Some(value), "continue" | "break") = (&value, word.as_str()) {
+            // No fix: `break done` may well mean `break if done`.
+            let message = format!("`{word}` takes no value");
+            let help = format!("a condition goes behind an `if`: `{word} if done`");
+            self.mistake(value.span.clone(), &message, &help, Vec::new());
+        }
         Ok(match word.as_str() {
             "return" => Stmt::Return { value, guard, span },
             "continue" => Stmt::Continue { guard, span, is_old: false },
