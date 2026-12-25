@@ -177,8 +177,8 @@ Even [`Vector`](std/core/vector.nz), [`String`](std/core/string.nz) and the
 
 ## Try It
 
-You need [Rust](https://rustup.rs), which also compiles the programs you build:
-`nozomi build` translates Nozomi to Rust.
+You need [Rust](https://rustup.rs) 1.99 or newer, which also compiles the
+programs you build: `nozomi build` translates Nozomi to Rust.
 
 ```sh
 cargo build --release
