@@ -146,7 +146,7 @@ fn ready(source: &str, with_examples: bool) -> Result<Ready, Not> {
         return Err(wrong(&errors, &sources));
     }
 
-    match only_built(&file, &facts, changes_copy) {
+    match only_built(&file, changes_copy) {
         Some(why) => Err(Not::Interpreted(why)),
         None => Ok(Ready { file, sources, facts }),
     }
@@ -154,8 +154,7 @@ fn ready(source: &str, with_examples: bool) -> Result<Ready, Not> {
 
 /// Without an answer for a program that has errors.
 pub fn needs_build(source: &str, changes_copy: bool) -> Option<&'static str> {
-    let Linked { file, .. } = link(MAIN, source);
-    only_built(&file, &check_file_facts(&file).1, changes_copy)
+    only_built(&link(MAIN, source).file, changes_copy)
 }
 
 /// Reading what a crate has needs `cargo`, so this only looks at the text.
@@ -164,8 +163,8 @@ pub fn uses_crates(source: &str) -> bool {
 }
 
 /// A `par for` runs one item after another, so it needs no build.
-fn only_built(file: &File, facts: &Facts, changes_copy: bool) -> Option<&'static str> {
-    if facts.is_async && uses_tasks(file) {
+fn only_built(file: &File, changes_copy: bool) -> Option<&'static str> {
+    if uses_tasks(file) {
         Some("async")
     } else if changes_copy || must_build(file) {
         Some("other")

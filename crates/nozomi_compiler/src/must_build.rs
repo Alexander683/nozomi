@@ -84,13 +84,25 @@ pub fn uses_tasks(file: &File) -> bool {
     }
 
     let is_library = |f: &FnDef| file.library.iter().any(|r| r.contains(&f.span.start));
+    let is_runtime = |m: &String| m.starts_with("waiters_") || m.starts_with("net_");
+    let is_own_task = file.items.iter().any(|item| match item {
+        Stmt::Struct(s) => s.name == "Task",
+        Stmt::Enum(e) => e.name == "Task",
+        _ => false,
+    });
     let (mut used, mut left): (Vec<_>, Vec<_>) = functions.into_iter().partition(|(f, _)| !is_library(f));
 
     while !used.is_empty() {
-        used.iter().for_each(|(f, _)| refs_fn(f, &mut names, &mut members));
-        let is_runtime = |m: &String| m.starts_with("waiters_") || m.starts_with("net_");
+        for (f, _) in &used {
+            let before = members.len();
+            refs_fn(f, &mut names, &mut members);
 
-        if used.iter().any(|(f, _)| f.is_async) || names.iter().any(|n| n == "Task") || members.iter().any(is_runtime) {
+            if f.is_async || is_library(f) && members[before..].iter().any(is_runtime) {
+                return true;
+            }
+        }
+
+        if !is_own_task && names.iter().any(|n| n == "Task") {
             return true;
         }
 

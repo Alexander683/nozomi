@@ -117,6 +117,17 @@ fn check_says_what_only_a_build_can_run() {
     assert_eq!(needs("let main () =\n  let c: Channel<u32> = Channel.new 3\n  print \"#{c.len}\""), word("async"));
     assert_eq!(needs("let main () =\n  let l = try Net.listen \"127.0.0.1:0\"\n  print l.address"), word("async"));
     assert_eq!(needs("let main () = print \"#{Time.now.elapsed} #{millis 2}\""), Json::Null);
+    assert_eq!(needs("let main () = print \"#{Task.cores}\""), word("async"));
+    let own_names = "\
+struct Task
+  net_total: u32
+
+impl Task
+  let new () = Self { net_total: 1 }
+
+let main () = print \"#{Task.new.net_total} #{Time.now.elapsed.as_secs > 0.0}\"
+";
+    assert_eq!(needs(own_names), Json::Null);
     let parallel = "let main () =\n  let n: u32 = 3\n  par for i in 0..n\n    print i\n";
     assert_eq!(needs(parallel), Json::Null);
     let mutex =
