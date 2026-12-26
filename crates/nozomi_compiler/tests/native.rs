@@ -402,6 +402,15 @@ fn programs_can_use_rust_crates() {
 }
 
 #[test]
+fn rust_derive_attributes() {
+    let dir = "target/derive-attributes";
+    copy_folder(&root().join("tests/rust-crates/attributes"), &root().join(dir));
+    each_program(dir, prints_what_it_should);
+    each_program("target/derive-attributes/errors", fails_as_it_should);
+    each_program("target/derive-attributes/errors/build", fails_only_in_build);
+}
+
+#[test]
 fn bounded_chain_checks_every_prefix() {
     let source = "
 let main () =

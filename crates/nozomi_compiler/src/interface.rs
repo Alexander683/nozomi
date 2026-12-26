@@ -98,7 +98,7 @@ fn types_of(listed: &str) -> String {
         _ => false,
     };
     let shown = items.iter().filter(is_here).map(|item| match item {
-        Stmt::Struct(s) => d.documented(s.span.start, "", d.text(&s.span)),
+        Stmt::Struct(s) => d.whole_type(&s.span),
         item => d.item(item),
     });
     shown.collect::<Vec<_>>().join("\n")
@@ -154,10 +154,19 @@ impl Draft<'_> {
 
     /// The `///` lines above an item, and the item.
     fn documented(&self, start: usize, indent: &str, item: &str) -> String {
+        self.with_above(start, indent, item, |line| line.starts_with('/'))
+    }
+
+    /// A type with all of its fields has the attributes for its Rust derives too.
+    fn whole_type(&self, span: &Span) -> String {
+        self.with_above(span.start, "", self.text(span), |line| !line.starts_with("#[expect"))
+    }
+
+    fn with_above(&self, start: usize, indent: &str, item: &str, is_shown: impl Fn(&str) -> bool) -> String {
         let line_start = self.source[..start].rfind('\n').map_or(0, |at| at + 1);
         let above = self.source[..line_start].lines().rev().map(str::trim);
-        let mut lines: Vec<&str> =
-            above.take_while(|l| l.starts_with("///") || l.starts_with("#[")).filter(|l| l.starts_with('/')).collect();
+        let above = above.take_while(|l| l.starts_with("///") || l.starts_with("#["));
+        let mut lines: Vec<&str> = above.filter(|l| is_shown(l)).collect();
         lines.reverse();
         lines.push(item);
         lines.iter().map(|line| format!("{indent}{line}\n")).collect()
@@ -175,7 +184,7 @@ impl Draft<'_> {
                 self.documented(s.span.start, "", self.text(&s.span).lines().next().unwrap_or_default())
             }
             Stmt::Struct(s) => self.documented(s.span.start, "", self.text(&s.span)),
-            Stmt::Enum(e) => self.documented(e.span.start, "", self.text(&e.span)),
+            Stmt::Enum(e) => self.whole_type(&e.span),
             Stmt::Type(t) => self.documented(t.span.start, "", self.text(&t.span)),
             Stmt::Mod { span, .. } => self.documented(span.start, "", self.text(span)),
             Stmt::Trait(t) => {
@@ -280,5 +289,18 @@ impl Draft<'_> {
                 .map(|rest| format!("Self{rest}"))
         };
         words.map(|word| own(word).unwrap_or(word.into())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// They stay with the fields that they are about.
+    #[test]
+    fn attributes_go_with_the_fields() {
+        let hidden = "#[serde(untagged)]\nstruct Order deriving Rust.serde.Serialize\n  id: u64\n";
+        let shown =
+            "#[serde(untagged)]\nenum State deriving Rust.serde.Serialize\n  #[serde(rename = \"o\")]\n  | Open\n";
+        let draft = super::draft(&format!("{hidden}\n{shown}"), "", Default::default());
+        assert_eq!(draft, format!("struct Order deriving Rust.serde.Serialize\n\n{shown}"));
     }
 }
