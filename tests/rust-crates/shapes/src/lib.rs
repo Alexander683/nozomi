@@ -647,6 +647,26 @@ impl<I: Iterator> Iterator for InPairs<I> {
     }
 }
 
+/// The first of each, whatever they are in.
+pub fn firsts<I, J>(xs: I, ys: J) -> (Option<I::Item>, Option<<J as IntoIterator>::Item>)
+where
+    I: IntoIterator,
+    J: IntoIterator,
+{
+    (xs.into_iter().next(), ys.into_iter().next())
+}
+/// The one that comes last in the order of what `key` gives.
+pub fn last_by<I: IntoIterator, K: Ord>(xs: I, key: impl Fn(&I::Item) -> K) -> Option<I::Item> {
+    xs.into_iter().max_by_key(|x| key(x))
+}
+/// Every item as text.
+pub fn shown<I: Iterator>(xs: I) -> Vec<String>
+where
+    I::Item: std::fmt::Display,
+{
+    xs.map(|x| x.to_string()).collect()
+}
+
 /// Only `IntoIterator` says what is in it.
 #[derive(Debug, Default)]
 pub struct Bag<T> {
@@ -1262,4 +1282,55 @@ impl<T, F: FnMut(&u32) -> T> Iterator for Mapped<'_, F> {
     fn next(&mut self) -> Option<T> {
         self.items.next().map(&mut self.f)
     }
+}
+
+/// A place in a tree of names, with an operator for every kind of borrow.
+#[derive(Clone, Debug)]
+pub struct Branch {
+    pub name: String,
+}
+impl Branch {
+    pub fn new(name: &str) -> Branch {
+        Branch { name: name.into() }
+    }
+}
+impl<T: ToString> std::ops::Div<T> for &mut Branch {
+    type Output = Branch;
+    fn div(self, below: T) -> Branch {
+        Branch { name: format!("{}!{}", self.name, below.to_string()) }
+    }
+}
+impl<T: ToString> std::ops::Div<T> for &Branch {
+    type Output = Branch;
+    fn div(self, below: T) -> Branch {
+        Branch { name: format!("{}/{}", self.name, below.to_string()) }
+    }
+}
+
+/// The second type is the first one if nothing else is said.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Either<A, B = A> {
+    Left(A),
+    Right(B),
+}
+impl<A, B> Either<A, B> {
+    pub fn is_left(&self) -> bool {
+        matches!(self, Either::Left(_))
+    }
+    pub fn right(self) -> Option<B> {
+        match self {
+            Either::Right(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+pub fn either(n: i32) -> Either<i32, String> {
+    if n < 0 {
+        Either::Right(format!("{n}"))
+    } else {
+        Either::Left(n)
+    }
+}
+pub fn same(n: i32) -> Either<i32> {
+    Either::Right(n)
 }

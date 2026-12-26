@@ -838,7 +838,14 @@ impl Importer {
             let own_id = if declared.own { Some(id) } else { origin.find(&declared.path) };
 
             if let Some(item) = own_id.and_then(|id| origin.item(id)) {
-                args.truncate(type_params(inner(item).1).iter().filter(|p| !p.1).count());
+                let about = inner(item).1;
+                let count = type_params(about).iter().filter(|p| !p.1).count();
+
+                if args.len() < count {
+                    args = self.with_defaults(&origin, about, args, None)?.0;
+                }
+
+                args.truncate(count);
             }
         }
 
@@ -1384,8 +1391,13 @@ impl Importer {
         // the plain ones are known first.
         let mut open = bounds_of(data);
 
-        for (own, _) in &open {
-            scope.types.insert(own.clone(), RustTy::Param(own.clone()));
+        for (own, bounds) in &open {
+            let t = match items_of(own, bounds, data) {
+                // `J: IntoIterator`: what is in it is the parameter.
+                Some(items) => RustTy::Iter(RustTy::Param(items).boxed()),
+                None => RustTy::Param(own.clone()),
+            };
+            scope.types.insert(own.clone(), t);
         }
 
         for (own, bounds) in &open {
@@ -1398,9 +1410,14 @@ impl Importer {
         for (own, bounds) in &open {
             match self.from_bounds(bounds, &scope)? {
                 Some(t) => drop(scope.types.insert(own.clone(), t)),
-                None => generics.push(own.clone()),
+                None => generics.push(items_of(own, bounds, data).unwrap_or_else(|| own.clone())),
             }
         }
+
+        let items =
+            open.iter().filter_map(|(own, bounds)| Some((items_of(own, bounds, data)?, bounds_of_items(own, data))));
+        let items: Vec<_> = items.collect();
+        open.extend(items);
 
         let mut receiver = None;
         let mut params = Vec::new();
@@ -1877,7 +1894,11 @@ impl Importer {
         crates.sort_by(|a, b| a.name.cmp(&b.name));
 
         for docs in crates {
-            for (id, key) in docs.operators.clone() {
+            // `&path / "name"` rather than `&mut path / "name"`, where a type has both.
+            let mut operators = docs.operators.clone();
+            operators.sort_by_key(|(id, _)| docs.item(*id).is_some_and(is_for_changing));
+
+            for (id, key) in operators {
                 let Some(imp) = docs.item(id).map(|i| inner(i).1).filter(|_| members.contains(key)) else { continue };
                 let right = imp.has("trait").and_then(|t| t.has("args")?.get("angle_bracketed")?.get("args"));
                 let right = right.and_then(|a| a.items().first()?.get("type"));
@@ -2486,6 +2507,37 @@ fn bounds_of(data: &Json) -> Vec<(String, Vec<&Json>)> {
     out
 }
 
+/// The name of a type parameter for what is in `own`, if all that a function
+/// says about `own` is that a `for` can go over it, and if it uses the types that
+/// come from that: `J::Item` or `J::IntoIter`.
+fn items_of(own: &str, bounds: &[&Json], data: &Json) -> Option<String> {
+    const ITERATORS: [&str; 4] = ["IntoIterator", "Iterator", "DoubleEndedIterator", "ExactSizeIterator"];
+
+    let bounds: Vec<_> = bounds.iter().filter_map(|b| bound(b)).filter(|b| b.trait_ != "Sized").collect();
+    let is_iterator = |b: &Bounded| ITERATORS.contains(&b.trait_.as_str()) && b.args.is_none();
+    let is_used = || data.any(&|t| t.get("qualified_path").is_some_and(|p| is_part_of(p, own)));
+    (!bounds.is_empty() && bounds.iter().all(is_iterator) && is_used()).then(|| format!("{own}Item"))
+}
+
+/// Is this an `impl Trait for &mut Type`?
+fn is_for_changing(imp: &Json) -> bool {
+    let of = inner(imp).1.get("for").and_then(|t| t.get("borrowed_ref"));
+    of.and_then(|t| t.get("is_mutable")).is_some_and(Json::is_true)
+}
+
+/// Is this `<own as Trait>::Name`?
+fn is_part_of(path: &Json, own: &str) -> bool {
+    path.get("self_type").and_then(|t| t.get("generic")).and_then(Json::str) == Some(own)
+}
+
+/// `J::Item: Debug`: what a function wants of the items of its `own`.
+fn bounds_of_items<'a>(own: &str, data: &'a Json) -> Vec<&'a Json> {
+    let all = data.get("generics").and_then(|g| g.get("where_predicates")).map(|p| p.items()).unwrap_or_default();
+    let all = all.iter().filter_map(|w| w.get("bound_predicate"));
+    let about = all.filter(|w| w.get("type").and_then(|t| t.get("qualified_path")).is_some_and(|p| is_part_of(p, own)));
+    about.flat_map(|w| w.get("bounds").map(|b| b.items()).unwrap_or_default()).collect()
+}
+
 /// The lifetimes and type parameters in a type, `None` for a lifetime that is
 /// left out. `true`: behind another borrow.
 fn borrows(t: &Json, of_self: &[String]) -> Vec<(Option<String>, bool)> {
@@ -2618,24 +2670,26 @@ fn text_as(bounds: &[&Json], in_result: bool) -> TextAs {
     }
 }
 
-/// The type parameters of an item, numbers included, and whether each has a
-/// default.
+/// The type parameters of an item, numbers included, and whether each keeps its
+/// default. In `Either<A, B = A>`, `B` is as much a parameter as `A`.
 fn type_params(data: &Json) -> Vec<(String, bool)> {
     let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
     params
         .iter()
         .filter_map(|p| {
-            let kind = p.get("kind")?;
-            let kind = kind.get("type").or(kind.get("const"))?;
-            Some((name(p).to_string(), kind.has("default").is_some()))
+            let (kind, about) = p.get("kind")?.only()?;
+            (kind != "lifetime").then(|| (name(p).to_string(), keeps_default(about)))
         })
         .collect()
 }
-/// Which of the type parameters that have no default are numbers.
+fn keeps_default(param: &Json) -> bool {
+    param.has("default").is_some_and(|default| default.get("generic").is_none())
+}
+/// Which of the type parameters that don't keep a default are numbers.
 fn numbers_in(data: &Json) -> Vec<bool> {
     let params = data.get("generics").and_then(|g| g.get("params")).map(|p| p.items()).unwrap_or_default();
     let kinds = params.iter().filter_map(|p| p.get("kind")?.only());
-    let kinds = kinds.filter(|(kind, about)| *kind != "lifetime" && about.has("default").is_none());
+    let kinds = kinds.filter(|(kind, about)| *kind != "lifetime" && !keeps_default(about));
     kinds.map(|(kind, _)| kind == "const").collect()
 }
 fn lifetimes(data: &Json) -> usize {
