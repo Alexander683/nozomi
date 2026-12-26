@@ -1,0 +1,31 @@
+/// A value that may be missing. `T?` is the same as `Option<T>`. `try x` gives what
+/// is in it, or returns the `None`.
+enum Option<T>
+  /// There is none.
+  | None
+  /// There is one.
+  | Some T
+
+impl Option<T>
+  /// `None`.
+  val default : () -> Self
+  /// Is there a value?
+  val is_some : &self -> bool
+  /// Is there none?
+  val is_none : &self -> bool
+  /// The value. Stops the program if there is none.
+  val unwrap : self -> T
+  /// The value. Stops the program with this message if there is none.
+  val expect : self -> &String -> T
+  /// The value, or this one if there is none.
+  val unwrap_or : self -> T -> T
+  /// The value, or what the function gives if there is none.
+  val unwrap_or_else : self -> (() -> T) -> T
+  /// What a function makes of the value, if there is one.
+  val map<U> : self -> (T -> U) -> U?
+  /// What a function makes of the value, if there is one. It can give `None` too.
+  val and_then<U> : self -> (T -> U?) -> U?
+  /// The Option itself if it has a value, or else the other one.
+  val or : self -> T? -> T?
+  /// The value as an `Ok`, or this error if there is none.
+  val ok_or<E> : self -> E -> Result<T, E>

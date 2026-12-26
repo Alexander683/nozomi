@@ -1,0 +1,25 @@
+/// The functions that need no name of a module before them.
+
+/// Writes a value and a line break to the output.
+val print<T: Display> : &T -> ()
+/// Writes a value and a line break to the errors, apart from the output.
+val eprint<T: Display> : &T -> ()
+/// Writes a line to the errors that starts with `[log]`.
+val log<T: Display> : &T -> ()
+/// Stops the program if the condition isn't true. For a comparison, the message
+/// shows both sides: `assert total == 3`.
+val assert : bool -> ()
+/// Ends a value now, and not at the end of its block.
+val drop<T> : T -> ()
+
+/// Gives the work only so much time. When that is over, what the work waits for
+/// gives `Err Stopped.TimedOut`: `await within (secs 5) work`.
+val within<T> : Duration -> async T -> async T
+/// Runs both at once, and gives both results.
+val join<A, B> : async A -> async B -> async (A, B)
+/// Runs all at once, and gives their results in the same order.
+val join_all<T> : Vector<async T> -> async Vector<T>
+/// Runs both at once. The first error stops the other one.
+val try_join<A, B, E> : async Result<A, E> -> async Result<B, E> -> async Result<(A, B), E>
+/// Runs both at once, gives the first result, and stops the other one.
+val race<T> : async T -> async T -> async T

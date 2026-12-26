@@ -1,0 +1,29 @@
+/// One character: `'a'` or `'\u{41}'`. `u32.from c` is its number.
+struct char
+
+impl char
+  /// The character with the number 0.
+  val default : () -> Self
+  /// The character of a `u8`, which always is one.
+  val from<A> : A -> Self
+  /// The character with this number, or an error if there is none.
+  val try_from<A> : A -> Result<Self, String>
+
+  /// Is it one of 0 to 9?
+  val is_digit : self -> bool
+  /// Is it a letter of any language?
+  val is_alphabetic : self -> bool
+  /// Is it a letter or a digit of any language?
+  val is_alphanumeric : self -> bool
+  /// Is it a space, a tab, a line break or another gap?
+  val is_whitespace : self -> bool
+  /// Is it in upper case?
+  val is_uppercase : self -> bool
+  /// Is it in lower case?
+  val is_lowercase : self -> bool
+  /// The value of a digit from 0 to 9, and `None` for any other character.
+  val to_digit : self -> u32?
+  /// The same character in lower case.
+  val lower : self -> char
+  /// The same character in upper case.
+  val upper : self -> char

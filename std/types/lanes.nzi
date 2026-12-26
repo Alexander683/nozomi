@@ -1,0 +1,52 @@
+/// Several numbers that are calculated at once. `f32x8` is eight `f32`, and each
+/// operator works on all of them.
+
+/// The numbers. One lane is any of `i8` to `i64`, `u8` to `u64`, `f32` and `f64`, and
+/// there are 2 to 64 of them, in at most 64 bytes.
+struct Lanes
+
+impl Lanes
+  /// The same number in every lane: `f32x8.all 1.0`.
+  val all : T -> Self
+  /// The items of a Vector from a place on: `f32x8.load xs 0`.
+  val load : &Vector<T> -> usize -> Self
+  /// The same numbers in lanes of another type.
+  val from<A> : A -> Self
+
+  /// Writes the numbers into a Vector from a place on, over what is there.
+  val store : self -> &mut Vector<T> -> usize -> ()
+  /// Which lanes are equal?
+  val equal : self -> Self -> Mask
+  /// Which lanes are less than those of the other one?
+  val less : self -> Self -> Mask
+  /// Which lanes are greater than those of the other one?
+  val greater : self -> Self -> Mask
+  /// The smaller number of each lane.
+  val min : self -> Self -> Self
+  /// The larger number of each lane.
+  val max : self -> Self -> Self
+  /// The numbers without their signs.
+  val abs : self -> Self
+  /// The square root of each lane. Only for floats.
+  val sqrt : self -> Self
+  /// All lanes added up.
+  val sum : self -> T
+  /// The largest number.
+  val largest : self -> T
+  /// The smallest number.
+  val smallest : self -> T
+
+/// The answers to a question about each lane, such as a `boolx8`.
+struct Mask
+
+impl Mask
+  /// Is at least one `true`?
+  val any : self -> bool
+  /// Are all `true`?
+  val all : self -> bool
+  /// How many are `true`?
+  val count : self -> usize
+  /// The numbers of the lanes that are `true`.
+  val places : self -> Vector<usize>
+  /// The lanes of the first one where it is `true`, and of the second one elsewhere.
+  val choose<T> : self -> T -> T -> T

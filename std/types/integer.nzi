@@ -1,0 +1,29 @@
+/// Whole numbers. The name says how many bits one has, and those with a `u` can't be
+/// below zero. `usize` counts things and has 64 bits. A result that doesn't fit stops
+/// the program, and `+%`, `-%` and `*%` wrap around instead.
+struct Integer
+
+impl Integer
+  /// The largest number of the type: `u8.MAX` is 255.
+  val MAX : Self
+  /// The smallest number of the type: `i8.MIN` is -128.
+  val MIN : Self
+  /// 0.
+  val default : () -> Self
+  /// The same number in this type, from one whose numbers always fit: `u32.from x`.
+  /// A `char` gives its number too.
+  val from<A> : A -> Self
+  /// The same number in this type, or an error if it doesn't fit.
+  val try_from<A> : A -> Result<Self, String>
+  /// As many of the lowest bits as fit: `u8.truncate_from 300` is 44. Of a float, the
+  /// part before the point, which must fit.
+  val truncate_from<A> : A -> Self
+
+  /// The number without its sign.
+  val abs : self -> Self
+  /// The number times itself so many times: `x.pow 2`.
+  val pow : self -> u32 -> Self
+  /// The smaller one of two.
+  val min : self -> Self -> Self
+  /// The larger one of two.
+  val max : self -> Self -> Self

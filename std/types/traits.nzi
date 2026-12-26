@@ -1,0 +1,50 @@
+/// What a type can do. `deriving` writes most of these, if the parts of the type
+/// can do it too.
+
+/// `==` and `!=`.
+trait Eq
+  /// Are both the same?
+  val eq : &self -> &Self -> bool
+
+/// An order: `<`, `sort` and `max`. It brings `Eq` with it.
+trait Ord
+  /// Below zero if `self` comes first, above zero if the other one does, and 0 if
+  /// neither does.
+  val cmp : &self -> &Self -> i32
+
+/// For the keys of a Map and the values of a Set. It can only be derived.
+trait Hash
+
+/// `#{x}` in a text, and `print x`.
+trait Display
+  /// The value as text.
+  val fmt : &self -> String
+
+/// `#{x:?}` in a text, which every value has. It can only be derived.
+trait Debug
+
+/// Copies that are made by asking for them.
+trait Clone
+  /// A copy that shares nothing with the original.
+  val clone : &self -> Self
+
+/// Small values that are copied where others move. It can only be derived.
+trait Copy
+
+/// A value to start from.
+trait Default
+  /// The value itself, such as 0 or an empty text.
+  val default : () -> Self
+
+/// Gives one item after another. A `for` loop takes it, and it has most methods of a
+/// Vector that don't change it.
+trait Iterator
+  type Item
+
+  /// The next item, or `None` after the last one.
+  val next : &mut self -> Self.Item?
+
+/// Something to do when a value ends, such as closing a file.
+trait Drop
+  /// Called by itself at the end of the value, and never by hand.
+  val drop : &mut self -> ()

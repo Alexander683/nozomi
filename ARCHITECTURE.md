@@ -45,6 +45,8 @@ The rest:
   built program: stopping with a message, threads, tasks, sockets.
 - **The library**, `std/`, is Nozomi, and is built into the compiler. `x.nzi` lists
   what `x.nz` offers. `std/core` has the Vector, String and Map of built programs.
+  `std/types/x.nzi` lists what the compiler knows by itself, such as the methods of a
+  number. Only the reference reads it: `nozomi_web` gives all of the library as data.
 - **Rust crates**, `rust_crates/`: `rustdoc` says what is in a crate, and `rust_crates/import.rs`
   makes Nozomi declarations of the part that a program uses.
 - **Finding Rust**, `toolchain/`: every `rustc`, `cargo` and `rustdoc` comes from
@@ -107,6 +109,7 @@ mutable borrow.
 | Change | Start in | Tests |
 | --- | --- | --- |
 | A function of the library | `std/`, and its line in the `.nzi` | `tests/programs` |
+| A built-in method | `check/members.rs`, `builtins.rs`, `std/core` or `runtime.rs`, and its line in `std/types` | `tests/programs` |
 | The text of an error | Search for its words in `crates/` | `tests/type-errors`, `tests/ownership-errors` |
 | What an error offers as a fix | `fix.rs`, and where the error is made | `crates/nozomi/tests/fixes.rs` |
 | Which method a wrong name suggests | `check/hints.rs` | `tests/type-errors` |

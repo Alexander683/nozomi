@@ -1,0 +1,23 @@
+/// What something gave, or why it didn't work. `try x` gives what is in the `Ok`, or
+/// returns the `Err`.
+enum Result<T, E>
+  /// It worked, and this is the result.
+  | Ok T
+  /// It didn't, and this is why.
+  | Err E
+
+impl Result<T, E>
+  /// Did it work?
+  val is_ok : &self -> bool
+  /// Did it not work?
+  val is_err : &self -> bool
+  /// The value. Stops the program if there is an error.
+  val unwrap : self -> T
+  /// The value. Stops the program with this message if there is an error.
+  val expect : self -> &String -> T
+  /// The value, or this one if there is an error.
+  val unwrap_or : self -> T -> T
+  /// What a function makes of the value. An error stays as it is.
+  val map<U> : self -> (T -> U) -> Result<U, E>
+  /// What a function makes of the error. A value stays as it is.
+  val map_err<F> : self -> (E -> F) -> Result<T, F>

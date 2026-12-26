@@ -73,6 +73,49 @@ const STD_METHODS: &[(&str, &str)] = &[
     ("Option", include_str!("../../../std/option.nz")),
 ];
 
+/// What the compiler itself has, written down as a module would be.
+const BUILT_IN: &[(&str, &str)] = &[
+    ("Functions", include_str!("../../../std/types/functions.nzi")),
+    ("Traits", include_str!("../../../std/types/traits.nzi")),
+    ("Vector", include_str!("../../../std/types/vector.nzi")),
+    ("String", include_str!("../../../std/types/string.nzi")),
+    ("Map", include_str!("../../../std/types/map.nzi")),
+    ("Option", include_str!("../../../std/types/option.nzi")),
+    ("Result", include_str!("../../../std/types/result.nzi")),
+    ("Range", include_str!("../../../std/types/range.nzi")),
+    ("Integer", include_str!("../../../std/types/integer.nzi")),
+    ("Float", include_str!("../../../std/types/float.nzi")),
+    ("bool", include_str!("../../../std/types/bool.nzi")),
+    ("char", include_str!("../../../std/types/char.nzi")),
+    ("Lanes", include_str!("../../../std/types/lanes.nzi")),
+    ("Atomic", include_str!("../../../std/types/atomic.nzi")),
+    ("Task", include_str!("../../../std/types/task.nzi")),
+    ("Io", include_str!("../../../std/types/io.nzi")),
+    ("Ptr", include_str!("../../../std/types/ptr.nzi")),
+];
+
+/// A part of the library, for those who show all of it.
+pub struct LibraryModule {
+    pub name: &'static str,
+    pub path: String,
+    /// Must a program say `use Nozomi.Heap`?
+    pub needs_use: bool,
+    pub interface: &'static str,
+}
+
+/// The types that every program has, and then the modules.
+pub fn library() -> Vec<LibraryModule> {
+    let built_in = BUILT_IN.iter().map(|(name, interface)| {
+        let path = format!("std/types/{}.nzi", name.to_lowercase());
+        LibraryModule { name, path, needs_use: false, interface }
+    });
+    let modules = STD.iter().map(|(name, is_known, _, interface)| {
+        let path = format!("std/{}.nzi", snake(name));
+        LibraryModule { name, path, needs_use: !is_known, interface }
+    });
+    built_in.chain(modules).collect()
+}
+
 pub fn library_modules() -> impl Iterator<Item = &'static str> {
     STD.iter().map(|m| m.0)
 }

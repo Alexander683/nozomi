@@ -1,0 +1,7 @@
+/// The numbers from one to another: `0..5` ends before 5, and `0..=5` with it. It has
+/// the methods of a Vector that don't change it: `(1..=9).sum`.
+struct Range<T>
+  /// The first number.
+  start: T
+  /// The one after the last number.
+  end: T
