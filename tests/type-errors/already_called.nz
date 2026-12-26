@@ -1,0 +1,16 @@
+struct Point
+  x: u32
+
+impl Point
+  let twice &self = self.x * 2
+
+let nothing () = print "x"
+
+let main () =
+  let number: u32 = 1
+  let point = Point { x: 1 }
+  let set () = print number
+  nothing ()
+  set ()
+  print (point.twice ())
+  print (number ())
