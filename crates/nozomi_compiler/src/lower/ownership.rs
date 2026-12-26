@@ -39,7 +39,8 @@ impl<'a> Lowerer<'a> {
     }
 
     /// A `move fun` takes the variables it uses, or copies them.
-    pub(super) fn take_captures(&mut self, closure: &'a crate::ast::Expr) {
+    /// The functions it uses are only borrowed, unless it is stored.
+    pub(super) fn take_captures(&mut self, closure: &'a crate::ast::Expr, is_stored: bool) {
         let mut names = Vec::new();
         check::names_in(closure, &mut names);
 
@@ -47,7 +48,12 @@ impl<'a> Lowerer<'a> {
             let Some(Entry::Var(core)) = self.lookup(&n) else { continue };
             let var = self.cx.vars[&core].clone();
 
-            if !self.is_copy(var.ty.strip()) {
+            let is_taken = match var.ty.strip() {
+                Ty::Fn(..) => is_stored,
+                t => !self.is_copy(t),
+            };
+
+            if is_taken {
                 self.upgrade_borrowed(&core, Mode::Own);
             } else if var.mutable {
                 self.cx.copied.insert(core);
@@ -112,6 +118,12 @@ impl<'a> Lowerer<'a> {
 
         if is_dyn_value {
             err.help = Some("a `dyn` is only ever a borrow: take it as `&x`".into());
+            return;
+        }
+
+        if matches!(place.ty, Ty::Fn(..)) {
+            let help = "a `fun` or a method of a trait only borrows the functions it is given, and can't keep them";
+            err.help = Some(help.into());
             return;
         }
 
@@ -329,13 +341,8 @@ impl<'a> Lowerer<'a> {
 
         if let Ty::Stored(signature) = want {
             if e.ty == **signature {
-                if let Ty::Fn(ps, ret) = &e.ty {
-                    if matches!(**ret, Ty::Fn(..)) || ps.iter().any(|t| matches!(t, Ty::Fn(..))) {
-                        self.unsupported(&e.span, "a stored function that takes or returns another function");
-                    } else if self.holds(ret) {
-                        let err = self.error("unsupported", &e.span, "a stored function can't return a borrow yet");
-                        err.help = Some("return an owned value instead, for example a copy made with `.clone`".into());
-                    } else if ps.iter().any(|t| self.holds(t.strip())) {
+                if let Ty::Fn(ps, _) = &e.ty {
+                    if ps.iter().any(|t| self.holds(t.strip())) {
                         self.unsupported(&e.span, "a stored function whose parameter contains a borrow");
                     }
                 }
