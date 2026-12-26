@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-A programming language that aims to run like Rust and read like OCaml and
-Ruby. It has no garbage collector, checks memory and threads before a program
-runs, and makes native programs.
+A fast, memory-safe systems language with clean syntax and no garbage
+collector. It checks memory and threads before a program runs, and compiles to
+native binaries.
 
 ```ml
 /// Prints the most common words in a file.
