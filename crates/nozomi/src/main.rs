@@ -65,6 +65,7 @@ use nozomi_compiler::build::BuildError;
 use nozomi_compiler::check::Facts;
 use nozomi_compiler::link::Sources;
 use nozomi_compiler::lint::PEDANTIC;
+use nozomi_compiler::report::{line_and_column, stopped_at};
 use nozomi_compiler::small_blocks::{keep_blocks, SmallBlocks};
 use report::{build_failed, print_diagnostic, print_error};
 use std::collections::BTreeSet;
@@ -412,27 +413,6 @@ fn toolchain_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// Turn a byte offset into a 1-based line and 1-based column (by characters,
-/// not bytes).
-fn line_and_column(source: &str, offset: usize) -> (usize, usize) {
-    let mut line = 1;
-    let mut column = 1;
-
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-
-        if ch == '\n' {
-            line += 1;
-            column = 1;
-        } else {
-            column += 1;
-        }
-    }
-
-    (line, column)
-}
 /// `run`, `ast` and `tokens`: the compiler's own front end.
 fn compiler_command(args: &[String]) -> ExitCode {
     let (path, rest) = match args.get(1) {
@@ -488,7 +468,7 @@ fn compiler_command(args: &[String]) -> ExitCode {
             match result {
                 Ok(code) => code,
                 Err(e) => {
-                    report::show(&report::stopped_at(&sources, &e));
+                    report::show(&stopped_at(&sources, &e));
                     1
                 }
             }

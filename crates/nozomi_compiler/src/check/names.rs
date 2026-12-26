@@ -13,7 +13,7 @@ pub fn names_in_fn(f: &FnDef, names: &mut Vec<String>) {
     refs_fn(f, names, &mut Vec::new());
 }
 
-pub(super) fn refs_fn(f: &FnDef, names: &mut Vec<String>, members: &mut Vec<String>) {
+pub(crate) fn refs_fn(f: &FnDef, names: &mut Vec<String>, members: &mut Vec<String>) {
     f.params.iter().filter_map(|p| p.default.as_ref()).for_each(|d| refs_expr(d, names, members));
     without(f.params.iter().map(|p| &p.pat), names, |names| refs_expr(&f.body, names, members));
 }

@@ -228,7 +228,7 @@ impl Parser<'_> {
 }
 
 /// Where the `}` of a hole is.
-fn hole_end(bytes: &[u8], start: usize) -> usize {
+pub fn hole_end(bytes: &[u8], start: usize) -> usize {
     let mut depth = 1;
     let mut in_str = false;
 
@@ -278,7 +278,7 @@ fn inner_lines(s: &str) -> (usize, usize, usize) {
 /// `n:>5` → (`n`, `>5`). A spec is the text after the last `:` when it
 /// looks like one: alignment, width, precision, `?`. A `:` right after
 /// `~name` gives the label its value.
-fn split_spec(inner: &str) -> (&str, Option<&str>) {
+pub fn split_spec(inner: &str) -> (&str, Option<&str>) {
     if let Some(pos) = inner.rfind(':') {
         let spec = &inner[pos + 1..];
         let looks = !spec.is_empty()

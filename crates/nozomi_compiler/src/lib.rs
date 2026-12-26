@@ -26,6 +26,7 @@ mod packages;
 pub mod print;
 pub mod program;
 mod ranges;
+pub mod report;
 pub mod rust;
 pub mod rust_crates;
 pub mod toolchain;
@@ -47,6 +48,7 @@ pub fn line_col(source: &str, offset: usize) -> (usize, usize) {
 pub mod arguments;
 
 /// What the interpreter and built programs ask of the system.
+#[cfg(unix)]
 #[path = "runtime/system.rs"]
 pub mod system;
 

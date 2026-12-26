@@ -26,6 +26,7 @@ use tokens::{layout, layout_lexed, Tok, K};
 
 pub use expressions::{as_operator, is_made_up};
 pub(crate) use literals::suffix_start;
+pub use literals::{hole_end, split_spec};
 pub use select::{EVENT, SELECT};
 pub use tokens::debug_tokens;
 

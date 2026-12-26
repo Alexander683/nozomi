@@ -342,7 +342,6 @@ fn text(bytes: &[u8]) -> String {
 /// Makes the folder, and waits until no other Nozomi changes it. The system
 /// lets go of the lock when the program ends, in any way.
 fn lock(folder: &Path, say: &mut dyn Write) -> Result<File, String> {
-    use std::os::unix::fs::MetadataExt;
     let failed = |e: std::io::Error| format!("cannot use the folder `{}`: {e}", folder.display());
 
     loop {
@@ -355,12 +354,24 @@ fn lock(folder: &Path, say: &mut dyn Write) -> Result<File, String> {
         }
 
         // The other one may have removed the folder.
-        let number = file.metadata().map_err(failed)?.ino();
+        let locked = number(&file.metadata().map_err(failed)?);
 
-        if std::fs::metadata(folder).is_ok_and(|m| m.ino() == number) {
+        if std::fs::metadata(folder).is_ok_and(|m| number(&m) == locked) {
             return Ok(file);
         }
     }
+}
+
+/// The number of a folder, which another one of the same name doesn't have.
+#[cfg(unix)]
+fn number(folder: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(folder)
+}
+
+/// Nothing is installed in a browser.
+#[cfg(not(unix))]
+fn number(_: &std::fs::Metadata) -> u64 {
+    0
 }
 
 /// While this lives, Ctrl-C stops `curl` and `tar`, but not Nozomi, which then

@@ -3,7 +3,7 @@
 //! dies, or point into the middle of one.
 
 use crate::ast::*;
-use crate::check::{impl_args, refs_expr, refs_stmt, INTS};
+use crate::check::{impl_args, refs_expr, refs_fn, refs_stmt, INTS};
 use crate::eval::type_last_name;
 use std::collections::HashSet;
 
@@ -66,6 +66,49 @@ pub fn must_build(file: &File) -> bool {
         Stmt::Fns { fns, .. } if fns.first().is_some_and(|f| is_library(&f.span)) => false,
         item => is_beyond(item, &shared),
     })
+}
+
+/// Does the program need what runs tasks? Only the parts of the library that it
+/// reaches count: `Time.now` needs nothing of the kind, and `Time.sleep` does.
+pub fn uses_tasks(file: &File) -> bool {
+    let (mut names, mut members) = (Vec::new(), Vec::new());
+    let mut functions: Vec<(&FnDef, bool)> = Vec::new();
+
+    for item in &file.items {
+        match item {
+            Stmt::Fns { fns, .. } => functions.extend(fns.iter().map(|f| (f, false))),
+            Stmt::Impl(d) => functions.extend(methods(&d.items)),
+            Stmt::Trait(d) => functions.extend(methods(&d.items)),
+            item => refs_stmt(item, &mut names, &mut members),
+        }
+    }
+
+    let is_library = |f: &FnDef| file.library.iter().any(|r| r.contains(&f.span.start));
+    let (mut used, mut left): (Vec<_>, Vec<_>) = functions.into_iter().partition(|(f, _)| !is_library(f));
+
+    while !used.is_empty() {
+        used.iter().for_each(|(f, _)| refs_fn(f, &mut names, &mut members));
+        let is_runtime = |m: &String| m.starts_with("waiters_") || m.starts_with("net_");
+
+        if used.iter().any(|(f, _)| f.is_async) || names.iter().any(|n| n == "Task") || members.iter().any(is_runtime) {
+            return true;
+        }
+
+        (used, left) = left.into_iter().partition(|(f, is_method)| {
+            let mentioned = if *is_method { &members } else { &names };
+            mentioned.contains(&f.name)
+        });
+    }
+
+    false
+}
+
+fn methods(items: &[Stmt]) -> impl Iterator<Item = (&FnDef, bool)> {
+    items
+        .iter()
+        .filter_map(|i| if let Stmt::Fns { fns, .. } = i { Some(fns) } else { None })
+        .flatten()
+        .map(|f| (f, true))
 }
 
 /// `T.default`: the interpreter doesn't know which type `T` is.
