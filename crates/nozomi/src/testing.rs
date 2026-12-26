@@ -1,13 +1,14 @@
 //! `nozomi test`: runs the functions with `#[test]` above them, each on its
 //! own, and shows what went wrong in those that fail.
 
-use crate::report::{build_failed, drawn_error, stopped_at};
+use crate::report::build_failed;
 use crate::{ready, Ready};
 use nozomi_compiler::ast::{File, Test};
 use nozomi_compiler::build::{build_tests, BuildError};
 use nozomi_compiler::check::Facts;
 use nozomi_compiler::link::Sources;
 use nozomi_compiler::program::{files_with_tests, main_file, same_file};
+use nozomi_compiler::report::{drawn, stopped_at};
 use nozomi_compiler::small_blocks::keep_blocks;
 use nozomi_compiler::{eval, miri};
 use std::io::Write;
@@ -207,7 +208,7 @@ impl Runner {
                 match program.run(&[number.to_string()], own.into(), &mut say) {
                     Ok((0, None)) => Ok(()),
                     Ok((_, None)) => Err(read(&file)),
-                    Ok((_, Some(e))) => Err(read(&file) + &drawn_error(&program.built.sources, &e)),
+                    Ok((_, Some(e))) => Err(read(&file) + &drawn(&program.built.sources, &e, "error")),
                     Err(BuildError::Tool(problem) | BuildError::Elsewhere(problem)) => Err(problem),
                     Err(BuildError::Program(..)) => Err("Miri can't run it".into()),
                 }

@@ -13,6 +13,7 @@ use crate::value::*;
 use crate::Whole;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -44,6 +45,46 @@ pub fn err<'a, T>(span: &Span, msg: impl Into<String>) -> R<'a, T> {
 pub enum Output {
     Stdout,
     Capture(String),
+    /// Whoever wants each text as it comes.
+    Live(Box<dyn FnMut(Stream, &str) + Send>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stream {
+    Out,
+    Errors,
+}
+
+/// What is around a program that the interpreter runs.
+pub struct World {
+    /// The command line.
+    pub args: Vec<String>,
+    pub out: Output,
+    /// What the program reads, if that isn't the input of this process.
+    pub input: Option<Cursor<String>>,
+    /// Nanoseconds since any moment, for `Time.now`.
+    pub clock: fn() -> i64,
+    /// Are there files, other programs and an environment?
+    pub has_system: bool,
+    /// How many calls can be inside each other.
+    pub max_calls: usize,
+    /// How much of the stack they can take, with `USUAL_COST` for a small one.
+    pub max_nested: usize,
+}
+
+impl World {
+    /// This process, as `nozomi run` has it.
+    pub fn new(args: Vec<String>, out: Output) -> World {
+        World {
+            args,
+            out,
+            input: None,
+            clock: builtins::nanos_since_start,
+            has_system: true,
+            max_calls: MAX_CALLS,
+            max_nested: usize::MAX,
+        }
+    }
 }
 
 pub struct Interp<'a> {
@@ -55,8 +96,10 @@ pub struct Interp<'a> {
     variants: HashMap<String, Vec<(Rc<TypeInfo<'a>>, usize)>>,
     builtin_types: RefCell<HashMap<String, Rc<TypeInfo<'a>>>>,
     self_ty: Vec<Rc<TypeInfo<'a>>>,
-    depth: usize,
-    pub out: Output,
+    /// How many calls are inside each other, and what they left of the stack.
+    calls: usize,
+    nested_left: usize,
+    pub world: World,
     pub stdout_buf: String,
     /// The integer type of each arithmetic operation, from the checker:
     /// a `u8` traps at 256.
@@ -66,8 +109,6 @@ pub struct Interp<'a> {
     variant_enums: HashMap<Span, String>,
     map_entries: HashMap<Span, String>,
     main_types: Vec<Ty>,
-    /// For `Env.args`.
-    pub args: Vec<String>,
     /// What the function that just returned left in its receiver and its
     /// parameters, if it borrows any of them with `&mut`.
     lent: Lent<'a>,
@@ -84,7 +125,13 @@ struct Lent<'a> {
     params: Vec<(Option<&'a str>, Value<'a>)>,
 }
 
-const MAX_DEPTH: usize = 100_000;
+const MAX_CALLS: usize = 100_000;
+/// How much of the stack each of these takes, compared to the others. A small
+/// function that calls itself takes `USUAL_COST` for each call.
+const EXPRESSION_COST: usize = 1;
+const CALL_COST: usize = 2;
+const BUILTIN_COST: usize = 3;
+pub const USUAL_COST: usize = CALL_COST + 3 * EXPRESSION_COST;
 const SHOWN_CALLS: usize = 8;
 
 /// Run `file`: its top-level statements in order, then `main` if it has
@@ -100,36 +147,31 @@ pub fn run_checked(
     out: Output,
     facts: crate::check::Facts,
 ) -> (Result<i32, RtError>, Output) {
-    run_from(file, "main", args, out, facts)
+    run_in(World::new(args, out), file, "main", facts)
 }
 
 /// Run one test, and give what it prints.
 pub fn run_test(file: &File, test: &str, facts: crate::check::Facts) -> (Result<i32, RtError>, String) {
-    let (result, out) = run_from(file, test, vec![], Output::Capture(String::new()), facts);
+    let (result, out) = run_in(World::new(vec![], Output::Capture(String::new())), file, test, facts);
     (result, if let Output::Capture(text) = out { text } else { String::new() })
 }
 
-fn run_from(
-    file: &File,
-    start: &str,
-    args: Vec<String>,
-    out: Output,
-    facts: crate::check::Facts,
-) -> (Result<i32, RtError>, Output) {
-    let mut it = Interp::new(out);
+/// Run the function `start`, which is `main` or a test.
+pub fn run_in(world: World, file: &File, start: &str, facts: crate::check::Facts) -> (Result<i32, RtError>, Output) {
+    let mut it = Interp::new(world);
     it.int_ops = facts.int_ops.into_iter().map(|(span, name)| (span, IntType::new(name))).collect();
     it.singles = facts.singles;
     it.doubles = facts.doubles;
     it.main_types = facts.main;
     it.variant_enums = facts.variants;
     it.map_entries = facts.map_entries;
-    let result = it.run_file(file, start, args);
+    let result = it.run_file(file, start);
     it.flush();
-    (result, it.out)
+    (result, it.world.out)
 }
 
 impl<'a> Interp<'a> {
-    pub fn new(out: Output) -> Self {
+    pub fn new(world: World) -> Self {
         Interp {
             types: HashMap::new(),
             traits: HashMap::new(),
@@ -137,8 +179,9 @@ impl<'a> Interp<'a> {
             variants: HashMap::new(),
             builtin_types: RefCell::new(HashMap::new()),
             self_ty: Vec::new(),
-            depth: 0,
-            out,
+            calls: 0,
+            nested_left: world.max_nested,
+            world,
             library: Vec::new(),
             stdout_buf: String::new(),
             int_ops: HashMap::new(),
@@ -147,7 +190,6 @@ impl<'a> Interp<'a> {
             variant_enums: HashMap::new(),
             map_entries: HashMap::new(),
             main_types: Vec::new(),
-            args: Vec::new(),
             lent: Lent::default(),
             wants_steps: false,
             named: HashMap::new(),
@@ -155,8 +197,9 @@ impl<'a> Interp<'a> {
     }
 
     pub fn write_out(&mut self, s: &str) {
-        match &mut self.out {
+        match &mut self.world.out {
             Output::Capture(buf) => buf.push_str(s),
+            Output::Live(write) => write(Stream::Out, s),
             Output::Stdout => {
                 self.stdout_buf.push_str(s);
 
@@ -168,8 +211,9 @@ impl<'a> Interp<'a> {
     }
 
     pub fn write_err(&mut self, s: &str) {
-        match &mut self.out {
+        match &mut self.world.out {
             Output::Capture(buf) => buf.push_str(s),
+            Output::Live(write) => write(Stream::Errors, s),
             Output::Stdout => {
                 self.flush();
                 eprint!("{s}");
@@ -188,10 +232,9 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn run_file(&mut self, file: &'a File, start: &str, args: Vec<String>) -> Result<i32, RtError> {
+    fn run_file(&mut self, file: &'a File, start: &str) -> Result<i32, RtError> {
         let globals = self.globals.clone();
         self.library = file.library.clone();
-        self.args = args.clone();
         self.register_items(&file.items, &globals);
 
         for stmt in &file.items {
@@ -210,6 +253,8 @@ impl<'a> Interp<'a> {
         let Some(main) = globals.lookup(start) else { return Ok(0) };
         let Value::Func(f) = main.get() else { return Ok(0) };
         let Func::User { def, .. } = &*f else { return Ok(0) };
+
+        let args = self.world.args.clone();
 
         let argv = match self.main_args(def, &args) {
             Ok(a) => a,
@@ -1040,7 +1085,30 @@ impl<'a> Interp<'a> {
 
     // ------------------------------------------------------------- expressions
 
+    #[inline(always)]
     pub fn eval(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, Value<'a>> {
+        self.goes_in(EXPRESSION_COST, &e.span)?;
+        let result = self.eval_inside(e, env);
+        self.nested_left += EXPRESSION_COST;
+        result
+    }
+
+    /// Counts how much of the stack is in use, and stops before its end.
+    fn goes_in(&mut self, cost: usize, span: &Span) -> R<'a, ()> {
+        if self.nested_left < cost {
+            return self.too_deep(span);
+        }
+
+        self.nested_left -= cost;
+        Ok(())
+    }
+
+    #[cold]
+    fn too_deep(&self, span: &Span) -> R<'a, ()> {
+        err(span, format!("the call stack is too deep ({} nested calls)", self.calls))
+    }
+
+    fn eval_inside(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, Value<'a>> {
         let wants_steps = std::mem::take(&mut self.wants_steps);
 
         match &e.kind {
@@ -1768,7 +1836,15 @@ impl<'a> Interp<'a> {
 
     /// The value of `e` and, when it is a place, where that is: so a change
     /// can be written back without evaluating `e` a second time.
+    #[inline(always)]
     fn locate(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
+        self.goes_in(EXPRESSION_COST, &e.span)?;
+        let result = self.locate_inside(e, env);
+        self.nested_left += EXPRESSION_COST;
+        result
+    }
+
+    fn locate_inside(&mut self, e: &'a Expr, env: &Env<'a>) -> R<'a, (Value<'a>, Option<Slot<'a>>)> {
         let wants_steps = std::mem::take(&mut self.wants_steps);
 
         match &e.kind {
@@ -2265,12 +2341,17 @@ impl<'a> Interp<'a> {
                 ),
             );
         };
-        self.depth += 1;
 
-        if self.depth > MAX_DEPTH {
-            self.depth -= 1;
-            return err(span, "the call stack is too deep (more than 100,000 nested calls)");
+        if self.calls == self.world.max_calls {
+            let limit = match (self.calls / 1000, self.calls % 1000) {
+                (0, calls) => calls.to_string(),
+                (thousands, calls) => format!("{thousands},{calls:03}"),
+            };
+            return err(span, format!("the call stack is too deep (more than {limit} nested calls)"));
         }
+
+        self.goes_in(CALL_COST, span)?;
+        self.calls += 1;
 
         let mut r = self.apply_inner(f.clone(), args, span);
 
@@ -2282,8 +2363,23 @@ impl<'a> Interp<'a> {
             self.lent = Lent::default();
         }
 
-        self.depth -= 1;
+        self.calls -= 1;
+        self.nested_left += CALL_COST;
         r
+    }
+
+    /// Calls a function of the built-in types.
+    pub fn builtin(
+        &mut self,
+        name: &str,
+        recv: Option<Value<'a>>,
+        args: Vec<(Option<String>, Value<'a>)>,
+        span: &Span,
+    ) -> R<'a, Value<'a>> {
+        self.goes_in(BUILTIN_COST, span)?;
+        let result = builtins::call(self, name, recv, args, span);
+        self.nested_left += BUILTIN_COST;
+        result
     }
 
     fn add_call(&self, e: &mut RtError, f: &Func<'a>, span: &Span) {
@@ -2323,7 +2419,7 @@ impl<'a> Interp<'a> {
                 Func::User { def, env, fallible, self_ty } => {
                     self.call_user(def, env, *fallible, self_ty.clone(), Some(recv.clone()), args, span)
                 }
-                Func::Builtin { name, .. } => builtins::call(self, name, Some(recv.clone()), args, span),
+                Func::Builtin { name, .. } => self.builtin(name, Some(recv.clone()), args, span),
                 _ => err(span, "bad bound method"),
             },
             Func::Closure { params, unit, body, env } => {
@@ -2377,7 +2473,7 @@ impl<'a> Interp<'a> {
                     other => other,
                 }
             }
-            Func::Builtin { name, recv } => builtins::call(self, name, recv.clone(), args, span),
+            Func::Builtin { name, recv } => self.builtin(name, recv.clone(), args, span),
             Func::VariantCtor { ty, name, arity } => {
                 if args.len() != *arity {
                     return err(span, format!("`.{name}` holds {arity} value(s), but {} were given", args.len()));

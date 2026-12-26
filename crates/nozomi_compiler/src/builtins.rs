@@ -11,6 +11,7 @@ use crate::Whole;
 use nozomi_syntax::parser::SELECT;
 use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::io::{BufRead, Read};
 use std::ops::{Add, Div, Mul, Rem, Sub};
 use std::rc::Rc;
 use steps::Steps;
@@ -36,7 +37,7 @@ pub const STAND_INS: &[&str] = &[
 ];
 
 /// What `Time.now` counts, from the first time it is asked.
-fn nanos_since_start() -> i64 {
+pub fn nanos_since_start() -> i64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as i64
 }
@@ -268,9 +269,14 @@ fn hex<'a>(n: Whole, ty: Option<&str>, span: &Span) -> R<'a, String> {
 
 // ------------------------------------------------------------- operators
 
+/// As a place or a length here, where memory may not have as many.
+fn size(n: i64) -> usize {
+    usize::try_from(n as u64).unwrap_or(usize::MAX)
+}
+
 pub fn index_of<'a>(i: &Value<'a>, len: usize, span: &Span) -> R<'a, usize> {
     match i {
-        Value::Int(n) if *n >= 0 && (*n as usize) < len => Ok(*n as usize),
+        Value::Int(n) if *n >= 0 && size(*n) < len => Ok(size(*n)),
         Value::Int(n) => err(span, format!("index {n} is out of bounds for length {len}")),
         Value::Large(n) => err(span, format!("index {n} is out of bounds for length {len}")),
         other => err(span, format!("an index must be an integer, found {}", other.type_name())),
@@ -684,7 +690,7 @@ pub fn method<'a>(it: &mut Interp<'a>, v: &Value<'a>, name: &str, span: &Span) -
     }
 
     if ZERO_ARG.contains(&full.as_str()) {
-        return call(it, &full, Some(v.clone()), vec![], span);
+        return it.builtin(&full, Some(v.clone()), vec![], span);
     }
 
     Ok(Value::Func(Rc::new(Func::Builtin { name: full, recv: Some(v.clone()) })))
@@ -766,10 +772,13 @@ const WITH_ARGS: &[&str] = &[
     "ptr.copy_from",
 ];
 
-/// 32 bits nobody can predict, for seeding `Random`.
-fn entropy() -> u32 {
+/// 32 bits nobody can predict, for seeding `Random`. Where Rust has no random
+/// numbers, such as in a browser, they come from the clock.
+fn entropy(clock: i64) -> u32 {
     use std::hash::{BuildHasher, Hasher};
-    std::collections::hash_map::RandomState::new().build_hasher().finish() as u32
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_i64(clock);
+    hasher.finish() as u32
 }
 
 /// `Type.name` for a built-in type, unless it is a method.
@@ -801,8 +810,8 @@ pub fn associated<'a>(it: &mut Interp<'a>, ty: &str, name: &str, span: &Span) ->
         ) => {
             format!("Intrinsics.{name}")
         }
-        ("Intrinsics", "now") => return Ok(Some(Value::Int(nanos_since_start()))),
-        ("Intrinsics", "entropy") => return Ok(Some(Value::Int(entropy() as i64))),
+        ("Intrinsics", "now") => return Ok(Some(Value::Int((it.world.clock)()))),
+        ("Intrinsics", "entropy") => return Ok(Some(Value::Int(entropy((it.world.clock)()) as i64))),
         ("Io", "read_line" | "read_all") => return call(it, &format!("Io.{name}"), None, vec![], span).map(Some),
         ("Vector", "from" | "filled" | "with_capacity") => format!("Vector.{name}"),
         ("String", "from" | "from_utf8") => format!("String.{name}"),
@@ -987,7 +996,7 @@ pub fn call<'a>(
         "str.replace" => {
             Ok(Value::str(as_str(&r, span)?.replace(as_str(&a(0)?, span)?.as_str(), as_str(&a(1)?, span)?.as_str())))
         }
-        "str.repeat" => Ok(Value::str(as_str(&r, span)?.repeat(as_int(&a(0)?, span)?.max(0) as usize))),
+        "str.repeat" => Ok(Value::str(as_str(&r, span)?.repeat(size(as_int(&a(0)?, span)?.max(0))))),
         "str.find" => {
             Ok(Value::option(as_str(&r, span)?.find(as_str(&a(0)?, span)?.as_str()).map(|i| Value::Int(i as i64))))
         }
@@ -1032,7 +1041,7 @@ pub fn call<'a>(
             Ok(if name == "atomic.store" { Value::Unit } else { old })
         }
         "Intrinsics.alloc" => {
-            Ok(Value::Ptr(Some(Rc::new(RefCell::new(vec![None; as_int(&a(0)?, span)?.max(0) as usize]))), 0))
+            Ok(Value::Ptr(Some(Rc::new(RefCell::new(vec![None; size(as_int(&a(0)?, span)?.max(0))]))), 0))
         }
         "Intrinsics.debug_check" => match a(0)? {
             Value::Bool(true) => Ok(Value::Unit),
@@ -1046,7 +1055,7 @@ pub fn call<'a>(
         "Intrinsics.resize" => {
             let (slots, _) = pointer(&a(0)?, span)?;
             let mut moved = std::mem::take(&mut *slots.borrow_mut());
-            moved.resize(as_int(&a(2)?, span)?.max(0) as usize, None);
+            moved.resize(size(as_int(&a(2)?, span)?.max(0)), None);
             Ok(Value::Ptr(Some(Rc::new(RefCell::new(moved))), 0))
         }
         "Ptr.from_mut"
@@ -1061,7 +1070,7 @@ pub fn call<'a>(
         "ptr.as_const" => Ok(r),
         "ptr.add" => {
             let (slots, at) = pointer(&r, span)?;
-            Ok(Value::Ptr(Some(slots), at + as_int(&a(0)?, span)? as usize))
+            Ok(Value::Ptr(Some(slots), at.saturating_add(size(as_int(&a(0)?, span)?))))
         }
         "ptr.read" => read_slot(&r, span),
         "ptr.drop_in_place" => {
@@ -1076,7 +1085,7 @@ pub fn call<'a>(
         }
         "ptr.copy_from" => {
             let ((to, at), (from, start)) = (pointer(&r, span)?, pointer(&a(0)?, span)?);
-            let count = as_int(&a(1)?, span)? as usize;
+            let count = size(as_int(&a(1)?, span)?);
             let moved: Vec<_> =
                 from.borrow().iter().skip(start).take(count).map(|v| v.as_ref().map(Value::copied)).collect();
             if moved.len() < count || at + count > to.borrow().len() {
@@ -1143,7 +1152,7 @@ pub fn call<'a>(
             let i = as_place(&a(0)?, span)?;
 
             if let Value::List(l) = &r {
-                return Ok(Value::option(l.borrow().get(i as usize).cloned()));
+                return Ok(Value::option(l.borrow().get(size(i)).cloned()));
             }
 
             let items = Steps::of(&r, span)?;
@@ -1172,12 +1181,12 @@ pub fn call<'a>(
             let (at, len) = (a(0)?, l.borrow().len());
             let i = as_place(&at, span)?;
 
-            if i < 0 || i as usize > len {
+            if i < 0 || size(i) > len {
                 let i = display(&at);
                 return err(span, format!("insert index {i} is out of bounds for length {len}"));
             }
 
-            l.borrow_mut().insert(i as usize, a(1)?);
+            l.borrow_mut().insert(size(i), a(1)?);
             Ok(Value::Unit)
         }
         "list.remove" => {
@@ -1198,12 +1207,12 @@ pub fn call<'a>(
             let (at, len) = (a(0)?, l.borrow().len());
             let i = as_place(&at, span)?;
 
-            if i as usize > len {
+            if size(i) > len {
                 let i = display(&at);
                 return err(span, format!("index {i} is out of bounds for length {len}"));
             }
 
-            let end = l.borrow_mut().split_off(i as usize);
+            let end = l.borrow_mut().split_off(size(i));
             Ok(Value::list(end))
         }
         "list.reverse" => {
@@ -1361,7 +1370,7 @@ pub fn call<'a>(
                 }
                 "map.entry_from" => {
                     let place = as_int(&a(0)?, span)?;
-                    let entry = m.borrow().entries.get(place as usize).cloned();
+                    let entry = m.borrow().entries.get(size(place)).cloned();
                     Ok(Value::option(entry.map(|(k, v)| Value::tuple(vec![Value::Int(place), k, v]))))
                 }
                 "map.contains_key" => {
@@ -1585,12 +1594,25 @@ pub fn call<'a>(
         }
         "Io.read_all" => {
             it.flush();
-            std::io::read_to_string(std::io::stdin()).map(Value::str).or_else(|e| err(span, e.to_string()))
+            let mut text = String::new();
+
+            let read = match &mut it.world.input {
+                Some(input) => input.read_to_string(&mut text),
+                None => std::io::stdin().read_to_string(&mut text),
+            };
+
+            read.map(|_| Value::str(text)).or_else(|e| err(span, e.to_string()))
         }
         "Io.read_line" => {
             it.flush();
             let mut line = String::new();
-            Ok(match std::io::stdin().read_line(&mut line) {
+
+            let read = match &mut it.world.input {
+                Some(input) => input.read_line(&mut line),
+                None => std::io::stdin().read_line(&mut line),
+            };
+
+            Ok(match read {
                 Ok(0) => Value::none(),
                 Ok(_) => Value::some(Value::str(line.trim_end_matches(['\n', '\r']))),
                 Err(e) => return err(span, e.to_string()),

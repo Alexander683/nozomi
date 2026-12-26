@@ -3,7 +3,6 @@
 //! Then it formats the file. With the main file of a program, that goes for its
 //! modules too.
 
-use crate::line_and_column;
 use crate::report::build_failed;
 use nozomi_compiler::build::{check, BuildError};
 use nozomi_compiler::check::CheckError;
@@ -11,6 +10,7 @@ use nozomi_compiler::fix::Applies;
 use nozomi_compiler::link::Sources;
 use nozomi_compiler::lint::PEDANTIC;
 use nozomi_compiler::program::{main_file, same_file};
+use nozomi_compiler::report::line_and_column;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 

@@ -140,6 +140,13 @@ impl Names {
 }
 
 impl Sources {
+    /// A single file.
+    pub fn of(path: &str, text: &str) -> Sources {
+        let mut sources = Sources::default();
+        sources.add(path.to_string(), text);
+        sources
+    }
+
     fn add(&mut self, path: String, text: &str) -> usize {
         let start = self.text.len();
         self.text.push_str(text);
@@ -247,6 +254,12 @@ pub fn is_single(name: &str) -> bool {
 /// The modules of `std/core`, which only the library itself can name.
 pub fn core_files() -> impl Iterator<Item = &'static str> {
     CORE.iter().map(|c| c.0)
+}
+
+pub fn syntax_error(e: nozomi_syntax::tree::ParseError) -> CheckError {
+    let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new, from: None }).collect();
+    let fix = (!edits.is_empty()).then_some(Fix { applies: Applies::Machine, edits });
+    CheckError { help: e.help, fix, ..CheckError::new("syntax", &e.range, e.message) }
 }
 
 /// A function without parameters.
@@ -612,11 +625,7 @@ impl Linker {
     }
 
     fn syntax_errors(&mut self, errors: Vec<nozomi_syntax::tree::ParseError>) {
-        self.errors.extend(errors.into_iter().map(|e| {
-            let edits: Vec<Edit> = e.edits.into_iter().map(|(span, new)| Edit { span, new, from: None }).collect();
-            let fix = (!edits.is_empty()).then_some(Fix { applies: Applies::Machine, edits });
-            CheckError { help: e.help, fix, ..CheckError::new("syntax", &e.range, e.message) }
-        }));
+        self.errors.extend(errors.into_iter().map(syntax_error));
     }
 
     /// Make a test of each example in this file.
@@ -1151,7 +1160,8 @@ impl Linker {
             let text = match self.read(&path) {
                 Ok(t) => t,
                 Err(e) => {
-                    let missing = e.kind() == std::io::ErrorKind::NotFound;
+                    // `Unsupported` is a browser, which has no files.
+                    let missing = matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::Unsupported);
 
                     let message = if missing {
                         format!("there is no file `{}` for the module `{name}`", path.display())

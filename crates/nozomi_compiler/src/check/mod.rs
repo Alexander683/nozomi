@@ -41,9 +41,8 @@ use expressions::*;
 use hints::{nearest, own_word};
 pub use members::{builtin_members, builtin_signature};
 use module::*;
-use names::*;
 pub use names::{names_in, names_in_fn};
-pub(crate) use names::{refs_expr, refs_stmt};
+pub(crate) use names::{refs_expr, refs_fn, refs_stmt};
 use nozomi_syntax::parser::{is_made_up, parse_type, EVENT, SELECT};
 use open_types::{is_shorthand, Place};
 pub(crate) use par_for::RACE_HELP;
@@ -632,14 +631,17 @@ pub fn check_file_typed(file: &File) -> (Vec<CheckError>, Facts, Typed<'_>, Foun
     (errors, facts, typed, found)
 }
 
-/// `$body` with `$t` as the Rust type of this name.
+/// `$body` with `$t` as the Rust type of this name. A `usize` has 64 bits, also
+/// where the compiler itself runs with 32, as in a browser.
 macro_rules! by_int_type {
     ($name:expr, $t:ident => $body:expr) => {
-        by_int_type!(@ $name, $t, $body, i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 usize isize)
+        by_int_type!(@ $name, $t, $body, i8 i16 i32 i64 i128 u8 u16 u32 u64 u128)
     };
     (@ $name:expr, $t:ident, $body:expr, $($of:ident)*) => {
         match $name {
             $(stringify!($of) => { type $t = $of; $body })*
+            "usize" => { type $t = u64; $body }
+            "isize" => { type $t = i64; $body }
             other => unreachable!("`{other}` isn't a whole number type"),
         }
     };

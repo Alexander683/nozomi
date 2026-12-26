@@ -46,7 +46,7 @@ pub fn each<'a>(a: &LanesVal<'a>, change: impl FnMut(&Value<'a>) -> R<'a, Value<
 
 /// The places of a part of a Vector, if it is inside.
 fn part<'a>(count: usize, at: &Value<'a>, len: usize, span: &Span) -> R<'a, std::ops::Range<usize>> {
-    let at = as_int(at, span)? as usize;
+    let at = size(as_int(at, span)?);
 
     match at.checked_add(count) {
         Some(end) if end <= len => Ok(at..end),

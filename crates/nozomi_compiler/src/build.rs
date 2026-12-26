@@ -137,12 +137,19 @@ fn checked(path: &str, source: &str) -> Result<Translated, BuildError> {
     Err(BuildError::Program(errors, sources))
 }
 
+/// `check` for a main file, and whether the interpreter would change a copy where
+/// the program means to change the value itself.
+pub fn check_main(path: &str, source: &str, with_examples: bool) -> Result<(Vec<CheckError>, Sources, bool), BuildError> {
+    let t = translate_with(path, source, crate::lower::lower_all, with_examples, None)?;
+    let changes_copy = crate::ownership::keeps_mut_borrow(&t.program, &t.file.library);
+    Ok((t.warnings, t.sources, changes_copy))
+}
+
 /// The same before the interpreter runs a program, which is allowed to use
 /// what `nozomi build` can't compile yet. Can the interpreter run it?
 pub fn check_to_run(path: &str, source: &str, with_examples: bool) -> Result<bool, BuildError> {
-    match translate_with(path, source, crate::lower::lower_all, with_examples, None) {
-        // It would change a copy.
-        Ok(t) => Ok(!crate::ownership::keeps_mut_borrow(&t.program, &t.file.library)),
+    match check_main(path, source, with_examples) {
+        Ok((.., changes_copy)) => Ok(!changes_copy),
         Err(BuildError::Program(mut errors, sources)) => {
             errors.retain(|e| e.code != "unsupported");
 
