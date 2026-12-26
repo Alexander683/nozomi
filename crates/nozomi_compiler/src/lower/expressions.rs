@@ -173,7 +173,10 @@ impl<'a> Lowerer<'a> {
                         let y = self.expr(x, w.as_ref());
                         match w {
                             Some(w) => self.own_as(y, &w),
-                            None => self.take(y),
+                            None => {
+                                let t = y.ty.clone().stored();
+                                self.own_as(y, &t)
+                            }
                         }
                     })
                     .collect();
@@ -321,6 +324,7 @@ impl<'a> Lowerer<'a> {
             Some(t) => t.clone(),
             None => self.held_type(e),
         }
+        .stored()
     }
 
     /// The value of a `match`: a place is borrowed, `&mut` and `move` do as
@@ -584,7 +588,13 @@ impl<'a> Lowerer<'a> {
         body: impl FnOnce(&mut Self, Vec<Expr>, &Ty) -> Expr,
     ) -> Expr {
         let found = self.type_of(e);
-        let want = want.map(|t| t.strip().clone()).filter(|t| matches!(t, Ty::Fn(..))).unwrap_or(found);
+        let want = want
+            .map(|t| match t.strip() {
+                Ty::Stored(f) => *f.clone(),
+                t => t.clone(),
+            })
+            .filter(|t| matches!(t, Ty::Fn(..)))
+            .unwrap_or(found);
         let Ty::Fn(ps, ret) = want.clone() else {
             self.unsupported(&e.span, "this function value");
             return unit(&e.span);
