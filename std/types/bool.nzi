@@ -1,0 +1,6 @@
+/// `true` or `false`.
+struct bool
+
+impl bool
+  /// `false`.
+  val default : () -> Self

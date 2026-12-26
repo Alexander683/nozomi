@@ -1,0 +1,70 @@
+/// Text, as UTF-8. Lengths and places count bytes: `"é".len` is 2.
+struct String
+
+impl String
+  /// An empty text.
+  val new : () -> Self
+  /// An empty text.
+  val default : () -> Self
+  /// Any value as text, as in `"#{x}"`.
+  val from<T: Display> : &T -> Self
+  /// The text that these bytes are, or `None` if they aren't UTF-8.
+  val from_utf8 : &Vector<u8> -> Self?
+
+  /// How many bytes it has.
+  val len : &self -> usize
+  /// Is there nothing in it?
+  val is_empty : &self -> bool
+  /// Is the other text a part of it?
+  val contains : &self -> &String -> bool
+  /// Does it start with the other text?
+  val starts_with : &self -> &String -> bool
+  /// Does it end with the other text?
+  val ends_with : &self -> &String -> bool
+  /// The place where the other text is for the first time.
+  val find : &self -> &String -> usize?
+  /// A part of it: `text.get (0..3)`. `None` if it ends before that, or if the part
+  /// would cut a character.
+  val get : &self -> Range<usize> -> String?
+
+  /// The characters.
+  val chars : &self -> Vector<char>
+  /// The bytes.
+  val bytes : &self -> Vector<u8>
+  /// The parts between spaces and line breaks, without empty ones.
+  val words : &self -> Vector<String>
+  /// The lines, without their line breaks.
+  val lines : &self -> Vector<String>
+  /// The parts between a separator, also empty ones: `"a,,b".split ","` has three.
+  val split : &self -> &String -> Vector<String>
+  /// What is before and after the first separator, or `None` if there is none.
+  val split_once : &self -> &String -> (String, String)?
+
+  /// A copy without the spaces and line breaks at both ends.
+  val trim : &self -> String
+  /// A copy without the spaces and line breaks at the start.
+  val trim_start : &self -> String
+  /// A copy without the spaces and line breaks at the end.
+  val trim_end : &self -> String
+  /// What comes after this start, or `None` if it starts in another way.
+  val strip_prefix : &self -> &String -> String?
+  /// What comes before this end, or `None` if it ends in another way.
+  val strip_suffix : &self -> &String -> String?
+  /// A copy in lower case.
+  val lower : &self -> String
+  /// A copy in upper case.
+  val upper : &self -> String
+  /// A copy with the second text everywhere the first one was.
+  val replace : &self -> &String -> &String -> String
+  /// The text so many times.
+  val repeat : &self -> usize -> String
+  /// The number that it says. The type to read comes from where the result goes:
+  /// `let n: Result<u32, String> = text.parse`.
+  val parse<N> : &self -> Result<N, String>
+  /// A copy.
+  val clone : &self -> String
+
+  /// Adds a character at the end.
+  val push : &mut self -> char -> ()
+  /// Adds a text at the end.
+  val push_str : &mut self -> &String -> ()

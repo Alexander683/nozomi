@@ -1,5 +1,5 @@
 /// Random numbers for games and simulations, never for secrets.
-///
+
 /// A generator. The same seed always gives the same numbers.
 struct Rng
 

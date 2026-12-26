@@ -1,0 +1,38 @@
+/// Values that are found by their key. It keeps the order in which the keys were
+/// added. `m[k] = v` puts one in, `m[k] += 1` starts at 0, and `m[k].push x` at an
+/// empty Vector.
+struct Map<K, V>
+
+impl Map<K, V>
+  /// One without entries.
+  val new : () -> Self
+  /// One without entries.
+  val default : () -> Self
+
+  /// How many entries there are.
+  val len : &self -> usize
+  /// Is there no entry?
+  val is_empty : &self -> bool
+  /// The value of a key, or `None` if the key isn't there.
+  val get : &self -> &K -> &V?
+  /// Is the key there?
+  val contains_key : &self -> &K -> bool
+  /// Puts a value in, and gives the one that the key had before.
+  val insert : &mut self -> K -> V -> V?
+  /// Takes a key out, and gives its value.
+  val remove : &mut self -> &K -> V?
+  /// Removes all entries.
+  val clear : &mut self -> ()
+  /// Removes the entries that don't pass the test.
+  val retain : &mut self -> (&K -> &V -> bool) -> ()
+  /// All keys.
+  val keys : &self -> Vector<&K>
+  /// All values.
+  val values : &self -> Vector<&V>
+  /// All entries, as pairs of a key and a value.
+  val to_vector : &self -> Vector<(K, V)>
+  /// The so many entries with the largest values, largest first. Entries with equal
+  /// values keep their order.
+  val top : &self -> usize -> Vector<(K, V)>
+  /// A copy with copies of all entries.
+  val clone : &self -> Map<K, V>

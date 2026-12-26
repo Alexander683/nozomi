@@ -1,3 +1,5 @@
+/// Reads and writes JSON.
+
 enum Value
   | Null
   | Bool bool

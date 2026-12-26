@@ -1,0 +1,16 @@
+/// Several things that wait at the same time, on one thread.
+
+/// How many cores this computer has for the program.
+val cores : () -> usize
+/// Gives a function the tasks of this scope, and ends when all of them have ended:
+/// `await Task.scope fun tasks -> …`.
+val scope<T, E> : (&mut Tasks<E> -> T) -> async T
+
+/// The tasks of a scope.
+struct Tasks<E>
+
+impl Tasks<E>
+  /// Starts a task. If it gives an error, the others stop and the scope gives it.
+  val spawn<T> : &mut self -> async T -> ()
+  /// Starts a task whose error is only written to the log.
+  val spawn_isolated<T> : &mut self -> async T -> ()

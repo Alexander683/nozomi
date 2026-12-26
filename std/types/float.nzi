@@ -1,0 +1,31 @@
+/// Numbers with a point. They have no `==` and no `Ord`, because NaN, which `0.0 / 0.0`
+/// gives, is equal to nothing.
+struct Float
+
+impl Float
+  /// 3.14159…
+  val PI : Self
+  /// 0.0.
+  val default : () -> Self
+  /// The nearest number of this type: `f64.from count`.
+  val from<A> : A -> Self
+
+  /// The square root.
+  val sqrt : self -> Self
+  /// The number without its sign.
+  val abs : self -> Self
+  /// The largest whole number that isn't above it.
+  val floor : self -> Self
+  /// The smallest whole number that isn't below it.
+  val ceil : self -> Self
+  /// The nearest whole number. A half goes away from zero.
+  val round : self -> Self
+  /// The smaller one of two. If one is NaN, the other one.
+  val min : self -> Self -> Self
+  /// The larger one of two. If one is NaN, the other one.
+  val max : self -> Self -> Self
+  /// Are both the same number? NaN isn't, not even as itself.
+  val ieee_eq : self -> Self -> bool
+  /// An order in which NaN has a place too, for `sort_with`: below zero if `self` comes
+  /// first.
+  val total_cmp : self -> Self -> i32

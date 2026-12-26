@@ -18,13 +18,18 @@
 //!
 //! `needs_build` is `"crates"`, `"async"` or `"other"` for a program that only
 //! `nozomi build` can run. `run` takes `{"source": "…", "args": […], "input": "…"}`.
+//!
+//! `library` isn't for the page itself, but for the website that is made with it:
+//! `cargo run -q -p nozomi_web --example library` prints what the library has.
 
 mod diagnostics;
 #[cfg(target_family = "wasm")]
 mod exports;
+mod library;
 mod program;
 mod tokens;
 
+pub use library::library;
 pub use nozomi_compiler::eval::Stream;
 pub use program::{run, test, Page};
 pub use tokens::tokens;

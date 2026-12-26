@@ -86,9 +86,8 @@ fn fn_ty(params: Vec<Ty>, ret: Ty) -> Ty {
     Ty::Fn(params.into_iter().map(|ty| FnParam { label: None, ty, optional: false }).collect(), Box::new(ret))
 }
 
-pub(crate) const INTS: &[&str] =
-    &["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "usize", "isize"];
-pub(crate) const FLOATS: &[&str] = &["f32", "f64"];
+pub const INTS: &[&str] = &["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "usize", "isize"];
+pub const FLOATS: &[&str] = &["f32", "f64"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -147,7 +146,8 @@ const NOWHERE: Span = 0..0;
 
 /// Traits the standard library will define; their impls on built-in types
 /// are known to the checker (`builtin_impl`).
-const STD_TRAITS: &[&str] = &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator", "Drop"];
+pub const STD_TRAITS: &[&str] =
+    &["Eq", "Ord", "Hash", "Copy", "Clone", "Debug", "Display", "Default", "Iterator", "Drop"];
 
 #[derive(Clone)]
 struct Binding {

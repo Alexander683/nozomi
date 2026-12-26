@@ -1,0 +1,57 @@
+/// Raw memory, for types that can't be made of others. Almost all of it is `unsafe`:
+/// prefer a Vector.
+
+/// An address of memory that can be changed: `*mut T`.
+struct MutPtr<T>
+
+/// An address of memory that can only be read: `*const T`.
+struct ConstPtr<T>
+
+/// Makes pointers.
+struct Ptr
+
+/// Asks the system for memory.
+struct Intrinsics
+
+impl Ptr
+  /// A pointer to nothing.
+  val null_mut<T> : () -> *mut T
+  /// A pointer to nothing that can only be read.
+  val null<T> : () -> *const T
+  /// Where a value is, to change it.
+  val from_mut<T> : &mut T -> *mut T
+  /// Where a value is, to read it.
+  val from_ref<T> : &T -> *const T
+
+impl Intrinsics
+  /// Memory for so many items, which aren't there yet.
+  val alloc<T> : usize -> *mut T
+  /// Gives back memory for so many items, without ending the items.
+  unsafe val free<T> : *mut T -> usize -> ()
+  /// Moves memory for so many items to one for another number of them:
+  /// `Intrinsics.resize start old new`.
+  unsafe val resize<T> : *mut T -> usize -> usize -> *mut T
+
+impl MutPtr<T>
+  /// Is it a pointer to nothing?
+  val is_null : self -> bool
+  /// The same address, only for reading.
+  val as_const : self -> *const T
+  /// The address of the item so many places further.
+  unsafe val add : self -> usize -> Self
+  /// Moves the item out. The memory must not be read again before a `write`.
+  unsafe val read : self -> T
+  /// Puts an item there, without ending the one that was there.
+  unsafe val write : self -> T -> ()
+  /// Ends the item there.
+  unsafe val drop_in_place : self -> ()
+  /// Copies so many items from another address, as they are. The two parts may overlap.
+  unsafe val copy_from : self -> Self -> usize -> ()
+
+impl ConstPtr<T>
+  /// Is it a pointer to nothing?
+  val is_null : self -> bool
+  /// The address of the item so many places further.
+  unsafe val add : self -> usize -> Self
+  /// Moves the item out. The memory must not be read again before a `write`.
+  unsafe val read : self -> T

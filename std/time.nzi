@@ -1,5 +1,5 @@
 /// Waiting, deadlines and measuring time.
-///
+
 /// A length of time.
 struct Duration
 

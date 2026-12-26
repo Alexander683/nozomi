@@ -1,0 +1,30 @@
+/// A number or a `bool` that several threads can change at once.
+struct Atomic<T>
+
+/// How an operation on an Atomic is ordered with the other memory that threads share.
+/// For a counter, `.Relaxed` is enough.
+enum Ordering
+  /// Only the Atomic itself is right.
+  | Relaxed
+  /// For a load: it sees all that was done before the `.Release` it reads from.
+  | Acquire
+  /// For a store: who loads it with `.Acquire` sees all that was done before.
+  | Release
+  /// Both, for an operation that loads and stores.
+  | AcqRel
+  /// Both, and all threads see all of these in the same order.
+  | SeqCst
+
+impl Atomic<T>
+  /// An Atomic with a value to start from.
+  val new : T -> Self
+  /// The value.
+  val load : &self -> Ordering -> T
+  /// Puts a value in.
+  val store : &self -> T -> Ordering -> ()
+  /// Puts a value in, and gives the one from before.
+  val swap : &self -> T -> Ordering -> T
+  /// Adds to a whole number, and gives the value from before.
+  val fetch_add : &self -> T -> Ordering -> T
+  /// Subtracts from a whole number, and gives the value from before.
+  val fetch_sub : &self -> T -> Ordering -> T
