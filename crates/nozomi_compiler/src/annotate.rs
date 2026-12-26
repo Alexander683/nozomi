@@ -42,36 +42,50 @@ pub fn annotate(path: &str, source: &str, sources: &Sources, open: &[(Open, Stri
     nozomi_syntax::format::format(&all)
 }
 
-type Edit = (Range<usize>, String);
+/// A part of the text, and what to write there.
+pub type Edit = (Range<usize>, String);
 
 fn has_type(source: &str, name_end: usize) -> bool {
     source[name_end..].trim_start().starts_with(':')
 }
 
 /// `name` or `&name` becomes `(name: T)`.
-fn parameter(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
-    let before = source[..at.start].trim_end_matches("&mut ").trim_end_matches('&');
+pub fn parameter(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
+    let before = before_borrow(&source[..at.start]);
+
+    if !without_spaces(before).ends_with('(') {
+        return Some((before.len()..at.end, format!("({}: {ty})", &source[at])));
+    }
 
     // In `let add n : u32 =` it is the type of the result.
-    if before.ends_with('(') && has_type(source, at.end) {
-        return None;
-    }
+    (!has_type(source, at.end)).then(|| (at.end..at.end, format!(": {ty}")))
+}
 
-    if before.ends_with('(') && source[at.end..].starts_with(')') {
-        return Some((at.end..at.end, format!(": {ty}")));
-    }
+/// Leaves out the `&` or `&mut` at the end.
+fn before_borrow(text: &str) -> &str {
+    let end = text.trim_end();
+    let end = end.strip_suffix("mut").map_or(end, str::trim_end);
+    end.strip_suffix('&').unwrap_or(text)
+}
 
-    Some((before.len()..at.end, format!("({}: {ty})", &source[at])))
+/// Leaves out the spaces and `/* … */` at the end.
+fn without_spaces(text: &str) -> &str {
+    let text = text.trim_end();
+
+    match text.strip_suffix("*/").and_then(|comment| comment.rfind("/*")) {
+        Some(start) => without_spaces(&text[..start]),
+        None => text,
+    }
 }
 
 /// `~name` and `~(name = 1)` become `~(name: T)` and `~(name: T = 1)`.
-fn label(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
+pub fn label(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
     let written = &source[at.clone()];
-    let name = written.trim_start_matches(['(', '~']);
+    let name = written.trim_start_matches(|c: char| c == '(' || c == '~' || c.is_whitespace());
     let start = at.end - name.len();
     let end = start + name.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(name.len());
 
-    if source[..start].ends_with('(') && has_type(source, end) {
+    if start == end || written.contains('(') && has_type(source, end) {
         None
     } else if written.contains('(') {
         Some((end..end, format!(": {ty}")))
@@ -81,7 +95,7 @@ fn label(source: &str, at: Range<usize>, ty: &str) -> Option<Edit> {
 }
 
 /// `name` becomes `name<A>`. The interface may have the bounds: `<T: Ord>`.
-fn generics(source: &str, at: Range<usize>, new: &str, known: &str) -> Option<Edit> {
+pub fn generics(source: &str, at: Range<usize>, new: &str, known: &str) -> Option<Edit> {
     let tokens = lex(&source[at.clone()]).tokens;
     let end = at.start + tokens.iter().find(|t| t.kind == TokenKind::Ident)?.range.end;
     let is_written = source[end..].starts_with('<');
@@ -95,7 +109,7 @@ fn generics(source: &str, at: Range<usize>, new: &str, known: &str) -> Option<Ed
 }
 
 /// Where the type goes in `let name … = value`, if it has none.
-fn header_end(source: &str, start: usize, value: usize) -> Option<usize> {
+pub fn header_end(source: &str, start: usize, value: usize) -> Option<usize> {
     let tokens = lex(&source[start..value]).tokens;
     let equals = tokens.iter().rposition(|t| t.kind == TokenKind::Punct(Punct::Assign))?;
     let mut depth = 0;

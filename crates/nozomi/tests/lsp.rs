@@ -326,6 +326,7 @@ fn protocol_lifecycle_unknown_cancelled_and_chunked_framing() {
     assert_eq!(caps.get("positionEncoding").and_then(Json::str), Some("utf-16"));
     assert_eq!(caps.get("hoverProvider"), Some(&Json::Bool(true)));
     assert_eq!(caps.get("definitionProvider"), Some(&Json::Bool(true)));
+    assert_eq!(caps.get("inlayHintProvider"), Some(&Json::Bool(true)));
     assert_eq!(caps.get("documentFormattingProvider"), Some(&Json::Bool(true)));
 
     // Unknown notification (ignored) + unknown request (method not found) in ONE write
@@ -1297,6 +1298,586 @@ val total : &Vector<u32> -> u32
 
     let marks = c.call("textDocument/documentHighlight", td_pos(&path_to_uri(&paths[0]), 4, 8));
     assert_eq!(marks.get("result").unwrap().items().len(), 4);
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+/// The program as an editor shows it: `source` with the hints for these lines in it.
+fn hinted(c: &mut Client, uri: &str, source: &str, lines: std::ops::Range<i64>) -> String {
+    let document = Json::Object(vec![("uri".into(), Json::Str(uri.into()))]);
+    let range = lsp_range(lines.start, 0, lines.end, 0);
+    let params = Json::Object(vec![("textDocument".into(), document), ("range".into(), range)]);
+    let answer = c.call("textDocument/inlayHint", params);
+    let hints = answer.get("result").unwrap_or_else(|| panic!("{answer:?}")).items();
+
+    let as_edit = |hint: &Json| {
+        assert_eq!(hint.get("kind"), Some(&Json::Int(1)), "the kind of a type");
+        let space = if hint.get("paddingLeft").is_some_and(Json::is_true) { " " } else { "" };
+        let text = format!("{space}{}", hint.get("label").and_then(Json::str).unwrap());
+        let at = hint.get("position").unwrap().clone();
+        let range = Json::Object(vec![("start".into(), at.clone()), ("end".into(), at)]);
+        Json::Object(vec![("range".into(), range), ("newText".into(), Json::Str(text))])
+    };
+
+    apply_utf16_edits(source, &hints.iter().map(as_edit).collect::<Vec<_>>())
+}
+
+/// Opens a program, and gives it with all its hints.
+fn open_hinted(name: &str, source: &str) -> String {
+    let dir = workspace(name);
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    c.did_open(&uri, 1, source);
+    let shown = hinted(&mut c, &uri, source, 0..1000);
+    assert_eq!(c.shutdown_and_exit(), 0);
+    shown
+}
+
+#[test]
+fn hints_show_the_types_that_are_left_out() {
+    let source = r##"const LIMIT = 10
+
+struct Item
+  name: String
+  price: u32
+
+trait Named
+  val title : &self -> &String
+  default val shout : &self -> String
+  let shout &self = self.title.upper
+
+impl Named for Item
+  let title &self = &self.name
+
+impl Item
+  let make price = Item { name: "x", price }
+  let cost &self times = self.price * times
+  let rename &mut self name =
+    self.name = name
+
+let subtotal items =
+  let total = items.map .price |> .sum
+  total
+
+let add (n: u32) : u32 = n + LIMIT
+
+let bump xs = xs.push 3
+
+let pair a b = (b, a)
+
+let same x =
+  let y = x
+  y
+
+let twice f (a, b) = f (a + b)
+
+let scale ~by ~(times = 2) x : u32 = x * by * times
+
+let main () =
+  let items = [Item { name: "a", price: 3 }]
+  let mut bytes: Vector<u8> = []
+  bump &mut bytes
+  let Some first = items.first else return
+  let r = &items
+  let (q, p) = pair (add 1) "x"
+  let Item { name, price } = Item.make 3
+  let mut made = Item.make 4
+  made.rename "z"
+  let inner a = a + p
+  for i in items
+    print (i.cost 2 + made.price)
+  print "#{subtotal r} #{first.title} #{first.shout} #{q} #{name} #{price} #{same 1.5} #{inner 2}"
+  print "#{twice (fun x -> x + p) (1, 2)} #{scale ~by:2 3}"
+"##;
+    let expected = r##"const LIMIT: u32 = 10
+
+struct Item
+  name: String
+  price: u32
+
+trait Named
+  val title : &self -> &String
+  default val shout : &self -> String
+  let shout &self = self.title.upper
+
+impl Named for Item
+  let title &self : &String = &self.name
+
+impl Item
+  let make (price: u32) : Item = Item { name: "x", price }
+  let cost &self (times: u32) : u32 = self.price * times
+  let rename &mut self (name: String) : () =
+    self.name = name
+
+let subtotal (items: &Vector<Item>) : u32 =
+  let total: u32 = items.map .price |> .sum
+  total
+
+let add (n: u32) : u32 = n + LIMIT
+
+let bump (xs: &mut Vector<u8>) : () = xs.push 3
+
+let pair<A, B> (a: A) (b: B) : (B, A) = (b, a)
+
+let same<A> (x: A) : A =
+  let y: A = x
+  y
+
+let twice<A> (f: u32 -> A) ((a, b): (u32, u32)) : A = f (a + b)
+
+let scale ~(by: u32) ~(times: u32 = 2) (x: u32) : u32 = x * by * times
+
+let main () =
+  let items: Vector<Item> = [Item { name: "a", price: 3 }]
+  let mut bytes: Vector<u8> = []
+  bump &mut bytes
+  let Some first: &Item? = items.first else return
+  let r: &Vector<Item> = &items
+  let (q, p): (String, u32) = pair (add 1) "x"
+  let Item { name, price } = Item.make 3
+  let mut made: Item = Item.make 4
+  made.rename "z"
+  let inner (a: u32) : u32 = a + p
+  for i in items
+    print (i.cost 2 + made.price)
+  print "#{subtotal r} #{first.title} #{first.shout} #{q} #{name} #{price} #{same 1.5} #{inner 2}"
+  print "#{twice (fun x -> x + p) (1, 2)} #{scale ~by:2 3}"
+"##;
+    assert_eq!(open_hinted("hints", source), expected);
+}
+
+#[test]
+fn hints_skip_what_the_value_says() {
+    let source = r##"struct Point
+  x: u32
+
+struct Held<T>
+  item: T
+
+let show (f: &f32) = print f
+
+let main () =
+  let text = "hi"
+  let yes = true
+  let letter = 'a'
+  let half = -0.5
+  let point = Point { x: 1 }
+  let single = 1.5
+  let held = Held { item: "a" }
+  let count = 3
+  let longer = fun n -> n + count + text.len
+  show single
+  print "#{yes} #{letter} #{half} #{point.x} #{held.item} #{longer 1}"
+"##;
+    let expected = source
+        .replace("(f: &f32) =", "(f: &f32) : () =")
+        .replace("let single =", "let single: f32 =")
+        .replace("let held =", "let held: Held<String> =")
+        .replace("let count =", "let count: usize =")
+        .replace("let longer =", "let longer: usize -> usize =");
+    assert_eq!(open_hinted("hints-obvious", source), expected);
+
+    // The type of a `select` isn't kept.
+    let source = r##"let async main () =
+  let text =
+    select
+      | _ <- Time.sleep (secs 60) -> "long"
+      | _ <- Time.sleep (millis 5) -> "short"
+  print text
+"##;
+    assert_eq!(open_hinted("hints-select", source), source);
+}
+
+/// An editor shows both for the same name.
+#[test]
+fn hover_and_hints_say_the_same_type() {
+    let dir = workspace("hints-hover");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    let source = r##"let step n = n + 1
+
+let main () =
+  let words = ["a", "b"]
+  let whole = &words
+  let last = words.last
+  let steps = [Some step, None]
+  let later = Some (fun n -> step n + words.len)
+  print "#{whole.len} #{last:?} #{steps.len} #{later.is_some}"
+"##;
+    c.did_open(&uri, 1, source);
+    let shown = hinted(&mut c, &uri, source, 0..100);
+
+    for (line, ty) in
+        [(4, "&Vector<String>"), (5, "&String?"), (6, "Vector<(usize -> usize)?>"), (7, "(usize -> usize)?")]
+    {
+        let hint = shown.lines().nth(line as usize).unwrap();
+        assert!(hint.contains(&format!(": {ty} =")), "{hint}");
+        let hover = format!("{:?}", c.call("textDocument/hover", td_pos(&uri, line, 7)));
+        assert!(hover.contains(&format!(": {ty}\\n")), "{hover}");
+    }
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+#[test]
+fn hints_are_for_the_asked_lines_and_follow_edits() {
+    let dir = workspace("hints-edits");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    let source = "\
+let tag ~(mark = \"é😀\") n = \"#{mark}#{n * 2}\"
+
+let main () =
+  let size = \"abc\".len
+  let more = tag size
+  print more
+";
+    let expected = "\
+let tag ~(mark: String = \"é😀\") (n: usize) : String = \"#{mark}#{n * 2}\"
+
+let main () =
+  let size: usize = \"abc\".len
+  let more: String = tag size
+  print more
+";
+    c.did_open(&uri, 1, source);
+    assert_eq!(hinted(&mut c, &uri, source, 0..100), expected.replace("mark: String", "mark: &String"));
+    assert_eq!(hinted(&mut c, &uri, source, 4..5), source.replace("let more =", "let more: String ="));
+    assert_eq!(hinted(&mut c, &uri, source, 5..6), source);
+
+    c.did_change_range(&uri, 2, 3, 13, 3, 13, "u8.truncate_from ");
+    let edit = |text: &str| text.replace("\"abc\"", "u8.truncate_from \"abc\"").replace("usize", "u8");
+    let expected = edit(expected).replace("mark: String", "mark: &String");
+    assert_eq!(hinted(&mut c, &uri, &edit(source), 0..100), expected);
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+/// What borrows is only known once the types are right, and a hint never guesses.
+#[test]
+fn hints_in_a_program_with_errors_are_only_what_is_known() {
+    let source = r##"struct Item
+  price: u32
+
+let total items = items.map .price |> .sum
+
+let cut x =
+  let a = "one".len
+  let b = a +
+
+let main () =
+  let items = [Item { price: 3 }]
+  let sum = total items
+  let first = items.first
+  let nothing = None
+  print sum
+"##;
+    let expected = source
+        .replace("let total items =", "let total items : u32 =")
+        .replace("let a =", "let a: usize =")
+        .replace("let sum =", "let sum: u32 =");
+    assert_eq!(open_hinted("hints-syntax-error", source), expected);
+
+    // The same with an error in the types.
+    let source = source.replace("let b = a +", "a + \"two\"");
+    let shown = open_hinted("hints-type-error", &source);
+    assert!(shown.contains("let total items : u32 =") && shown.contains("let sum: u32 ="), "{shown}");
+    assert!(shown.contains("let first = ") && shown.contains("let nothing = "), "{shown}");
+
+    // Every beginning of a program is one that someone is writing.
+    let dir = workspace("hints-half-typed");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    let source = "let pick a b =\n  let (x, y) = (a, b.len)\n  if y > 2 then x else 7\n\nlet main () =\n  let n = pick 1 \"é\"\n  print n\n";
+    c.did_open(&uri, 1, "");
+
+    for (version, (end, _)) in source.char_indices().enumerate() {
+        c.did_change_full(&uri, version as i64 + 2, &source[..end]);
+        let shown = hinted(&mut c, &uri, &source[..end], 0..100);
+
+        for unknown in ["_", "{integer}", "{number}", "{error}", ": ?"] {
+            assert!(!shown.contains(unknown), "{shown}");
+        }
+    }
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+/// What an interface lists has its types there.
+#[test]
+fn hints_in_a_module_are_for_what_its_interface_leaves_out() {
+    let dir = workspace("hints-module");
+    let files = [
+        ("main.nz", "mod Shapes\n\nlet main () = print (Shapes.double 4)\n"),
+        ("shapes.nzi", "val double : u32 -> u32\n"),
+        ("shapes.nz", "let double n =\n  let more = twice n\n  more\n\nlet twice n = n * 2\n"),
+    ];
+
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("shapes.nz"));
+    let source = files[2].1;
+    c.did_open(&uri, 1, source);
+    let expected = source.replace("let more =", "let more: u32 =").replace("twice n = n", "twice (n: u32) : u32 = n");
+    assert_eq!(hinted(&mut c, &uri, source, 0..100), expected);
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+/// Asks for the hints of a program, writes them into it, and gives the errors that has.
+fn errors_with_hints(c: &mut Client, uri: &str, source: &str) -> (String, Vec<Json>) {
+    c.did_open(uri, 1, source);
+    let _ = c.next_diagnostics_for(uri);
+    let shown = hinted(c, uri, source, 0..100_000);
+    c.did_change_full(uri, 2, &shown);
+    let is_error = |d: &Json| d.get("severity").and_then(Json::i64) == Some(1);
+    let errors = c.next_diagnostics_for(uri).into_iter().filter(is_error).collect();
+    c.notify(
+        "textDocument/didClose",
+        Json::Object(vec![("textDocument".into(), Json::Object(vec![("uri".into(), Json::Str(uri.into()))]))]),
+    );
+    (shown, errors)
+}
+
+/// A hint reads as if it were written there, so a program with all of them is one too.
+#[test]
+fn programs_are_still_right_with_their_hints() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs").canonicalize().unwrap();
+    let files = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path());
+    let files: Vec<PathBuf> = files.filter(|f| f.extension().is_some_and(|e| e == "nz")).collect();
+    let dir = workspace("hints-programs");
+    let check = |files: &[PathBuf]| {
+        let mut c = Client::start(&dir.join("std-cache"));
+        c.initialize(false, false);
+
+        for file in files {
+            let source = std::fs::read_to_string(file).unwrap();
+            let uri = path_to_uri(&dir.join(file.file_name().unwrap()));
+            let (shown, errors) = errors_with_hints(&mut c, &uri, &source);
+            assert!(errors.is_empty(), "{}: {errors:?}\n{shown}", file.display());
+        }
+
+        assert_eq!(c.shutdown_and_exit(), 0);
+    };
+    std::thread::scope(|s| {
+        for part in files.chunks(files.len().div_ceil(4)) {
+            s.spawn(move || check(part));
+        }
+    });
+}
+
+/// Opens a program, and gives it with all its hints, which must be right.
+fn right_hinted(name: &str, source: &str) -> String {
+    let dir = workspace(name);
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let (shown, errors) = errors_with_hints(&mut c, &path_to_uri(&dir.join("main.nz")), source);
+    assert!(errors.is_empty(), "{errors:?}\n{shown}");
+    assert_eq!(c.shutdown_and_exit(), 0);
+    shown
+}
+
+#[test]
+fn hints_put_types_in_parentheses_where_they_need_them() {
+    let source = r##"let async one () : u32 = 1
+
+let async main () =
+  let apply = fun (f: &String -> usize) -> f "hi"
+  let measure = fun (s: &String) -> s.len
+  let add = fun (n: u32) -> (move fun (m: u32) -> n + m)
+  let later = Some one
+  let lent = &later
+  let first = &one
+  _ = add 1
+  print "#{apply measure} #{lent.is_some}"
+"##;
+    let expected = source
+        .replace("let apply =", "let apply: (&String -> usize) -> usize =")
+        .replace("let measure =", "let measure: &String -> usize =")
+        .replace("let add =", "let add: u32 -> (u32 -> u32) =")
+        .replace("let later =", "let later: (async u32)? =")
+        .replace("let lent =", "let lent: &((async u32)?) =")
+        .replace("let first =", "let first: &(async u32) =");
+    assert_eq!(right_hinted("hints-parentheses", source), expected);
+}
+
+#[test]
+fn hover_puts_types_in_parentheses_where_they_need_them() {
+    let dir = workspace("hover-parentheses");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    let source = r##"let pick (f: (&String -> usize) -> usize) = fun (n: u32) -> n
+
+let main () =
+  let apply: (&String -> usize) -> usize = fun f -> f "hi"
+  let maybe: (&String -> usize)? = None
+  let lent: &(&String -> usize) = &(fun s -> s.len)
+  let g = fun (s: &String) -> s.len
+  let h = g
+  print "#{h "a"} #{maybe.is_some} #{lent "a"} #{pick apply 1}"
+"##;
+    c.did_open(&uri, 1, source);
+    let types = [
+        (0, "val pick : ((&String -> usize) -> usize) -> (u32 -> u32)"),
+        (3, "let apply: (&String -> usize) -> usize"),
+        (4, "let maybe: (&String -> usize)?"),
+        (5, "let lent: &(&String -> usize)"),
+        (6, "let g: &String -> usize"),
+        (7, "let h: &String -> usize"),
+    ];
+
+    for (line, shown) in types {
+        let answer = c.call("textDocument/hover", td_pos(&uri, line, if line == 0 { 4 } else { 6 }));
+        let hover = answer.get("result").unwrap().get("contents").unwrap().get("value").unwrap().str().unwrap();
+        assert_eq!(hover, format!("```nozomi\n{shown}\n```"));
+    }
+
+    assert_eq!(c.shutdown_and_exit(), 0);
+}
+
+/// Nothing says what a function borrows once it isn't the `fun` itself.
+#[test]
+fn hints_leave_out_functions_that_may_borrow() {
+    let source = r##"struct Tool
+  run: &String -> usize
+
+struct Person
+  name: String
+
+let pick () = fun (s: &String) -> s.len
+
+let count tools =
+  for tool in tools
+    print (tool "a")
+
+let measured f = f (fun (s: &String) -> s.len)
+
+let peek (n: &u32) = n + 1
+let next (n: usize) = n + 1
+
+let main () =
+  let g = fun (s: &String) -> s.len
+  let h = g
+  let change = fun (n: &mut u32) ->
+    n += 1
+  let change_it = change
+  let use_it = fun f -> f g
+  let peeks = [peek]
+  let peeked = Some (fun (n: &u32) -> n + 1)
+  let steps = [next, (fun x -> x + 1)]
+  let last = next
+  let k = if "a".is_empty then g else (fun (s: &String) -> s.len + 1)
+  let tool = Tool { run: fun s -> s.len }
+  let run = &tool.run
+  let picked = pick
+  let shout = fun (p: &Person) -> p.name.upper
+  let double = fun x -> x * 2
+  let twice = double
+  let ada = Person { name: "Ada" }
+  let mut n: u32 = 1
+  change_it &mut n
+  print "#{n} #{use_it (fun (f: &String -> usize) -> f "a")} #{measured (fun (f: &String -> usize) -> f "a")}"
+  count [fun (s: &String) -> s.len]
+  print "#{peeks.len} #{peeked.is_some} #{steps.len} #{last 1}"
+  print "#{h "a"} #{k "a"} #{run "a"} #{picked "a"} #{shout ada} #{twice (ada.name.len)}"
+"##;
+    let expected = source
+        .replace("let count tools =", "let count tools : () =")
+        .replace("let measured f =", "let measured<A> f : A =")
+        .replace("let peek (n: &u32) =", "let peek (n: &u32) : u32 =")
+        .replace("let next (n: usize) =", "let next (n: usize) : usize =")
+        .replace("let steps =", "let steps: Vector<usize -> usize> =")
+        .replace("let last =", "let last: usize -> usize =")
+        .replace("let pick () =", "let pick () : &String -> usize =")
+        .replace("let g =", "let g: &String -> usize =")
+        .replace("let change =", "let change: &mut u32 -> () =")
+        .replace("let shout =", "let shout: &Person -> String =")
+        .replace("let double =", "let double: usize -> usize =");
+    assert_eq!(right_hinted("hints-functions", source), expected);
+}
+
+/// `let r = &n` is a `&u32`, which only a program without errors knows.
+#[test]
+fn hints_in_a_program_with_errors_have_no_lost_borrow() {
+    let source = r##"struct Place
+  at: &mut u32
+
+let first_of (xs: &mut Vector<u32>) : &mut u32 = &mut xs[0]
+
+let change (xs: &mut Vector<u32>) =
+  let first = first_of xs
+  let either = if xs.is_empty then first_of xs else first_of xs
+  first += 1
+
+let main () =
+  let n: u32 = 5
+  let one = &n
+  let both = (&n, &n)
+  let (a, b) = both
+  let more = n + 1
+  let size = "abc".len
+  let bad = 1 + "oops"
+  print one
+"##;
+    let expected = source
+        .replace("(xs: &mut Vector<u32>) =", "(xs: &mut Vector<u32>) : () =")
+        .replace("let more =", "let more: u32 =")
+        .replace("let size =", "let size: usize =");
+    assert_eq!(open_hinted("hints-lost-borrow", source), expected);
+}
+
+#[test]
+fn hints_fit_every_way_to_write_a_parameter() {
+    let source = r##"let push &mut x = x.push '!'
+let size &x = x.len
+let sum ( x ) (y  ) (  z) = x + y + z + "a".len
+let pair ( (a, b) ) ( /* c */ c /* d */ ) = a + b + c + "a".len
+let part ( &x ) (&y) = x.len + y.len
+let label ~a ~( b ) ~( c = 2 ) ( ~d = 3 ) : u32 = a + b + c + d
+
+let main () =
+  let mut s = "a"
+  push &mut s
+  print (size s + sum 1 2 3 + pair (1, 2) 3 + part s s)
+  print (label ~a:1 ~b:2)
+"##;
+    let expected = r##"let push (&mut x: &mut String) : () = x.push '!'
+let size (&x: &String) : usize = x.len
+let sum ( x: usize ) (y: usize  ) (  z: usize) : usize = x + y + z + "a".len
+let pair ( (a, b): (usize, usize) ) ( /* c */ c: usize /* d */ ) : usize = a + b + c + "a".len
+let part ( &x: &String ) (&y: &String) : usize = x.len + y.len
+let label ~(a: u32) ~( b: u32 ) ~( c: u32 = 2 ) ( ~d: u32 = 3 ) : u32 = a + b + c + d
+
+let main () =
+  let mut s = "a"
+  push &mut s
+  print (size s + sum 1 2 3 + pair (1, 2) 3 + part s s)
+  print (label ~a:1 ~b:2)
+"##;
+    assert_eq!(right_hinted("hints-parameters", source), expected);
+}
+
+#[test]
+fn no_hints_for_a_range_that_ends_before_it_starts() {
+    let dir = workspace("hints-backwards");
+    let mut c = Client::start(&dir.join("std-cache"));
+    c.initialize(false, false);
+    let uri = path_to_uri(&dir.join("main.nz"));
+    c.did_open(&uri, 1, "let main () =\n  let size = \"abc\".len\n  print size\n");
+
+    for (range, count) in [(lsp_range(1, 10, 1, 10), 1), (lsp_range(1, 10, 0, 0), 0), (lsp_range(1, 10, 1, 9), 0)] {
+        let document = Json::Object(vec![("uri".into(), Json::Str(uri.clone()))]);
+        let params = Json::Object(vec![("textDocument".into(), document), ("range".into(), range)]);
+        let answer = c.call("textDocument/inlayHint", params);
+        assert_eq!(answer.get("result").unwrap().items().len(), count, "{answer:?}");
+    }
 
     assert_eq!(c.shutdown_and_exit(), 0);
 }
