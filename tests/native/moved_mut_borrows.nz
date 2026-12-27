@@ -1,0 +1,63 @@
+/// `move` takes a `&mut` out of the value that has it, and a change through the name
+/// then changes what it leads to.
+struct Held
+  count: &mut u32
+
+let in_option (last: &mut u32?) =
+  if let Some v = move last then v += 50
+
+let in_match (last: Result<&mut char, u8>) =
+  match move last with
+    | Ok c when c == 'a' -> c = 'b'
+    | _ -> ()
+
+let in_let_else (all: Vector<&mut bool>) =
+  let mut all = all
+
+  while true
+    let last = all.pop
+    let Some v = move last else break
+    v = true
+
+let in_tuple (pair: (&mut (u32, u32), u8)) =
+  let (both, _) = move pair
+  both.0 += 1
+
+let in_struct (held: Held) =
+  let { count } = move held
+  count += 1
+
+let in_loop (pairs: Vector<(&mut u32, u8)>) =
+  for (v, _) in move pairs
+    v += 1
+
+let in_closure (pairs: Vector<(&mut u32, u8)>) : Vector<u8> =
+  (move pairs).map fun (v, k) ->
+    v += 1
+    k
+
+/// It is also changed where it is, if the whole value can change.
+let in_place (last: &mut u32?) =
+  let mut last = last
+  if let Some v = &mut last then v += 7
+
+let main () =
+  let mut n: u32 = 1
+  let mut c = 'a'
+  let mut yes = [false, false]
+  let mut both: (u32, u32) = (1, 2)
+  in_option (Some &mut n)
+  in_match (Ok &mut c)
+  let mut all: Vector<&mut bool> = []
+
+  for mut one in yes
+    all.push &mut one
+
+  in_let_else all
+  in_tuple (&mut both, 1)
+  print "#{n} #{c} #{yes:?} #{both:?}"
+  in_struct Held { count: &mut n }
+  in_loop [(&mut n, 1)]
+  print (in_closure [(&mut n, 1)]).len
+  in_place (Some &mut n)
+  print n

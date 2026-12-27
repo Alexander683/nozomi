@@ -21,6 +21,19 @@ let main () =
   print "#{count}"
 ```
 
+A pattern only looks at the value that it is for. A `&mut` in that value stays where it
+is, and a name in the pattern gets a copy of the number behind it. To change that
+number, write `&mut` or `move` before the value:
+
+```nozomi
+let main () =
+  let mut count: u32 = 0
+  let mut waiting: Vector<&mut u32> = [&mut count]
+  let last = waiting.pop
+  if let Some n = move last then n += 1
+  print "#{count}"
+```
+
 A loop over a chain, such as `xs.zip ys` or `xs.skip 1`, gets copies of numbers too, also
 with `for mut`. To change the items, go over their places:
 

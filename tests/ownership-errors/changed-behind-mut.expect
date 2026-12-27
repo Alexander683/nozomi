@@ -1,0 +1,11 @@
+6: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+9: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+13: error[changed-copy]: `c` is a copy of what a `&mut` leads to, so that wouldn't change
+22: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+26: error[changed-copy]: `both` is a copy of what a `&mut` leads to, so that wouldn't change
+30: error[changed-copy]: `count` is a copy of what a `&mut` leads to, so that wouldn't change
+34: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+38: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+42: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+46: error[changed-copy]: `v` is a copy of what a `&mut` leads to, so that wouldn't change
+52: error[not-mutable]: `text` is a read-only borrow, so it can't be changed

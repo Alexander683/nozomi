@@ -267,6 +267,13 @@ impl<'a> Lowerer<'a> {
             return;
         }
 
+        if let Some(n) = root(place).filter(|n| !is_borrow(n) && self.cx.behind_mut.contains(*n)) {
+            let message = format!("{} is a copy of what a `&mut` leads to, so that wouldn't change", shown(n));
+            let e = self.error("changed-copy", &place.span, message);
+            e.help = Some(format!("{BY_BORROW}. To change only the copy, give it a name with `let mut`"));
+            return;
+        }
+
         match &place.kind {
             Kind::Local(n) => {
                 let v = self.cx.vars[n].clone();
@@ -359,6 +366,7 @@ impl<'a> Lowerer<'a> {
 
         let made = root(borrow).and_then(|n| self.made.get(self.bound.get(n)?)).filter(|_| is_part).cloned();
         let items = root(borrow).and_then(|n| self.cx.lost.get(n)).cloned();
+        let is_behind_mut = !is_part && root(borrow).is_some_and(|n| self.cx.behind_mut.contains(n));
         let e = self.error("not-mutable", &borrow.span, message);
 
         if let (Some((span, fix)), Some(n)) = (made, name) {
@@ -370,6 +378,8 @@ impl<'a> Lowerer<'a> {
 
         e.help = Some(if let Some(items) = items {
             by_place(&items)
+        } else if is_behind_mut {
+            BY_BORROW.into()
         } else if is_stored {
             "to change the value, store a `&mut` borrow of it instead, as in `[&mut a]`".into()
         } else {
@@ -649,6 +659,10 @@ fn is_bytes_of_name(call: &Expr) -> bool {
     let Kind::Call(name, xs) = &call.kind else { return false };
     name == "string_bytes" && is_call_written(call) && xs[0].span.start == call.span.start
 }
+
+/// How to change what a `&mut` inside a value leads to.
+const BY_BORROW: &str =
+    "write `&mut` or `move` before the value that the pattern is for, as in `match &mut pair` or `match move pair`";
 
 /// How to change the items that a chain only gives.
 fn by_place(items: &str) -> String {
