@@ -130,6 +130,9 @@ struct Ctx<'a> {
     copied: HashSet<String>,
     /// The names of a loop for the items of a chain, and the variable that has them.
     lost: HashMap<String, String>,
+    /// The names in a pattern for what a `&mut` leads to, where the value that has the
+    /// `&mut` is only looked at.
+    behind_mut: HashSet<String>,
     /// The names for places inside Rust values, and what is there.
     in_rust: HashMap<String, RustTy>,
     body: Option<E<'a>>,

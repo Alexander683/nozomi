@@ -1,0 +1,78 @@
+/// These patterns only look at a value that holds a `&mut`, so the names are copies.
+struct Held
+  count: &mut u32
+
+let in_option (last: &mut u32?) =
+  if let Some mut v = last then v += 50
+
+let without_mut (last: &mut u32?) =
+  if let Some v = last then v += 50
+
+let in_match (last: Result<&mut char, u8>) =
+  match last with
+    | Ok mut c when c == 'a' -> c = 'b'
+    | _ -> ()
+
+let in_let_else (all: Vector<&mut bool>) =
+  let mut all = all
+
+  while true
+    let last = all.pop
+    let Some mut v = last else break
+    v = true
+
+let in_tuple (pair: (&mut (u32, u32), u8)) =
+  let (mut both, _) = pair
+  both.0 += 1
+
+let in_struct (held: Held) =
+  let { mut count } = held
+  count += 1
+
+let in_loop (pairs: Vector<(&mut u32, u8)>) =
+  for (mut v, _) in pairs
+    v += 1
+
+let in_closure (pairs: Vector<(&mut u32, u8)>) : Vector<u8> =
+  pairs.map fun (mut v, k) ->
+    v += 1
+    k
+
+let in_parameter ((mut v, _): (&mut u32, u8)) =
+  v += 1
+
+let in_list (all: Vector<&mut u32>) =
+  match all with
+    | [mut v, ..] -> v += 1
+    | _ -> ()
+
+/// A text isn't copied, and the help is the same.
+let of_text (pair: (&mut String, u8)) =
+  let (mut text, _) = pair
+  text.push '!'
+
+/// A copy with a name of its own can change.
+let of_a_copy (last: &mut u32?) : u32 =
+  let Some v = last else return 0
+  let mut v = v
+  v += 50
+  v
+
+let main () =
+  let mut n: u32 = 1
+  let mut c = 'a'
+  let mut yes = false
+  let mut both: (u32, u32) = (1, 2)
+  let mut text = "a"
+  in_option (Some &mut n)
+  without_mut (Some &mut n)
+  in_match (Ok &mut c)
+  in_let_else [&mut yes]
+  in_tuple (&mut both, 1)
+  in_struct Held { count: &mut n }
+  in_loop [(&mut n, 1)]
+  print (in_closure [(&mut n, 1)]).len
+  in_parameter (&mut n, 1)
+  in_list [&mut n]
+  of_text (&mut text, 1)
+  print (of_a_copy (Some &mut n))

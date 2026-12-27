@@ -183,7 +183,13 @@ impl<'a> Lowerer<'a> {
                 Pat::Deref(false, bx(self.pat(p, &field)))
             }
             Ty::RefMut(to) if matches!(through(Ty::Unit), Ty::Ref(_)) => {
-                Pat::Deref(false, bx(self.pat(p, &to.clone().by_ref())))
+                let pat = self.pat(p, &to.clone().by_ref());
+
+                if let Pat::Bind(core, ..) = &pat {
+                    self.cx.behind_mut.insert(core.clone());
+                }
+
+                Pat::Deref(false, bx(pat))
             }
             Ty::RefMut(_) => Pat::Deref(true, bx(self.pat(p, &field))),
             _ => self.pat(p, &through(field)),

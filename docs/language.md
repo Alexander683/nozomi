@@ -371,6 +371,9 @@ differences:
   the steps before them first, and so does `reversed` after a step. Right after
   a Vector or a range, as in `for i in (0..n).reversed`, it starts at the end. A name for
   a step, `let ys = xs.map f`, makes it a Vector.
+- A pattern only looks at the value that it is for. To change a number through a `&mut`
+  in that value, write `if let Some n = move last` or `&mut last`. Without it, `n` is a
+  copy, and it is an error to change it.
 - `for mut x in xs` changes the items of `xs`. A chain such as `xs.zip ys` gives copies of
   numbers, so there it is an error to change them: write `for i in 0..xs.len`.
 - A closure captures by borrow, and `move fun` takes what it uses.
