@@ -182,6 +182,19 @@ const REMOVED: &[(&str, &str, &str)] = &[
     ),
     ("[]", "i < xs.len", "let main (i: usize) =\n  let xs: Vector<u32> = [2, 3, 5]\n  TEST\n  print xs[i]\n"),
     ("[]", "i + 1 < xs.len", "let main (i: usize) =\n  let xs: Vector<u32> = [2, 3, 5]\n  TEST\n  print xs[i + 1]\n"),
+    ("-", "a >= b", "let main (a: u32) (b: u32) =\n  TEST\n  print (a - b)\n"),
+    (
+        "-",
+        "xs.len >= n",
+        "let main (n: usize) =\n  let xs: Vector<u32> = Vector.filled (n / 2) 7\n  TEST\n  print (xs.len - n)\n",
+    ),
+    ("[]", "xs.len > 0", "let main (n: usize) =\n  let xs: Vector<u32> = Vector.filled n 2\n  TEST\n  print xs[0]\n"),
+    (
+        "-",
+        "xs.len >= 1",
+        "let main (n: usize) =\n  let xs: Vector<u32> = Vector.filled n 7\n  TEST\n  print (xs.len - 1)\n",
+    ),
+    ("[]", "i < TWO.len", "const TWO: Vector<u32> = [2, 3]\n\nlet main (i: usize) =\n  TEST\n  print TWO[i]\n"),
 ];
 
 #[test]
@@ -196,14 +209,13 @@ fn the_test_that_it_names_removes_the_check() {
 
 #[test]
 fn it_says_when_a_test_would_not_help() {
-    let two = "let main (a: u32) (b: u32) =\n  TEST\n  print (a - b)\n";
-    let expected = "nothing shows that `a` is at least `b`, and Nozomi doesn't follow how two variables compare";
-    assert_eq!(reasons(&two.replace("TEST", "()"), "-"), [expected]);
-    assert_eq!(reasons(&two.replace("TEST", "assert (a >= b)"), "-"), [expected]);
+    let changed = "let lower (n: &mut u32) =\n  n = 0\n\nlet main (n: u32) (b: u32) =\n  let mut a = n\n  assert (a >= b)\n  lower &mut a\n  print (a - b)\n";
+    let expected = "nothing shows that `a` is at least `b`, and `a` can change through a `&mut` or in a closure";
+    assert_eq!(reasons(changed, "-"), [expected]);
 
-    let first =
-        "let main (n: usize) =\n  let xs: Vector<u32> = Vector.filled n 2\n  assert (xs.len > 0)\n  print xs[0]\n";
-    assert_eq!(reasons(first, "[]"), ["an index that is a plain number is always checked"]);
+    let place = "struct Place\n  at: usize\n\nlet main (at: usize) (n: usize) =\n  let place = Place { at }\n  assert (place.at >= n)\n  print (place.at - n)\n";
+    let expected = "nothing shows that `place.at` is at least `n`, and Nozomi only follows the limits of variables";
+    assert_eq!(reasons(place, "-"), [expected]);
 }
 
 #[test]

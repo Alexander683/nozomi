@@ -46,10 +46,13 @@ let empty_and_give (xs: &mut Vector<u32>) (n: usize) =
 let other (list: &mut &Vector<u32>) (to: &Vector<u32>) =
   list = to
 let numbers (n: usize) : Vector<u32> = Vector.filled n 7
+let lower (n: &mut usize) =
+  n = 0
+const FOUR: Vector<u32> = [5, 6, 7, 8]
 ";
 
-/// What ends a proof, and a program that needs it to end. `xs` has four items,
-/// `ys` has two, and `one` is 1, which the compiler doesn't know.
+/// What ends a proof, and a program that needs it to end. `xs` has four items, `ys` has two,
+/// `zs` none, `a` is 5, `b` is 3, and `one` is 1, which the compiler doesn't know.
 const ENDED: &[(&str, &str)] = &[
     (
         "push to the longer one",
@@ -584,6 +587,430 @@ for i in 0..text.len
   text = &short
   print text.bytes[i]",
     ),
+    (
+        "the first item, after a `clear`",
+        "if xs.len > 0 then
+  xs.clear
+  print xs[0]",
+    ),
+    (
+        "the first item, given as `&mut`",
+        "if xs.len > 0 then
+  empty &mut xs
+  print xs[0]",
+    ),
+    (
+        "the first item, a name for the `&mut`",
+        "if xs.len > 0 then
+  let list = &mut xs
+  list.clear
+  print xs[0]",
+    ),
+    (
+        "the first item, a `&mut` in a struct",
+        "assert (xs.len > 0)
+let mut emptier = Emptier { list: &mut xs }
+emptier.go
+print xs[0]",
+    ),
+    (
+        "the first item, a closure",
+        "if xs.len > 0 then
+  let empty_it = fun (n: usize) -> xs.truncate (n - 1)
+  empty_it one
+  print xs[0]",
+    ),
+    (
+        "the first item, in the next round",
+        "let rounds: u32 = 9
+if xs.len > 0 then
+  for _ in 0..rounds
+    print xs[0]
+    _ = xs.pop",
+    ),
+    (
+        "the first item, after a change in a branch",
+        "if xs.len > 0 then
+  if one == 1 then xs.clear
+  print xs[0]",
+    ),
+    (
+        "the first item, before the test ends",
+        "if xs.len > 0 && (one |> fun k ->
+  xs.clear
+  k == 1) then print xs[0]",
+    ),
+    (
+        "the first item, tested by `is_empty`",
+        "while !xs.is_empty
+  _ = xs.pop
+  print xs[0]",
+    ),
+    ("the first item of an empty list", "if zs.is_empty then print zs[0]"),
+    (
+        "the first item, of what it is a part of",
+        "let mut bag = Bag { list: move xs, size: 4 }
+if bag.list.len > 0 then
+  bag.drain
+  print bag.list[0]",
+    ),
+    ("one item too far, after `>`", "if ys.len > 1 then print ys[2]"),
+    ("one item too far, after `>=`", "if ys.len >= 2 then print ys[2]"),
+    ("one item too far, after `==`", "if ys.len == 2 then print ys[2]"),
+    ("one item too far, after `!=`", "if ys.len != 0 then print ys[2]"),
+    ("not a limit at all", "if ys.len != 7 then print ys[2]"),
+    ("a plain number in the other list", "if xs.len > 2 then print ys[2]"),
+    ("a plain number, after one of two tests", "if ys.len > 2 || one == 1 then print ys[2]"),
+    ("a plain number, when the test is false", "if ys.len > 2 then print \"no\" else print ys[2]"),
+    ("a small number", "if xs.len > 3 then print xs[(one * 7) && 7]"),
+    (
+        "a match of the length",
+        "match ys.len with
+  | 0 -> print \"no\"
+  | 1 -> print \"no\"
+  | _ -> print ys[2]",
+    ),
+    (
+        "a match that doesn't start at 0",
+        "match zs.len with
+  | 1 -> print \"no\"
+  | _ -> print zs[0]",
+    ),
+    (
+        "a match with a test that is false",
+        "match zs.len with
+  | 0 when one == 9 -> print \"no\"
+  | _ -> print zs[0]",
+    ),
+    (
+        "a match with a test that changes the list",
+        "match xs.len with
+  | 9 when (one |> fun k -> k == 1) -> print \"no\"
+  | 4 when (one |> fun k ->
+    xs.clear
+    k == 9) -> print \"no\"
+  | 0 -> print \"no\"
+  | _ -> print xs[0]",
+    ),
+    (
+        "a match, and then a change",
+        "match xs.len with
+  | 0 -> print \"no\"
+  | _ ->
+    xs.clear
+    print xs[0]",
+    ),
+    (
+        "after a match",
+        "match zs.len with
+  | 0 -> print \"none\"
+  | _ -> print zs[0]
+print zs[0]",
+    ),
+    (
+        "a match of the items",
+        "match ys with
+  | [] -> print \"no\"
+  | [_] -> print \"no\"
+  | _ -> print ys[2]",
+    ),
+    (
+        "a match of what is in the items",
+        "match ys with
+  | [] -> print \"no\"
+  | [_] -> print \"no\"
+  | [9, _] -> print \"no\"
+  | _ -> print ys[2]",
+    ),
+    (
+        "a match of more items",
+        "match ys with
+  | [_, _, _, ..] -> print \"no\"
+  | _ -> print ys[2]",
+    ),
+    (
+        "after a loop that never ran",
+        "for z in zs
+  print (z + zs[0])
+for _ in 0..zs.len
+  print zs[0]
+print zs[0]",
+    ),
+    (
+        "the first item, in a loop up to the length",
+        "for _ in 0..xs.len
+  xs.clear
+  print xs[0]",
+    ),
+    (
+        "the first item, in a loop over another list",
+        "for x in xs
+  print (x + zs[0])",
+    ),
+    (
+        "a written list, one item too far",
+        "let list: Vector<u32> = [1, 2, 3]
+print list[3]",
+    ),
+    (
+        "a written list that gets shorter",
+        "let mut list: Vector<u32> = [1, 2, 3]
+list.truncate one
+print list[2]",
+    ),
+    (
+        "a written list that is another one in the next round",
+        "let mut list: Vector<u32> = [1, 2, 3]
+for _ in 0..3
+  print list[2]
+  list = [1]",
+    ),
+    (
+        "a borrow of another list, in a loop over the first",
+        "let mut list = &xs
+for x in list
+  print (x + list[0])
+  list = &zs",
+    ),
+    (
+        "a small number, before a part of the index changes it",
+        "let mut i = one * 9
+print xs[i - (one |> fun k ->
+  i = 1
+  k)]",
+    ),
+    ("a constant list, one item too far", "print FOUR[one + 3]"),
+    ("a constant list, with a small number", "print FOUR[(one * 5) && 7]"),
+    (
+        "a constant list, up to its length",
+        "for i in 0..=FOUR.len
+  print FOUR[i]",
+    ),
+    (
+        "a constant list, and then a shorter copy",
+        "let mut list = FOUR
+list.truncate one
+for i in 0..FOUR.len
+  print list[i]",
+    ),
+];
+
+/// The same for `a - b`, which needs no check when `a` is at least `b`.
+const SMALLER: &[(&str, &str)] = &[
+    (
+        "a smaller number",
+        "if a >= b then
+  a = one
+  print (a - b)",
+    ),
+    (
+        "a larger one to take away",
+        "if a >= b then
+  b += 9
+  print (a - b)",
+    ),
+    (
+        "a smaller number in a branch",
+        "if a >= b then
+  if one == 1 then a = 0
+  print (a - b)",
+    ),
+    (
+        "a smaller number in a match",
+        "if a >= b then
+  match one with
+    | 1 ->
+      a = 0
+    | _ -> print \"no\"
+  print (a - b)",
+    ),
+    (
+        "a smaller number in the next round",
+        "if a >= b then
+  for _ in 0..9
+    print (a - b)
+    a -= 1",
+    ),
+    (
+        "a larger one to take away in the next round",
+        "if a >= b then
+  for _ in 0..9
+    print (a - b)
+    b += 1",
+    ),
+    (
+        "a smaller number in a loop inside the loop",
+        "if a >= b then
+  for _ in 0..9
+    print (a - b)
+    for _ in 0..one
+      a -= 1",
+    ),
+    (
+        "a smaller number before a `continue`",
+        "if a >= b then
+  for _ in 0..9
+    print (a - b)
+    if one == 1 then
+      a -= 1
+      continue
+    print b",
+    ),
+    (
+        "given as `&mut`",
+        "if a >= b then
+  lower &mut a
+  print (a - b)",
+    ),
+    (
+        "a name for the `&mut`",
+        "if a >= b then
+  let place = &mut a
+  place = 0
+  print (a - b)",
+    ),
+    (
+        "a closure",
+        "if a >= b then
+  let change = fun (n: usize) ->
+    a = n
+  change one
+  print (a - b)",
+    ),
+    (
+        "a closure for the other one",
+        "if a >= b then
+  let change = fun (n: usize) ->
+    b = n * 9
+  change one
+  print (a - b)",
+    ),
+    (
+        "a change before the test ends",
+        "if a >= b && (one |> fun k ->
+  a = 0
+  k == 1) then print (a - b)",
+    ),
+    (
+        "a change in what is taken away",
+        "if a >= b then
+  print (a - (one |> fun k ->
+    b = k * 9
+    b))",
+    ),
+    ("the other way round", "if a >= b then print (b - a)"),
+    ("when the test is false", "if a < b then print \"no\" else print (b - a)"),
+    ("only one of two tests", "if b >= a || one == 1 then print (b - a)"),
+    ("not the same", "if a != b then print (b - a)"),
+    ("as large, and one more", "if a >= b then print (a - b - 3)"),
+    ("larger, and too much", "if a > b then print (a - (b + 3))"),
+    ("larger, in two steps", "if a > b then print (a - 3 - b)"),
+    (
+        "after the loop",
+        "while a >= b
+  a -= 1
+print (a - b)",
+    ),
+    (
+        "the end of a loop",
+        "for i in 0..a
+  a = one
+  print (a - i)",
+    ),
+    (
+        "the end of a loop that falls",
+        "for i in 0..a
+  print (a - i)
+  a -= 1",
+    ),
+    (
+        "the end of a loop, and one more",
+        "for i in 0..a
+  print (a - i - 2)",
+    ),
+    (
+        "the end of a loop that ends with it",
+        "for i in 0..=a
+  print (a - i - 1)",
+    ),
+    (
+        "the number itself, one smaller",
+        "let before = a
+a = a - 1
+print (a - before)",
+    ),
+    (
+        "the number itself, one larger",
+        "let before = a
+a += 1
+print (before - a)",
+    ),
+    (
+        "the same name again",
+        "if a >= b then
+  let a = one
+  print (a - b)",
+    ),
+    (
+        "the number itself, one smaller, and then a test",
+        "b = b - 1
+if one < b then print (b - one - 2)",
+    ),
+    (
+        "a change in what is taken from",
+        "b = 7
+print (a + (one |> fun k ->
+  a = 9
+  assert (a > b)
+  k) - b)",
+    ),
+    (
+        "a length, one less",
+        "if xs.len > 0 then
+  xs.clear
+  print (xs.len - 1)",
+    ),
+    (
+        "a name that is made in each round",
+        "for i in 0..3
+  let top = 2 - i
+  if i == 0 then assert (top >= one)
+  print (top - one)",
+    ),
+    (
+        "taken away twice",
+        "if a >= b then
+  a -= b
+  a -= b",
+    ),
+    (
+        "a number that wrapped",
+        "let c = b -% 9
+print (a - c)",
+    ),
+    (
+        "a number of another type",
+        "let c = one * 260
+let small = u8.truncate_from c
+print (usize.from small - c)",
+    ),
+    (
+        "numbers below 0",
+        "let (high, low) = (i8.truncate_from (one * 100), i8.truncate_from (one * 156))
+if high >= low then print (high - low)",
+    ),
+    (
+        "a length that is smaller now",
+        "if xs.len >= b then
+  xs.truncate one
+  print (xs.len - b)",
+    ),
+    (
+        "two lengths",
+        "if xs.len >= ys.len then
+  xs.clear
+  print (xs.len - ys.len)",
+    ),
 ];
 
 fn indented(text: &str, by: usize) -> String {
@@ -595,7 +1022,7 @@ fn program(cases: &[(&str, &str)]) -> String {
     let mut calls = String::new();
 
     for (i, (_, body)) in cases.iter().enumerate() {
-        let start = "let mut xs: Vector<u32> = [1, 2, 3, 4]\nlet mut ys: Vector<u32> = [1, 2]";
+        let start = "let mut xs: Vector<u32> = [1, 2, 3, 4]\nlet mut ys: Vector<u32> = [1, 2]\nlet mut zs: Vector<u32> = Vector.filled (one - 1) 0\nlet (mut a, mut b) = (one + 4, one * 3)";
         text += &format!("\nlet case_{i} (one: usize) =\n{}{}", indented(start, 2), indented(body, 2));
         calls += &format!("    | {i} -> case_{i} one\n");
     }
@@ -616,7 +1043,17 @@ fn messages(e: BuildError) -> String {
 
 #[test]
 fn a_proof_ends_in_time() {
-    let source = program(ENDED);
+    stops(ENDED, "test-indexes", "is out of bounds for length");
+}
+
+#[test]
+fn a_comparison_ends_in_time() {
+    stops(SMALLER, "test-smaller", "overflow");
+}
+
+/// Every program stops with this error, built as in the interpreter.
+fn stops(cases: &[(&str, &str)], folder: &str, message: &str) {
+    let source = program(cases);
     let Linked { file, sources, errors, .. } = link("main.nz", &source);
     let shown: Vec<String> = errors.iter().map(|e| format!("{}: {}", sources.place(&e.span), e.message)).collect();
     assert!(shown.is_empty(), "{}", shown.join("\n"));
@@ -624,17 +1061,17 @@ fn a_proof_ends_in_time() {
     let shown: Vec<String> = errors.iter().map(|e| format!("{}: {}", sources.place(&e.span), e.message)).collect();
     assert!(shown.is_empty(), "{}", shown.join("\n"));
 
-    let work = for_test("test-indexes");
+    let work = for_test(folder);
     let built = work.join("program");
     build("main.nz", &source, &work, &built, false).unwrap_or_else(|e| panic!("{}", messages(e)));
     let mut wrong = Vec::new();
 
-    for (i, (name, _)) in ENDED.iter().enumerate() {
+    for (i, (name, _)) in cases.iter().enumerate() {
         let args = [i.to_string(), "1".to_string()];
         let (result, said) = run_checked(&file, args.to_vec(), Output::Capture(String::new()), facts.clone());
         let Output::Capture(said) = said else { unreachable!() };
         let error = result.expect_err(name).msg;
-        assert!(error.contains("is out of bounds for length"), "{name}: {error}");
+        assert!(error.contains(message), "{name}: {error}");
 
         let out = Command::new(&built).args(&args).output().unwrap();
         let (out, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -769,6 +1206,108 @@ for i in 0..text.len
 for i in 0..text.bytes.len
   print text.bytes[i]",
     ),
+    ("the first item", "if xs.len > 0 then print xs[0]"),
+    ("the first item, with `!=`", "if xs.len != 0 then print xs[0]"),
+    (
+        "the first item, with `is_empty`",
+        "while !xs.is_empty
+  print xs[0]
+  _ = xs.pop",
+    ),
+    (
+        "a plain number",
+        "return () if xs.len < 3
+print (xs[0] + xs[2])",
+    ),
+    ("a small number", "if xs.len >= 4 then print xs[one && 3]"),
+    (
+        "a match of the length",
+        "match xs.len with
+  | 0 -> print \"none\"
+  | 1 -> print xs[0]
+  | _ -> print xs[1]",
+    ),
+    (
+        "a match of the items",
+        "match xs with
+  | [] -> print \"none\"
+  | [_] -> print xs[0]
+  | [2, _] -> print xs[1]
+  | _ -> print xs[1]",
+    ),
+    (
+        "the first item, in a loop",
+        "for x in xs
+  print (x + xs[0])
+for i in 1..xs.len
+  print (xs[0] + xs[1])",
+    ),
+    (
+        "a written list",
+        "let list: Vector<u32> = [1, 2, 3]
+print list[2]",
+    ),
+    (
+        "a constant list",
+        "print (FOUR[3] + FOUR[one && 3])
+for i in 0..FOUR.len
+  print FOUR[i]",
+    ),
+];
+
+/// Every `-` gives at least 0.
+const LARGE_ENOUGH: &[(&str, &str)] = &[
+    ("a test", "if a >= b then print (a - b)"),
+    ("the test the other way round", "if b <= a then print (a - b)"),
+    ("when the test is false", "print (if a < b then 0 else a - b)"),
+    (
+        "a return",
+        "return () if b > a
+print (a - b)",
+    ),
+    (
+        "an `assert`",
+        "assert (a >= b && one > 0)
+print (a - b)",
+    ),
+    ("larger, and one less", "if a > b then print (a - b - 1)"),
+    ("larger, and one less in two ways", "if a > b then print ((a - 1 - b) + (a - (b + 1)))"),
+    (
+        "a loop",
+        "while a >= b
+  a -= b",
+    ),
+    (
+        "up to the number",
+        "for i in 0..a
+  print (a - i - 1)",
+    ),
+    (
+        "up to the number, from the end",
+        "for i in (0..a).reversed
+  print (a - 1 - i)",
+    ),
+    (
+        "up to a length",
+        "for i in 0..xs.len
+  print (xs.len - i)",
+    ),
+    ("two lengths", "if xs.len >= ys.len then print (xs.len - ys.len)"),
+    ("a length, one less", "if xs.len > 0 then print (xs.len - 1)\nif !ys.is_empty then print ys[ys.len - 1]"),
+    (
+        "a part of it",
+        "let half = a / 2
+print (a - half)",
+    ),
+    ("the smaller one", "print (a - a.min b)"),
+    (
+        "other names change",
+        "if a >= b then
+  let mut sum = one
+  for i in 0..xs.len
+    sum = (sum + (a - b)) % 9
+  print sum",
+    ),
 ];
 
 #[test]
@@ -778,5 +1317,16 @@ fn an_index_below_the_length_has_no_check() {
         let of_case = rust.source.split("\nfn case_0").nth(1).unwrap().split("\nfn ").next().unwrap().to_string();
         assert!(of_case.contains("nz::inside"), "{}:\n{of_case}", case.0);
         assert!(!of_case.contains("nz::at"), "{}:\n{of_case}", case.0);
+    }
+}
+
+#[test]
+fn a_number_minus_a_smaller_one_has_no_check() {
+    for case in LARGE_ENOUGH {
+        let rust = to_rust("main.nz", &program(&[*case])).unwrap_or_else(|e| panic!("{}: {}", case.0, messages(e)));
+        let of_case = rust.source.split("\nfn case_0").nth(1).unwrap().split("\nfn ").next().unwrap().to_string();
+        // The first one is `one - 1`.
+        assert!(of_case.contains("nz::Fits::sub"), "{}:\n{of_case}", case.0);
+        assert_eq!(of_case.matches("nz::Num::sub").count(), 1, "{}:\n{of_case}", case.0);
     }
 }
