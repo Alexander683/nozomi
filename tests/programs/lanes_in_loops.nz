@@ -1,0 +1,199 @@
+//! Each operation on SIMD types in a loop that goes on with its last results. There LLVM took
+//! the registers apart, into numbers or into pieces of 4 and 8 bytes. A test of the compiler looks
+//! at the instructions of all lines that start with `x =`.
+
+const LAGS: Vector<usize> = [145, 183, 211, 300]
+
+let bits_of_bytes (from: &Vector<u8>) =
+  let mut kept = Vector.filled 8192 1
+
+  for i in 0..from.len / 16
+    let mut x = u8x16.load from (16 * i)
+
+    for lag in LAGS
+      let y = u8x16.load kept ((i + 512 - lag) % 512 * 16)
+      x = x ^ y
+
+    if i == 0 then x = x ^ u8x16.load [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 16) else (u8x16.all 0).store (&mut kept) (i % 512 * 16)
+
+  kept[4801]
+
+let bits (from: &Vector<u32>) =
+  let mut kept = Vector.filled 2048 1
+
+  for i in 0..from.len / 4
+    let mut x = u32x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = u32x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = (x ^ y) || (x && !y)
+
+    if i == 0 then x = x ^ u32x4.load [1, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (u32x4.all 0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let bits_of_two_registers (from: &Vector<u64>) =
+  let mut kept = Vector.filled 2048 1
+
+  for i in 0..from.len / 4
+    let mut x = u64x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = u64x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = (x ^ y) || (x && !y)
+
+    if i == 0 then x = x ^ u64x4.load [1, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (u64x4.all 0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let wrapping (from: &Vector<u16>) =
+  let mut kept = Vector.filled 4096 1
+
+  for i in 0..from.len / 8
+    let mut x = u16x8.load from (8 * i)
+
+    for lag in LAGS
+      let y = u16x8.load kept ((i + 512 - lag) % 512 * 8)
+      x = (x +% y) *% y -% x
+
+    if i == 0 then x = x ^ u16x8.load [1, 1, 0, 0, 0, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 8) else (u16x8.all 0).store (&mut kept) (i % 512 * 8)
+
+  kept[2401]
+
+let wrapping_in_two_registers (from: &Vector<u32>) =
+  let mut kept = Vector.filled 4096 1
+
+  for i in 0..from.len / 8
+    let mut x = u32x8.load from (8 * i)
+
+    for lag in LAGS
+      let y = u32x8.load kept ((i + 512 - lag) % 512 * 8)
+      x = x +% y -% (y *% y)
+
+    if i == 0 then x = x ^ u32x8.load [1, 1, 0, 0, 0, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 8) else (u32x8.all 0).store (&mut kept) (i % 512 * 8)
+
+  kept[2401]
+
+let shifts (from: &Vector<u32>) =
+  let mut kept = Vector.filled 2048 1
+
+  for i in 0..from.len / 4
+    let mut x = u32x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = u32x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = (x >> u32x4.all 3) ^ y
+
+    if i == 0 then x = x ^ u32x4.load [1, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (u32x4.all 0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let floats (from: &Vector<f32>) =
+  let mut kept = Vector.filled 2048 1.0
+
+  for i in 0..from.len / 4
+    let mut x = f32x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = f32x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = (x + y) * y - x / y
+
+    if i == 0 then x = x + f32x4.load [1.0, 0.0, 0.0, 0.0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (f32x4.all 0.0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let floats_in_two_registers (from: &Vector<f64>) =
+  let mut kept = Vector.filled 2048 1.0
+
+  for i in 0..from.len / 4
+    let mut x = f64x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = f64x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = (x * y) + (y - x)
+
+    if i == 0 then x = x + f64x4.load [1.0, 0.0, 0.0, 0.0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (f64x4.all 0.0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let roots (from: &Vector<f32>) =
+  let mut kept = Vector.filled 2048 1.0
+
+  for i in 0..from.len / 4
+    let mut x = f32x4.load from (4 * i)
+
+    for lag in LAGS
+      let y = f32x4.load kept ((i + 512 - lag) % 512 * 4)
+      x = x.sqrt - y.abs
+
+    if i == 0 then x = x + f32x4.load [1.0, 0.0, 0.0, 0.0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 4) else (f32x4.all 0.0).store (&mut kept) (i % 512 * 4)
+
+  kept[1201]
+
+let choices (from: &Vector<f32>) =
+  let mut kept = Vector.filled 4096 1.0
+
+  for i in 0..from.len / 8
+    let mut x = f32x8.load from (8 * i)
+
+    for lag in LAGS
+      let y = f32x8.load kept ((i + 512 - lag) % 512 * 8)
+      x = (x.less y && y.less x || !(x.equal y)).choose x y
+
+    if i == 0 then x = x + f32x8.load [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 8) else (f32x8.all 0.0).store (&mut kept) (i % 512 * 8)
+
+  kept[2401]
+
+let wider (from: &Vector<u8>) =
+  let mut kept = Vector.filled 8192 1
+
+  for i in 0..from.len / 16
+    let mut x = u8x16.load from (16 * i)
+
+    for lag in LAGS
+      let y = u8x16.load kept ((i + 512 - lag) % 512 * 16)
+      x = u8x16.from ((u32x16.from x +% u32x16.from y) && u32x16.all 255)
+
+    if i == 0 then x = x ^ u8x16.load [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 16) else (u8x16.all 0).store (&mut kept) (i % 512 * 16)
+
+  kept[4801]
+
+let from_whole (from: &Vector<i16>) =
+  let mut kept = Vector.filled 4096 1
+
+  for i in 0..from.len / 8
+    let mut x = i16x8.load from (8 * i)
+
+    for lag in LAGS
+      let y = i16x8.load kept ((i + 512 - lag) % 512 * 8)
+      x = (f32x8.from x).less (f32x8.from y) |> .choose x y
+
+    if i == 0 then x = x ^ i16x8.load [1, 1, 0, 0, 0, 0, 0, 0] 0
+    if i < 500 then x.store (&mut kept) (i % 512 * 8) else (i16x8.all 0).store (&mut kept) (i % 512 * 8)
+
+  kept[2401]
+
+let main () =
+  print (bits_of_bytes (Vector.filled 9600 3))
+  print (bits (Vector.filled 2400 3))
+  print (bits_of_two_registers (Vector.filled 2400 3))
+  print (wrapping (Vector.filled 4800 3))
+  print (wrapping_in_two_registers (Vector.filled 4800 3))
+  print (shifts (Vector.filled 2400 3))
+  print (floats (Vector.filled 2400 2.0))
+  print (floats_in_two_registers (Vector.filled 2400 2.0))
+  print (roots (Vector.filled 2400 2.0))
+  print (choices (Vector.filled 4800 2.0))
+  print (wider (Vector.filled 9600 3))
+  print (from_whole (Vector.filled 4800 3))

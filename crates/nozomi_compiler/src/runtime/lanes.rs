@@ -4,8 +4,9 @@ use registers::Register;
 use std::ops::{BitAnd, BitOr, BitXor, Not};
 
 // Any `rustc` compiles this, and a processor needs nothing that not every one of its kind has.
-// The lanes are an array. Most operations are a loop over it, of which rustc makes instructions
-// for several lanes at once. Where it doesn't, they take a register at a time: `registers.rs`.
+// The lanes are an array. The operations take a register at a time: `registers.rs`. A loop over
+// the lanes is only for what has no instruction. LLVM often makes one of it, but not if the
+// result goes round in another loop: then it takes the lanes apart, into pieces of 4 and 8 bytes.
 
 /// `f32x8` is `Lanes<f32, 8>`. It fills one register or more: LLVM copies a shorter array as one
 /// number, and then takes that apart. What the lanes don't need of the register is 0.
@@ -30,9 +31,7 @@ fills!(i64 u64 f64: 2 in 2 4 in 4 8 in 8);
 /// How wide a flag has to be for so many of them to fill a register.
 type Flag<const N: usize> = <Of as Count<N>>::Flag;
 pub struct Of;
-pub trait Count<const N: usize> { type Flag: Fills<N> + Bits; }
-pub trait Bits: BitAnd<Output = Self> + BitOr<Output = Self> + BitXor<Output = Self> + Not<Output = Self> + Sized {}
-impl<T: BitAnd<Output = T> + BitOr<Output = T> + BitXor<Output = T> + Not<Output = T>> Bits for T {}
+pub trait Count<const N: usize> { type Flag: Fills<N>; }
 impl Count<2> for Of { type Flag = i64; }
 impl Count<4> for Of { type Flag = i32; }
 impl Count<8> for Of { type Flag = i16; }
@@ -61,22 +60,32 @@ fn per_lane<T: Fills<N>, const N: usize>(f: impl Fn(usize) -> T) -> Lanes<T, N> 
 pub unsafe trait Plain: Copy {
     const ZERO: Self;
     const ONE: Self;
+    const IS_SIGNED: bool;
+    const IS_FLOAT: bool;
     /// All bits or none, in another width.
     fn flag(self) -> i64;
     fn from_flag(flag: i64) -> Self;
     fn less_of(self, o: Self) -> Self;
     fn more_of(self, o: Self) -> Self;
+    fn plus_of(self, o: Self) -> Self;
+    fn minus_of(self, o: Self) -> Self;
+    fn times_of(self, o: Self) -> Self;
 }
 // SAFETY: these are the numbers.
-macro_rules! plain { ($($t:ident: $x:ident => $flag:expr, $from:expr;)*) => { $( unsafe impl Plain for $t {
+macro_rules! plain { (|$a:ident, $b:ident| $plus:expr, $minus:expr, $times:expr; $($t:ident: $x:ident => $flag:expr, $from:expr;)*) => { $( unsafe impl Plain for $t {
     const ZERO: Self = 0 as $t;
     const ONE: Self = 1 as $t;
+    const IS_SIGNED: bool = (-1.0f64) as $t != 0 as $t;
+    const IS_FLOAT: bool = 0.5f64 as $t != 0 as $t;
     #[inline(always)] fn flag(self) -> i64 { let $x = self; $flag }
     #[inline(always)] fn from_flag($x: i64) -> Self { $from }
     #[inline(always)] fn less_of(self, o: Self) -> Self { $t::min(self, o) }
     #[inline(always)] fn more_of(self, o: Self) -> Self { $t::max(self, o) }
+    #[inline(always)] fn plus_of(self, $b: Self) -> Self { let $a = self; $plus }
+    #[inline(always)] fn minus_of(self, $b: Self) -> Self { let $a = self; $minus }
+    #[inline(always)] fn times_of(self, $b: Self) -> Self { let $a = self; $times }
 } )* } }
-plain! {
+plain! { |a, b| a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b);
     i8: x => x as i64, x as i8;
     i16: x => x as i64, x as i16;
     i32: x => x as i64, x as i32;
@@ -85,6 +94,8 @@ plain! {
     u16: x => x as i16 as i64, x as u16;
     u32: x => x as i32 as i64, x as u32;
     u64: x => x as i64, x as u64;
+}
+plain! { |a, b| a + b, a - b, a * b;
     f32: x => x.to_bits() as i32 as i64, f32::from_bits(x as u32);
     f64: x => x.to_bits() as i64, f64::from_bits(x as u64);
 }
@@ -98,18 +109,21 @@ fn register<T: Fills<N>, const N: usize>(from: &Lanes<T, N>, i: usize) -> Regist
     // SAFETY: the register is inside the lanes.
     unsafe { from.as_ptr().cast::<Register>().add(i).read_unaligned() }
 }
-/// The lanes that `f` makes: register `i` for each `i`.
+/// The lanes that `f` makes: register `i` for each `i`. There are 1, 2 or 4. As a loop, LLVM would
+/// keep the lanes in memory.
 #[inline(always)]
 fn lanes_of<T: Fills<N>, const N: usize>(f: impl Fn(usize) -> Register) -> Lanes<T, N> {
     let mut all = Lanes::<T, N>(T::NONE);
-    let to = all.0.as_mut();
-
-    for i in 0..count::<T, N>() {
+    let mut write = |i: usize| {
+        let to = all.0.as_mut();
         assert!((i + 1) * 16 <= size_of_val(to));
         // SAFETY: the register is inside the lanes, and any bits are a number.
         unsafe { to.as_mut_ptr().cast::<Register>().add(i).write_unaligned(f(i)) }
-    }
+    };
 
+    write(0);
+    if count::<T, N>() > 1 { write(1) }
+    if count::<T, N>() > 2 { write(2); write(3) }
     all
 }
 #[inline(always)]
@@ -118,20 +132,37 @@ fn by_register<T: Fills<N>, const N: usize>(a: &Lanes<T, N>, b: &Lanes<T, N>, f:
 }
 /// Does one of the registers that `f` makes for lanes like these have a bit set?
 #[inline(always)]
-fn any<T: Fills<N>, const N: usize>(_: &Lanes<T, N>, f: impl Fn(usize) -> Register) -> bool {
-    registers::any((1..count::<T, N>()).fold(f(0), |any, i| registers::or(any, f(i))))
+fn any<T: Fills<N>, const N: usize>(_: &Lanes<T, N>, f: impl Fn(usize) -> Register) -> bool { registers::any(joined::<T, N>(f)) }
+/// The bits of all registers that `f` makes, in one.
+#[inline(always)]
+fn joined<T: Fills<N>, const N: usize>(f: impl Fn(usize) -> Register) -> Register {
+    let two = |i| registers::or(f(i), f(i + 1));
+
+    match count::<T, N>() {
+        1 => f(0),
+        2 => two(0),
+        _ => registers::or(two(0), two(2)),
+    }
 }
 /// The answers in `f`, which are as wide as the lanes, in the width of a flag.
 #[inline(always)]
 fn ask<T: Fills<N>, const N: usize>(a: &Lanes<T, N>, b: &Lanes<T, N>, f: impl Fn(Register, Register) -> Register) -> Flags<N> where Of: Count<N> {
     let wide = by_register(a, b, f);
-    let two = |i| registers::narrow(register(&wide, i), register(&wide, i + 1));
+    let size = size_of::<T>();
+    let two = |i| registers::narrow(size, register(&wide, i), register(&wide, i + 1));
 
     Flags(match count::<T, N>() / count::<Flag<N>, N>() {
         2 => lanes_of(|i| two(2 * i)),
-        4 => lanes_of(|i| registers::narrow(two(4 * i), two(4 * i + 2))),
-        _ => per_lane(|i| Flag::<N>::from_flag(wide.at(i).flag())),
+        4 => lanes_of(|i| registers::narrow(size / 2, two(4 * i), two(4 * i + 2))),
+        _ => lanes_of(|i| answers(register(&wide, i), size, size_of::<Flag<N>>())),
     })
+}
+/// The first answers of a register in another width. The rest of it is as before, or 0.
+#[inline(always)]
+fn answers(mut a: Register, mut from: usize, to: usize) -> Register {
+    while from < to { (a, from) = (registers::widen(from, a, false), from * 2) }
+    while from > to { (a, from) = (registers::narrow(from, a, registers::ZERO), from / 2) }
+    a
 }
 
 /// What a type of lanes does with a register. An answer has all bits of the lanes set that it is
@@ -145,31 +176,82 @@ pub trait Lane: Plain + PartialOrd + Num {
     fn smaller(a: Register, b: Register) -> Register { one_by_one(a, b, Self::less_of) }
     #[inline(always)]
     fn larger(a: Register, b: Register) -> Register { one_by_one(a, b, Self::more_of) }
+    /// The same number in each lane.
+    #[inline(always)]
+    fn everywhere(x: Self) -> Register { from_each(|_| x) }
+    /// These three wrap around.
+    #[inline(always)]
+    fn plus(a: Register, b: Register) -> Register { one_by_one(a, b, Self::plus_of) }
+    #[inline(always)]
+    fn minus(a: Register, b: Register) -> Register { one_by_one(a, b, Self::minus_of) }
+    #[inline(always)]
+    fn times(a: Register, b: Register) -> Register { one_by_one(a, b, Self::times_of) }
 }
+trait FloatLane: Lane + FloatNumber {
+    #[inline(always)]
+    fn over(a: Register, b: Register) -> Register { one_by_one(a, b, Self::over_of) }
+    #[inline(always)]
+    fn root(a: Register) -> Register { from_each(|i| number::<Self>(a, i).root_of()) }
+    /// `a * b + c`, rounded once.
+    #[inline(always)]
+    fn fused(a: Register, b: Register, c: Register) -> Register { from_each(|i| number::<Self>(a, i).fused_of(number(b, i), number(c, i))) }
+}
+trait FloatNumber: Copy { fn over_of(self, o: Self) -> Self; fn root_of(self) -> Self; fn fused_of(self, b: Self, c: Self) -> Self; }
 trait WholeLane: Lane + Whole {
+    /// Shifts, by less than all bits.
+    #[inline(always)]
+    fn up(a: Register, by: Register) -> Register { one_by_one(a, by, Self::up_of) }
+    #[inline(always)]
+    fn down(a: Register, by: Register) -> Register { one_by_one(a, by, Self::down_of) }
     /// Has a bit set if one of the products has no room.
     #[inline(always)]
     fn is_too_large(a: Register, b: Register) -> Register { one_by_one(a, b, |a: Self, b| Self::from_flag(-(a.has_no_room(b) as i64))) }
 }
-/// Would the product be too large?
-trait Whole: Copy { fn has_no_room(self, o: Self) -> bool; }
+trait Whole: Copy {
+    /// Would the product be too large?
+    fn has_no_room(self, o: Self) -> bool;
+    fn up_of(self, by: Self) -> Self;
+    fn down_of(self, by: Self) -> Self;
+}
 macro_rules! whole { ($($t:ident)*) => { $( impl Whole for $t {
     #[inline(always)] fn has_no_room(self, o: Self) -> bool { self.overflowing_mul(o).1 }
+    #[inline(always)] fn up_of(self, by: Self) -> Self { self.wrapping_shl(by as u32) }
+    #[inline(always)] fn down_of(self, by: Self) -> Self { self.wrapping_shr(by as u32) }
 } )* } }
 whole!(i8 i16 i32 i64 u8 u16 u32 u64);
 /// An operation on each number of a register, one by one.
 #[inline(always)]
-fn one_by_one<T: Plain>(a: Register, b: Register, f: impl Fn(T, T) -> T) -> Register {
+fn one_by_one<T: Plain>(a: Register, b: Register, f: impl Fn(T, T) -> T) -> Register { from_each(|i| f(number(a, i), number(b, i))) }
+#[inline(always)]
+fn number<T: Plain>(from: Register, i: usize) -> T {
+    assert!((i + 1) * size_of::<T>() <= 16);
+    // SAFETY: the number is inside the register.
+    unsafe { (&raw const from).cast::<T>().add(i).read() }
+}
+#[inline(always)]
+fn from_each<T: Plain>(f: impl Fn(usize) -> T) -> Register {
     let mut all = registers::ZERO;
-    let (from, with, to) = ((&raw const a).cast::<T>(), (&raw const b).cast::<T>(), (&raw mut all).cast::<T>());
+    let to = (&raw mut all).cast::<T>();
     // SAFETY: so many numbers are in a register.
-    for i in 0..16 / size_of::<T>() { unsafe { to.add(i).write(f(from.add(i).read(), with.add(i).read())) } }
+    for i in 0..16 / size_of::<T>() { unsafe { to.add(i).write(f(i)) } }
     all
+}
+
+#[allow(dead_code, reason = "not every processor needs it")]
+#[inline(always)]
+fn floats_one_by_one(size: usize, is_signed: bool, a: Register) -> Register {
+    match (size, is_signed) {
+        (4, true) => from_each(|i| number::<i32>(a, i) as f32),
+        (4, false) => from_each(|i| number::<u32>(a, i) as f32),
+        (_, true) => from_each(|i| number::<i64>(a, i) as f64),
+        (_, false) => from_each(|i| number::<u64>(a, i) as f64),
+    }
 }
 
 /// The same number in all lanes. LLVM makes a call of `memset_pattern16` from `[x; N]`.
 #[inline(always)]
-pub fn lanes_all<T: Fills<N>, const N: usize>(x: T) -> Lanes<T, N> {
+pub fn lanes_all<T: Lane + Fills<N>, const N: usize>(x: T) -> Lanes<T, N> {
+    if size_of::<[T; N]>() >= 16 { return lanes_of(|_| T::everywhere(x)) }
     let mut first = Lanes::<T, N>(T::NONE);
     let in_one = N.min(16 / size_of::<T>());
     for i in 0..in_one { first.0.as_mut()[i] = if i == 0 { x } else { first.at(i / 2) } }
@@ -238,14 +320,15 @@ fn in_halves<T: Lane + Fills<N>, const N: usize>(mut a: Lanes<T, N>, f: impl Fn(
 }
 #[inline(always)]
 pub fn lanes_choose<T: Lane + Fills<N>, const N: usize>(which: Flags<N>, a: Lanes<T, N>, b: Lanes<T, N>) -> Lanes<T, N> where Of: Count<N> {
-    let two = |i| registers::widen(register(&which.0, i / 2), i % 2 == 1);
+    let size = size_of::<Flag<N>>();
+    let two = |i| registers::widen(size, register(&which.0, i / 2), i % 2 == 1);
     // The answers, as wide as the lanes.
     let which: Lanes<T, N> = match count::<T, N>() / count::<Flag<N>, N>() {
         2 => lanes_of(two),
-        4 => lanes_of(|i| registers::widen(two(i / 2), i % 2 == 1)),
-        _ => per_lane(|i| T::from_flag(which.0.at(i).flag())),
+        4 => lanes_of(|i| registers::widen(2 * size, two(i / 2), i % 2 == 1)),
+        _ => lanes_of(|i| answers(register(&which.0, i), size, size_of::<T>())),
     };
-    lanes_of(|i| registers::choose(register(&which, i), register(&a, i), register(&b, i)))
+    lanes_of(|i| registers::choose(size_of::<T>(), register(&which, i), register(&a, i), register(&b, i)))
 }
 /// First to last, as a sum of the same numbers in a Vector.
 #[inline(always)]
@@ -264,22 +347,34 @@ pub fn lanes_sqrt<T: FloatLanes>(x: T) -> T { x.sqrt() }
 pub fn lanes_mul_add<T: FloatLanes>(x: T, a: T, b: T) -> T { x.mul_add(a, b) }
 
 macro_rules! float_lanes { ($($t:ident)*) => { $(
+    impl FloatNumber for $t {
+        #[inline(always)] fn over_of(self, o: Self) -> Self { self / o }
+        #[inline(always)] fn root_of(self) -> Self { self.sqrt() }
+        #[inline(always)] fn fused_of(self, b: Self, c: Self) -> Self { self.mul_add(b, c) }
+    }
     float_registers!($t);
     impl<const N: usize> Num for Lanes<$t, N> where $t: Fills<N> {
-        #[inline(always)] fn add(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) + o.at(i)) }
-        #[inline(always)] fn sub(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) - o.at(i)) }
-        #[inline(always)] fn mul(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) * o.at(i)) }
-        #[inline(always)] fn div(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) / o.at(i)) }
+        #[inline(always)] fn add(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::plus) }
+        #[inline(always)] fn sub(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::minus) }
+        #[inline(always)] fn mul(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::times) }
+        #[inline(always)] fn div(self, o: Self, _: &str) -> Self {
+            // What the lanes don't need of a register stays 0, and 0 / 0 isn't.
+            if size_of::<[$t; N]>() < 16 { return per_lane(|i| self.at(i) / o.at(i)) }
+            by_register(&self, &o, <$t>::over)
+        }
         #[inline(always)] fn rem(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) % o.at(i)) }
-        #[inline(always)] fn neg(self, _: &str) -> Self { per_lane(|i| -self.at(i)) }
+        #[inline(always)] fn neg(self, _: &str) -> Self { by_register(&self, &lanes_all(-0.0), registers::xor) }
         #[inline(always)] fn zero() -> Self { Lanes(<$t as Fills<N>>::NONE) }
     }
     impl<const N: usize> Abs for Lanes<$t, N> where $t: Fills<N> {
-        #[inline(always)] fn abs(self, _: &str) -> Self { per_lane(|i| self.at(i).abs()) }
+        #[inline(always)] fn abs(self, _: &str) -> Self {
+            let sign = lanes_all(-0.0);
+            by_register(&by_register(&self, &sign, registers::or), &sign, registers::xor)
+        }
     }
     impl<const N: usize> FloatLanes for Lanes<$t, N> where $t: Fills<N> {
-        #[inline(always)] fn sqrt(self) -> Self { per_lane(|i| self.at(i).sqrt()) }
-        #[inline(always)] fn mul_add(self, a: Self, b: Self) -> Self { per_lane(|i| self.at(i).mul_add(a.at(i), b.at(i))) }
+        #[inline(always)] fn sqrt(self) -> Self { lanes_of(|i| <$t>::root(register(&self, i))) }
+        #[inline(always)] fn mul_add(self, a: Self, b: Self) -> Self { lanes_of(|i| <$t>::fused(register(&self, i), register(&a, i), register(&b, i))) }
     }
 )* } }
 
@@ -320,44 +415,47 @@ macro_rules! int_lanes { ($t:ident, |$a:ident, $b:ident, $r:ident| $add:expr, $s
         }
     }
     impl<const N: usize> WholeLanes for Lanes<$t, N> where $t: Fills<N> {
-        #[inline(always)] fn wrap_add(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i).wrapping_add(o.at(i))) }
-        #[inline(always)] fn wrap_sub(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i).wrapping_sub(o.at(i))) }
-        #[inline(always)] fn wrap_mul(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i).wrapping_mul(o.at(i))) }
+        #[inline(always)] fn wrap_add(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::plus) }
+        #[inline(always)] fn wrap_sub(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::minus) }
+        #[inline(always)] fn wrap_mul(self, o: Self, _: &str) -> Self { by_register(&self, &o, <$t>::times) }
         #[inline(always)] fn shl(self, o: Self, at: &str) -> Self {
             // A bit shifted out is an overflow.
-            let r: Self = per_lane(|i| self.at(i).wrapping_shl(o.at(i) as u32));
-            let back: Self = per_lane(|i| r.at(i).wrapping_shr(o.at(i) as u32));
+            let r = by_register(&self, &o, <$t>::up);
+            let back = by_register(&r, &o, <$t>::down);
             if too_far(&o, <$t>::BITS as $t) || any(&r, |i| registers::xor(register(&back, i), register(&self, i))) { overflow("<<", stringify!($t), at) }
             r
         }
         #[inline(always)] fn shr(self, o: Self, at: &str) -> Self {
             if too_far(&o, <$t>::BITS as $t) { overflow(">>", stringify!($t), at) }
-            per_lane(|i| self.at(i).wrapping_shr(o.at(i) as u32))
+            by_register(&self, &o, <$t>::down)
         }
     }
     impl<const N: usize> BitAnd for Lanes<$t, N> where $t: Fills<N> {
         type Output = Self;
-        #[inline(always)] fn bitand(self, o: Self) -> Self { per_lane(|i| self.at(i) & o.at(i)) }
+        #[inline(always)] fn bitand(self, o: Self) -> Self { by_register(&self, &o, registers::and) }
     }
     impl<const N: usize> BitOr for Lanes<$t, N> where $t: Fills<N> {
         type Output = Self;
-        #[inline(always)] fn bitor(self, o: Self) -> Self { per_lane(|i| self.at(i) | o.at(i)) }
+        #[inline(always)] fn bitor(self, o: Self) -> Self { by_register(&self, &o, registers::or) }
     }
     impl<const N: usize> BitXor for Lanes<$t, N> where $t: Fills<N> {
         type Output = Self;
-        #[inline(always)] fn bitxor(self, o: Self) -> Self { per_lane(|i| self.at(i) ^ o.at(i)) }
+        #[inline(always)] fn bitxor(self, o: Self) -> Self { by_register(&self, &o, registers::xor) }
     }
     impl<const N: usize> Not for Lanes<$t, N> where $t: Fills<N> {
         type Output = Self;
-        #[inline(always)] fn not(self) -> Self { per_lane(|i| !self.at(i)) }
+        #[inline(always)] fn not(self) -> Self { self ^ lanes_all(!<$t>::ZERO) }
     }
 } }
-/// Is one of them below `low` or above `high`?
+/// Is one of them below `low` or above `high`? 0 never is, so the rest of a register doesn't matter.
 #[inline(always)]
 fn outside<T: Lane + Fills<N>, const N: usize>(x: &Lanes<T, N>, low: T, high: T) -> bool {
-    let (low, high) = (lanes_all::<T, N>(low), lanes_all::<T, N>(high));
-    any(x, |i| registers::or(T::less(register(x, i), register(&low, i)), T::less(register(&high, i), register(x, i))))
+    any(x, |i| registers::or(T::less(register(x, i), T::everywhere(low)), T::less(T::everywhere(high), register(x, i))))
 }
+/// It gets a copy: a reference would keep the lanes in memory, also where all of them fit.
+#[cold]
+#[inline(never)]
+fn first_outside<T: Lane + Fills<N>, const N: usize>(x: Lanes<T, N>, low: T, high: T) -> T { *x.all().iter().find(|x| !(low..=high).contains(x)).unwrap() }
 /// By less than 0, or by all bits of the number or more?
 #[inline(always)]
 fn too_far<T: Lane + Fills<N>, const N: usize>(by: &Lanes<T, N>, bits: T) -> bool { outside(by, T::ZERO, bits.sub(T::ONE, "")) }
@@ -366,6 +464,49 @@ macro_rules! signed_lanes { ($($t:ident)*) => { $(
         <$t>::less(registers::and(registers::xor(a, b), registers::xor(a, r)), registers::ZERO));
 )* } }
 macro_rules! unsigned_lanes { ($($t:ident)*) => { $( int_lanes!($t, |a, b, r| <$t>::less(r, a), <$t>::less(a, b)); )* } }
+
+/// Whole numbers in more or fewer bits. Only the lowest ones stay if there are fewer.
+#[inline(always)]
+fn resized<T: Lane + Fills<N>, U: Fills<N>, const N: usize>(x: &Lanes<T, N>) -> Lanes<U, N> {
+    let (from, to) = (size_of::<T>(), size_of::<U>());
+    let x = |i| if i < count::<T, N>() { register(x, i) } else { registers::ZERO };
+    let longer_2 = |i| registers::longer(from, T::IS_SIGNED, x(i / 2), i % 2 == 1);
+    let longer_4 = |i| registers::longer(2 * from, T::IS_SIGNED, longer_2(i / 2), i % 2 == 1);
+    let shorter_2 = |i| registers::shorter(from, x(2 * i), x(2 * i + 1));
+    let shorter_4 = |i| registers::shorter(from / 2, shorter_2(2 * i), shorter_2(2 * i + 1));
+
+    if to <= from {
+        match from / to {
+            1 => lanes_of(x),
+            2 => lanes_of(shorter_2),
+            4 => lanes_of(shorter_4),
+            _ => lanes_of(|i| registers::shorter(from / 4, shorter_4(2 * i), shorter_4(2 * i + 1))),
+        }
+    } else {
+        match to / from {
+            2 => lanes_of(longer_2),
+            4 => lanes_of(longer_4),
+            _ => lanes_of(|i| registers::longer(4 * from, T::IS_SIGNED, longer_4(i / 2), i % 2 == 1)),
+        }
+    }
+}
+/// `one` does it for one number.
+#[inline(always)]
+fn to_floats<T: Lane + Fills<N>, U: Lane + Fills<N>, const N: usize>(x: &Lanes<T, N>, one: impl Fn(T) -> U) -> Lanes<U, N> {
+    let size = size_of::<U>();
+
+    match (T::IS_FLOAT, size_of::<T>()) {
+        (true, 4) if size == 8 => lanes_of(|i| registers::longer_floats(register(x, i / 2), i % 2 == 1)),
+        (_, 8) if size == 4 => per_lane(|i| one(x.at(i))),
+        (true, _) => lanes_of(|i| register(x, i)),
+        (false, from) if from == size => lanes_of(|i| registers::to_floats(size, T::IS_SIGNED, register(x, i))),
+        _ => {
+            // As whole numbers that are as wide as the floats. Then all of them fit with a sign.
+            let x: Lanes<U, N> = resized(x);
+            lanes_of(|i| registers::to_floats(size, true, register(&x, i)))
+        }
+    }
+}
 
 /// Every number in another type.
 pub trait LanesFrom<T: Plain>: Plain { fn from<const N: usize>(x: Lanes<T, N>, at: &str) -> Lanes<Self, N> where T: Fills<N>, Self: Fills<N>; }
@@ -378,46 +519,42 @@ macro_rules! ints_from { ($($u:ident)*, $ts:tt) => { $( ints_from!(@ $u $ts); )*
                 const LOW: $t = if ($u::MIN as i128) > ($t::MIN as i128) { $u::MIN as $t } else { $t::MIN };
                 const HIGH: $t = if ($u::MAX as i128) < ($t::MAX as i128) { $u::MAX as $t } else { $t::MAX };
 
-                if outside(&x, LOW, HIGH) {
-                    misfit(*x.all().iter().find(|x| !(LOW..=HIGH).contains(x)).unwrap(), stringify!($u), at)
-                }
+                if outside(&x, LOW, HIGH) { misfit(first_outside(x, LOW, HIGH), stringify!($u), at) }
 
-                per_lane(|i| x.at(i) as $u)
+                resized(&x)
             }
         }
     )* } }
 macro_rules! floats_from { ($($u:ident)*, $ts:tt) => { $( floats_from!(@ $u $ts); )* };
     (@ $u:ident ($($t:ident)*)) => { $(
         impl LanesFrom<$t> for $u {
-            #[inline(always)] fn from<const N: usize>(x: Lanes<$t, N>, _: &str) -> Lanes<$u, N> where $t: Fills<N>, $u: Fills<N> { per_lane(|i| x.at(i) as $u) }
+            #[inline(always)] fn from<const N: usize>(x: Lanes<$t, N>, _: &str) -> Lanes<$u, N> where $t: Fills<N>, $u: Fills<N> { to_floats(&x, |x| x as $u) }
         }
     )* } }
 
 impl<const N: usize> BitAnd for Flags<N> where Of: Count<N> {
     type Output = Self;
-    #[inline(always)] fn bitand(self, o: Self) -> Self { Flags(per_lane(|i| self.0.at(i) & o.0.at(i))) }
+    #[inline(always)] fn bitand(self, o: Self) -> Self { Flags(by_register(&self.0, &o.0, registers::and)) }
 }
 impl<const N: usize> BitOr for Flags<N> where Of: Count<N> {
     type Output = Self;
-    #[inline(always)] fn bitor(self, o: Self) -> Self { Flags(per_lane(|i| self.0.at(i) | o.0.at(i))) }
+    #[inline(always)] fn bitor(self, o: Self) -> Self { Flags(by_register(&self.0, &o.0, registers::or)) }
 }
 impl<const N: usize> BitXor for Flags<N> where Of: Count<N> {
     type Output = Self;
-    #[inline(always)] fn bitxor(self, o: Self) -> Self { Flags(per_lane(|i| self.0.at(i) ^ o.0.at(i))) }
+    #[inline(always)] fn bitxor(self, o: Self) -> Self { Flags(by_register(&self.0, &o.0, registers::xor)) }
 }
 impl<const N: usize> Not for Flags<N> where Of: Count<N> {
     type Output = Self;
-    #[inline(always)] fn not(self) -> Self { Flags(per_lane(|i| !self.0.at(i))) }
+    #[inline(always)] fn not(self) -> Self { Flags(lanes_of(|i| registers::xor(register(&self.0, i), registers::ALL))) }
 }
 #[inline(always)]
-pub fn lanes_any<const N: usize>(x: Flags<N>) -> bool where Of: Count<N> { any(&x.0, |i| register(&x.0, i)) }
+pub fn lanes_any<const N: usize>(x: Flags<N>) -> bool where Of: Count<N> { registers::any_true(joined::<Flag<N>, N>(|i| register(&x.0, i))) }
 #[inline(always)]
 pub fn lanes_every<const N: usize>(x: Flags<N>) -> bool where Of: Count<N> { !lanes_any(!x) }
 #[inline(always)]
 pub fn lanes_count<const N: usize>(x: Flags<N>) -> usize where Of: Count<N> {
-    // In the width that they have: a sum of others takes them apart.
-    if N <= 8 { return -x.0.all().iter().fold(0, |sum: i16, x| sum.wrapping_add(x.flag() as i16)) as usize }
-    -x.0.all().iter().fold(0, |sum: i8, x| sum.wrapping_add(x.flag() as i8)) as usize
+    (0..count::<Flag<N>, N>()).map(|i| registers::count(register(&x.0, i))).sum::<usize>() / size_of::<Flag<N>>()
 }
 
 /// The places that are true: one bit for each lane, `1 << shift` bits apart.
