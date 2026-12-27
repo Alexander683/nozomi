@@ -23,21 +23,50 @@
 //!   of a round.
 //!
 //! `xs[i] = x` changes an item, and not how many there are.
+//!
+//! Two more kinds of facts look the same:
+//!
+//! - `0 + room <= xs.len`, after a test like `xs.len > 0`. Then `xs[0]` needs no check.
+//! - `b + room <= a` for two numbers, after a test like `a >= b`. Then `a - b` needs none. It
+//!   also ends when `a` gets another value, even a smaller one.
 
 use super::*;
+use crate::constants::LENT;
 use std::rc::Rc;
 
 /// More facts than this are too slow to go through, and the oldest ones go.
 const MOST: usize = 64;
 
+/// The name in a fact about how long a list is at least.
+const ZERO: &str = "";
+
+/// What stands for the number `name` on the right side of a fact, where a list has its length.
+fn number(name: &str) -> Rc<str> {
+    format!("{name}{NUMBER}").into()
+}
+const NUMBER: char = '#';
+
 /// `name + room <= list.len`
 #[derive(Clone, Debug)]
 struct Fact {
+    /// Or `ZERO`.
     name: Rc<str>,
     /// `name` is a list too, and this is about its length.
     is_length: bool,
+    /// Or a `number`.
     list: Rc<str>,
     room: i128,
+}
+
+impl Fact {
+    fn is_of_numbers(&self) -> bool {
+        self.list.ends_with(NUMBER)
+    }
+
+    /// Does it say something about one of these numbers?
+    fn has(&self, is_one: impl Fn(&str) -> bool) -> bool {
+        !self.is_length && is_one(&self.name) || self.list.strip_suffix(NUMBER).is_some_and(is_one)
+    }
 }
 
 /// The lists that a number fits in, and the room that it leaves.
@@ -53,7 +82,7 @@ impl Facts {
     }
 
     fn add(&mut self, name: &str, is_length: bool, (list, room): (Rc<str>, i128)) {
-        if is_length && is_related(name, &list) {
+        if is_length && is_related(name, &list) || !is_length && list.strip_suffix(NUMBER) == Some(name) {
             return;
         }
 
@@ -64,11 +93,23 @@ impl Facts {
             return;
         }
 
+        let fact = Fact { name: name.into(), is_length, list, room };
+
+        // An index gains more than a `-`.
         if self.0.len() == MOST {
-            self.0.remove(0);
+            match self.0.iter().position(Fact::is_of_numbers) {
+                Some(i) => drop(self.0.remove(i)),
+                None if fact.is_of_numbers() => return,
+                None => drop(self.0.remove(0)),
+            }
         }
 
-        self.0.push(Fact { name: name.into(), is_length, list, room });
+        self.0.push(fact);
+    }
+
+    /// How many items a list has at least.
+    pub(super) fn least(&self, list: &str) -> i128 {
+        self.of(ZERO, false).iter().filter(|r| *r.0 == *list).map(|r| r.1).max().unwrap_or(0)
     }
 
     /// What holds in both.
@@ -83,10 +124,17 @@ impl Facts {
 
     /// These names get other values.
     pub(super) fn forget(&mut self, names: &HashSet<String>) {
-        self.0.retain(|f| f.is_length || !names.contains(&*f.name));
+        self.0.retain(|f| !f.has(|name| names.contains(name)));
     }
     pub(super) fn forget_name(&mut self, name: &str) {
-        self.0.retain(|f| f.is_length || *f.name != *name);
+        self.0.retain(|f| !f.has(|n| n == name));
+    }
+
+    /// The same at the start of a round. A name that something is only taken from still fits
+    /// where it did, but what fitted in it may not.
+    pub(super) fn forget_in_loop(&mut self, assigned: &HashSet<String>, raised: &HashSet<String>) {
+        self.forget(raised);
+        self.0.retain(|f| !is_number_in(&f.list, assigned));
     }
 
     /// These lists may get another length.
@@ -102,6 +150,11 @@ impl Facts {
 pub(super) fn is_related(a: &str, b: &str) -> bool {
     let (long, short) = if a.len() > b.len() { (a, b) } else { (b, a) };
     long.strip_prefix(short).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Is this the right side of a fact about one of these numbers?
+pub(super) fn is_number_in(list: &str, names: &HashSet<String>) -> bool {
+    list.strip_suffix(NUMBER).is_some_and(|name| names.contains(name))
 }
 
 /// A variable or a field of one, as `world.rows`. A borrow stands for what it
@@ -125,10 +178,27 @@ pub(super) fn changed(place: &Expr) -> Option<String> {
 }
 
 /// The Vector whose length this is. A String has as many bytes as its own one.
-fn measured(e: &Expr) -> Option<String> {
-    match &e.kind {
-        Kind::Call(name, xs) if name == "vector_len" && matches!(xs[0].ty.strip(), Ty::Vector(_)) => path(&xs[0]),
-        Kind::Call(name, xs) if name == "string_len" => Some(format!("{}.utf8", path(&xs[0])?)),
+pub(super) fn measured(e: &Expr) -> Option<String> {
+    asked(e, "len")
+}
+
+/// The Vector that this calls `len` or `is_empty` of.
+fn asked(e: &Expr, method: &str) -> Option<String> {
+    let Kind::Call(name, xs) = &e.kind else { return None };
+
+    match name.strip_suffix(method)? {
+        "vector_" if matches!(xs[0].ty.strip(), Ty::Vector(_)) => path(&xs[0]),
+        "string_" => Some(format!("{}.utf8", path(&xs[0])?)),
+        _ => None,
+    }
+}
+
+/// How many items a list has that is written right here, or is a constant one.
+pub(super) fn written(list: &Expr) -> Option<i128> {
+    match &list.kind {
+        Kind::Vector(items) => Some(items.len() as i128),
+        Kind::Std(LENT, xs) => written(&xs[0]),
+        Kind::Copy(x) | Kind::Ref(x) | Kind::Deref(x) => written(x),
         _ => None,
     }
 }
@@ -185,7 +255,15 @@ impl Prover<'_> {
     /// The lists that the number `e` fits in, for an `e` that was worked out just now.
     pub(super) fn rooms(&self, e: &Expr, st: &State) -> Rooms {
         match &e.kind {
-            Kind::Local(name) if matches!(e.ty, Ty::Int(_)) => st.facts.of(name, false),
+            Kind::Local(name) if matches!(e.ty, Ty::Int(_)) => {
+                let mut rooms = st.facts.of(name, false);
+
+                if !self.names.shared.contains(name) {
+                    rooms.push((number(name), 0));
+                }
+
+                rooms
+            }
             Kind::Copy(x) | Kind::Ref(x) | Kind::Deref(x) => self.rooms(x, st),
             Kind::Std("int.from", xs) => self.rooms(&xs[0], st),
             Kind::Std("int.min", xs) if xs.iter().all(is_plain) => xs.iter().flat_map(|x| self.rooms(x, st)).collect(),
@@ -222,6 +300,10 @@ impl Prover<'_> {
             return;
         }
 
+        if let Some((least, _)) = self.known(e, st) {
+            self.learn_least(least, &rooms, st);
+        }
+
         match &e.kind {
             Kind::Copy(x) | Kind::Ref(x) => self.fit(x, rooms, st),
             Kind::Std("int.from", xs) => self.fit(&xs[0], rooms, st),
@@ -246,6 +328,60 @@ impl Prover<'_> {
         }
     }
 
+    /// A number of at least `least` fits in these lists and numbers, so they aren't smaller.
+    pub(super) fn learn_least(&self, least: i128, rooms: &Rooms, st: &mut State) {
+        for (list, room) in rooms {
+            let Some(count) = least.checked_add(*room).filter(|count| *count > 0) else { continue };
+
+            match list.strip_suffix(NUMBER) {
+                Some(name) => {
+                    let (from, to) = st.ranges.get(name).copied().unwrap_or((count, i128::MAX));
+                    st.set(name, Some((from.max(count), to)).filter(|r| r.0 <= r.1));
+                }
+                None => st.facts.add(ZERO, false, (list.clone(), count)),
+            }
+        }
+    }
+
+    /// `list` has at least `count` items.
+    pub(super) fn learn_count(&self, list: Option<String>, count: i128, st: &mut State) {
+        if let Some(list) = list.filter(|list| !self.names.has_address(list)) {
+            self.learn_least(0, &vec![(list.into(), count)], st);
+        }
+    }
+
+    /// `test` is false here. If it is `xs.is_empty`, there is an item.
+    pub(super) fn learn_not_empty(&self, test: &Expr, st: &mut State) {
+        self.learn_count(asked(test, "is_empty"), 1, st);
+    }
+
+    /// `subject` matches `pat`, or it doesn't.
+    pub(super) fn learn_pattern(&self, subject: &Expr, pat: &Pat, is_match: bool, st: &mut State) {
+        match pat {
+            Pat::Int(n) if is_plain(subject) => {
+                let ty = Ty::clone(subject.ty.strip());
+                let number = Expr { kind: Kind::Int(n.clone()), ty, span: subject.span.clone() };
+                let kind = Kind::Compare(BinOp::Eq, Box::new(subject.clone()), Box::new(number));
+                self.learn_from(&Expr { kind, ty: Ty::Bool, span: subject.span.clone() }, is_match, st);
+            }
+            Pat::Slice { before, after, .. } if is_match => {
+                self.learn_count(path(subject), (before.len() + after.len()) as i128, st);
+            }
+            Pat::Slice { before, open: false, after, .. } => {
+                let Some(list) = path(subject) else { return };
+                let count = (before.len() + after.len()) as i128;
+                let is_any = before.iter().chain(after).all(|p| matches!(p, Pat::Wild | Pat::Bind(..)));
+
+                // It has another length, and isn't shorter.
+                if is_any && st.facts.least(&list) == count {
+                    self.learn_count(Some(list), count + 1, st);
+                }
+            }
+            Pat::Deref(_, pat) => self.learn_pattern(subject, pat, is_match, st),
+            _ => {}
+        }
+    }
+
     /// `a + more <= b`
     pub(super) fn learn_rooms(&self, a: &Expr, b: &Expr, more: i128, st: &mut State) {
         let rooms = shifted(self.rooms(b, st), more);
@@ -254,16 +390,52 @@ impl Prover<'_> {
 
     /// `let name = value`: a Vector that is made with `count` items has them.
     pub(super) fn learn_length(&self, name: &str, value: &Expr, st: &mut State) {
-        let Kind::Call(f, xs) = &value.kind else { return };
-
-        if f == "vector_filled" && !self.names.has_address(name) {
-            self.fit(&xs[0], vec![(name.into(), 0)], st);
+        match &value.kind {
+            Kind::Vector(items) => self.learn_count(Some(name.into()), items.len() as i128, st),
+            Kind::Call(f, xs) if f == "vector_filled" && !self.names.has_address(name) => {
+                self.fit(&xs[0], vec![(name.into(), 0)], st);
+            }
+            _ => {}
         }
     }
 
     pub(super) fn fits_in(&self, list: &Expr, index: &Expr, st: &State) -> bool {
-        matches!(list.ty, Ty::Vector(_))
-            && path(list).is_some_and(|list| self.rooms(index, st).iter().any(|r| *r.0 == *list && r.1 >= 1))
+        if !matches!(list.ty, Ty::Vector(_)) {
+            return false;
+        }
+
+        let place = path(list);
+        let least = written(list).or(place.as_ref().map(|list| st.facts.least(list))).unwrap_or(0);
+
+        is_plain(index) && self.known(index, st).is_some_and(|i| i.1 < least)
+            || place.is_some_and(|list| self.rooms(index, st).iter().any(|r| *r.0 == *list && r.1 >= 1))
+    }
+
+    /// What `a - b` is at least, if something shows that `a` isn't smaller. Both were worked out
+    /// just now.
+    pub(super) fn difference(&self, a: &Expr, b: &Expr, st: &State) -> Option<i128> {
+        let (place, more) = self.base(a, st).filter(|_| is_plain(a) && is_plain(b))?;
+        let rooms = self.rooms(b, st).into_iter().filter(|r| r.0 == place);
+        rooms.filter_map(|r| r.1.checked_add(more)).max().filter(|least| *least >= 0)
+    }
+
+    /// A number or a length, and `more`: `e` is at least `more` larger than it.
+    fn base(&self, e: &Expr, st: &State) -> Option<(Rc<str>, i128)> {
+        match &e.kind {
+            Kind::Local(name) if matches!(e.ty, Ty::Int(_)) => Some((number(name), 0)),
+            Kind::Copy(x) | Kind::Ref(x) | Kind::Deref(x) => self.base(x, st),
+            Kind::Std("int.from", xs) => self.base(&xs[0], st),
+            Kind::Arith(BinOp::Add, a, b, _) => {
+                let (place, more) = self.base(a, st)?;
+                Some((place, more.checked_add(self.known(b, st)?.0)?))
+            }
+            Kind::Arith(BinOp::Sub, a, b, _) => {
+                let (place, more) = self.base(a, st)?;
+                Some((place, more.checked_sub(self.known(b, st)?.1)?))
+            }
+            Kind::Call(..) => Some((measured(e)?.into(), 0)),
+            _ => None,
+        }
     }
 
     /// Leaves out the check of `list[index]`, or puts it back.

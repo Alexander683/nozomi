@@ -142,7 +142,7 @@ impl State {
     /// The same for a loop: what is known at the start of each round.
     fn forget_in_loop(&mut self, changed: &Names) {
         self.ranges.retain(|name, _| !changed.assigned.contains(name));
-        self.facts.forget(&changed.raised);
+        self.facts.forget_in_loop(&changed.assigned, &changed.raised);
         self.facts.end(&changed.lists);
     }
     fn rebind(&mut self, name: &str) {
@@ -281,8 +281,8 @@ impl<'p> Prover<'p> {
             }
             Kind::Arith(op, a, b, fits) => {
                 let (x, y) = (self.value(a, st), self.value(b, st));
-                self.note_numbers(&e.span, [(a, x), (b, y)]);
-                let found = x.zip(y).and_then(|(x, y)| arith(*op, x, y));
+                self.note_numbers(*op, &e.span, [(a, x), (b, y)], st);
+                let found = self.calculated(*op, (a, x), (b, y), st);
                 self.settle(*op, found, any, fits)
             }
             Kind::Std(name @ ("int.from" | "int.truncate_from"), xs) => {
@@ -302,15 +302,7 @@ impl<'p> Prover<'p> {
             }
             Kind::Call(..) => {
                 self.operands(e, st);
-                let Kind::Call(name, xs) = &e.kind else { unreachable!() };
-
-                let has_length = match name.as_str() {
-                    "string_len" | "map_len" => true,
-                    "vector_len" => self.takes_memory(xs[0].ty.strip()),
-                    _ => false,
-                };
-
-                has_length.then_some((0, LONGEST))
+                self.length(e, st)
             }
             Kind::And(a, b) => {
                 self.value(a, st);
@@ -350,9 +342,16 @@ impl<'p> Prover<'p> {
             Kind::Match(subject, arms) => {
                 self.value(subject, st);
                 let mut after = State { is_over: true, ..State::default() };
+                let mut changed = Names::default();
+                arms.iter_mut().filter_map(|arm| arm.guard.as_mut()).for_each(|g| changed.read(&mut g.1, false));
+                let is_same = changed.assigned.is_empty() && changed.lists.is_empty();
 
                 for arm in arms {
                     let mut inside = st.clone();
+
+                    if is_same {
+                        self.learn_pattern(subject, &arm.pat, true, &mut inside);
+                    }
 
                     if let Some((pat, guard)) = &mut arm.guard {
                         bind(pat, &mut inside);
@@ -365,6 +364,10 @@ impl<'p> Prover<'p> {
                     bind(&arm.pat, &mut inside);
                     self.value(&mut arm.body, &mut inside);
                     after.join(inside);
+
+                    if is_same && arm.guard.is_none() {
+                        self.learn_pattern(subject, &arm.pat, false, st);
+                    }
                 }
 
                 *st = after;
@@ -458,6 +461,37 @@ impl<'p> Prover<'p> {
         st.forget(&changed);
     }
 
+    /// `a op b`, if it could be any size.
+    fn calculated(
+        &self,
+        op: BinOp,
+        (a, x): (&Expr, Option<Range>),
+        (b, y): (&Expr, Option<Range>),
+        st: &State,
+    ) -> Option<Range> {
+        let (least, most) = arith(op, x?, y?)?;
+        let known = if op == BinOp::Sub { self.difference(a, b, st) } else { None };
+        Some(known.map_or((least, most), |known| (least.max(known), most.max(known))))
+    }
+
+    /// What a call of `len` can give.
+    fn length(&self, e: &Expr, st: &State) -> Option<Range> {
+        let Kind::Call(name, xs) = &e.kind else { return None };
+
+        match name.as_str() {
+            "map_len" => return Some((0, LONGEST)),
+            "vector_len" if !self.takes_memory(xs[0].ty.strip()) => return None,
+            "vector_len" | "string_len" => {}
+            _ => return None,
+        }
+
+        if let Some(count) = lengths::written(&xs[0]) {
+            return Some((count, count));
+        }
+
+        Some((lengths::measured(e).map_or(0, |list| st.facts.least(&list)).min(LONGEST), LONGEST))
+    }
+
     /// `fits` becomes true if `op` needs no check. What it gives then.
     fn settle(&self, op: BinOp, found: Option<Range>, any: Option<Range>, fits: &mut bool) -> Option<Range> {
         let is_whole = found.zip(any).is_some_and(|(found, any)| within(found, any));
@@ -521,11 +555,11 @@ impl<'p> Prover<'p> {
             Stmt::Update(place, op, value, span, fits) => {
                 let by = self.value(value, st);
                 let before = self.value(place, st);
-                self.note_numbers(span, [(place, before), (value, by)]);
+                self.note_numbers(*op, span, [(place, before), (value, by)], st);
                 let rooms = before
                     .zip(by)
                     .map(|(a, b)| lengths::rooms_after(*op, (self.rooms(place, st), a), (self.rooms(value, st), b)));
-                let found = before.zip(by).and_then(|(a, b)| arith(*op, a, b));
+                let found = self.calculated(*op, (place, before), (value, by), st);
                 let found = self.settle(*op, found, range_of(&place.ty), fits);
                 end_lists(place, st);
 
@@ -625,6 +659,7 @@ impl<'p> Prover<'p> {
 
     fn for_loop(&mut self, pat: &mut Pat, iter: &mut Iter, body: &mut Expr, st: &mut State) {
         let mut rooms = lengths::Rooms::new();
+        let mut filled = lengths::Rooms::new();
         let (item, times) = match iter {
             Iter::Range(a, b, inclusive) => self.numbers(a, b, *inclusive, &mut rooms, st),
             Iter::Items(x) => match range_backwards(x) {
@@ -633,6 +668,8 @@ impl<'p> Prover<'p> {
                     self.value(x, st);
                     // The steps of a chain aren't in the memory.
                     let is_stored = !matches!(x.kind, Kind::Std(..) | Kind::Each(..));
+                    let list = matches!(x.ty.strip(), Ty::Vector(_)).then(|| lengths::path(x)).flatten();
+                    filled.extend(list.filter(|list| !self.names.has_address(list)).map(|list| (list.into(), 1)));
                     (None, (is_stored && self.takes_memory(x.ty.strip())).then_some(LONGEST))
                 }
             },
@@ -645,14 +682,24 @@ impl<'p> Prover<'p> {
         let mut changed = Names::default();
         changed.read(body, false);
         // They were found before the first round.
-        rooms.retain(|(list, _)| !changed.lists.iter().any(|c| lengths::is_related(c, list)));
+        let ends = |list: &str| {
+            changed.lists.iter().any(|c| lengths::is_related(c, list)) || lengths::is_number_in(list, &changed.assigned)
+        };
+        rooms.retain(|(list, _)| !ends(list));
+        filled.retain(|(list, _)| !ends(list));
         self.repeat(st, changed, times, &mut |p, st| {
             let done = st.clone();
             bind(pat, st);
+            // There is a round, so there is an item.
+            p.learn_least(0, &filled, st);
 
             if let Pat::Bind(name, Ty::Int(_), _) = pat {
                 p.set(name, item, st);
                 p.set_rooms(name, rooms.clone(), st);
+            }
+
+            if let Some((first, _)) = item {
+                p.learn_least(first, &rooms, st);
             }
 
             p.value(body, st);
@@ -735,6 +782,7 @@ impl<'p> Prover<'p> {
         match &test.kind {
             Kind::Bool(b) => st.is_over |= *b != is_true,
             Kind::Not(x) => self.learn_from(x, !is_true, st),
+            Kind::Call(..) if !is_true => self.learn_not_empty(test, st),
             Kind::And(a, b) if is_true => {
                 self.learn_from(a, true, st);
                 self.learn_from(b, true, st);
@@ -752,6 +800,9 @@ impl<'p> Prover<'p> {
                     (Gt, true) | (Le, false) => Gt,
                     (Ge, true) | (Lt, false) => Ge,
                     (Eq, true) | (Ne, false) => Eq,
+                    // `xs.len != 0`
+                    _ if rb == (ra.0, ra.0) => Gt,
+                    _ if ra == (rb.0, rb.0) => Lt,
                     _ => return,
                 };
 
@@ -826,8 +877,7 @@ impl<'p> Prover<'p> {
                 self.settle(*op, found, Some(any), &mut false)
             }
             Kind::Std("int.from", xs) => self.known(&xs[0], st),
-            Kind::Call(name, _) if name == "string_len" || name == "map_len" => Some((0, LONGEST)),
-            Kind::Call(name, xs) if name == "vector_len" && self.takes_memory(xs[0].ty.strip()) => Some((0, LONGEST)),
+            Kind::Call(..) => self.length(e, st),
             _ => None,
         };
 

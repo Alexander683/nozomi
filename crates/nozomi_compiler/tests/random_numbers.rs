@@ -1,6 +1,6 @@
 //! Random functions that count with small numbers: a built program must stop
 //! where the interpreter stops, and print the same. `ranges.rs` leaves out the
-//! overflow checks it can prove, and a debug build says when one was needed.
+//! overflow and index checks it can prove, and a debug build says when one was needed.
 //!
 //! Set `NOZOMI_NUMBERS_SEED` for other functions, `NOZOMI_NUMBERS` for more of
 //! them, and `NOZOMI_NUMBERS_SHOW` to print them.
@@ -212,7 +212,72 @@ impl Writer<'_> {
         self.indent -= 1;
     }
 
+    /// `a - b` where a test compared them, unless something changes one of them first.
+    fn difference(&mut self, depth: usize) {
+        let (a, b) = (self.rng.pick(&self.names).clone(), self.rng.pick(&self.names).clone());
+        let (name, less) = (self.fresh("x"), self.rng.below(2));
+        let (test, word) = *self.rng.pick(&[(">=", "if"), (">", "if"), (">", "if"), (">=", "while"), ("!=", "if")]);
+        self.line(&format!("{word} {a} {test} {b} {}", if word == "if" { "then" } else { "" }).trim_end().to_string());
+        // A `continue` would run the `while` for ever, since it ends with its last line.
+        let outside = std::mem::take(&mut self.in_loop);
+        self.block(depth, |w| {
+            w.line(&format!("let {name} = {a} - {b} - {less}"));
+            w.names.push(name);
+            let result = w.result();
+            w.line(&if word == "if" { "()".to_string() } else { format!("return {result}") });
+        });
+        self.in_loop = outside;
+    }
+
+    /// `row[2]` where a test looked at its length, unless something changes it first.
+    fn item(&mut self, depth: usize) {
+        let (name, at) = (self.fresh("x"), self.rng.below(3));
+        let count = at + usize::from(self.rng.below(6) > 0);
+
+        match self.rng.below(5) {
+            0 => self.line(&format!("if row.len > {} then", count.max(1) - 1)),
+            1 => self.line(&format!("if row.len >= {count} then")),
+            2 => self.line(&format!("if !(row.len < {count} || row.is_empty) then")),
+            3 => self.line(&format!("for _ in {}..row.len", count.max(1) - 1)),
+            _ => {
+                self.line("match row with");
+                self.line(&format!("  | [{}..] ->", "_, ".repeat(count.max(1))));
+            }
+        }
+
+        let is_match = self.text.ends_with("->\n");
+        self.indent += usize::from(is_match);
+        self.block(depth, |w| {
+            w.line(&format!("let {name} = row[{at}]"));
+            w.names.push(name);
+            w.statement(0);
+        });
+
+        if is_match {
+            self.line("| _ -> ()");
+        }
+
+        self.indent -= usize::from(is_match);
+    }
+
+    fn change_row(&mut self) {
+        let value = self.number(0);
+
+        match self.rng.below(4) {
+            0 => self.line("_ = row.pop"),
+            1 => self.line("row.truncate 1"),
+            _ => self.line(&format!("row.push {value}")),
+        }
+    }
+
     fn statement(&mut self, depth: usize) {
+        match self.rng.below(12) {
+            0 if depth > 0 => return self.difference(depth - 1),
+            1 if depth > 0 => return self.item(depth - 1),
+            2 => return self.change_row(),
+            _ => {}
+        }
+
         let kind = self.rng.below(if depth == 0 { 9 } else { 18 });
 
         match kind {
@@ -293,6 +358,7 @@ impl Writer<'_> {
         let start = self.literal();
         self.line("let mut v = a");
         self.line(&format!("let mut w: {of} = {start}"));
+        self.line(&format!("let mut row: Vector<{of}> = [1, 2, 3]"));
         self.indent = 0;
         self.block(2, |w| {
             w.called_at_once(1, "last");

@@ -118,6 +118,9 @@ Here `while left > 1` instead of `while left != 1` removes the first one. The se
 a loop that goes on while `low < high`, and `high` only gets smaller there. So a single
 `if high < cards.len` before the loop removes all four checks of `cards` in it.
 
+- A test for `i < xs.len` removes the check of `xs[i]`, `xs.len > 0` or `!xs.is_empty` that of
+  `xs[0]`, and `a >= b` that of `a - b`. So does a `match` or a loop that shows the same. It
+  counts until something changes the list or one of the numbers.
 - Without a function, `nozomi why file.nz` shows how many checks each one keeps. In a project
   it needs no file either.
 - A method is `Order.total`, or only `total`.

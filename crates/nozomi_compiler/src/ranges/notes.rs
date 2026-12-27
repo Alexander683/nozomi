@@ -8,6 +8,8 @@ use crate::ast::Span;
 pub struct Notes {
     /// The two numbers of a `+`, `-` or `*`, by where that is.
     pub numbers: HashMap<Span, [Number; 2]>,
+    /// Each `a - b` that a test for `a >= b` before it would prove.
+    pub comparable: HashSet<Span>,
     /// The indices, by where they are.
     pub indices: HashMap<Span, Index>,
 }
@@ -33,12 +35,25 @@ pub enum Index {
 }
 
 impl Prover<'_> {
-    pub(super) fn note_numbers(&mut self, at: &Span, numbers: [(&Expr, Option<Range>); 2]) {
+    pub(super) fn note_numbers(&mut self, op: BinOp, at: &Span, numbers: [(&Expr, Option<Range>); 2], st: &State) {
+        if self.notes.is_none() {
+            return;
+        }
+
+        let [(a, _), (b, y)] = numbers;
+        let mut tested = st.clone();
+        self.learn_rooms(b, a, 0, &mut tested);
+        let is_larger = self.known(a, &tested).zip(y).is_some_and(|(x, y)| x.0 >= y.1);
+        let is_comparable = op == BinOp::Sub && (is_larger || self.difference(a, b, &tested).is_some());
         let Some(notes) = &mut self.notes else { return };
         let shared = &self.names.shared;
         let is_shared = |e: &Expr| lengths::path(e).is_some_and(|p| shared.contains(p.split('.').next().unwrap_or("")));
         let numbers = numbers.map(|(e, range)| Number { range, is_shared: is_shared(e) });
         notes.numbers.insert(at.clone(), numbers);
+
+        if is_comparable {
+            notes.comparable.insert(at.clone());
+        }
     }
 
     pub(super) fn note_index(&mut self, list: &Expr, index: &Expr, st: &State) {
@@ -47,6 +62,10 @@ impl Prover<'_> {
         }
 
         let why = match lengths::path(list) {
+            None if lengths::written(list).is_some_and(|n| self.would_fit(index, (0, n - 1), list, st)) => {
+                Index::Untested
+            }
+            None if lengths::written(list).is_some() => Index::UnknownIndex,
             None => Index::UnknownList,
             Some(path) if self.names.has_address(&path) => Index::Address,
             Some(path) => {
@@ -63,5 +82,12 @@ impl Prover<'_> {
         if let Some(notes) = &mut self.notes {
             notes.indices.insert(index.span.clone(), why);
         }
+    }
+
+    /// Would the index be inside, if the program had tested that it is in this range?
+    fn would_fit(&self, index: &Expr, range: Range, list: &Expr, st: &State) -> bool {
+        let mut tested = st.clone();
+        self.limit(index, range, &mut tested);
+        self.fits_in(list, index, &tested)
     }
 }

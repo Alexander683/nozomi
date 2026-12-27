@@ -2,7 +2,6 @@
 
 use super::{text, walk, Found, Node};
 use crate::ast::{BinOp, Span};
-use crate::constants::LENT;
 use crate::core::{Expr, Function, Kind, Program, Stmt, Ty};
 use crate::link::Sources;
 use crate::ranges::{arith, range_of, within, Index, Notes, Number, Range};
@@ -66,7 +65,7 @@ impl Finder<'_> {
             // The library looks for an item in a Pool.
             Kind::Index(list, _) if self.program.index_places.contains_key(&list.ty) => {}
             Kind::Index(list, index) if !matches!(index.kind, Kind::Std("index.inside", _)) => {
-                self.add("[]", &index.span, &e.span, Some(("index", self.index(list, index))));
+                self.add("[]", &index.span, &e.span, Some(("index", self.index(list, index, &e.span))));
             }
             // `LETTERS[i]` with a `const` takes an item out of a new list.
             Kind::Std("vector.remove", xs) if e.span == xs[1].span => {
@@ -135,12 +134,19 @@ impl Finder<'_> {
 
         // Below 0.
         if op == BinOp::Sub && all.0 == 0 {
-            let help = if can_limit(a, x) && by.1 <= from.1 && by.1 < all.1 && is_enough((by.1, from.1), by) {
+            let is_comparable = self.notes.comparable.contains(at);
+            let compared = || removes(format!("{} >= {}", self.text(&a.span), self.text(&b.span)));
+
+            let help = if is_comparable && literal(a).or(literal(b)).is_none() {
+                compared()
+            } else if can_limit(a, x) && by.1 <= from.1 && by.1 < all.1 && is_enough((by.1, from.1), by) {
                 removes(format!("{} >= {}", self.text(&a.span), by.1))
             } else if can_limit(b, y) && from.0 > 0 && is_enough(from, (by.0, from.0)) {
                 removes(format!("{} <= {}", self.text(&b.span), from.0))
-            } else if variable(a).is_some() && variable(b).is_some() {
-                ", and Nozomi doesn't follow how two variables compare".into()
+            } else if is_comparable {
+                compared()
+            } else if let Some((e, _)) = [(a, x), (b, y)].iter().find(|(_, n)| n.is_shared) {
+                format!(", and {} can change through a `&mut` or in a closure", self.shown(e, at))
             } else {
                 ", and Nozomi only follows the limits of variables".into()
             };
@@ -197,18 +203,21 @@ impl Finder<'_> {
         })
     }
 
-    fn index(&self, list: &Expr, index: &Expr) -> String {
-        let (name, i) = (self.text(&list.span), self.text(&index.span));
+    fn index(&self, list: &Expr, index: &Expr, at: &Span) -> String {
+        // The items of a constant are written somewhere else, and its name is right before the `[`.
+        let is_here = at.contains(&list.span.start);
+        let name = if is_here { list.span.clone() } else { at.start..index.span.start.saturating_sub(1).max(at.start) };
+        let (name, i) = (self.text(&name), self.text(&index.span));
         let shared = "can change through a `&mut` or in a closure";
 
         match self.notes.indices.get(&index.span) {
-            _ if literal(index).is_some() => "an index that is a plain number is always checked".into(),
+            Some(Index::Untested) if literal(index).is_some() => {
+                let test = format!("a test for `{name}.len > {i}` before it removes the check");
+                format!("nothing shows that `{name}.len` is more than {i}: {test}")
+            }
             Some(Index::Untested) => {
                 let test = format!("a test for `{i} < {name}.len` before it removes the check");
                 format!("nothing shows that the index is less than `{name}.len`: {test}")
-            }
-            Some(Index::UnknownList) if is_constant(list) => {
-                "Nozomi doesn't compare an index with the length of a constant list".into()
             }
             Some(Index::UnknownList) => {
                 format!("Nozomi only knows how long a variable or a field is, so `{name}` needs a name of its own")
@@ -292,11 +301,6 @@ fn is_behind_a_borrow(e: &Expr) -> bool {
         Kind::Copy(x) => is_behind_a_borrow(x),
         _ => false,
     }
-}
-
-/// Is it a list that is in the program itself?
-fn is_constant(list: &Expr) -> bool {
-    matches!(&list.kind, Kind::Deref(x) if matches!(x.kind, Kind::Std(LENT, _)))
 }
 
 fn literal(e: &Expr) -> Option<i128> {
