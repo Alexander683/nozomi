@@ -5,7 +5,7 @@
 
 use nz::*;
 use std::fmt::Debug;
-use std::panic::{catch_unwind, set_hook, take_hook, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook};
 
 /// The two files of the runtime, with the little that they use of the rest.
 #[macro_use]
@@ -78,6 +78,11 @@ mod nz {
     float_lanes!(f32 f64);
     ints_from!(i8 i16 i32 i64 u8 u16 u32 u64, (i8 i16 i32 i64 u8 u16 u32 u64));
     floats_from!(f32 f64, (i8 i16 i32 i64 u8 u16 u32 u64 f32 f64));
+
+    /// Is the part of a register that the lanes don't need still 0?
+    pub fn is_rest_zero<T: Fills<N>, const N: usize>(x: Lanes<T, N>) -> bool {
+        x.0.as_ref()[N..].iter().all(|x| x.flag() == 0)
+    }
 }
 
 /// The bits of a number, where one NaN is as good as another.
@@ -135,6 +140,7 @@ same! {
 fn items<T: Fills<N> + Same, const N: usize>(x: Lanes<T, N>) -> [T; N] {
     let mut out = [T::ALL[0]; N];
     lanes_store(x, &mut out, 0, "");
+    assert!(is_rest_zero(x), "more than {out:?}");
     out
 }
 fn flags<const N: usize>(x: Flags<N>) -> [bool; N]
