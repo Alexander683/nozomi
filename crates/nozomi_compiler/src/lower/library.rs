@@ -271,6 +271,7 @@ impl<'a> Lowerer<'a> {
                     (Ty::Char, "is_whitespace") => "char.is_whitespace",
                     (Ty::Char, "is_uppercase") => "char.is_uppercase",
                     (Ty::Char, "is_lowercase") => "char.is_lowercase",
+                    (Ty::Char, "is_punctuation") => "char.is_punctuation",
                     (Ty::Char, "to_digit") => "char.to_digit",
                     (Ty::Char, "lower") => "char.lower",
                     (Ty::Char, "upper") => "char.upper",

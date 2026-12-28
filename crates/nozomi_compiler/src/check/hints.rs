@@ -43,6 +43,7 @@ fn known_as(name: &str) -> &'static [&'static str] {
         "is_space" | "isspace" | "is_ascii_whitespace" => &["is_whitespace"],
         "is_upper" | "is_upper_case" | "is_ascii_uppercase" => &["is_uppercase"],
         "is_lower" | "is_lower_case" | "is_ascii_lowercase" => &["is_lowercase"],
+        "is_punct" | "ispunct" | "is_ascii_punctuation" => &["is_punctuation"],
         "is_nil" => &["is_none"],
         "is_present" => &["is_some"],
         "delete" | "erase" => &["remove"],

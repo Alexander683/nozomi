@@ -21,6 +21,9 @@ impl char
   val is_uppercase : self -> bool
   /// Is it in lower case?
   val is_lowercase : self -> bool
+  /// Is it one of the 32 ASCII punctuation characters, such as `!`, `,` or `~`?
+  /// Other Unicode punctuation returns `false`.
+  val is_punctuation : self -> bool
   /// The value of a digit from 0 to 9, and `None` for any other character.
   val to_digit : self -> u32?
   /// The same character in lower case.

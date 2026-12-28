@@ -1,0 +1,16 @@
+let main () =
+  print "#{'!'.is_punctuation} #{'a'.is_punctuation}"
+
+  let mut punct = String.new
+  let mut count: usize = 0
+  let limit: u8 = 128
+  for code in 0..limit
+    let c = char.from code
+    if c.is_punctuation then
+      punct.push c
+      count += 1
+
+  print "#{count} #{punct}"
+
+  let non_ascii = ['é', '—', '…', '¡', '。', '€', '🎉']
+  print "#{non_ascii.any .is_punctuation}"
