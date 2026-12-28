@@ -59,6 +59,9 @@ impl String
   val trim_start : &self -> &String
   /// The text without the spaces and line breaks at the end.
   val trim_end : &self -> &String
+  /// The text without the characters at both ends that pass a test:
+  /// `"**bold**".trim_where (fun c -> c == '*')`.
+  val trim_where : &self -> (char -> bool) -> &String
   /// What comes after this start, or `None` if it starts in another way.
   val strip_prefix : &self -> &String -> &String?
   /// What comes before this end, or `None` if it ends in another way.

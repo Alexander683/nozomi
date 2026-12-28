@@ -26,6 +26,29 @@ impl String
     parts.push (self.get (start..self.len)).unwrap
     parts
 
+  let trim_where &self (is_drop: char -> bool) : &String =
+    // How many bytes a character takes.
+    let width (c: char) : usize =
+      if c < '\u{80}' then 1 else if c < '\u{800}' then 2 else if c < '\u{10000}' then 3 else 4
+
+    let mut start: usize = 0
+    let mut end: usize = 0
+    let mut at: usize = 0
+    let mut found = false
+
+    for c in self.chars
+      let next = at + width c
+
+      if !(is_drop c) then
+        if !found then
+          start = at
+          found = true
+        end = next
+
+      at = next
+
+    if found then (self.get (start..end)).unwrap else (self.get (0..0)).unwrap
+
   let strip_prefix &self (prefix: &String) : &String? =
     if self.starts_with prefix then self.get (prefix.len..self.len) else None
 
