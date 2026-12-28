@@ -880,7 +880,7 @@ const BUILT_IN: &str =
     fold any all join zip sort_by sort_with swap split_off \
     extend take skip read write drop_in_place add copy_from as_const is_null spawn spawn_isolated load store \
     fetch_add fetch_sub keys values contains_key abs pow mul_add sqrt floor ceil round ieee_eq total_cmp is_digit \
-    is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase to_digit is_some is_none unwrap expect \
+    is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase is_punctuation to_digit is_some is_none unwrap expect \
     unwrap_or unwrap_or_else is_ok is_err map_err new default from filled with_capacity from_utf8 cores scope \
     read_line read_all write_bytes null_mut null from_mut from_ref truncate_from try_from MAX MIN INFINITY PI get_mut \
     sin cos tan asin acos atan atan2 exp ln log2 log10 is_nan is_infinite is_finite count_ones leading_zeros trailing_zeros \
@@ -1001,7 +1001,8 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("float", "total_cmp") => "N -> N -> i32",
         (
             "char",
-            "is_digit" | "is_alphabetic" | "is_alphanumeric" | "is_whitespace" | "is_uppercase" | "is_lowercase",
+            "is_digit" | "is_alphabetic" | "is_alphanumeric" | "is_whitespace" | "is_uppercase" | "is_lowercase"
+            | "is_punctuation",
         ) => "char -> bool",
         ("char", "to_digit") => "char -> u32?",
         ("char", "lower" | "upper") => "char -> char",

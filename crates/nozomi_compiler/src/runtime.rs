@@ -1123,6 +1123,7 @@ pub fn char_is_alphanumeric(c: char) -> bool { c.is_alphanumeric() }
 pub fn char_is_whitespace(c: char) -> bool { c.is_whitespace() }
 pub fn char_is_uppercase(c: char) -> bool { c.is_uppercase() }
 pub fn char_is_lowercase(c: char) -> bool { c.is_lowercase() }
+pub fn char_is_punctuation(c: char) -> bool { c.is_ascii_punctuation() }
 pub fn char_to_digit(c: char) -> Option<u32> { c.to_digit(10) }
 pub fn char_lower(c: char) -> char { only(c.to_lowercase()).unwrap_or(c) }
 pub fn char_upper(c: char) -> char { only(c.to_uppercase()).unwrap_or(c) }

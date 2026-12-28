@@ -28,7 +28,7 @@ pub const STAND_INS: &[&str] = &[
     "String: len is_empty lower upper trim trim_start trim_end lines words chars bytes parse clone share push_str push clear contains starts_with ends_with split replace repeat find get",
     "Vector: len is_empty pop first last clone share sum count max min reverse reversed sort enumerate push get contains insert remove swap split_off map filter fold any all find join zip sort_by sort_with extend take skip",
     "Map: len is_empty keys values clone get get_mut insert remove contains_key",
-    "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max mul_add total_cmp; char: is_digit is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase to_digit lower upper",
+    "integers: abs pow min max; floats: sqrt abs floor ceil round ieee_eq min max mul_add total_cmp; char: is_digit is_alphabetic is_alphanumeric is_whitespace is_uppercase is_lowercase is_punctuation to_digit lower upper",
     "Option: is_some is_none unwrap expect unwrap_or unwrap_or_else map; Result: is_ok is_err unwrap expect unwrap_or map map_err",
     "Vector.new Vector.from Vector.filled Map.new String.new String.from String.with_capacity, <int>.from <int>.try_from f64.from, <int>.MAX <int>.MIN f64.PI",
     "Io.read_line Io.read_all Io.write_bytes",
@@ -653,6 +653,7 @@ const ZERO_ARG: &[&str] = &[
     "char.is_whitespace",
     "char.is_uppercase",
     "char.is_lowercase",
+    "char.is_punctuation",
     "char.to_digit",
     "char.lower",
     "char.upper",
@@ -1635,6 +1636,7 @@ pub fn call<'a>(
         | "char.is_whitespace"
         | "char.is_uppercase"
         | "char.is_lowercase"
+        | "char.is_punctuation"
         | "char.to_digit"
         | "char.lower"
         | "char.upper" => {
@@ -1646,6 +1648,7 @@ pub fn call<'a>(
                 "char.is_whitespace" => Value::Bool(c.is_whitespace()),
                 "char.is_uppercase" => Value::Bool(c.is_uppercase()),
                 "char.is_lowercase" => Value::Bool(c.is_lowercase()),
+                "char.is_punctuation" => Value::Bool(c.is_ascii_punctuation()),
                 "char.to_digit" => Value::option(c.to_digit(10).map(|d| Value::Int(d as i64))),
                 "char.lower" => Value::Char(only(c.to_lowercase()).unwrap_or(c)),
                 _ => Value::Char(only(c.to_uppercase()).unwrap_or(c)),
