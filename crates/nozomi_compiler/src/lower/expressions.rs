@@ -196,6 +196,10 @@ impl<'a> Lowerer<'a> {
                             _ => None,
                         };
 
+                        if let Some(w @ Ty::RefMut(_)) = &w {
+                            return self.put(x, w, Inside::Tuple);
+                        }
+
                         let y = self.expr(x, w.as_ref());
 
                         match w {
@@ -223,7 +227,7 @@ impl<'a> Lowerer<'a> {
                     },
                 };
 
-                let xs = items.iter().map(|i| self.tail(i, &elem)).collect();
+                let xs = items.iter().map(|i| self.put(i, &elem, Inside::List)).collect();
                 ex(Kind::Vector(xs), vector(elem), span)
             }
             ExprKind::Struct { name, fields } => {
@@ -243,7 +247,7 @@ impl<'a> Lowerer<'a> {
 
                 for (f, fe) in fields {
                     let Some(fd) = def.fields.iter().find(|d| d.name == *f) else { continue };
-                    let x = self.tail(fe, &fd.ty);
+                    let x = self.put(fe, &fd.ty, Inside::Field(&ty, def.name.as_str(), f));
                     out.push((f.clone(), x));
                 }
 
@@ -290,7 +294,7 @@ impl<'a> Lowerer<'a> {
 
                 for (f, fe) in fields {
                     let Some(fd) = def.as_ref().and_then(|d| d.fields.iter().find(|d| d.name == *f)) else { continue };
-                    let x = self.tail(fe, &fd.ty);
+                    let x = self.put(fe, &fd.ty, Inside::Field(&ty, "", f));
                     out.push((f.clone(), x));
                 }
 
