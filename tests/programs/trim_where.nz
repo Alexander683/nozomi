@@ -1,0 +1,24 @@
+let main () =
+  print ("**bold**".trim_where fun c -> c == '*')
+  print "[#{"**a*b**".trim_where (_ == '*')}]"
+
+  // Empty, nothing trimmed, and everything trimmed.
+  print "[#{"".trim_where (_ == '*')}]"
+  print "[#{"plain".trim_where (_ == '*')}]"
+  print "[#{"***".trim_where (_ == '*')}]"
+  print "[#{"*".trim_where (_ == '*')}]"
+
+  // Multi-byte characters at the ends and in the middle.
+  print "[#{"éé🎉bold🎉é".trim_where (fun c -> c == 'é' || c == '🎉')}]"
+  print "[#{"🎉é€😀🎉".trim_where (_ == '🎉')}]"
+  print "[#{"é€🎉".trim_where (_ > 'z')}]"
+  print "[#{"--é--".trim_where (_ == '-')}]"
+
+  // Same result as `trim` for whitespace.
+  for text in ["", "   ", " \t\nhello \r\n", "  a  b  ", "  é 🎉  "]
+    assert text.trim_where .is_whitespace == text.trim
+
+  // Borrowed from the original text.
+  let text = "123hello456"
+  let word = text.trim_where .is_digit
+  print "#{word} #{word.len}"
