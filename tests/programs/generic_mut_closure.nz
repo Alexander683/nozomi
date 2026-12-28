@@ -1,0 +1,16 @@
+struct Counter
+  n: u32
+
+impl Counter
+  let next &mut self : u32 =
+    self.n += 1
+    self.n
+
+let twice<T> (counter: &mut Counter) (f: &mut Counter -> T) =
+  let first = f counter
+  (first, f counter)
+
+let main () =
+  let mut counter = Counter { n: 0 }
+  print "#{twice &mut counter fun c -> c.next:?}"
+  print "#{twice &mut counter (fun c -> "n=#{c.next}"):?}"
