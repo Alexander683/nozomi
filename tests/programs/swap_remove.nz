@@ -1,0 +1,13 @@
+let main () =
+  let mut names: Vector<String> = ["ada", "bob", "cy", "dee"]
+  let middle = names.swap_remove 1
+  print "#{middle} #{names:?}"
+
+  let first = names.swap_remove 0
+  print "#{first} #{names:?}"
+
+  let last = names.swap_remove 1
+  print "#{last} #{names:?}"
+
+  let only = names.swap_remove 0
+  print "#{only} #{names:?}"
