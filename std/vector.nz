@@ -4,6 +4,11 @@
 //! gets borrows of the items: `T` is a `&Task` in `tasks.sorted`.
 
 impl Vector<T>
+  let swap_remove &mut self (index: usize) : T =
+    let last = if self.is_empty then 0 else self.len - 1
+    self.swap index last
+    self.pop.unwrap
+
   let clear &mut self =
     self.truncate 0
 

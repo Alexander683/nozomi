@@ -49,6 +49,8 @@ impl Vector<T>
   val insert : &mut self -> usize -> T -> ()
   /// Takes out the item at a place, and moves those behind it forward by one.
   val remove : &mut self -> usize -> T
+  /// Takes out the item at a place, and puts the last item there instead.
+  val swap_remove : &mut self -> usize -> T
   /// Lets the items at two places change places.
   val swap : &mut self -> usize -> usize -> ()
   /// Moves all items of another Vector to the end of this one. `xs.extend ys.iter` leaves
