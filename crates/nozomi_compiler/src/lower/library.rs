@@ -72,7 +72,7 @@ impl<'a> Lowerer<'a> {
                     "lower" | "upper" | "parse" => "r",
                     "push_str" => "mr",
                     "push" => "mc",
-                    "clear" => "m",
+                    "pop" | "clear" => "m",
                     "contains" | "starts_with" | "ends_with" | "split" | "find" => "rr",
                     "replace" => "rrr",
                     "repeat" => "rn",
@@ -424,11 +424,11 @@ impl<'a> Lowerer<'a> {
                 let v = self.borrow(recv);
                 return self.core_vector("capacity", vec![v], ty, span);
             }
-            "forget_items" | "append_own" | "fill_next" => {
+            "forget_items" | "shorten" | "append_own" | "fill_next" => {
                 let mut xs = vec![self.borrow_mut(recv)];
 
                 match name {
-                    "append_own" => xs.push(self.arg_as(&a(0), &usize_)),
+                    "shorten" | "append_own" => xs.push(self.arg_as(&a(0), &usize_)),
                     "fill_next" => xs.push(self.arg_as(&a(0), &t)),
                     _ => {}
                 }

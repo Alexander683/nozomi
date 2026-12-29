@@ -787,6 +787,7 @@ impl<'a> Checker<'a> {
             "append_own" => "Vector<T> -> usize -> ()",
             "fill_next" => "Vector<T> -> T -> ()",
             "forget_items" => "Vector<T> -> ()",
+            "shorten" => "Vector<T> -> usize -> ()",
             _ => return None,
         })
     }
@@ -971,6 +972,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("String", "parse") => "String -> Result<N, String>",
         ("String", "push_str") => "String -> String -> ()",
         ("String", "push") => "String -> char -> ()",
+        ("String", "pop") => "String -> char?",
         ("String", "clear") => "String -> ()",
         ("String", "contains" | "starts_with" | "ends_with") => "String -> String -> bool",
         ("String", "split") => "String -> String -> Vector<&String>",

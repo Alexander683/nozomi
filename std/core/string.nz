@@ -19,6 +19,13 @@ impl String
 
   let clear &mut self = self.utf8.forget_items
 
+  let pop &mut self : char? =
+    return None if self.is_empty
+    let start = self.start_of_last self.len
+    let c = self.char_at start
+    self.utf8.shorten start
+    Some c
+
   let push_str &mut self (text: &Self) = self.push_part text 0 text.len
 
   let push &mut self (c: char) =
