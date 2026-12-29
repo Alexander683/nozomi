@@ -681,6 +681,7 @@ const ZERO_ARG: &[&str] = &[
     "list.clone",
     "list.share",
     "list.sum",
+    "list.product",
     "list.count",
     "list.max",
     "list.min",
@@ -748,6 +749,7 @@ const ZERO_ARG: &[&str] = &[
     "range.collect",
     "range.iter",
     "range.sum",
+    "range.product",
     "range.enumerate",
     "range.reversed",
     "range.count",
@@ -1496,16 +1498,18 @@ pub fn call<'a>(
             Steps::add(Steps::of(&r, span)?, step, || a(0), span)
         }
         "list.reversed" | "range.reversed" => Steps::of(&r, span)?.reversed(it),
-        "list.sum" | "range.sum" => {
+        "list.sum" | "range.sum" | "list.product" | "range.product" => {
             let items = Steps::of(&r, span)?;
+            let is_product = name.ends_with(".product");
+            let op = if is_product { BinOp::Mul } else { BinOp::Add };
 
             let mut acc = match it.int_ops.contains_key(span) {
-                true => Value::Int(0),
-                false => Value::float(0.0, it.singles.contains(span)),
+                true => Value::Int(i64::from(is_product)),
+                false => Value::float(if is_product { 1.0 } else { 0.0 }, it.singles.contains(span)),
             };
 
             while let Some(x) = items.next(it)? {
-                acc = binop(it, BinOp::Add, acc, x, span)?;
+                acc = binop(it, op, acc, x, span)?;
             }
 
             Ok(acc)

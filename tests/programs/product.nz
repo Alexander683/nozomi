@@ -1,0 +1,34 @@
+/// Multiplying all items of a Vector, range, or chain together.
+let main () =
+  let nums: Vector<i64> = [2, 3, 4]
+  let even_neg: Vector<i64> = [-2, 3, -4]
+  let odd_neg: Vector<i64> = [-2, 3, 4]
+  print nums.product
+  print even_neg.product
+  print odd_neg.product
+
+  let start: u64 = 1
+  let end: u64 = 21
+  print (start..end).product
+
+  let floats: Vector<f64> = [1.5, 2.0, 3.0]
+  let singles: Vector<f32> = [0.5, 4.0]
+  print floats.product
+  print singles.product
+
+  // Empty inputs give the multiplicative identity, 1.
+  let no_ints: Vector<i64> = []
+  let no_floats: Vector<f64> = []
+  let no_singles: Vector<f32> = []
+  let five: i64 = 5
+  print no_ints.product
+  print no_floats.product
+  print no_singles.product
+  print (five..five).product
+
+  // Works at the end of lazy chains.
+  let one: i64 = 1
+  let ten: i64 = 10
+  let small: Vector<i64> = [1, 2, 3]
+  print ((one..ten).filter (fun x -> x % 2 == 1) |> .product)
+  print (small.map (_ + 1) |> .product)

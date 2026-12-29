@@ -3419,6 +3419,7 @@ impl{args} nz::Show for {name}{args} {{
                         | "range.len"
                         | "items.sum"
                         | "items.sum_fits"
+                        | "items.product"
                         | "items.max"
                         | "items.min"
                         | "int.clamp"

@@ -352,7 +352,7 @@ impl<'a> Checker<'a> {
 
             // What the interpreter needs to know about numbers.
             match (name, &ret) {
-                ("abs" | "pow" | "sum", _) => self.int_ops.push((span.clone(), (*ret).clone())),
+                ("abs" | "pow" | "sum" | "product", _) => self.int_ops.push((span.clone(), (*ret).clone())),
                 _ if matches!(key, "int" | "uint") => self.int_ops.push((span.clone(), rt.clone())),
                 ("parse" | "parse_base", t) => {
                     if let Ty::Con(_, parts) = &**t {
@@ -368,8 +368,8 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
 
-            if name == "sum" {
-                self.require_kind(&ret, Kind::Num, span, "`sum`");
+            if matches!(name, "sum" | "product") {
+                self.require_kind(&ret, Kind::Num, span, &format!("`{name}`"));
             }
 
             if let ("sort_by", Some(FnParam { ty: Ty::Fn(_, by), .. })) = (name, params.get(1)) {
@@ -922,7 +922,7 @@ const SEARCHES: &[&str] = &[
 /// Every name that `builtin_method` or `builtin_static` knows, without those of
 /// `Intrinsics`, which only the library uses.
 const BUILT_IN: &str = "len is_empty lower upper trim trim_start trim_end clone share lines words chars bytes parse parse_base push_str push clear \
-    contains starts_with ends_with split replace repeat find find_from get count pop first last iter collect sum max min \
+    contains starts_with ends_with split replace repeat find find_from get count pop first last iter collect sum product max min \
     reverse reversed sort enumerate insert remove map filter filter_map flat_map take_while skip_while chunks windows \
     fold any all join zip sort_by sort_with swap split_off \
     extend take skip read write drop_in_place add copy_from as_const is_null spawn spawn_isolated load store \
@@ -989,7 +989,7 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("Vector", "is_empty") => "Vector<T> -> bool",
         ("Vector", "pop" | "first" | "last" | "last_mut") => "Vector<T> -> T?",
         ("Vector", "clone" | "share" | "iter" | "collect" | "reversed") => "Vector<T> -> Vector<T>",
-        ("Vector", "sum") => "Vector<T> -> T",
+        ("Vector", "sum" | "product") => "Vector<T> -> T",
         ("Vector", "max" | "min") => "Vector<T> -> T?",
         ("Vector", "reverse" | "sort") => "Vector<T> -> ()",
         ("Vector", "enumerate") => "Vector<T> -> Vector<(usize, T)>",
