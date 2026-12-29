@@ -1,3 +1,16 @@
+let is_absolute (path: &String) : bool = path.starts_with "/"
+
+let components (path: &String) : Vector<&String> =
+  let mut parts: Vector<&String> = []
+  if path.starts_with "/" then parts.push (path.get (0..1)).unwrap
+
+  for part in path.split "/"
+    continue if part.is_empty
+    continue if part == "." && !parts.is_empty
+    parts.push part
+
+  parts
+
 let join base path =
   if path.starts_with "/" || base.is_empty then
     path.clone
