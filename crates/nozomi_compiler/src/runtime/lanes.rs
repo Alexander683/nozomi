@@ -370,6 +370,7 @@ macro_rules! float_lanes { ($($t:ident)*) => { $(
         #[inline(always)] fn rem(self, o: Self, _: &str) -> Self { per_lane(|i| self.at(i) % o.at(i)) }
         #[inline(always)] fn neg(self, _: &str) -> Self { by_register(&self, &lanes_all(-0.0), registers::xor) }
         #[inline(always)] fn zero() -> Self { Lanes(<$t as Fills<N>>::NONE) }
+        #[inline(always)] fn one() -> Self { lanes_all(1.0) }
     }
     impl<const N: usize> Abs for Lanes<$t, N> where $t: Fills<N> {
         #[inline(always)] fn abs(self, _: &str) -> Self {
@@ -414,6 +415,7 @@ macro_rules! int_lanes { ($t:ident, |$a:ident, $b:ident, $r:ident| $add:expr, $s
         fn rem(self, _: Self, _: &str) -> Self { unreachable!("the checker refuses it") }
         #[inline(always)] fn neg(self, at: &str) -> Self { Num::sub(Self::zero(), self, at) }
         #[inline(always)] fn zero() -> Self { Lanes(<$t as Fills<N>>::NONE) }
+        #[inline(always)] fn one() -> Self { lanes_all(1) }
     }
     impl<const N: usize> Abs for Lanes<$t, N> where $t: Fills<N> {
         #[inline(always)] fn abs(self, at: &str) -> Self {
