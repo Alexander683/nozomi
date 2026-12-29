@@ -33,6 +33,7 @@ mod nz {
         fn rem(self, o: Self, at: &str) -> Self;
         fn neg(self, at: &str) -> Self;
         fn zero() -> Self;
+        fn one() -> Self;
     }
     macro_rules! whole { ($($t:ident)*) => { $( impl Num for $t {
         fn add(self, o: Self, _: &str) -> Self { self.checked_add(o).unwrap() }
@@ -42,6 +43,7 @@ mod nz {
         fn rem(self, o: Self, _: &str) -> Self { self.checked_rem(o).unwrap() }
         fn neg(self, _: &str) -> Self { unreachable!() }
         fn zero() -> Self { 0 as $t }
+        fn one() -> Self { 1 as $t }
     } )* } }
     whole!(i8 i16 i32 i64 u8 u16 u32 u64);
     macro_rules! float { ($($t:ident)*) => { $( impl Num for $t {
@@ -52,6 +54,7 @@ mod nz {
         fn rem(self, o: Self, _: &str) -> Self { self % o }
         fn neg(self, _: &str) -> Self { unreachable!() }
         fn zero() -> Self { 0 as $t }
+        fn one() -> Self { 1 as $t }
     } )* } }
     float!(f32 f64);
 
