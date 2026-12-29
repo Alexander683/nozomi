@@ -10,9 +10,13 @@ let main () =
   let mut first = Order.new 1
   let second = Order { id: 2, state: .Open }
   first.close
-  let state: Order.State = .Open
+  let state = Order.State.Open
   match state with
     | .Open -> print "open"
     | .Closed -> print "closed"
+  let closed = Order.State.Closed
+  match closed with
+    | Order.State.Open -> print "open"
+    | Order.State.Closed -> print "closed"
   for order in Order.both first second
     print "#{label order} #{order.is_open} #{Order.LIMIT}"

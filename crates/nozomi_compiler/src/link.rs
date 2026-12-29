@@ -1705,14 +1705,6 @@ impl Linker {
         self.uses_std.insert((self.at, m));
         Some(m)
     }
-    /// A library module named like its one type stands for the type: `Set`.
-    fn std_target(&self, m: usize, name: &str) -> Target {
-        match self.modules[m].declared.get(name) {
-            Some(item) => Target::Item(self.modules[m].full(name), *item),
-            None => Target::Module(m),
-        }
-    }
-
     /// The type `Order` of the module `Order`: `Order.new` is the type's, unless
     /// the module has a `new` too.
     fn main_type(&self, m: usize) -> Option<Target> {
@@ -1857,7 +1849,7 @@ impl Linker {
     fn from_library(&mut self, name: &str, span: &Span) -> Option<Target> {
         if STD.iter().any(|s| s.0 == name && s.1) {
             let m = self.std(name)?;
-            return Some(self.std_target(m, name));
+            return Some(Target::Module(m));
         }
 
         let (_, module) = STD_NAMES.iter().find(|n| n.0 == name)?;
@@ -1931,7 +1923,7 @@ impl Linker {
             Place::Library => {
                 STD.iter().find(|s| s.0 == name)?;
                 let m = self.std(name)?;
-                Some(self.std_target(m, name))
+                Some(Target::Module(m))
             }
             Place::Module(m) => {
                 let is_shown = self.modules[*m].interface.as_ref().is_some_and(|l| l.shown.contains_key(name));
@@ -2247,7 +2239,7 @@ impl Linker {
                 if path.len() > 3 {
                     self.inside(m, last)?
                 } else {
-                    self.std_target(m, last)
+                    Target::Module(m)
                 }
             }
             "Nozomi" if path.len() == 2 && is_built_in(last) => {
@@ -2265,7 +2257,7 @@ impl Linker {
                 };
 
                 match path.len() {
-                    2 => self.std_target(m, last),
+                    2 => Target::Module(m),
                     _ => match self.inside(m, last) {
                         Some(t) if path.len() == 3 => {
                             self.visible(m, last, span);
@@ -2525,7 +2517,10 @@ impl Linker {
         let own = module.declared.iter().map(|(name, item)| (name, module.full(name), *item));
         let used = self.uses.iter().filter_map(|(name, target)| match target {
             Target::Item(full, item) => Some((name, full.clone(), *item)),
-            Target::Module(_) => None,
+            Target::Module(m) => match self.main_type(*m) {
+                Some(Target::Item(full, item)) => Some((name, full, item)),
+                _ => None,
+            },
         });
         let types = own.chain(used).filter(|(.., item)| matches!(item, Item::Struct | Item::Type));
         // A Rust type can be imported under more than one name.
