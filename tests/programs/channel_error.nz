@@ -1,0 +1,16 @@
+/// A library module named like its type still exposes the other items in it.
+let describe (why: Channel.Error) =
+  match why with
+    | Channel.Error.Closed -> "closed"
+    | Channel.Error.Stopped .Cancelled -> "cancelled"
+    | Channel.Error.Stopped .TimedOut -> "timed out"
+
+let main () =
+  let why = Channel.Error.Closed
+  match why with
+    | .Closed -> print "closed"
+    | _ -> print "something else"
+  print (describe (Channel.Error.Stopped .Cancelled))
+  print (describe (Channel.Error.Stopped .TimedOut))
+  let ch: Channel<i64> = Channel.new 1
+  print ch.is_empty
