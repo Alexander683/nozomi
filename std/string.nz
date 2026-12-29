@@ -5,21 +5,31 @@ impl String
     let at = try self.find separator
     Some (try self.get (0..at), try self.get ((at + separator.len)..self.len))
 
+  let rfind &self (text: &String) : usize? =
+    return Some self.len if text.is_empty
+    return None if text.len > self.len
+    let (hay, needle) = (self.bytes, text.bytes)
+    let (first, last) = (needle[0], text.len - 1)
+    let last_byte = needle[last]
+    let mut at = self.len - text.len
+
+    while true
+      if hay[at] == first && hay[at + last] == last_byte then
+        let mut i: usize = 1
+
+        while i < last && hay[at + i] == needle[i]
+          i += 1
+
+        return Some at if i >= last
+
+      break if at == 0
+      at -= 1
+
+    None
+
   let rsplit_once &self (separator: &String) : (&String, &String)? =
-    if separator.is_empty then Some (self, (self.get (0..0)).unwrap) else
-      let first = separator.bytes[0]
-      // How many bytes the first character of the separator takes.
-      let step = if first < 0x80 then 1 else if first < 0xe0 then 2 else if first < 0xf0 then 3 else 4
-      let mut at = try self.find separator
-      let mut from = at + step
-
-      while true
-        let Some tail = self.get (from..self.len) else break
-        let Some next = tail.find separator else break
-        at = from + next
-        from = at + step
-
-      Some (try self.get (0..at), try self.get ((at + separator.len)..self.len))
+    let at = try self.rfind separator
+    Some (try self.get (0..at), try self.get ((at + separator.len)..self.len))
 
   let split_where &self (is_cut: char -> bool) : Vector<&String> =
     // How many bytes a character takes.

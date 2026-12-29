@@ -1,0 +1,20 @@
+let main () =
+  let name = "photos.2026.tar.gz"
+  let dot = '.'
+  let grin = '😀'
+  print "#{name.rfind ".":?}"
+  print "#{name.rfind dot:?}"
+  print "#{name.rfind "tar":?}"
+  print "#{name.rfind "zip":?}"
+  print "#{"aaa".rfind "aa":?}"
+  print "#{"ababa".rfind "aba":?}"
+  print "#{"éé".rfind "é":?}"
+  print "#{"a😀b😀c".rfind "😀":?}"
+  print "#{"a😀b😀c".rfind grin:?}"
+  print "#{"abc".rfind "":?}"
+  print "#{"".rfind "":?}"
+  print "#{"".rfind "a":?}"
+  print "#{"a".rfind "ab":?}"
+  print "#{"abc".rfind "abc":?}"
+  let Some (before, after) = name.rsplit_once "." else return ()
+  print "#{before} | #{after}"

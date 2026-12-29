@@ -1,6 +1,6 @@
 /// Text, as UTF-8. Lengths and places count bytes: `"é".len` is 2.
 ///
-/// `contains`, `starts_with`, `ends_with`, `find`, `find_from`, `split`, `split_once`,
+/// `contains`, `starts_with`, `ends_with`, `find`, `find_from`, `rfind`, `split`, `split_once`,
 /// `rsplit_once`, `strip_prefix` and `strip_suffix` also look for a `char`:
 /// `vowels.contains c`. A written one is a text, as in `text.split ","`.
 ///
@@ -38,6 +38,8 @@ impl String
   val find : &self -> &String -> usize?
   /// The first place from this one on: `text.find_from (at + 1) ","` finds the next comma.
   val find_from : &self -> usize -> &String -> usize?
+  /// The place where the other text is for the last time.
+  val rfind : &self -> &String -> usize?
   /// A part of it: `text.get (0..3)`. `None` if it ends before that, or if the part
   /// would cut a character.
   val get : &self -> Range<usize> -> &String?
