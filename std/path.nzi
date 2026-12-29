@@ -1,6 +1,11 @@
 /// The parts of a path, which is a `String`. They are borrowed from it: to keep one
 /// for longer, add `.clone`. Only `canonicalize` looks at the disk.
 
+/// `Path.is_absolute "/etc/hosts"` is `true`.
+val is_absolute : &String -> bool
+/// The parts of the path, without `.` or doubled `/`, keeping `..` and a leading `/` or `.`:
+/// `Path.components "/home//mia/./notes"` is `["/", "home", "mia", "notes"]`.
+val components : &String -> Vector<&String>
 /// `Path.join "src" "main.nz"` is `src/main.nz`. A second path that starts with
 /// `/` is given as it is: it doesn't need the first one.
 ///
