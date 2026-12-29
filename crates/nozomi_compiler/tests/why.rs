@@ -35,6 +35,7 @@ const CHECKS: &[(&str, &str)] = &[
     ("nz::WholeLanes::shr(", ">>"),
     ("nz::add_all(", "sum"),
     ("nz::items_sum(", "sum"),
+    ("nz::items_product(", "product"),
     ("nz::int_pow(", "pow"),
     ("nz::int_abs(", "abs"),
     ("nz::vector_part(", "[..]"),

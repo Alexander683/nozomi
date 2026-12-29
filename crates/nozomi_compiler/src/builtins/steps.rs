@@ -36,6 +36,7 @@ pub fn takes_steps(name: &str) -> bool {
             | "position"
             | "partition"
             | "sum"
+            | "product"
             | "max"
             | "min"
             | "max_by"

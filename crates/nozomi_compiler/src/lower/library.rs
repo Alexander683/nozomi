@@ -546,6 +546,7 @@ impl<'a> Lowerer<'a> {
             }
             "len" | "count" => std("items.count", vec![items], ty),
             "sum" => std("items.sum", vec![items], elem.strip().clone()),
+            "product" => std("items.product", vec![items], elem.strip().clone()),
             "max" | "min" => std(if name == "max" { "items.max" } else { "items.min" }, vec![items], option(elem)),
             "first" => std("items.first", vec![items], option(elem)),
             // The parts of a text can only be found from its start.

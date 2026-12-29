@@ -89,6 +89,8 @@ let ends (xs: &Vector<i64>) =
   print "#{xs.map a |> .fold 0 (fun sum n -> b (sum + n))}"
   title "sum"
   print "#{xs.map a |> .sum}"
+  title "product"
+  print "#{xs.map a |> .product}"
   title "max"
   print "#{xs.map a |> .max:?}"
   title "min"

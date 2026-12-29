@@ -108,6 +108,8 @@ impl Vector<T>
   val fold<A> : &self -> A -> (A -> &T -> A) -> A
   /// All items added up, or 0 if there are none.
   val sum : &self -> T
+  /// All items multiplied together, or 1 if there are none.
+  val product : &self -> T
   /// The largest item.
   val max : &self -> &T?
   /// The smallest item.

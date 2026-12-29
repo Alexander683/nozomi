@@ -61,6 +61,7 @@ pub trait Num: Copy {
     fn rem(self, o: Self, at: &str) -> Self;
     fn neg(self, at: &str) -> Self;
     fn zero() -> Self;
+    fn one() -> Self;
 }
 pub trait Int: Num + Ord {
     fn wrap_add(self, o: Self, at: &str) -> Self;
@@ -144,6 +145,7 @@ macro_rules! ints { ($($t:ident)*) => { $(
             match self.checked_neg() { Some(x) => x, None => overflow("-", stringify!($t), at) }
         }
         #[inline(always)] fn zero() -> Self { 0 }
+        #[inline(always)] fn one() -> Self { 1 }
     }
     impl Fits for $t {
         #[inline(always)] fn add(self, o: Self, at: &str) -> Self { fits!(self, checked_add, unchecked_add, o, at) }
@@ -228,6 +230,7 @@ macro_rules! floats { ($($t:ident)*) => { $(
         #[inline(always)] fn rem(self, o: Self, _: &str) -> Self { self % o }
         #[inline(always)] fn neg(self, _: &str) -> Self { -self }
         #[inline(always)] fn zero() -> Self { 0.0 }
+        #[inline(always)] fn one() -> Self { 1.0 }
     }
     impl Show for $t {
         fn debug(&self, out: &mut String) {
@@ -1516,6 +1519,7 @@ pub fn items_count_bytes<T: Copy>(items: std::slice::Iter<T>, mut test: impl FnM
     parts.map(|part| part.iter().map(|x| test(*x) as u8).sum::<u8>() as usize).sum()
 }
 pub fn items_sum<T: Num>(it: impl Iterator<Item = T>, at: &str) -> T { it.fold(T::zero(), |a, x| a.add(x, at)) }
+pub fn items_product<T: Num>(it: impl Iterator<Item = T>, at: &str) -> T { it.fold(T::one(), |a, x| a.mul(x, at)) }
 /// `sum += item(x)` for each of the items, for an `item` that only reads and never stops the
 /// program, see `ranges/sums.rs`. The size of what it gives is at most `most`.
 ///

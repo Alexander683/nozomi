@@ -263,6 +263,9 @@ fn of_library(name: &str, xs: &[Expr]) -> Option<(&'static str, &'static str, &'
         "sum.add_all" => ("sum", "overflow", "this sum is checked once for each block of numbers, not for each one"),
         _ if is_float => return None,
         "items.sum" => ("sum", "overflow", "nothing limits this sum, so each number is added with a check"),
+        "items.product" => {
+            ("product", "overflow", "nothing limits this product, so each number is multiplied with a check")
+        }
         "lanes.sum" => ("sum", "overflow", "this sum is always checked"),
         "int.pow" => ("pow", "overflow", "`pow` is always checked"),
         "int.abs" | "lanes.abs" => {

@@ -1,0 +1,4 @@
+/// Multiplying items traps on overflow, just like `*`.
+let main () =
+  let xs: Vector<i8> = [10, 20]
+  print xs.product
