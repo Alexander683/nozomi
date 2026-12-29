@@ -911,6 +911,7 @@ const SEARCHES: &[&str] = &[
     "ends_with",
     "find",
     "find_from",
+    "rfind",
     "split",
     "split_once",
     "rsplit_once",
