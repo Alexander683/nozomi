@@ -163,6 +163,11 @@ impl<T: Copy> Vector<T>
   let forget_items &mut self =
     self.count = 0
 
+  /// Keeps only the first `count` items; `Copy` items need no destructor.
+  let shorten &mut self (count: usize) =
+    Intrinsics.debug_check (count <= self.count)
+    self.count = count
+
 impl<T: Eq> Vector<T>
   let contains &self (item: &T) =
     for i in 0..self.count

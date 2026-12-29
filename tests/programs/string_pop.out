@@ -1,0 +1,11 @@
+None ||
+Some 'é' || None
+Some '😀' |aé€|
+Some '€' |aé|
+Some 'é' |a|
+Some 'a' ||
+None ||
+Some '😀' |hé€|
+Some '€' |hé|
+Some 'é' |h|
+hi

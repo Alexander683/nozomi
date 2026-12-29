@@ -1,0 +1,26 @@
+let main () =
+  let mut empty = ""
+  print "#{empty.pop:?} |#{empty}|"
+
+  let mut accented = "é"
+  print "#{accented.pop:?} |#{accented}| #{accented.pop:?}"
+
+  let mut literal = "aé€😀"
+  print "#{literal.pop:?} |#{literal}|"
+  print "#{literal.pop:?} |#{literal}|"
+  print "#{literal.pop:?} |#{literal}|"
+  print "#{literal.pop:?} |#{literal}|"
+  print "#{literal.pop:?} |#{literal}|"
+
+  let mut grown = "h"
+  grown.push 'é'
+  grown.push '€'
+  grown.push '😀'
+  print "#{grown.pop:?} |#{grown}|"
+  print "#{grown.pop:?} |#{grown}|"
+  print "#{grown.pop:?} |#{grown}|"
+
+  let mut edited = "hé"
+  _ = edited.pop
+  edited.push 'i'
+  print edited

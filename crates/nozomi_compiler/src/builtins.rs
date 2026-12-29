@@ -624,6 +624,7 @@ const ZERO_ARG: &[&str] = &[
     "str.is_empty",
     "str.lower",
     "str.upper",
+    "str.pop",
     "str.clear",
     "str.trim",
     "str.trim_start",
@@ -1126,6 +1127,10 @@ pub fn call<'a>(
             }
 
             Ok(Value::Unit)
+        }
+        "str.pop" => {
+            let Value::Str(rs) = &r else { return err(span, "expected a String") };
+            Ok(Value::option(rs.borrow_mut().pop().map(Value::Char)))
         }
         "str.clear" => {
             if let Value::Str(rs) = &r {
