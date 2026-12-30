@@ -355,8 +355,7 @@ fn a_method_of_another_language_gives_a_hint() {
         "leave out `.to_vector`",
         "write `match x with`, and an arm such as `| Some n when n > 3 -> …`",
         "write `x.map f |> .unwrap_or false`",
-        "too large a number stops the program: calculate with `i128.from x`, and `i64.try_from` says if it fits",
-        "write `x.max y - y`, which is 0 where `y` is the larger one",
+        "`checked_add`, `checked_sub` and `checked_mul` give an Option, which is `None` if the number doesn't fit",
         "did you mean `partition`?",
     ];
     assert_eq!(hints, expected, "{err}");

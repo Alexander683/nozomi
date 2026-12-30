@@ -37,6 +37,19 @@ impl Integer
   /// end is above the upper one, the program stops.
   val clamp : self -> Self -> Self -> Self
 
+  /// Adds another number, or `None` if the result doesn't fit.
+  val checked_add : self -> Self -> Self?
+  /// Subtracts another number, or `None` if the result doesn't fit.
+  val checked_sub : self -> Self -> Self?
+  /// Multiplies by another number, or `None` if the result doesn't fit.
+  val checked_mul : self -> Self -> Self?
+  /// Adds another number, stopping at `MAX` or `MIN` instead of overflowing.
+  val saturating_add : self -> Self -> Self
+  /// Subtracts another number, stopping at `MIN` or `MAX` instead of overflowing.
+  val saturating_sub : self -> Self -> Self
+  /// Multiplies by another number, stopping at `MAX` or `MIN` instead of overflowing.
+  val saturating_mul : self -> Self -> Self
+
   /// How many lots of the other number it takes to reach this one, rounded up:
   /// `101u32.div_ceil 10` is 11, for pages of 10 lines. Of `u8` to `u64` and
   /// `usize` alone, for now. Dividing by zero stops the program.

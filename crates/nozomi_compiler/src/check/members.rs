@@ -1043,7 +1043,8 @@ const BUILT_IN: &str = "len is_empty lower upper trim trim_start trim_end clone 
     unwrap_or unwrap_or_else is_ok is_err map_err new default from filled with_capacity from_utf8 cores scope \
     read_line read_all write_bytes null_mut null from_mut from_ref truncate_from try_from MAX MIN INFINITY PI get_mut last_mut \
     sin cos tan asin acos atan atan2 exp ln log2 log10 is_nan is_infinite is_finite count_ones leading_zeros trailing_zeros \
-    rotate_left rotate_right div_ceil is_power_of_two next_power_of_two to_le_bytes to_be_bytes from_le_bytes from_be_bytes";
+    rotate_left rotate_right div_ceil is_power_of_two next_power_of_two to_le_bytes to_be_bytes from_le_bytes from_be_bytes \
+    checked_add checked_sub checked_mul saturating_add saturating_sub saturating_mul";
 
 /// The names and signatures of what a built-in type has: its methods, or what
 /// comes after its own name.
@@ -1157,6 +1158,8 @@ pub(super) fn builtin_method(key: &str, name: &str) -> Option<&'static str> {
         ("int" | "uint", "pow") => "N -> u32 -> N",
         ("int" | "uint", "min" | "max") => "N -> N -> N",
         ("int" | "uint", "clamp") => "N -> N -> N -> N",
+        ("int" | "uint", "checked_add" | "checked_sub" | "checked_mul") => "N -> N -> N?",
+        ("int" | "uint", "saturating_add" | "saturating_sub" | "saturating_mul") => "N -> N -> N",
         ("int" | "uint", "count_ones" | "leading_zeros" | "trailing_zeros") => "N -> u32",
         ("int" | "uint", "rotate_left" | "rotate_right") => "N -> u32 -> N",
         ("int" | "uint", "to_le_bytes" | "to_be_bytes") => "N -> Vector<u8>",
