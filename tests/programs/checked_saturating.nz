@@ -1,0 +1,43 @@
+let main () =
+  // Small unsigned (u8)
+  let a: u8 = 250
+  print "#{a.checked_add 5:?}"
+  print "#{a.checked_add 6:?}"
+  print (a.saturating_add 10)
+  let zero_u8: u8 = 0
+  print "#{zero_u8.checked_sub 1:?}"
+  print (zero_u8.saturating_sub 1)
+  let c: u8 = 20
+  print "#{c.checked_mul 12:?}"
+  print "#{c.checked_mul 13:?}"
+  print (c.saturating_mul 13)
+
+  // Signed (i8)
+  let hi: i8 = 120
+  let lo: i8 = -128
+  print "#{hi.checked_add 7:?}"
+  print "#{hi.checked_add 8:?}"
+  print (hi.saturating_add 20)
+  print "#{lo.checked_sub 1:?}"
+  print (lo.saturating_sub 1)
+  print "#{lo.checked_mul (-1):?}"
+  print (lo.saturating_mul (-1))
+  let neg: i8 = -50
+  print "#{neg.checked_mul 3:?}"
+  print (neg.saturating_mul 3)
+
+  // Large unsigned (u128) and signed (i128)
+  print "#{u128.MAX.checked_add 1:?}"
+  print (u128.MAX.saturating_add 1 == u128.MAX)
+  print "#{u128.MIN.checked_sub 1:?}"
+  print (u128.MIN.saturating_sub 1)
+  print "#{(u128.MAX / 2).checked_mul 2:?}"
+  print "#{u128.MAX.checked_mul 2:?}"
+  print (u128.MAX.saturating_mul 2 == u128.MAX)
+
+  print "#{i128.MAX.checked_add 1:?}"
+  print (i128.MAX.saturating_add 1 == i128.MAX)
+  print "#{i128.MIN.checked_sub 1:?}"
+  print (i128.MIN.saturating_sub 1 == i128.MIN)
+  print "#{i128.MIN.checked_mul (-1):?}"
+  print (i128.MIN.saturating_mul (-1) == i128.MAX)

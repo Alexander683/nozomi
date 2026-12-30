@@ -131,10 +131,9 @@ fn instead(kind: &str, name: &str) -> Option<String> {
         ("Option", "filter") => "write `match x with`, and an arm such as `| Some n when n > 3 -> …`",
         ("Option", "is_some_and") => "write `x.map f |> .unwrap_or false`",
         ("Option", "if_present") => "write `if let Some v = x then …`",
-        ("int" | "uint", "checked_add" | "checked_sub" | "checked_mul" | "overflowing_add" | "overflowing_mul") => {
-            "too large a number stops the program: calculate with `i128.from x`, and `i64.try_from` says if it fits"
+        ("int" | "uint", "overflowing_add" | "overflowing_sub" | "overflowing_mul") => {
+            "`checked_add`, `checked_sub` and `checked_mul` give an Option, which is `None` if the number doesn't fit"
         }
-        ("uint", "saturating_sub") => "write `x.max y - y`, which is 0 where `y` is the larger one",
         ("int" | "uint", "is_even" | "even") => "write `x % 2 == 0`",
         ("int" | "uint", "is_odd" | "odd") => "write `x % 2 != 0`",
         (

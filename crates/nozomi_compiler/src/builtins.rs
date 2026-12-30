@@ -1013,6 +1013,12 @@ const WITH_ARGS: &[&str] = &[
     "int.min",
     "int.max",
     "int.clamp",
+    "int.checked_add",
+    "int.checked_sub",
+    "int.checked_mul",
+    "int.saturating_add",
+    "int.saturating_sub",
+    "int.saturating_mul",
     "int.div_ceil",
     "int.rotate_left",
     "int.rotate_right",
@@ -1878,6 +1884,23 @@ pub fn call<'a>(
             whole.map(Value::whole).ok_or(()).or_else(|_| {
                 let s = if size == 1 { "" } else { "s" };
                 err(span, format!("`{n}` needs {size} byte{s}, found {}", bytes.len()))
+            })
+        }
+        "int.checked_add" | "int.checked_sub" | "int.checked_mul" | "int.saturating_add" | "int.saturating_sub"
+        | "int.saturating_mul" => {
+            let (l, r) = (as_whole(&r, span)?, as_whole(&a(0)?, span)?);
+            let ty = it.int_ops.get(span).map_or_else(|| some_int_type(&[l, r]), |t| t.name);
+            by_int_type!(ty, T => {
+                let (x, y) = (l.bits() as T, r.bits() as T);
+                let opt = |n: Option<T>| n.map_or_else(Value::none, |v| Value::some(Value::whole(Whole::from(v))));
+                Ok(match name {
+                    "int.checked_add" => opt(x.checked_add(y)),
+                    "int.checked_sub" => opt(x.checked_sub(y)),
+                    "int.checked_mul" => opt(x.checked_mul(y)),
+                    "int.saturating_add" => Value::whole(Whole::from(x.saturating_add(y))),
+                    "int.saturating_sub" => Value::whole(Whole::from(x.saturating_sub(y))),
+                    _ => Value::whole(Whole::from(x.saturating_mul(y))),
+                })
             })
         }
         "int.min" => Ok(Value::whole(as_whole(&r, span)?.min(as_whole(&a(0)?, span)?))),

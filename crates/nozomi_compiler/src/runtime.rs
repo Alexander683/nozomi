@@ -67,6 +67,12 @@ pub trait Int: Num + Ord {
     fn wrap_add(self, o: Self, at: &str) -> Self;
     fn wrap_sub(self, o: Self, at: &str) -> Self;
     fn wrap_mul(self, o: Self, at: &str) -> Self;
+    fn chk_add(self, o: Self) -> Option<Self>;
+    fn chk_sub(self, o: Self) -> Option<Self>;
+    fn chk_mul(self, o: Self) -> Option<Self>;
+    fn sat_add(self, o: Self) -> Self;
+    fn sat_sub(self, o: Self) -> Self;
+    fn sat_mul(self, o: Self) -> Self;
     fn shl(self, o: Self, at: &str) -> Self;
     fn wrap_shl(self, o: Self, at: &str) -> Self;
     fn shr(self, o: Self, at: &str) -> Self;
@@ -156,6 +162,12 @@ macro_rules! ints { ($($t:ident)*) => { $(
         #[inline(always)] fn wrap_add(self, o: Self, _: &str) -> Self { self.wrapping_add(o) }
         #[inline(always)] fn wrap_sub(self, o: Self, _: &str) -> Self { self.wrapping_sub(o) }
         #[inline(always)] fn wrap_mul(self, o: Self, _: &str) -> Self { self.wrapping_mul(o) }
+        #[inline(always)] fn chk_add(self, o: Self) -> Option<Self> { self.checked_add(o) }
+        #[inline(always)] fn chk_sub(self, o: Self) -> Option<Self> { self.checked_sub(o) }
+        #[inline(always)] fn chk_mul(self, o: Self) -> Option<Self> { self.checked_mul(o) }
+        #[inline(always)] fn sat_add(self, o: Self) -> Self { self.saturating_add(o) }
+        #[inline(always)] fn sat_sub(self, o: Self) -> Self { self.saturating_sub(o) }
+        #[inline(always)] fn sat_mul(self, o: Self) -> Self { self.saturating_mul(o) }
         #[inline(always)] fn shl(self, o: Self, at: &str) -> Self {
             // A bit shifted out is an overflow.
             let r = u32::try_from(o).ok().and_then(|n| self.checked_shl(n).filter(|r| r >> n == self));
@@ -354,6 +366,12 @@ pub fn char_try_from(x: impl Number) -> Result<char, String> {
 }
 pub fn int_abs<T: Int>(x: T, at: &str) -> T { x.abs(at) }
 pub fn int_pow<T: Int>(x: T, e: u32, at: &str) -> T { x.pow(e, at) }
+#[inline(always)] pub fn int_checked_add<T: Int>(x: T, o: T) -> Option<T> { x.chk_add(o) }
+#[inline(always)] pub fn int_checked_sub<T: Int>(x: T, o: T) -> Option<T> { x.chk_sub(o) }
+#[inline(always)] pub fn int_checked_mul<T: Int>(x: T, o: T) -> Option<T> { x.chk_mul(o) }
+#[inline(always)] pub fn int_saturating_add<T: Int>(x: T, o: T) -> T { x.sat_add(o) }
+#[inline(always)] pub fn int_saturating_sub<T: Int>(x: T, o: T) -> T { x.sat_sub(o) }
+#[inline(always)] pub fn int_saturating_mul<T: Int>(x: T, o: T) -> T { x.sat_mul(o) }
 pub fn int_count_ones<T: Int>(x: T) -> u32 { x.ones() }
 pub fn int_div_ceil<T: Int>(x: T, o: T, at: &str) -> T { x.div_ceil(o, at) }
 pub fn int_is_power_of_two<T: Int>(x: T) -> bool { x.is_power_of_two() }
