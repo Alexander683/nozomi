@@ -5,10 +5,100 @@
 use crate::ast::*;
 use crate::check::{impl_args, refs_expr, refs_fn, refs_stmt, INTS};
 use crate::eval::type_last_name;
+use crate::rust_crates::Crates;
 use nozomi_syntax::table::{HashSet, New};
 
 const ONLY_BUILT: &[&str] =
     &["from_mut", "from_ref", "hash", "eight_bytes", "part_of", "trailing_zeros", "c_start", "c_start_mut", "c_list"];
+
+/// Can `nozomi run` interpret this program without `nozomi build`?
+pub fn can_interpret(file: &File, crates: &Crates) -> bool {
+    !crates.is_used()
+        && crates.libraries.crates.is_empty()
+        && !must_build(file)
+        && !uses_tasks(file)
+        && !uses_parallel_or_await(file)
+}
+
+fn uses_parallel_or_await(file: &File) -> bool {
+    let is_library = |span: &Span| file.library.iter().any(|r| r.contains(&span.start));
+    file.items.iter().filter(|item| !is_library(&crate::link::stmt_span(item))).any(stmt_has_par_or_await)
+}
+
+fn stmt_has_par_or_await(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::For { par, iter, body, .. } => *par || expr_has_par_or_await(iter) || expr_has_par_or_await(body),
+        Stmt::Let { value, else_, .. } => {
+            expr_has_par_or_await(value) || else_.as_ref().is_some_and(expr_has_par_or_await)
+        }
+        Stmt::Fns { fns, .. } => fns.iter().any(|f| f.is_async || expr_has_par_or_await(&f.body)),
+        Stmt::Impl(d) => d.items.iter().any(stmt_has_par_or_await),
+        Stmt::Trait(d) => d.items.iter().any(stmt_has_par_or_await),
+        Stmt::Const { value, .. } => expr_has_par_or_await(value),
+        Stmt::Assign { target, value, .. } => expr_has_par_or_await(target) || expr_has_par_or_await(value),
+        Stmt::While { cond, body, .. } => expr_has_par_or_await(cond) || expr_has_par_or_await(body),
+        Stmt::Return { value, guard, .. } => {
+            value.as_ref().is_some_and(expr_has_par_or_await) || guard.as_ref().is_some_and(expr_has_par_or_await)
+        }
+        Stmt::Fail { value, guard, .. } => {
+            expr_has_par_or_await(value) || guard.as_ref().is_some_and(expr_has_par_or_await)
+        }
+        Stmt::Continue { guard, .. } | Stmt::Break { guard, .. } => guard.as_ref().is_some_and(expr_has_par_or_await),
+        Stmt::Expr(e) => expr_has_par_or_await(e),
+        _ => false,
+    }
+}
+
+fn expr_has_par_or_await(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Await(_) => true,
+        ExprKind::Field(a, m) => m.starts_with("par_sort") || expr_has_par_or_await(a),
+        ExprKind::Call(f, args) => expr_has_par_or_await(f) || args.iter().any(|a| expr_has_par_or_await(&a.value)),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_has_par_or_await(a) || expr_has_par_or_await(b),
+        ExprKind::Range { start, end, .. } => expr_has_par_or_await(start) || expr_has_par_or_await(end),
+        ExprKind::Unary(_, a) | ExprKind::Dyn(a) | ExprKind::Move(a) | ExprKind::Unsafe(a) => expr_has_par_or_await(a),
+        ExprKind::Ref { expr, .. } => expr_has_par_or_await(expr),
+        ExprKind::Try { expr, label } => {
+            expr_has_par_or_await(expr)
+                || match label {
+                    Some(TryLabel::Context(c)) => expr_has_par_or_await(c),
+                    Some(TryLabel::Variant { payload: Some(p), .. }) => expr_has_par_or_await(p),
+                    _ => false,
+                }
+        }
+        ExprKind::Tuple(items) | ExprKind::Array(items) => items.iter().any(expr_has_par_or_await),
+        ExprKind::Struct { fields, .. } => fields.iter().any(|(_, v)| expr_has_par_or_await(v)),
+        ExprKind::RecordUpdate { base, fields } => {
+            expr_has_par_or_await(base) || fields.iter().any(|(_, v)| expr_has_par_or_await(v))
+        }
+        ExprKind::Closure { body, .. } => expr_has_par_or_await(body),
+        ExprKind::Function(arms) => {
+            arms.iter().any(|a| expr_has_par_or_await(&a.body) || a.guard.as_ref().is_some_and(expr_has_par_or_await))
+        }
+        ExprKind::If { cond, then, else_ } => {
+            expr_has_par_or_await(cond)
+                || expr_has_par_or_await(then)
+                || else_.as_ref().is_some_and(|e| expr_has_par_or_await(e))
+        }
+        ExprKind::IfLet { value, then, else_, .. } => {
+            expr_has_par_or_await(value)
+                || expr_has_par_or_await(then)
+                || else_.as_ref().is_some_and(|e| expr_has_par_or_await(e))
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            expr_has_par_or_await(scrutinee)
+                || arms
+                    .iter()
+                    .any(|a| expr_has_par_or_await(&a.body) || a.guard.as_ref().is_some_and(expr_has_par_or_await))
+        }
+        ExprKind::Block(stmts) => stmts.iter().any(stmt_has_par_or_await),
+        ExprKind::Str(parts) | ExprKind::Tagged { parts, .. } => parts.iter().any(|p| match p {
+            StrPart::Hole { expr, .. } => expr_has_par_or_await(expr),
+            StrPart::Text(_) => false,
+        }),
+        _ => false,
+    }
+}
 
 pub fn must_build(file: &File) -> bool {
     let is_library = |span: &Span| file.library.iter().any(|r| r.contains(&span.start));

@@ -1054,8 +1054,8 @@ impl Builder<'_> {
                     if params.iter().any(|t| param_has_behind(self.program, t)) {
                         let message = "`nozomi build` can't compile a stored function that gets a `&mut` to borrows \
                                        inside another value yet";
-                        let runs = !self.program.crates.is_used();
-                        let help = runs.then(|| "`nozomi run` can still run this program".to_string());
+                        let help =
+                            self.program.can_interpret.then(|| "`nozomi run` can still run this program".to_string());
                         self.errors.push(CheckError { help, ..CheckError::new("unsupported", span, message) });
                     }
                 }

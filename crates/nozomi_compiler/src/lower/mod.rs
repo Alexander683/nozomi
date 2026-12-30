@@ -257,6 +257,7 @@ struct Lowerer<'a> {
     value_of: Option<E<'a>>,
     cx: Ctx<'a>,
     crates: &'a Crates,
+    can_interpret: bool,
     /// Checked access to an item by key, supplied by the library.
     index_places: HashMap<Ty, String>,
     /// The Maps that a `HashMap` turns into, and the `insert` of each.
@@ -372,6 +373,7 @@ fn lower_from<'a>(
         value_of: None,
         cx: Ctx::default(),
         crates,
+        can_interpret: crate::must_build::can_interpret(file, crates),
         index_places: HashMap::new(),
         filled: HashMap::new(),
         twins: HashSet::new(),
@@ -655,7 +657,7 @@ impl<'a> Lowerer<'a> {
             return;
         }
 
-        let runs = !self.crates.is_used();
+        let runs = self.can_interpret;
         let e = self.error("unsupported", span, message);
         e.help = runs.then(|| "`nozomi run` can still run this program".into());
     }
