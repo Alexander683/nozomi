@@ -1,0 +1,19 @@
+let take (s: String) : usize = s.len
+
+let in_for () =
+  let name = "Ann"
+  let mut letters = 0usize
+  for _ in 0..3
+    letters += take name
+  print letters
+
+let in_while () =
+  let name = "Bob"
+  let mut i = 0usize
+  while i < 3
+    let _ = take name
+    i += 1
+
+let main () =
+  in_for
+  in_while
