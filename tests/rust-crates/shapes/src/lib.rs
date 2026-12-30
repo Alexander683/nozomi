@@ -1906,3 +1906,12 @@ mod stock {
     }
 }
 pub use stock::{Sizes, Stock};
+
+/// Fixed-width rows passed in a slice or a `Vec`, as `ndarray::arr2` takes.
+pub fn sum_rows<const N: usize>(rows: &[[f64; N]]) -> f64 {
+    rows.iter().flat_map(|row| row.iter()).sum()
+}
+
+pub fn sum_vec_rows<const N: usize>(rows: Vec<[f64; N]>) -> f64 {
+    rows.iter().flat_map(|row| row.iter()).sum()
+}
