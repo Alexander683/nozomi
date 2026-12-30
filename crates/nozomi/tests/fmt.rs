@@ -57,6 +57,113 @@ fn fmt_formats_broken_code_too() {
     assert!(!after.is_empty());
 }
 
+#[test]
+fn fmt_check_and_diff_do_not_modify_files() {
+    let dir = for_test("fmt-check-diff-single");
+    let bad = dir.join("bad.nz");
+    let original = std::fs::read_to_string(fixture("fmt-bad.nz")).expect("read fixture");
+    std::fs::write(&bad, &original).expect("write bad file");
+
+    let check_bad = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt", "--check", bad.to_str().unwrap()])
+        .output()
+        .expect("failed to run nozomi");
+    assert_eq!(check_bad.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&check_bad.stdout), format!("{}\n", bad.display()));
+    assert_eq!(std::fs::read_to_string(&bad).unwrap(), original, "--check must not modify file");
+
+    let diff_bad = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt", "--diff", bad.to_str().unwrap()])
+        .output()
+        .expect("failed to run nozomi");
+    assert_eq!(diff_bad.status.code(), Some(1));
+    let diff = String::from_utf8_lossy(&diff_bad.stdout);
+    assert!(diff.starts_with(&format!("--- {}\n+++ {}\n@@ ", bad.display(), bad.display())), "diff: {diff}");
+    assert!(diff.contains("-let x=1\n"), "diff: {diff}");
+    assert!(diff.contains("+let x = 1\n"), "diff: {diff}");
+    assert_eq!(std::fs::read_to_string(&bad).unwrap(), original, "--diff must not modify file");
+
+    let clean = dir.join("clean.nz");
+    let formatted = "let x = 1\nlet y = x + 2\n";
+    std::fs::write(&clean, formatted).expect("write clean file");
+
+    for flag in ["--check", "--diff"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+            .args(["fmt", flag, clean.to_str().unwrap()])
+            .output()
+            .expect("failed to run nozomi");
+        assert_eq!(out.status.code(), Some(0), "{flag} on clean file");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{flag} stdout on clean file");
+        assert_eq!(std::fs::read_to_string(&clean).unwrap(), formatted);
+    }
+
+    // A changed file without a trailing newline emits a valid unified diff marker.
+    let no_nl = dir.join("no_nl.nz");
+    std::fs::write(&no_nl, "let x=1").expect("write no-newline file");
+    let out = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt", "--diff", no_nl.to_str().unwrap()])
+        .output()
+        .expect("failed to run nozomi");
+    assert_eq!(out.status.code(), Some(1));
+    let diff = String::from_utf8_lossy(&out.stdout);
+    assert!(diff.contains("-let x=1\n\\ No newline at end of file\n"), "diff: {diff}");
+    assert!(diff.contains("+let x = 1\n"), "diff: {diff}");
+    assert_eq!(std::fs::read_to_string(&no_nl).unwrap(), "let x=1");
+}
+
+#[test]
+fn fmt_check_and_diff_work_on_whole_project() {
+    let dir = for_test("fmt-check-diff-project");
+    std::fs::create_dir_all(dir.join("src")).expect("create src");
+    std::fs::write(dir.join("package.toml"), "[package]\nname = \"demo\"\n").expect("write package.toml");
+    let main_path = dir.join("src/main.nz");
+    let util_path = dir.join("src/util.nz");
+    let clean_main = "let main () = print 1\n";
+    let dirty_util = "let add a b = a+b\n";
+    std::fs::write(&main_path, clean_main).expect("write main.nz");
+    std::fs::write(&util_path, dirty_util).expect("write util.nz");
+
+    let check_dirty = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt", "--check"])
+        .current_dir(&dir)
+        .output()
+        .expect("failed to run nozomi");
+    assert_eq!(check_dirty.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&check_dirty.stdout);
+    assert!(stdout.contains("util.nz"), "stdout: {stdout}");
+    assert!(!stdout.contains("main.nz"), "stdout: {stdout}");
+    assert_eq!(std::fs::read_to_string(&util_path).unwrap(), dirty_util);
+
+    let diff_dirty = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt", "--diff"])
+        .current_dir(&dir)
+        .output()
+        .expect("failed to run nozomi");
+    assert_eq!(diff_dirty.status.code(), Some(1));
+    let diff = String::from_utf8_lossy(&diff_dirty.stdout);
+    assert!(diff.contains("-let add a b = a+b\n"), "diff: {diff}");
+    assert!(diff.contains("+let add a b = a + b\n"), "diff: {diff}");
+    assert_eq!(std::fs::read_to_string(&util_path).unwrap(), dirty_util);
+
+    // Format the project, then both --check and --diff pass cleanly.
+    let fmt_ok = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+        .args(["fmt"])
+        .current_dir(&dir)
+        .status()
+        .expect("failed to run nozomi");
+    assert!(fmt_ok.success());
+
+    for flag in ["--check", "--diff"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nozomi"))
+            .args(["fmt", flag])
+            .current_dir(&dir)
+            .output()
+            .expect("failed to run nozomi");
+        assert_eq!(out.status.code(), Some(0), "{flag} on formatted project");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    }
+}
+
 /// `nozomi fmt` sees one file at a time, and never changes what the whole program does. The
 /// programs in `tests/modules` are in `programs.rs` of the compiler.
 #[test]

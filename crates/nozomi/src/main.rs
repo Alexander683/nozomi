@@ -13,8 +13,8 @@
 //! has one spelling. Parse errors are reported too — the formatter formats
 //! broken code, and CI wants both.
 //!
-//! `nozomi fmt <file.nz>` — format a file in place. It has no options, and
-//! formats broken code too.
+//! `nozomi fmt [--check | --diff] [file.nz]` — format a file in place, or check
+//! / show a unified diff without writing. Formats broken code too.
 //!
 //! `nozomi run <file.nz> [args…]` — run a program with the interpreter
 //! (`nozomi_compiler::eval`); the arguments after the file go to
@@ -158,7 +158,9 @@ nozomi asm <function> <file.nz> show the instructions of a function, as `build`
 nozomi types <file.nz>          show the file with every type written out
 nozomi interface <file.nz>      show a draft of its `.nzi`, with `_` for what
                                 the code doesn't say: --all, when it has one
-nozomi fmt <file.nz>            format the file
+nozomi fmt <file.nz>            format the file: --check lists files that would
+                                change and fails if any do, and --diff shows a
+                                unified diff without writing
 nozomi lsp                      run the language server over stdio
 nozomi toolchain                show the Rust that `build` uses: `install`
                                 downloads one for Nozomi only, and `remove`
@@ -232,7 +234,7 @@ const C_OPTIONS: &[&str] = &["--c", "-o", "--locked", "--offline", "--watch", "-
 const RUN_OPTIONS: &[&str] = &["--check-unsafe", "--locked", "--offline", "--help"];
 const CHECK_OPTIONS: &[&str] = &["--canonical", "--json", "--locked", "--offline", "--watch", "--no-clear", "--help"];
 const LINT_OPTIONS: &[&str] = &["--pedantic", "--canonical", "--json", "--help"];
-const FMT_OPTIONS: &[&str] = &["--help"];
+const FMT_OPTIONS: &[&str] = &["--check", "--diff", "--help"];
 const TYPES_OPTIONS: &[&str] = &["--help"];
 pub(crate) const FIX_OPTIONS: &[&str] = &["--allow-dirty", "--help"];
 pub(crate) const TEST_OPTIONS: &[&str] =
@@ -453,6 +455,7 @@ fn inspect_command(cmd: &str, args: &[String]) -> ExitCode {
         _ => unreachable!(),
     };
     let (mut canonical, mut json, mut pedantic) = (false, false, false);
+    let (mut fmt_check, mut fmt_diff) = (false, false);
     let mut paths = Vec::new();
     let mut after_dashes = false;
 
@@ -467,12 +470,24 @@ fn inspect_command(cmd: &str, args: &[String]) -> ExitCode {
             json = true;
         } else if arg == "--pedantic" && cmd == "lint" {
             pedantic = true;
+        } else if arg == "--check" && cmd == "fmt" {
+            fmt_check = true;
+        } else if arg == "--diff" && cmd == "fmt" {
+            fmt_diff = true;
         } else if arg.starts_with('-') {
             return unknown_option(cmd, arg, options);
         } else {
             paths.push(arg.as_str());
         }
     }
+
+    let fmt_mode = if fmt_diff {
+        FmtMode::Diff
+    } else if fmt_check {
+        FmtMode::Check
+    } else {
+        FmtMode::Write
+    };
 
     match (cmd, paths.as_slice()) {
         ("check", []) => match project::main_file("check") {
@@ -481,12 +496,12 @@ fn inspect_command(cmd: &str, args: &[String]) -> ExitCode {
         },
         ("lint" | "fmt", []) => {
             let Some(root) = project::root() else { return project::no_file(cmd) };
-            all_files(cmd, &project::files(&root), canonical, json, pedantic)
+            all_files(cmd, &project::files(&root), canonical, json, pedantic, fmt_mode)
         }
         ("check", [path]) => checked(path, canonical, json, None),
         ("lint", [path]) => checked(path, canonical, json, Some(pedantic)),
         ("fmt", [path]) => match read(path) {
-            Ok(source) => exit_code(fmt(path, &source)),
+            Ok(source) => exit_code(fmt(path, &source, fmt_mode)),
             Err(failure) => failure,
         },
         ("types", [path]) => match read(path) {
@@ -522,7 +537,7 @@ fn checked(path: &str, canonical: bool, json: bool, lint: Option<bool>) -> ExitC
 
 /// `lint` or `fmt` on every file of a project. A module is linted as a part of
 /// its program.
-fn all_files(cmd: &str, files: &[PathBuf], canonical: bool, json: bool, pedantic: bool) -> ExitCode {
+fn all_files(cmd: &str, files: &[PathBuf], canonical: bool, json: bool, pedantic: bool, fmt_mode: FmtMode) -> ExitCode {
     let files: BTreeSet<PathBuf> = match cmd {
         "lint" => files.iter().map(|f| nozomi_compiler::program::main_file(f).unwrap_or(f.clone())).collect(),
         _ => files.iter().cloned().collect(),
@@ -534,7 +549,7 @@ fn all_files(cmd: &str, files: &[PathBuf], canonical: bool, json: bool, pedantic
         let path = &*path.to_string_lossy();
         all_ok &= match cmd {
             "lint" => read(path).is_ok_and(|source| check(path, &source, canonical, json, Some(pedantic))),
-            _ => read(path).is_ok_and(|source| fmt(path, &source)),
+            _ => read(path).is_ok_and(|source| fmt(path, &source, fmt_mode)),
         };
     }
 
@@ -628,10 +643,16 @@ fn check(path: &str, source: &str, canonical: bool, json: bool, lint: Option<boo
     }
 }
 
-/// Format `source` canonically and write it back in place. The formatter
-/// has no options and formats broken code too, so this succeeds whatever the
-/// parse said.
-fn fmt(path: &str, source: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FmtMode {
+    Write,
+    Check,
+    Diff,
+}
+
+/// Format `source` canonically, writing it back in place or checking/diffing
+/// without touching the file. Formats broken code too.
+fn fmt(path: &str, source: &str, mode: FmtMode) -> bool {
     let formatted = nozomi_syntax::format::format(source);
     let parses = |text: &str| nozomi_syntax::parser::parse_file(text).1.is_empty();
 
@@ -640,8 +661,138 @@ fn fmt(path: &str, source: &str) -> bool {
         return false;
     }
 
-    let written = std::fs::write(path, &formatted);
-    written.inspect_err(|err| eprintln!("{path}: {err}")).is_ok()
+    match mode {
+        FmtMode::Write => {
+            let written = std::fs::write(path, &formatted);
+            written.inspect_err(|err| eprintln!("{path}: {err}")).is_ok()
+        }
+        FmtMode::Check => {
+            if formatted == source {
+                true
+            } else {
+                write_out(&format!("{path}\n"));
+                false
+            }
+        }
+        FmtMode::Diff => {
+            if formatted == source {
+                true
+            } else {
+                write_out(&unified_diff(path, source, &formatted));
+                false
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffOp<'a> {
+    Keep(&'a str),
+    Remove(&'a str),
+    Add(&'a str),
+}
+
+/// Produce a standard unified diff between `before` and `after` for `path`.
+fn unified_diff(path: &str, before: &str, after: &str) -> String {
+    const CONTEXT: usize = 3;
+    const MAX_DP_CELLS: usize = 4_000_000;
+
+    let old: Vec<&str> = before.split_inclusive('\n').collect();
+    let new: Vec<&str> = after.split_inclusive('\n').collect();
+
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+
+    let old_mid = &old[prefix..old.len() - suffix];
+    let new_mid = &new[prefix..new.len() - suffix];
+
+    let mut ops = Vec::with_capacity(old.len() + new.len());
+    ops.extend(old[..prefix].iter().copied().map(DiffOp::Keep));
+
+    if old_mid.len().saturating_mul(new_mid.len()) <= MAX_DP_CELLS {
+        let m = old_mid.len();
+        let n = new_mid.len();
+        let stride = n + 1;
+        let mut dp = vec![0u32; (m + 1) * stride];
+        for i in (0..m).rev() {
+            for j in (0..n).rev() {
+                dp[i * stride + j] = if old_mid[i] == new_mid[j] {
+                    dp[(i + 1) * stride + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < m && j < n {
+            if old_mid[i] == new_mid[j] {
+                ops.push(DiffOp::Keep(old_mid[i]));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+                ops.push(DiffOp::Remove(old_mid[i]));
+                i += 1;
+            } else {
+                ops.push(DiffOp::Add(new_mid[j]));
+                j += 1;
+            }
+        }
+        ops.extend(old_mid[i..].iter().copied().map(DiffOp::Remove));
+        ops.extend(new_mid[j..].iter().copied().map(DiffOp::Add));
+    } else {
+        ops.extend(old_mid.iter().copied().map(DiffOp::Remove));
+        ops.extend(new_mid.iter().copied().map(DiffOp::Add));
+    }
+
+    ops.extend(old[old.len() - suffix..].iter().copied().map(DiffOp::Keep));
+
+    // Group non-Keep ops into unified diff hunks with CONTEXT surrounding lines.
+    let changed: Vec<usize> =
+        ops.iter().enumerate().filter_map(|(idx, op)| (!matches!(op, DiffOp::Keep(_))).then_some(idx)).collect();
+    if changed.is_empty() {
+        return String::new();
+    }
+
+    let mut out = format!("--- {path}\n+++ {path}\n");
+    let mut hunks: Vec<(usize, usize)> = Vec::new();
+    for idx in changed {
+        let start = idx.saturating_sub(CONTEXT);
+        let end = (idx + CONTEXT + 1).min(ops.len());
+        match hunks.last_mut() {
+            Some((_, prev_end)) if start <= *prev_end => *prev_end = (*prev_end).max(end),
+            _ => hunks.push((start, end)),
+        }
+    }
+
+    // Track 1-based line numbers before each op index.
+    let mut old_pos = vec![0usize; ops.len() + 1];
+    let mut new_pos = vec![0usize; ops.len() + 1];
+    for (idx, op) in ops.iter().enumerate() {
+        old_pos[idx + 1] = old_pos[idx] + usize::from(!matches!(op, DiffOp::Add(_)));
+        new_pos[idx + 1] = new_pos[idx] + usize::from(!matches!(op, DiffOp::Remove(_)));
+    }
+
+    for (start, end) in hunks {
+        let old_count = old_pos[end] - old_pos[start];
+        let new_count = new_pos[end] - new_pos[start];
+        let old_start = if old_count == 0 { old_pos[start] } else { old_pos[start] + 1 };
+        let new_start = if new_count == 0 { new_pos[start] } else { new_pos[start] + 1 };
+        out.push_str(&format!("@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"));
+        for &op in &ops[start..end] {
+            let (prefix, line) = match op {
+                DiffOp::Keep(line) => (' ', line),
+                DiffOp::Remove(line) => ('-', line),
+                DiffOp::Add(line) => ('+', line),
+            };
+            out.push(prefix);
+            out.push_str(line);
+            if !line.ends_with('\n') {
+                out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+
+    out
 }
 
 /// `toolchain`, `toolchain install` and `toolchain remove`.
