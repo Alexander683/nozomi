@@ -1,0 +1,2 @@
+7: error[use-after-move]: `name` was moved in the round before, so it can't be used here
+14: error[use-after-move]: `name` was moved in the round before, so it can't be used here

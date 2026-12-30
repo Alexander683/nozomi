@@ -1365,9 +1365,14 @@ impl<'a> Flow<'a> {
                     return;
                 }
 
-                let message = format!("{} was moved, so it can't be used here", self.name(place));
+                let notes = self.note(m, i, "it was moved here");
+                let message = if notes.is_empty() {
+                    format!("{} was moved in the round before, so it can't be used here", self.name(place))
+                } else {
+                    format!("{} was moved, so it can't be used here", self.name(place))
+                };
                 let e = CheckError {
-                    notes: self.note(m, i, "it was moved here"),
+                    notes,
                     help: Some("copy it with `.clone` where it is moved, or borrow it instead".into()),
                     fix: self.copied(m),
                     ..CheckError::new("use-after-move", &self.nodes[i].span, message)
@@ -1399,15 +1404,17 @@ impl<'a> Flow<'a> {
 
         let (name, value) = (self.name(place), &local.function);
 
+        let text = if value.moves.is_some() { "it is used here first" } else { "it was moved here" };
+        let notes = self.note(moved, i, text);
         let message = match (&value.moves, &value.changes) {
             (Some((what, _)), _) => format!("{name} moves {what}, so it can be used only once"),
             (_, Some((what, _))) => format!("{name} changes {what}, so it was moved, and can't be used here"),
+            _ if notes.is_empty() => format!("{name} was moved in the round before, so it can't be used here"),
             _ => format!("{name} was moved, so it can't be used here"),
         };
 
-        let text = if value.moves.is_some() { "it is used here first" } else { "it was moved here" };
         self.errors.push(CheckError {
-            notes: self.note(moved, i, text),
+            notes,
             help: Some("make a second `fun`, or use only one name for it".into()),
             ..CheckError::new("use-after-move", &self.nodes[i].span, message)
         });
