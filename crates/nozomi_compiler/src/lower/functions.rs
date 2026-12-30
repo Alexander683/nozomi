@@ -65,7 +65,7 @@ impl<'a> Lowerer<'a> {
         [roots, generic]: &[Vec<Root<'a>>; 2],
         listed: Option<&Listed>,
     ) -> (Program, usize) {
-        let mut p = Program { crates: self.crates.clone(), ..Program::default() };
+        let mut p = Program { crates: self.crates.clone(), can_interpret: self.can_interpret, ..Program::default() };
         self.cx = Ctx { scopes: vec![HashMap::new()], ..Ctx::default() };
 
         if let Some(main) = main {
