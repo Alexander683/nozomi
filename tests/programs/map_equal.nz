@@ -57,6 +57,7 @@ let main () =
 
   // Borrows, and Maps in other values.
   let lent = &few
+  #[expect(self-comparison)]
   print "#{lent == lent} #{same few (of [(3, 4), (1, 2)])} #{Some few.clone == Some (of [(3, 4), (1, 2)])}"
   print "#{[few.clone] == [few.clone]} #{[few.clone, empty.clone].contains empty} #{(few.clone, "a") == (few.clone, "b")}"
   let mut nested: Map<String, Map<u32, u32>> = Map.new

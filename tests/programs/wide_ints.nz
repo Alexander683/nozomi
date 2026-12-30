@@ -26,6 +26,7 @@ let main () =
   print "#{big +% big} #{big *% 3} #{1 -% big} #{big << 0}"
   let low: i128 = -170141183460469231731687303715884105728
   print "#{low} #{low / 7} #{low % 7} #{low +% -1} #{-(low + 1)}"
+  #[expect(self-comparison)]
   print "#{big > 5} #{big == big} #{low < 0} #{big.max 3} #{low.min 3}"
 
   let base: u128 = 3

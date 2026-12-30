@@ -46,6 +46,7 @@ let main () =
   let r = Rect { w: 2.0, h: 3.0 }
   print r.describe
   print circles[0].describe
+  #[expect(self-comparison)]
   print "#{Level.Low == Level.High} #{Level.High == Level.High}"
   let price = Money { cents: 1250 }
   print "price #{price}, same: #{price == Money { cents: 1250 }}"

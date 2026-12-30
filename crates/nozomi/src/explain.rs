@@ -49,6 +49,7 @@ const PAGES: &[(&str, &str)] = &[
     ("package", include_str!("../explain/package.md")),
     ("private", include_str!("../explain/private.md")),
     ("rust-crate", include_str!("../explain/rust-crate.md")),
+    ("self-comparison", include_str!("../explain/self-comparison.md")),
     ("shadow-type-change", include_str!("../explain/shadow-type-change.md")),
     ("statement-beside-main", include_str!("../explain/statement-beside-main.md")),
     ("statement-in-module", include_str!("../explain/statement-in-module.md")),

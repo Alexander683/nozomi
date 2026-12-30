@@ -36,6 +36,7 @@ let label (t: &Tree) : String =
 let main () =
   let small = Pair { a: make "a", b: make "z", n: 1 }
   let large = Pair { a: make "b", b: make "a", n: 0 }
+  #[expect(self-comparison)]
   print "#{small < large} #{small == small} #{small:?}"
   let inner = Chain { own: make "in1", next: None, last: make "in2" }
   let chain = Chain { own: make "c1", next: Some inner, last: make "c2" }
