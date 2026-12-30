@@ -68,19 +68,37 @@ fn with_arrays(t: RustTy, e: Option<E>) -> RustTy {
         (t, _) => t,
     }
 }
-/// A list that is written out has a length: `[1, 2]` for a `[u32; N]`. The
-/// checker doesn't see that, so a number in the result must be written.
+/// A list that is written out has a length: `[1, 2]` for a `[u32; N]`,
+/// also inside a borrow, slice, `Vec`, or tuple. The checker doesn't see
+/// that, so a number in the result must be written.
 fn learn_lengths(t: &RustTy, e: E, ret: &RustTy, types: &mut HashMap<String, RustTy>) {
-    if let (RustTy::Array(t, len), ExprKind::Array(items)) = (t, &e.kind) {
-        let is_open = len.parse::<usize>().is_err() && !ret.mentions(len);
+    let e = match &e.kind {
+        ExprKind::Ref { expr, .. } => expr,
+        _ => e,
+    };
 
-        if is_open && !matches!(types.get(len), Some(RustTy::Number(_))) {
-            types.insert(len.clone(), RustTy::Number(items.len().to_string()));
-        }
+    match (t, &e.kind) {
+        (RustTy::Ref(_, inner), _) => learn_lengths(inner, e, ret, types),
+        (RustTy::Array(inner, len), ExprKind::Array(items)) => {
+            let is_open = len.parse::<usize>().is_err() && !ret.mentions(len);
 
-        if let Some(first) = items.first() {
-            learn_lengths(t, first, ret, types);
+            if is_open && !matches!(types.get(len), Some(RustTy::Number(_))) {
+                types.insert(len.clone(), RustTy::Number(items.len().to_string()));
+            }
+
+            for item in items {
+                learn_lengths(inner, item, ret, types);
+            }
         }
+        (RustTy::Slice(inner) | RustTy::Vec(inner), ExprKind::Array(items)) => {
+            for item in items {
+                learn_lengths(inner, item, ret, types);
+            }
+        }
+        (RustTy::Tuple(ts), ExprKind::Tuple(items)) if ts.len() == items.len() => {
+            ts.iter().zip(items).for_each(|(t, item)| learn_lengths(t, item, ret, types));
+        }
+        _ => {}
     }
 }
 /// `let [a, b] = …` says how many a `[T; N]` has, also in a tuple.
@@ -487,6 +505,44 @@ impl<'a> Lowerer<'a> {
                 Ty::Fn(ps, bx(self.taken(r, span)))
             }
             t => self.plain(t, span),
+        }
+    }
+
+    /// A written list whose length doesn't fit `[T; N]` is refused by `check`.
+    fn check_lengths(&mut self, t: &RustTy, e: E) {
+        let e = match &e.kind {
+            ExprKind::Ref { expr, .. } => expr,
+            _ => e,
+        };
+
+        match (t, &e.kind) {
+            (RustTy::Ref(_, inner), _) => self.check_lengths(inner, e),
+            (RustTy::Array(inner, len), ExprKind::Array(items)) => {
+                if let Ok(want) = len.parse::<usize>() {
+                    if items.len() != want {
+                        let n = items.len();
+                        let plural = if n == 1 { "" } else { "s" };
+                        self.error(
+                            "type-mismatch",
+                            &e.span,
+                            format!("this list has {n} item{plural}, but Rust needs {want}"),
+                        );
+                    }
+                }
+
+                for item in items {
+                    self.check_lengths(inner, item);
+                }
+            }
+            (RustTy::Slice(inner) | RustTy::Vec(inner), ExprKind::Array(items)) => {
+                for item in items {
+                    self.check_lengths(inner, item);
+                }
+            }
+            (RustTy::Tuple(ts), ExprKind::Tuple(items)) if ts.len() == items.len() => {
+                ts.iter().zip(items).for_each(|(t, item)| self.check_lengths(t, item));
+            }
+            _ => {}
         }
     }
 
@@ -972,6 +1028,10 @@ impl<'a> Lowerer<'a> {
             if let RustTy::Core(Ty::Fn(..)) = t {
                 self.unsupported(span, "a function for this Rust parameter, whose type Rust leaves open");
                 return unit(span);
+            }
+
+            if let Arg::Ast(e) = a {
+                self.check_lengths(t, e);
             }
 
             xs.push(self.given(a, t, span));

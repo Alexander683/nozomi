@@ -1,0 +1,6 @@
+use Rust.shapes.sum_rows
+use Rust.shapes.sum_vec_rows
+
+let main () =
+  print (sum_rows [[1.0f64, 2.0], [3.0, 4.0]])
+  print (sum_vec_rows [[1.0f64, 2.0, 3.0], [4.0, 5.0, 6.0]])
