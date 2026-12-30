@@ -1,0 +1,8 @@
+self_comparison.nz:19:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:20:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:21:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:22:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:23:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:24:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:25:6: warning[self-comparison]: comparing a value with itself
+self_comparison.nz:26:6: warning[self-comparison]: comparing a value with itself

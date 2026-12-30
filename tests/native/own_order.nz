@@ -68,6 +68,7 @@ let main () =
     print "#{key.time} #{value}"
 
   let (low, high) = (Pair { left: "b", right: "c" }, Pair { left: "a", right: "d" })
+  #[expect(self-comparison)]
   print "#{low < high} #{low == high} #{low == low}"
   print "#{Level.from 1 < Level.from 2} #{Level.from 1 == Level.from 1}"
 

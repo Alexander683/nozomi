@@ -448,6 +448,7 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
             }
             ExprKind::Binary(op, a, b) => {
                 self.check_bool(e, *op, a, b);
+                self.check_self_comparison(e, *op, a, b);
                 self.expr(a);
                 self.expr(b);
             }
@@ -578,6 +579,87 @@ impl<S: Fn(&crate::check::Ty) -> String> Walker<'_, S> {
         let w = self.warn("bool-comparison", &e.span, format!("comparing with `{constant}` isn't needed"));
         w.help = Some(if is_same { "use the value itself" } else { "use `!` in front of the value" }.into());
         w.fix = Some(Fix { applies: Applies::Machine, edits });
+    }
+
+    /// `total == total` or `a.len < a.len` is almost always a typo.
+    fn check_self_comparison(&mut self, e: &Expr, op: BinOp, a: &Expr, b: &Expr) {
+        let always_true = match op {
+            BinOp::Eq | BinOp::Le | BinOp::Ge => true,
+            BinOp::Ne | BinOp::Lt | BinOp::Gt => false,
+            _ => return,
+        };
+
+        if !self.same_pure_value(a, b) {
+            return;
+        }
+
+        // Floats are only partially ordered (e.g. `NaN` is not ordered with itself).
+        if self.typed.exprs.get(&(a as *const Expr)).and_then(ty_name).is_some_and(|n| matches!(n, "f32" | "f64")) {
+            return;
+        }
+
+        let w = self.warn("self-comparison", &e.span, "comparing a value with itself");
+        w.help = Some(
+            if always_true {
+                "this is always true; check if one side meant another variable or field"
+            } else {
+                "this is always false; check if one side meant another variable or field"
+            }
+            .into(),
+        );
+    }
+
+    fn same_pure_value(&self, a: &Expr, b: &Expr) -> bool {
+        match (&a.kind, &b.kind) {
+            (ExprKind::Name(x), ExprKind::Name(y)) => x == y && !self.typed.free_fns.contains_key(x),
+            (ExprKind::Field(a1, f1), ExprKind::Field(b1, f2)) => {
+                f1 == f2 && self.same_pure_value(a1, b1) && !self.may_change(a1, f1)
+            }
+            (ExprKind::Index(a1, i1), ExprKind::Index(b1, i2)) => {
+                self.same_pure_value(a1, b1) && self.same_pure_index(i1, i2)
+            }
+            _ => false,
+        }
+    }
+
+    fn same_pure_index(&self, a: &Expr, b: &Expr) -> bool {
+        match (&a.kind, &b.kind) {
+            (ExprKind::Int(x, _), ExprKind::Int(y, _)) => x == y,
+            (ExprKind::Char(x), ExprKind::Char(y)) => x == y,
+            (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
+            _ => self.same_pure_value(a, b),
+        }
+    }
+
+    /// Can this field or method give something else the second time? A method of the program or of a
+    /// crate can, also with a `&self`: `clock.next`.
+    fn may_change(&self, base: &Expr, field: &str) -> bool {
+        // `Level.High` is a variant.
+        if field.starts_with(char::is_uppercase) {
+            return false;
+        }
+
+        // The `Instant` of `Instant.now` is a type, and has none.
+        let Some(type_name) = self.typed.exprs.get(&(base as *const Expr)).and_then(ty_name) else {
+            return true;
+        };
+        type_name.starts_with("Rust.")
+            || crate::check::changes_builtin(type_name, field)
+            || self.typed.methods.get(type_name).is_some_and(|all| all.iter().any(|(f, _)| f.name == field))
+    }
+}
+
+fn ty_name(mut ty: &crate::check::Ty) -> Option<&str> {
+    loop {
+        match ty {
+            crate::check::Ty::Con(n, args)
+                if matches!(n.as_str(), "&" | "&mut" | "Ref" | "RefMut") && args.len() == 1 =>
+            {
+                ty = &args[0];
+            }
+            crate::check::Ty::Con(n, _) => return Some(n.as_str()),
+            _ => return None,
+        }
     }
 }
 

@@ -1,0 +1,32 @@
+struct Clock
+  ticks: Atomic<u32>
+
+impl Clock
+  let next &self = self.ticks.fetch_add 1 .Relaxed
+
+struct Box2
+  x: i32
+  y: i32
+
+let main () =
+  let total: i32 = 10
+  let limit: i32 = 20
+  let a = [1i32, 2, 3]
+  let p = Box2 { x: 1, y: 2 }
+  let f: f64 = 1.0
+  let g: f32 = 1.0
+  let mut xs = [1i32, 2]
+  if total == total then print "eq"
+  if total != total then print "ne"
+  if total < total then print "lt"
+  if total <= total then print "le"
+  if total > total then print "gt"
+  if total >= total then print "ge"
+  if a.len < a.len then print "len"
+  if p.x == p.x then print "field"
+  if total == limit && p.x == p.y then print "different"
+  if f < f || f <= f || g >= g then print "float"
+  if xs.pop == xs.pop then print "mut"
+  let clock = Clock { ticks: Atomic.new 0 }
+  if clock.next == clock.next then print "ticks"
+  if Time.now == Time.now then print "time"
